@@ -98,11 +98,15 @@ public extension TrainingData {
         }
         session.endedAt = max(now, session.startedAt)
         for index in session.exercises.indices { session.exercises[index].removedMiniSets = nil }
-        for item in session.exercises where item.progressionEligible {
-            guard let v = variants.firstIndex(where: { $0.id == item.variantID }), variants[v].progression.mode != .manual else { continue }
+        // One decision per plan. A plan done twice in a workout is judged on all of its sets together,
+        // so the outcome does not depend on which copy comes first.
+        let eligible = session.exercises.filter(\.progressionEligible)
+        for variantID in eligible.map(\.variantID).reduce(into: [UUID](), { if !$0.contains($1) { $0.append($1) } }) {
+            guard let v = variants.firstIndex(where: { $0.id == variantID }), variants[v].progression.mode != .manual else { continue }
             let reference = variants[v].referenceWeight
-            let sets = item.sets.filter { $0.plan.kind == .working || $0.plan.kind == .failure }
-            guard !sets.isEmpty, item.sets.filter({ $0.plan.kind != .warmup }).allSatisfy({ $0.completedAt != nil }),
+            let all = eligible.filter { $0.variantID == variantID }.flatMap(\.sets)
+            let sets = all.filter { $0.plan.kind == .working || $0.plan.kind == .failure }
+            guard !sets.isEmpty, all.filter({ $0.plan.kind != .warmup }).allSatisfy({ $0.completedAt != nil }),
                   sets.allSatisfy({ ($0.reps != nil || $0.plan.amrap) && $0.weight != nil && $0.plan.load == .working }),
                   sets.allSatisfy({ sameWeight($0.weight ?? 0, reference) }) else { continue }
             let mode = variants[v].progression.mode

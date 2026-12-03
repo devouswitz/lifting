@@ -2958,4 +2958,28 @@ extension TrainingTests {
         try data.finish()
         XCTAssertNil(data.sessions[0].exercises[0].removedMiniSets)
     }
+
+    func testSamePlanTwiceInAWorkoutProgressesTheSameWhicheverComesFirst() throws {
+        let squat = Exercise(name: "Squat", muscle: "Legs", equipment: "Barbell")
+        var plan = Variant(exerciseID: squat.id, label: "Day", workingWeight: 100, sets: (0..<3).map { _ in SetPlan(reps: 5, repCeiling: nil) })
+        plan.progression.mode = .linear; plan.progression.deloadAfter = 1; plan.progression.increment = 2.5; plan.rounding = 2.5
+        func result(addedFirst: Bool) throws -> Double {
+            var (data, day) = oneDayLibrary([squat], [plan])
+            data.settings.autoOrder = false
+            try data.start(routineID: day.id)
+            // The same exercise added again: the same plan, with a set short of its target.
+            try data.addExerciseToSession(squat.id)
+            if addedFirst { data.activeSession!.exercises.swapAt(0, 1) }
+            for e in data.activeSession!.exercises.indices {
+                let item = data.activeSession!.exercises[e]
+                for (s, set) in item.sets.enumerated() {
+                    if item.slotID == nil, s == 2 { data.activeSession!.exercises[e].sets[s].reps = 3 }
+                    try data.toggleSet(exerciseID: item.id, setID: set.id)
+                }
+            }
+            try data.finish()
+            return data.variants[0].workingWeight
+        }
+        XCTAssertEqual(try result(addedFirst: false), try result(addedFirst: true), accuracy: 0.001)
+    }
 }
