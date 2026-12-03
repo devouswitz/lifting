@@ -3128,4 +3128,27 @@ extension TrainingTests {
         XCTAssertEqual(b.routine(dayID)?.notes, "edited here")
         XCTAssertEqual(left.records, right.records)
     }
+
+    func testHealthSplitsAWatchWorkoutAcrossALiftAndALaterShorterRun() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        let lift = try finishSession(&data, day: 0, at: start, minutes: 60, exercises: [1])
+        let run = try finishSession(&data, day: 1, at: start.addingTimeInterval(62 * 60), minutes: 25, exercises: [2])
+        // One watch workout left running through both: 5 kcal a minute while lifting, 12 while running.
+        let segments = (0..<87).map { minute in
+            HealthSegment(start: start.addingTimeInterval(Double(minute) * 60), end: start.addingTimeInterval(Double(minute + 1) * 60), kcal: minute < 61 ? 5 : 12)
+        }
+        let total = segments.reduce(0) { $0 + $1.kcal }
+        let watch = HealthWorkout(start: start, end: start.addingTimeInterval(87 * 60), sourceName: "Apple Watch", activityName: "Strength training", activeKcal: total, averageHeartRate: 130, energySegments: segments)
+        var other = data
+        _ = data.reconcileHealth([watch], now: start.addingTimeInterval(3 * 3600))
+        XCTAssertEqual(data.sessions.first { $0.id == lift }?.health?.activeKcal ?? 0, 61 * 5, accuracy: 0.001)
+        XCTAssertEqual(data.sessions.first { $0.id == run }?.health?.activeKcal ?? 0, 26 * 12, accuracy: 0.001)
+        // A watch workout that ends a few minutes after the lift, before the run starts, stays with the lift.
+        let short = HealthWorkout(start: start, end: start.addingTimeInterval(61 * 60), sourceName: "Apple Watch", activityName: "Strength training", activeKcal: 300)
+        _ = other.reconcileHealth([short], now: start.addingTimeInterval(3 * 3600))
+        XCTAssertEqual(other.sessions.first { $0.id == lift }?.health?.activeKcal ?? 0, 300, accuracy: 0.001)
+        XCTAssertNil(other.sessions.first { $0.id == run }?.health?.activeKcal)
+    }
 }
