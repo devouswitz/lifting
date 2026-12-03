@@ -41,6 +41,7 @@ public extension TrainingData {
         let push = Routine(name: "Push", slots: [add("Incline dumbbell press", day: "Push", pounds: 30, reps: 8, upper: 12, count: 3), add("Cable lateral raise", day: "Push", pounds: 15, reps: 8, upper: 10, count: 3), add("Triceps pressdown", day: "Push", pounds: 30, reps: 10, upper: 15, count: 3)])
         data.routines = [upper, lower, push]
         data.activeProgramID = try? data.createProgram(name: "Starter", templateIDs: [upper.id, lower.id, push.id])
+        data.giveStarterStableIDs()
         return data
     }
 
@@ -64,5 +65,33 @@ public extension TrainingData {
             }
         }
         return data
+    }
+}
+
+extension TrainingData {
+    /// The starter days, their plans and the program get the same ids on every install, as its exercises do,
+    /// so two devices that both start from it share one copy when they sync.
+    fileprivate mutating func giveStarterStableIDs() {
+        func stable(_ text: String) -> UUID { ExternalHistoryCSV.stableID("starter|\(text)") }
+        var dayIDs: [UUID: UUID] = [:], planIDs: [UUID: UUID] = [:]
+        for r in routines.indices {
+            dayIDs[routines[r].id] = stable("day|\(r)")
+            routines[r].id = stable("day|\(r)")
+            for s in routines[r].slots.indices {
+                planIDs[routines[r].slots[s].variantID] = stable("plan|\(r)|\(s)")
+                routines[r].slots[s].id = stable("slot|\(r)|\(s)")
+                routines[r].slots[s].variantID = stable("plan|\(r)|\(s)")
+            }
+        }
+        for v in variants.indices {
+            guard let id = planIDs[variants[v].id] else { continue }
+            variants[v].id = id
+            for k in variants[v].sets.indices { variants[v].sets[k].id = stable("plan|\(id)|set|\(k)") }
+        }
+        for p in programs.indices {
+            programs[p].id = stable("program|\(p)")
+            programs[p].dayIDs = programs[p].dayIDs.map { dayIDs[$0] ?? $0 }
+        }
+        activeProgramID = programs.first?.id
     }
 }

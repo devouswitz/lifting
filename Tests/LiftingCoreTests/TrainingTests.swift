@@ -3151,4 +3151,16 @@ extension TrainingTests {
         XCTAssertEqual(other.sessions.first { $0.id == lift }?.health?.activeKcal ?? 0, 300, accuracy: 0.001)
         XCTAssertNil(other.sessions.first { $0.id == run }?.health?.activeKcal)
     }
+
+    func testTwoFreshInstallsDoNotDuplicateTheStarterLibraryWhenSynced() throws {
+        let phone = TrainingData.starter(), tablet = TrainingData.starter()
+        XCTAssertEqual(phone, tablet)
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(phone); try right.capture(tablet)
+        let merged = try right.merge([left], into: tablet)
+        XCTAssertEqual(merged.exercises.count, phone.exercises.count)
+        XCTAssertEqual(merged.programs.count, 1)
+        XCTAssertEqual(merged.routines.count, phone.routines.count)
+        XCTAssertEqual(merged.variants.count, phone.variants.count)
+    }
 }
