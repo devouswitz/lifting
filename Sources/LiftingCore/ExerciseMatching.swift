@@ -11,13 +11,21 @@ enum ExerciseMatching {
         }
         return (name.lowercased().filter { $0.isLetter || $0.isNumber }, equipment)
     }
+    /// The one exercise with the same name, on the same equipment when the source names one; failing that, the
+    /// one with the same movement on the same equipment, so "Bench Press (Dumbbell)" finds Dumbbell bench press.
     static func match(_ source: Exercise, among exercises: [Exercise]) -> Exercise? {
         let key = identity(source)
         let candidates = exercises.filter { value in
             let other = identity(value)
             return source.mode == value.mode && key.name == other.name && (key.equipment.isEmpty || key.equipment == other.equipment)
         }
-        return candidates.count == 1 ? candidates.first : nil
+        guard candidates.isEmpty else { return candidates.count == 1 ? candidates.first : nil }
+        let movement = EquipmentFamily.movement(source), equipment = ExerciseCategory.key(EquipmentFamily.equipment(source))
+        guard source.mode != .cardio, !movement.isEmpty, !equipment.isEmpty else { return nil }
+        let versions = exercises.filter {
+            $0.mode == source.mode && EquipmentFamily.movement($0) == movement && ExerciseCategory.key(EquipmentFamily.equipment($0)) == equipment
+        }
+        return versions.count == 1 ? versions.first : nil
     }
 }
 
@@ -28,23 +36,34 @@ public enum EquipmentFamily {
     /// Equipment that can swap for one another during a lift.
     public static let choices = ["Barbell", "Dumbbell", "Cable", "Machine", "Smith Machine", "Kettlebell", "Resistance Band", "Bodyweight"]
 
-    /// The equipment word in a name, with its range, longest match first so "Smith Machine" beats "Machine".
+    /// Equipment words, longest first so "Smith Machine" beats "Machine", compiled once: the picker and imports
+    /// read the movement of every exercise in a library.
+    private static let patterns: [(word: String, regex: NSRegularExpression)] = (choices + abbreviations.keys)
+        .sorted { $0.count != $1.count ? $0.count > $1.count : $0 < $1 }
+        .map { ($0, try! NSRegularExpression(pattern: "\\b" + NSRegularExpression.escapedPattern(for: $0) + "\\b", options: .caseInsensitive)) }
+
+    /// The equipment word in a name, with its range.
     static func equipmentWord(in name: String) -> (equipment: String, range: Range<String.Index>)? {
-        let words = (choices + abbreviations.keys).sorted { $0.count > $1.count }
-        for word in words {
-            let pattern = "\\b" + NSRegularExpression.escapedPattern(for: word) + "\\b"
-            if let range = name.range(of: pattern, options: [.regularExpression, .caseInsensitive]) {
+        let whole = NSRange(name.startIndex..., in: name)
+        for (word, regex) in patterns {
+            if let found = regex.firstMatch(in: name, range: whole), let range = Range(found.range, in: name) {
                 return (abbreviations[word] ?? word, range)
             }
         }
         return nil
     }
 
-    /// "Bench Press" for "Dumbbell Bench Press", "Bench Press (Barbell)", or "DB bench press".
+    /// Movements that go by two names: an incline bench press is the barbell incline press, and a shoulder press
+    /// or seated press is an overhead press. Each pair joins one equipment menu.
+    static let sameMovement = ["inclinebenchpress": "inclinepress", "declinebenchpress": "declinepress",
+                               "shoulderpress": "overheadpress", "seatedpress": "overheadpress", "seatedrow": "row"]
+
+    /// "benchpress" for "Dumbbell Bench Press", "Bench Press (Barbell)", or "DB bench press".
     public static func movement(_ exercise: Exercise) -> String {
         var name = exercise.name
         while let match = equipmentWord(in: name) { name.removeSubrange(match.range) }
-        return name.lowercased().filter { $0.isLetter || $0.isNumber }
+        let key = name.lowercased().filter { $0.isLetter || $0.isNumber }
+        return sameMovement[key] ?? key
     }
 
     public static func equipment(_ exercise: Exercise) -> String {
@@ -81,6 +100,11 @@ public extension TrainingData {
     mutating func equipmentVersion(of exerciseID: UUID, equipment: String) throws -> Exercise {
         guard let source = exercise(exerciseID) else { throw TrainingError.invalid("Exercise unavailable.") }
         if let existing = equipmentFamily(of: exerciseID).first(where: { ExerciseCategory.key(EquipmentFamily.equipment($0)) == ExerciseCategory.key(equipment) }) { return existing }
+        // The catalog's version keeps one id on every device, so the same choice on two devices makes one exercise.
+        if source.mode != .cardio, let entry = ExerciseCatalog.version(movement: EquipmentFamily.movement(source), equipment: equipment), exercise(entry.id) == nil {
+            exercises.append(entry)
+            return entry
+        }
         var created = Exercise(name: EquipmentFamily.name(for: source, equipment: equipment), muscle: source.muscle, equipment: equipment,
                                mode: equipment == "Bodyweight" ? .bodyweight : source.mode == .bodyweight ? .strength : source.mode)
         created.secondaryMuscles = source.secondaryMuscles

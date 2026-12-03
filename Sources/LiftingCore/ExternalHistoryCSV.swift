@@ -71,7 +71,7 @@ public enum ExternalHistoryCSV {
         let table = try CSVCodec.parse(bytes), headers = table[0]
         guard Set(headers).count == headers.count, options.columns[.date] != nil, options.columns[.exercise] != nil else { throw TrainingError.invalid("Map the date and exercise columns before importing.") }
         var data = TrainingData(), occurrences: [String: Int] = [:], previousIDs: [UUID: UUID] = [:]
-        let catalog = TrainingData.starter().exercises
+        let catalog = ExerciseCatalog.exercises
         var warnings: Set<String> = ["Workout history only. Exported files may not contain saved routines or progression rules."]
         let formatter = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
