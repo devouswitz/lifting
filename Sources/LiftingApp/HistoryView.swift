@@ -459,11 +459,16 @@ private struct HistorySetTable: View {
     let unit: WeightUnit
     /// The sets that were a best when logged, starred in their rows.
     var records: Set<UUID> = []
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Room for the set badge and for each value column, growing with the text.
+    @ScaledMetric(relativeTo: .subheadline) private var setWidth = 76.0
+    @ScaledMetric(relativeTo: .subheadline) private var columnWidth = 66.0
     private var columns: [HistorySetColumn] { HistorySetColumn.allCases.filter { column in sets.contains { column.value($0, mode: mode, unit: unit) != nil } } }
 
     var body: some View {
-        if columns.count > 3 {
-            ScrollView(.horizontal, showsIndicators: true) { table.frame(minWidth: CGFloat(76 + columns.count * 66)) }
+        let columns = columns
+        if columns.count > 3 || typeSize.isAccessibilitySize {
+            ScrollView(.horizontal, showsIndicators: true) { table.frame(minWidth: setWidth + CGFloat(columns.count) * columnWidth) }
         } else { table }
     }
 

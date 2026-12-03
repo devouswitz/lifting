@@ -118,6 +118,7 @@ struct LinkTarget: Identifiable { let id: UUID }
 struct ExercisePicker: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) var dismiss
+    @Environment(\.palette) private var palette
     let title: String
     var similarMuscle: String? = nil
     var substitution = false
@@ -163,8 +164,8 @@ struct ExercisePicker: View {
                             Spacer()
                             if onAdd != nil {
                                 if let order = selected.firstIndex(of: exercise.id) {
-                                    Text("\(order + 1)").font(.footnote.weight(.bold)).monospacedDigit().foregroundStyle(.white)
-                                        .frame(width: 24, height: 24).background(Color.accentColor, in: Circle())
+                                    Text("\(order + 1)").font(.footnote.weight(.bold)).monospacedDigit().foregroundStyle(palette.on(.action))
+                                        .frame(width: 24, height: 24).background(palette.action, in: Circle())
                                 } else { Image(systemName: "circle").font(.title3).foregroundStyle(.tertiary) }
                             }
                             if exercise.muscle == similarMuscle { Image(systemName: "arrow.left.arrow.right").foregroundStyle(.secondary) }
