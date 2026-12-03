@@ -5,6 +5,11 @@ public enum WeightUnit: String, Codable, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
     public func kilograms(_ value: Double) -> Double { self == .kg ? value : value * 0.45359237 }
     public func display(_ kilograms: Double) -> Double { self == .kg ? kilograms : kilograms / 0.45359237 }
+    /// Starting values for new plans and the bar: 2.5 lb rounding, 5 lb steps and a 45 lb bar,
+    /// or 2.5 kg rounding, 2.5 kg steps and a 20 kg bar.
+    public var defaultRounding: Double { self == .kg ? 2.5 : kilograms(2.5) }
+    public var defaultIncrement: Double { self == .kg ? 2.5 : kilograms(5) }
+    public var defaultBar: Double { self == .kg ? 20 : kilograms(45) }
 }
 
 public enum ExerciseMode: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -113,8 +118,7 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         case .working: return weightOverride ?? working
         case .fixed: return fixedWeight
         case .percent:
-            let result = working * percent / 100
-            return increment > 0 ? floor((result + 0.000001) / increment) * increment : result
+            return roundDown(working * percent / 100, to: increment)
         }
     }
 }
@@ -232,6 +236,9 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     public var roundingIncrement: Double?
     public var collapsed: Bool?
     public var keepExpanded: Bool?
+    /// Mini-sets a missed mini-set took out of its MYO cluster, by that set's id, so unchecking it puts back
+    /// exactly those. Kept only while the workout runs.
+    public var removedMiniSets: [String: Int]?
     public var sets: [LoggedSet]
     public init(variant: Variant, exercise: Exercise, slotID: UUID? = nil) {
         id = UUID(); self.slotID = slotID; variantID = variant.id; exerciseID = exercise.id
@@ -248,8 +255,11 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
             return set
         }
     }
+    /// The load working sets are built from. A bodyweight exercise's entries are added or assisted weight,
+    /// not a working weight, so its working weight stays as planned.
     public func workingLoad(fallback: Double) -> Double {
-        sets.first(where: { $0.plan.kind != .warmup && $0.plan.load != .none })?.weight ?? workingWeight ?? fallback
+        guard mode != .bodyweight else { return workingWeight ?? fallback }
+        return sets.first(where: { $0.plan.kind != .warmup && $0.plan.load != .none })?.weight ?? workingWeight ?? fallback
     }
     /// Rest after a logged set: its own rest, else warm-up rest, else the longer rest after a missed target
     /// when one is set, else the exercise's rest.
@@ -322,14 +332,17 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
 }
 
 public struct Settings: Codable, Equatable, Sendable {
-    public var unit: WeightUnit = .lb
+    public var unit: WeightUnit = .lb {
+        // A bar still at the other unit's standard follows the switch; a bar someone set stays.
+        didSet { if unit != oldValue, sameWeight(barWeight, oldValue.defaultBar) { barWeight = unit.defaultBar } }
+    }
     /// Nil follows the region: miles in the US, kilometers elsewhere.
     public var distanceUnit: DistanceUnit?
     public var theme: String = "system"
     public var autoRest: Bool = true
     public var haptics: Bool = true
     public var keepAwake: Bool = true
-    public var barWeight: Double = WeightUnit.lb.kilograms(45)
+    public var barWeight: Double = WeightUnit.lb.defaultBar
     public var platesLB: [Double] = [45, 35, 25, 10, 5, 2.5]
     public var platesKG: [Double] = [25, 20, 15, 10, 5, 2.5, 1.25]
     public var lastBackupAt: Date?
@@ -418,8 +431,11 @@ public struct TrainingData: Codable, Equatable, Sendable {
     public var activeSession: Session?
     public var restDeadline: Date?
     public var settings: Settings = Settings()
+    /// Apple Health workouts this device saved for sessions another device deleted. The next Health check
+    /// deletes them. Local to this device, like the Health values themselves.
+    public var healthCopiesToDelete: [UUID]?
     public init() {}
-    enum CodingKeys: String, CodingKey { case schemaVersion, exercises, variants, routines, programs, warmupPresets, customSetTypes, bodyWeights, activeProgramID, sessions, historyImports, activeSession, restDeadline, settings }
+    enum CodingKeys: String, CodingKey { case schemaVersion, exercises, variants, routines, programs, warmupPresets, customSetTypes, bodyWeights, activeProgramID, sessions, historyImports, activeSession, restDeadline, settings, healthCopiesToDelete }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
@@ -436,6 +452,7 @@ public struct TrainingData: Codable, Equatable, Sendable {
         activeSession = try c.decodeIfPresent(Session.self, forKey: .activeSession)
         restDeadline = try c.decodeIfPresent(Date.self, forKey: .restDeadline)
         settings = try c.decode(Settings.self, forKey: .settings)
+        healthCopiesToDelete = try c.decodeIfPresent([UUID].self, forKey: .healthCopiesToDelete)
     }
     public func exercise(_ id: UUID) -> Exercise? { exercises.first { $0.id == id } }
     public func variant(_ id: UUID) -> Variant? { variants.first { $0.id == id } }

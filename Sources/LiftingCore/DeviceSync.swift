@@ -18,31 +18,44 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     public var deviceID: UUID
     public var clock: Int64 = 0
     public var records: [String: SyncRecord] = [:]
+    /// The value each record's payload was encoded from, so a capture encodes only what changed and a merge
+    /// decodes only what another device changed. Kept in memory, not in the replica.
+    private var captured: [String: any Sendable] = [:]
     public init(deviceID: UUID = UUID()) { self.deviceID = deviceID }
+    enum CodingKeys: String, CodingKey { case version, deviceID, clock, records }
+    public static func == (a: Self, b: Self) -> Bool { a.version == b.version && a.deviceID == b.deviceID && a.clock == b.clock && a.records == b.records }
 
     private static func encoder() -> JSONEncoder {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]; encoder.dateEncodingStrategy = .millisecondsSince1970; return encoder
     }
     private static func decoder() -> JSONDecoder { let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .millisecondsSince1970; return decoder }
-    private static func payloads(_ data: TrainingData) throws -> [String: Data] {
-        let encoder = encoder(); var result: [String: Data] = [:]
-        func add<T: Encodable & Identifiable>(_ items: [T], kind: String) throws where T.ID == UUID {
-            for item in items { result["\(kind)/\(item.id.uuidString)"] = try encoder.encode(item) }
-        }
-        try add(data.exercises, kind: "exercise"); try add(data.variants, kind: "variant")
-        try add(data.routines, kind: "routine"); try add(data.programs, kind: "program"); try add(data.withoutHealthData.sessions, kind: "session")
-        try add(data.warmupPresets, kind: "warmup"); try add(data.customSetTypes, kind: "settype"); try add(data.bodyWeights, kind: "bodyweight")
-        for link in data.historyImports { result["import/\(link.sourceVariantID.uuidString)"] = try encoder.encode(link) }
-        return result
-    }
+    /// The record kinds this build writes. Records of other kinds come from a newer build and are left as they are.
+    static let kinds: Set<String> = ["exercise", "variant", "routine", "program", "session", "warmup", "settype", "bodyweight", "import"]
+    static func kind(of key: String) -> String { String(key.prefix { $0 != "/" }) }
     public mutating func capture(_ data: TrainingData) throws {
         _ = try data.validated()
-        let payloads = try Self.payloads(data)
-        let changed = Set(payloads.keys).union(records.keys).filter { records[$0]?.payload != payloads[$0] }
-        guard !changed.isEmpty else { return }
+        let encoder = Self.encoder()
+        var payloads: [String: Data] = [:], values: [String: any Sendable] = [:]
+        func add<T: Encodable & Equatable & Sendable>(_ items: [T], kind: String, id: (T) -> UUID) throws {
+            for item in items {
+                let key = "\(kind)/\(id(item).uuidString)"
+                // A value equal to the one last captured keeps the payload already recorded for it.
+                if let old = captured[key] as? T, old == item, let payload = records[key]?.payload { payloads[key] = payload }
+                else { payloads[key] = try encoder.encode(item) }
+                values[key] = item
+            }
+        }
+        try add(data.exercises, kind: "exercise", id: \.id); try add(data.variants, kind: "variant", id: \.id)
+        try add(data.routines, kind: "routine", id: \.id); try add(data.programs, kind: "program", id: \.id); try add(data.withoutHealthData.sessions, kind: "session", id: \.id)
+        try add(data.warmupPresets, kind: "warmup", id: \.id); try add(data.customSetTypes, kind: "settype", id: \.id); try add(data.bodyWeights, kind: "bodyweight", id: \.id)
+        try add(data.historyImports, kind: "import", id: \.sourceVariantID)
+        // A kind this build does not write has no payload here; comparing it would turn it into a deletion.
+        let changed = Set(payloads.keys).union(records.keys.filter { Self.kinds.contains(Self.kind(of: $0)) }).filter { records[$0]?.payload != payloads[$0] }
+        guard !changed.isEmpty else { captured = values; return }
         guard clock < Int64.max - 1 else { throw TrainingError.invalid("Sync revision limit reached.") }
         clock += 1
         for key in changed { records[key] = SyncRecord(revision: SyncRevision(counter: clock, device: deviceID), payload: payloads[key]) }
+        captured = values
     }
     public mutating func merge(_ incoming: [DeviceSyncState], into local: TrainingData) throws -> TrainingData {
         var next = self
@@ -53,14 +66,16 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
                 guard record.revision.counter >= 0, record.revision.counter <= remote.clock else { throw TrainingError.invalid("Invalid sync revision.") }
                 if let current = next.records[key] {
                     if current.revision == record.revision, current.payload != record.payload { throw TrainingError.invalid("Conflicting sync revisions. Local data was preserved.") }
-                    if current.revision < record.revision { next.records[key] = record }
-                } else { next.records[key] = record }
+                    if current.revision < record.revision { next.records[key] = record; next.captured[key] = nil }
+                } else { next.records[key] = record; next.captured[key] = nil }
             }
         }
         let decoder = Self.decoder(); var result = local
         func values<T: Decodable & Identifiable>(_ kind: String, as type: T.Type) throws -> [T] where T.ID == UUID {
             try next.records.keys.sorted().filter { $0.hasPrefix(kind + "/") }.compactMap { key in
                 guard let payload = next.records[key]?.payload else { return nil }
+                // A record no other device changed still holds the value this device captured.
+                if let known = next.captured[key] as? T { return known }
                 let value = try decoder.decode(type, from: payload)
                 guard key == "\(kind)/\(value.id.uuidString)" else { throw TrainingError.invalid("Sync record identity mismatch.") }
                 return value
@@ -76,6 +91,10 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         // Apple Health values never travel through the shared folder; keep this device's own.
         let health = Dictionary(local.sessions.compactMap { session in session.health.map { (session.id, $0) } }, uniquingKeysWith: { first, _ in first })
         result.sessions = try values("session", as: Session.self).map { session in var value = session; value.health = health[session.id]; return value }.sorted { $0.startedAt < $1.startedAt }
+        // Workouts this device saved to Apple Health for sessions another device deleted go too.
+        let remaining = Set(result.sessions.map(\.id))
+        let orphaned = local.sessions.filter { !remaining.contains($0.id) }.flatMap { $0.health?.savedWorkoutIDs ?? [] }
+        if !orphaned.isEmpty { result.healthCopiesToDelete = (local.healthCopiesToDelete ?? []) + orphaned }
         result.historyImports = try next.records.keys.sorted().filter { $0.hasPrefix("import/") }.compactMap { key in
             guard let payload = next.records[key]?.payload else { return nil }
             let value = try decoder.decode(HistoryImportLink.self, from: payload)
@@ -84,19 +103,58 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         if result.activeProgramID.flatMap(result.program) == nil { result.activeProgramID = result.programs.first?.id }
         result.refreshSessionBodyWeights()
         result.separateSharedPlans()
-        // A mixed concurrent delete/edit can break a reference. Reject that merge
+        result.settleConcurrentEdits()
+        // Anything still broken is a damaged replica, not two ordinary edits. Reject that merge
         // atomically instead of discarding a workout or silently repairing history.
         do { result = try result.validated() }
         catch { throw TrainingError.invalid("Sync needs review because devices edited related records. All device copies and local data were preserved.") }
         self = next
         return result
     }
-    public func encoded() throws -> Data { try Self.encoder().encode(self) }
-    public static func decode(_ bytes: Data) throws -> DeviceSyncState {
-        guard bytes.count <= 100_000_000 else { throw TrainingError.invalid("Sync file is too large.") }
+    /// A replica larger than other devices read is refused here, before it is written.
+    public func encoded(limit: Int = LocalRepository.sizeLimit) throws -> Data {
+        let bytes = try Self.encoder().encode(self)
+        guard bytes.count <= limit else { throw TrainingError.invalid("Sync file is too large.") }
+        return bytes
+    }
+    public static func decode(_ bytes: Data, limit: Int = LocalRepository.sizeLimit) throws -> DeviceSyncState {
+        guard bytes.count <= limit else { throw TrainingError.invalid("Sync file is too large.") }
         let state = try decoder().decode(Self.self, from: bytes)
         guard state.version == 1, state.clock >= 0, state.clock < Int64.max - 1, state.records.count <= 500_000,
               state.records.values.allSatisfy({ $0.revision.counter >= 0 && $0.revision.counter <= state.clock }) else { throw TrainingError.invalid("Unsupported or invalid sync file.") }
         return state
+    }
+}
+
+extension TrainingData {
+    /// Two devices can each make a valid edit that the other's contradicts: one deletes a program's day while the
+    /// other finishes that program's workout, or both create a set type with the same name. A merge settles these
+    /// the same way on every device, so sync never stops over them.
+    mutating func settleConcurrentEdits() {
+        // A program keeps the days that still exist; its next day stays the same day, or the one after it.
+        let dayIDs = Set(routines.map(\.id))
+        for p in programs.indices {
+            let program = programs[p]
+            let kept = program.dayIDs.enumerated().filter { dayIDs.contains($0.element) }
+            guard kept.count != program.dayIDs.count || !(program.dayIDs.isEmpty || program.dayIDs.indices.contains(program.nextDayIndex)) else { continue }
+            programs[p].dayIDs = kept.map(\.element)
+            programs[p].nextDayIndex = kept.firstIndex { $0.offset >= program.nextDayIndex } ?? 0
+        }
+        // Custom set types with one name become the one with the lowest id, wherever they are used.
+        var replaced: [UUID: UUID] = [:]
+        for same in Dictionary(grouping: customSetTypes, by: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }).values where same.count > 1 {
+            let keeper = same.min { $0.id.uuidString < $1.id.uuidString }!
+            for type in same where type.id != keeper.id { replaced[type.id] = keeper.id }
+        }
+        guard !replaced.isEmpty else { return }
+        customSetTypes.removeAll { replaced[$0.id] != nil }
+        func remap(_ plan: inout SetPlan) { if let id = plan.customTypeID, let keeper = replaced[id] { plan.customTypeID = keeper } }
+        for v in variants.indices { for s in variants[v].sets.indices { remap(&variants[v].sets[s]) } }
+        for i in sessions.indices { for e in sessions[i].exercises.indices { for s in sessions[i].exercises[e].sets.indices { remap(&sessions[i].exercises[e].sets[s].plan) } } }
+        if activeSession != nil { for e in activeSession!.exercises.indices { for s in activeSession!.exercises[e].sets.indices { remap(&activeSession!.exercises[e].sets[s].plan) } } }
+        settings.quickAdd = settings.quickAdd?.map { slot in
+            guard slot.hasPrefix("type:"), let id = UUID(uuidString: String(slot.dropFirst(5))), let keeper = replaced[id] else { return slot }
+            return "type:\(keeper.uuidString)"
+        }
     }
 }

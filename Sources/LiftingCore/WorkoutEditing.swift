@@ -21,7 +21,7 @@ public extension TrainingData {
     func newVariant(for exercise: Exercise, label: String) -> Variant {
         let lastDone = sessions.filter { $0.skipped != true }.sorted { $0.startedAt > $1.startedAt }.lazy.flatMap(\.exercises)
             .first { $0.exerciseID == exercise.id && $0.mode == exercise.mode }.flatMap { variant($0.variantID) }
-        guard var plan = lastDone ?? variants.last(where: { $0.exerciseID == exercise.id }) else { return .standard(for: exercise, label: label) }
+        guard var plan = lastDone ?? variants.last(where: { $0.exerciseID == exercise.id }) else { return .standard(for: exercise, label: label, unit: settings.unit) }
         plan.id = UUID(); plan.label = label; plan.substitutionSourceID = nil; plan.progression.failures = 0
         plan.sets = plan.sets.map { set in var copy = set; copy.id = UUID(); return copy }
         return plan
@@ -123,8 +123,10 @@ public extension Variant {
         for i in sets.indices where i == s || (i > s && sets[i].kind == old.kind && sets[i].hasSameTarget(as: old)) { sets[i].takeTarget(from: plan) }
     }
 
-    static func standard(for exercise: Exercise, label: String) -> Variant {
-        var variant = Variant(exerciseID: exercise.id, label: label)
+    /// A new exercise's plan, rounding and progressing in the library's unit.
+    static func standard(for exercise: Exercise, label: String, unit: WeightUnit = .lb) -> Variant {
+        var variant = Variant(exerciseID: exercise.id, label: label, rounding: unit.defaultRounding)
+        variant.progression.increment = unit.defaultIncrement
         if exercise.mode == .cardio { variant.sets = [SetPlan(load: .none, reps: nil, repCeiling: nil, seconds: 1200, rpe: 6)]; variant.restSeconds = 0 }
         if exercise.mode == .bodyweight { variant.sets = (0..<3).map { _ in SetPlan(load: .none) } }
         return variant

@@ -4,11 +4,15 @@ import CryptoKit
 public struct HistoryBundle: Sendable {
     public var content: TrainingData
     public var warnings: [String]
-    public init(content: TrainingData, warnings: [String] = []) { self.content = content; self.warnings = warnings }
+    /// Ids earlier builds gave these workouts, by their id now, so a re-import after an update still skips them.
+    public var previousSessionIDs: [UUID: UUID]
+    public init(content: TrainingData, warnings: [String] = [], previousSessionIDs: [UUID: UUID] = [:]) {
+        self.content = content; self.warnings = warnings; self.previousSessionIDs = previousSessionIDs
+    }
 }
 
 public enum HistoryCSV {
-    public static let headers = ["date", "workout", "exercise", "variant", "variant_id", "kind", "weight_kg", "reps", "seconds", "meters", "rpe", "notes", "session_id", "ended_at", "workout_notes", "exercise_id", "mode", "muscle", "equipment", "session_exercise_id", "set_id", "recurring_notes", "rest_seconds", "exercise_rest_seconds", "completed_at", "program_id", "program_name", "target_reps", "target_rep_ceiling", "group", "group_rest_seconds", "transition_seconds", "secondary_muscles", "source_fields", "set_type_name", "set_type_badge", "active_kcal", "average_heart_rate", "health_source", "pause_intervals"]
+    public static let headers = ["date", "workout", "exercise", "variant", "variant_id", "kind", "weight_kg", "reps", "seconds", "meters", "rpe", "notes", "session_id", "ended_at", "workout_notes", "exercise_id", "mode", "muscle", "equipment", "session_exercise_id", "set_id", "recurring_notes", "rest_seconds", "exercise_rest_seconds", "completed_at", "program_id", "program_name", "target_reps", "target_rep_ceiling", "group", "group_rest_seconds", "transition_seconds", "secondary_muscles", "source_fields", "set_type_name", "set_type_badge", "active_kcal", "average_heart_rate", "health_source", "pause_intervals", "target_amrap"]
     public static func export(_ data: TrainingData) -> Data {
         let format = ISO8601DateFormatter(); format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970
@@ -34,6 +38,7 @@ public enum HistoryCSV {
                     row += [data.setType(set.plan.customTypeID)?.name ?? "", data.setType(set.plan.customTypeID)?.badge ?? ""]
                     row += [session.health?.activeKcal.map { String($0) } ?? "", session.health?.averageHeartRate.map { String($0) } ?? "", session.health?.hasData == true ? session.health!.sourceName : ""]
                     row.append(pauses)
+                    row.append(String(set.plan.amrap))
                     rows.append(row)
                 }
             }
@@ -105,6 +110,8 @@ public enum HistoryCSV {
             let targetReps = header.contains("target_reps") ? try r.int("target_reps") : reps
             let plan = SetPlan(kind: kind, load: weight == nil ? .none : .fixed, fixedWeight: weight ?? 0, reps: targetReps, repCeiling: try r.int("target_rep_ceiling"), seconds: try r.double("seconds"), meters: try r.double("meters"), rpe: try r.double("rpe", maximum: 10), restSeconds: try r.int("rest_seconds"))
             var typedPlan = plan
+            // AMRAP and Failure goals ("5+", "8+"); files from earlier builds have no column and read as plain targets.
+            typedPlan.amrap = try r.bool("target_amrap")
             typedPlan.customTypeID = data.csvSetType(name: r.text("set_type_name"), badge: r.text("set_type_badge"), color: "", countsAs: kind)
             var logged = LoggedSet(plan: typedPlan, variant: data.variant(variantID)!)
             logged.reps = reps; logged.rpe = plan.rpe
@@ -148,7 +155,8 @@ public extension TrainingData {
                 let taken = routines.contains { $0.slots.contains { $0.variantID == track.id } }
                 let planID = taken ? copyPlan(track, label: [program(programID)?.name, routines[r].name].compactMap { $0 }.joined(separator: " · ")) : track.id
                 if let index = variants.firstIndex(where: { $0.id == planID }) {
-                    let base = item.sets.first(where: { $0.plan.kind == .working || $0.plan.kind == .failure || $0.plan.kind == .myoActivation })?.weight ?? item.sets.first(where: { $0.plan.kind != .warmup })?.weight ?? 0
+                    // A bodyweight exercise's logged weight is added or assisted load, kept as each set's fixed load.
+                    let base = item.mode == .bodyweight ? 0 : item.sets.first(where: { $0.plan.kind == .working || $0.plan.kind == .failure || $0.plan.kind == .myoActivation })?.weight ?? item.sets.first(where: { $0.plan.kind != .warmup })?.weight ?? 0
                     variants[index].workingWeight = base
                     variants[index].sets = item.sets.map { logged in
                         var plan = logged.plan; plan.id = UUID()
@@ -177,7 +185,7 @@ public extension TrainingData {
     @discardableResult mutating func importHistory(_ bundle: HistoryBundle) throws -> Int {
         let source = try bundle.content.validated()
         let known = Set(sessions.map(\.id))
-        let incoming = source.sessions.filter { !known.contains($0.id) }
+        let incoming = source.sessions.filter { !known.contains($0.id) && !(bundle.previousSessionIDs[$0.id].map(known.contains) ?? false) }
         guard !incoming.isEmpty else { return 0 }
         var next = self
         let priorVariants = Set(next.variants.map(\.id)), priorSessions = Set(next.sessions.map(\.id))
@@ -209,6 +217,8 @@ public extension TrainingData {
             else {
                 var copy = variant; copy.id = UUID(); copy.exerciseID = exerciseMap[variant.exerciseID]!
                 copy.substitutionSourceID = nil
+                // Logged history carries no rounding or progression step; start from the library's unit.
+                copy.rounding = settings.unit.defaultRounding; copy.progression.increment = settings.unit.defaultIncrement
                 copy.label = Self.uniqueName(copy.label, among: next.variants.filter { $0.exerciseID == copy.exerciseID }.map(\.label))
                 copy.sets = copy.sets.map { value in var plan = value; plan.id = UUID(); return plan }
                 next.variants.append(copy); variantMap[variant.id] = copy.id

@@ -142,14 +142,29 @@ public enum HealthMatching {
         return overlap((workout.start, workout.end), window) >= 0.5 * workout.duration
     }
 
+    /// The time a workout shares with the sessions' windows, counting time inside two windows once.
+    static func covered(_ workout: HealthWorkout, by sessions: [Session]) -> TimeInterval {
+        let windows = sessions.compactMap { session in session.endedAt.map { (max(workout.start, session.startedAt.addingTimeInterval(-margin)), min(workout.end, $0.addingTimeInterval(margin))) } }
+            .filter { $0.1 > $0.0 }.sorted { $0.0 < $1.0 }
+        var total: TimeInterval = 0, cursor = workout.start
+        for window in windows where window.1 > cursor {
+            total += window.1.timeIntervalSince(max(cursor, window.0))
+            cursor = window.1
+        }
+        return total
+    }
+
     /// How much of each workout counts toward each session. A workout near one session counts toward it in full.
     /// A workout near several (one watch workout kept running across two sessions) is split by when its time and
-    /// energy fall, so no calorie counts twice.
+    /// energy fall, so no calorie counts twice. The sessions it ran through count together: a watch workout
+    /// left running from a long lift into a shorter run is split even though most of it belongs to the lift.
     static func shares(of workouts: [HealthWorkout], among sessions: [Session]) -> [UUID: [HealthPart]] {
         var result: [UUID: [HealthPart]] = [:]
         for workout in workouts where workout.hasData {
-            let candidates = sessions.filter { belongs(workout, to: $0) }
-            guard !candidates.isEmpty else { continue }
+            let candidates = sessions.filter { session in
+                belongs(workout, to: session) || session.endedAt.map { overlap((workout.start, workout.end), (session.startedAt, $0)) > 0 } == true
+            }
+            guard !candidates.isEmpty, covered(workout, by: candidates) >= 0.5 * workout.duration else { continue }
             if candidates.count == 1 {
                 result[candidates[0].id, default: []].append(HealthPart(workoutID: workout.id, activityName: workout.activityName, sourceName: workout.sourceName, start: workout.start, duration: workout.duration, activeKcal: workout.activeKcal))
                 continue
@@ -285,8 +300,12 @@ public extension TrainingData {
             link.savedWorkoutIDs = kept.isEmpty ? nil : kept
             sessions[index].health = link == HealthLink() ? nil : link
         }
-        // Copies whose session is gone or too old to save again are removed only where they repeat another recording.
+        // Copies whose session is gone or too old to save again are removed only where they repeat another recording,
+        // or where this device saved them for a session another device deleted. A copy for a session this device
+        // never had may be another device's, for a workout that has not synced here yet, so it stays.
         for copy in own where !handled.contains(copy.id) && repeats(copy) { plan.deletions.append(copy.id) }
+        for id in healthCopiesToDelete ?? [] where !plan.deletions.contains(id) { plan.deletions.append(id) }
+        healthCopiesToDelete = nil
         return plan
     }
 
@@ -326,6 +345,7 @@ public extension TrainingData {
     var withoutHealthData: TrainingData {
         var copy = self
         for index in copy.sessions.indices { copy.sessions[index].health = nil }
+        copy.healthCopiesToDelete = nil
         return copy
     }
 }

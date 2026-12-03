@@ -36,6 +36,11 @@ public struct NextSet: Equatable, Sendable {
 
 /// Weights are kept in kilograms, so the same pounds reached two ways can differ in the last bit.
 public func sameWeight(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.001 }
+/// Rounds a load down to the increment. A pound weight in kilograms can land a hair under a whole step,
+/// so the small allowance keeps 135 lb at 135 rather than one step lower.
+public func roundDown(_ weight: Double, to increment: Double) -> Double {
+    increment > 0 ? floor((weight + 0.000001) / increment) * increment : weight
+}
 /// A heavier set, or the same weight for more reps.
 public func outlifts(_ a: (weight: Double, reps: Int), _ b: (weight: Double, reps: Int)) -> Bool {
     sameWeight(a.weight, b.weight) ? a.reps > b.reps : a.weight > b.weight

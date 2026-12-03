@@ -70,13 +70,14 @@ public extension TrainingData {
         }
         var target: SessionExercise?
         var rest = current.rest(after: logged, settings: settings)
+        var chained = false
         if !pendingWarmups.isEmpty {
             target = pendingWarmups.first(where: { $0.id == exerciseID }) ?? pendingWarmups.first
         } else if logged.plan.kind == .warmup {
             target = members.first { $0.sets.contains { $0.completedAt == nil } }
         } else if let next = current.sets.first(where: { $0.completedAt == nil }), [.drop, .myoMini].contains(next.plan.kind) {
             // Finish a drop/MYO chain before advancing to the next linked movement.
-            target = current
+            target = current; chained = true
             if next.plan.kind == .drop { rest = 0 }
         } else {
             let order = Array(members.indices.dropFirst(index + 1)) + Array(members.indices.prefix(index + 1))
@@ -85,7 +86,8 @@ public extension TrainingData {
                 rest = next <= index ? (current.groupRestSeconds ?? current.restSeconds) : (current.transitionSeconds ?? 0)
             } else { rest = current.groupRestSeconds ?? current.restSeconds }
         }
-        if let fail = current.failRest(after: logged, settings: settings) { rest = max(rest, fail) }
+        // As unlinked: a set's own rest, warm-up rest, and the step into a drop or mini-set are kept after a miss.
+        if logged.plan.restSeconds == nil, logged.plan.kind != .warmup, !chained, let fail = current.failRest(after: logged, settings: settings) { rest = max(rest, fail) }
         restDeadline = settings.autoRest && rest > 0 ? now.addingTimeInterval(Double(rest)) : nil
         if let target { setExerciseExpanded(target.id, expanded: true, focus: true) }
     }

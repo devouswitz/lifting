@@ -70,7 +70,7 @@ public enum ExternalHistoryCSV {
     public static func decode(_ bytes: Data, options: ExternalCSVOptions) throws -> HistoryBundle {
         let table = try CSVCodec.parse(bytes), headers = table[0]
         guard Set(headers).count == headers.count, options.columns[.date] != nil, options.columns[.exercise] != nil else { throw TrainingError.invalid("Map the date and exercise columns before importing.") }
-        var data = TrainingData(), occurrences: [String: Int] = [:]
+        var data = TrainingData(), occurrences: [String: Int] = [:], previousIDs: [UUID: UUID] = [:]
         let catalog = TrainingData.starter().exercises
         var warnings: Set<String> = ["Workout history only. Exported files may not contain saved routines or progression rules."]
         let formatter = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
@@ -118,8 +118,11 @@ public enum ExternalHistoryCSV {
             let ended = try text(.endedAt).isEmpty ? started.addingTimeInterval(try duration(.workoutDuration, unit: "s") ?? 0) : parseDate(text(.endedAt), row: row)
             let program = text(.program).isEmpty ? options.programName : text(.program)
             let namespace = options.source.lowercased()
-            let sessionKey = text(.sessionID).isEmpty ? "\(started.timeIntervalSince1970)|\(workout)|\(program)" : text(.sessionID)
+            // Without a workout id, the date as written identifies the workout: the parsed time depends on the
+            // device's time zone, so the same file would read as new workouts after travelling.
+            let sessionKey = text(.sessionID).isEmpty ? "\(text(.date))|\(workout)|\(program)" : text(.sessionID)
             let sessionID = stableID("\(namespace)|session|\(sessionKey)")
+            if text(.sessionID).isEmpty { previousIDs[sessionID] = stableID("\(namespace)|session|\(started.timeIntervalSince1970)|\(workout)|\(program)") }
             let weightUnit = text(.weightUnit).isEmpty ? options.weightUnit.rawValue : text(.weightUnit).lowercased()
             guard ["kg", "kgs", "kilograms", "lb", "lbs", "pounds"].contains(weightUnit) else { throw TrainingError.invalid("Unknown weight unit on row \(row).") }
             let weight = try numeric(.weight).map { weightUnit.hasPrefix("lb") || weightUnit == "pounds" ? WeightUnit.lb.kilograms($0) : $0 }
@@ -191,6 +194,6 @@ public enum ExternalHistoryCSV {
         }
         guard !data.sessions.isEmpty else { throw TrainingError.invalid("The file has no logged sets.") }
         if options.columns[.endedAt] == nil && options.columns[.workoutDuration] == nil { warnings.insert("Workout duration is unavailable in this export.") }
-        return HistoryBundle(content: try data.validated(), warnings: warnings.sorted())
+        return HistoryBundle(content: try data.validated(), warnings: warnings.sorted(), previousSessionIDs: previousIDs)
     }
 }

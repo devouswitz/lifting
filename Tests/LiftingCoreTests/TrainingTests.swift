@@ -1308,7 +1308,8 @@ final class TrainingTests: XCTestCase {
         try data.applyTechnique(to: item.id, plans: plans, isDrop: false, replaceRemaining: true, saveFuture: true)
         XCTAssertEqual(data.activeSession!.exercises[e].sets.count, 5)
         XCTAssertNotNil(data.activeSession!.exercises[e].sets[0].completedAt)
-        XCTAssertEqual(data.variant(item.variantID)!.sets.count, 4)
+        // The day keeps the working set logged before the cluster, as today does.
+        XCTAssertEqual(data.variant(item.variantID)!.sets.count, 5)
         XCTAssertEqual(data.variant(otherID), other)
         try data.addSessionSet(to: item.id)
         XCTAssertEqual(data.activeSession!.exercises[e].sets.count, 6)
@@ -3116,5 +3117,670 @@ final class TrainingTests: XCTestCase {
         }
         // "75 × 8 already says 75 for 5": only the 8-rep record shows.
         XCTAssertEqual(data.repRecords(exerciseID: exerciseID).map(\.reps), [8])
+    }
+}
+
+// Core training and data fixes after the Build 25 review.
+extension TrainingTests {
+    /// One day holding the given plans, linked as one group when `group` is set.
+    private func oneDayLibrary(_ exercises: [Exercise], _ variants: [Variant], group: String = "") -> (TrainingData, Routine) {
+        var data = TrainingData()
+        data.exercises = exercises; data.variants = variants
+        var day = Routine(name: "Day")
+        for variant in variants {
+            var slot = RoutineSlot(variantID: variant.id, group: group)
+            if !group.isEmpty { slot.groupRestSeconds = 90; slot.transitionSeconds = 0 }
+            day.slots.append(slot)
+        }
+        data.routines = [day]
+        return (data, day)
+    }
+
+    func testDayWithUntargetedSetsCanStartAndBeSkipped() throws {
+        // A run logged by distance only: the 20:00 time and RPE 6 targets cleared in the day editor.
+        let run = Exercise(name: "Run", muscle: "Cardio", mode: .cardio)
+        var runPlan = Variant.standard(for: run, label: "Day")
+        runPlan.sets[0].seconds = nil; runPlan.sets[0].rpe = nil
+        var (data, day) = oneDayLibrary([run], [runPlan])
+        XCTAssertNoThrow(try data.validated())
+        try data.start(routineID: day.id)
+        XCTAssertNoThrow(try data.validated())
+        // A new lift whose sets were set to No count before any weight was entered.
+        let press = Exercise(name: "Press", muscle: "Shoulders", equipment: "Barbell")
+        var pressPlan = Variant.standard(for: press, label: "Day")
+        for index in pressPlan.sets.indices { pressPlan.sets[index].reps = nil; pressPlan.sets[index].repCeiling = nil }
+        (data, day) = oneDayLibrary([press], [pressPlan])
+        XCTAssertNoThrow(try data.validated())
+        try data.start(routineID: day.id)
+        XCTAssertNoThrow(try data.validated())
+        // An empty set still cannot be checked off.
+        let item = data.activeSession!.exercises[0]
+        XCTAssertThrowsError(try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id))
+        // Skip Workout on the same day trips the same check.
+        data.activeSession = nil
+        let programID = try data.createProgram(name: "Block", templateIDs: [day.id])
+        try data.skipNextDay(in: programID)
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testAssistedLoadSavedToPlanStaysEditable() throws {
+        let pullup = Exercise(name: "Assisted pull-up", muscle: "Back", equipment: "Machine", mode: .bodyweight)
+        let plan = Variant.standard(for: pullup, label: "Day")
+        var (data, day) = oneDayLibrary([pullup], [plan])
+        try data.start(routineID: day.id)
+        var item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(-20, exerciseID: item.id, setID: item.sets[0].id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [-20, -20, -20])
+        try data.saveSessionPlan(item.id)
+        for set in data.activeSession!.exercises[0].sets { try data.toggleSet(exerciseID: item.id, setID: set.id) }
+        try data.finish()
+        XCTAssertNoThrow(try data.validated())
+        // Next workout: less assistance on the first set.
+        try data.start(routineID: day.id)
+        item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(-15, exerciseID: item.id, setID: item.sets[0].id)
+        // AppStore.perform runs validated() after every change; this is the check that rejected the edit.
+        XCTAssertNoThrow(try data.validated())
+        XCTAssertEqual(data.activeSession!.exercises[0].workingWeight ?? 0, 0, accuracy: 0.001)
+        // Later untouched sets follow, as they did in the first workout.
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [-15, -15, -15])
+    }
+
+    func testBodyweightAddedLoadClearedTodayIsClearedInPlan() throws {
+        let dip = Exercise(name: "Dip", muscle: "Chest", equipment: "Bodyweight", mode: .bodyweight)
+        let plan = Variant.standard(for: dip, label: "Day")
+        var (data, day) = oneDayLibrary([dip], [plan])
+        try data.start(routineID: day.id)
+        var item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(10, exerciseID: item.id, setID: item.sets[0].id)
+        try data.saveSessionPlan(item.id)
+        data.activeSession = nil
+        try data.start(routineID: day.id)
+        item = data.activeSession!.exercises[0]
+        // Bodyweight only today: empty means bodyweight only.
+        for set in item.sets { try data.setLoggedWeight(nil, exerciseID: item.id, setID: set.id) }
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [nil, nil, nil])
+        try data.saveSessionPlan(item.id)
+        data.activeSession = nil
+        try data.start(routineID: day.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [nil, nil, nil])
+    }
+
+    func testProgramFromAssistedHistoryKeepsTheAssistance() throws {
+        let pullup = Exercise(name: "Assisted pull-up", muscle: "Back", equipment: "Machine", mode: .bodyweight)
+        let plan = Variant.standard(for: pullup, label: "Day")
+        var (source, day) = oneDayLibrary([pullup], [plan])
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        try source.start(routineID: day.id, now: start)
+        let item = source.activeSession!.exercises[0]
+        try source.setLoggedWeight(-20, exerciseID: item.id, setID: item.sets[0].id)
+        for set in source.activeSession!.exercises[0].sets { try source.toggleSet(exerciseID: item.id, setID: set.id, now: start.addingTimeInterval(60)) }
+        try source.finish(now: start.addingTimeInterval(600))
+        let bundle = try HistoryCSV.decode(HistoryCSV.export(source))
+        var target = TrainingData.starter()
+        try target.importHistory(bundle)
+        try target.createProgramFromHistory(bundle, name: "Rebuilt")
+        XCTAssertNoThrow(try target.validated())
+        let rebuilt = try XCTUnwrap(target.activeProgram?.dayIDs.first.flatMap(target.routine)?.slots.first.flatMap { target.variant($0.variantID) })
+        XCTAssertEqual(rebuilt.workingWeight, 0)
+        try target.start(routineID: target.activeProgram!.dayIDs[0])
+        XCTAssertEqual(target.activeSession!.exercises[0].sets.map(\.weight), [-20, -20, -20])
+    }
+
+    func testMyoReplacingRemainingWorkSavedToDayKeepsLoggedWork() throws {
+        let raise = Exercise(name: "Lateral raise", muscle: "Shoulders", equipment: "Dumbbell")
+        let plan = Variant(exerciseID: raise.id, label: "Day", workingWeight: 8, sets: (0..<3).map { _ in SetPlan(reps: 12, repCeiling: nil) })
+        var (data, day) = oneDayLibrary([raise], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        // One working set done; the remaining two become a MYO cluster, today and in the day.
+        try data.applyTechnique(to: item.id, plans: TechniqueDefaults().plans(.myo), isDrop: false, replaceRemaining: true, saveFuture: true)
+        let today = data.activeSession!.exercises[0].sets.map(\.plan.kind)
+        XCTAssertEqual(today, [.working, .myoActivation, .myoMini, .myoMini, .myoMini, .myoMini])
+        XCTAssertEqual(data.variants[0].sets.map(\.kind), today)
+    }
+
+    func testDeloadKeepsWholePoundIncrements() throws {
+        let lb = WeightUnit.lb
+        let squat = Exercise(name: "Squat", muscle: "Legs", equipment: "Barbell")
+        var plan = Variant(exerciseID: squat.id, label: "Day", workingWeight: lb.kilograms(150), sets: (0..<3).map { _ in SetPlan(reps: 5, repCeiling: nil) })
+        plan.progression.mode = .linear; plan.progression.deloadAfter = 1; plan.progression.deloadPercent = 10
+        var (data, day) = oneDayLibrary([squat], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        for index in item.sets.indices {
+            data.activeSession!.exercises[0].sets[index].reps = 3
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[index].id)
+        }
+        try data.finish()
+        // 10% off 150 lb is 135 lb, already a multiple of the 2.5 lb increment.
+        XCTAssertEqual(lb.display(data.variants[0].workingWeight), 135, accuracy: 0.01)
+    }
+
+    func testProgressionMovesATypedSetThatMatchesTheWorkingWeight() throws {
+        let lb = WeightUnit.lb
+        let press = Exercise(name: "Press", muscle: "Shoulders", equipment: "Barbell")
+        var plan = Variant(exerciseID: press.id, label: "Day", workingWeight: lb.kilograms(135), sets: (0..<3).map { _ in SetPlan(reps: 5, repCeiling: nil) })
+        plan.progression.mode = .linear
+        var (data, day) = oneDayLibrary([press], [plan])
+        func workout(retypeLastSet: Bool) throws {
+            try data.start(routineID: day.id)
+            let item = data.activeSession!.exercises[0]
+            if retypeLastSet {
+                // The keypad shows 140 for the last set; the lifter types 140 and saves the day.
+                let shown = (lb.display(item.sets[2].weight!) * 100).rounded() / 100
+                try data.setLoggedWeight(lb.kilograms(shown), exerciseID: item.id, setID: item.sets[2].id)
+                try data.saveSessionPlan(item.id)
+            }
+            for set in data.activeSession!.exercises[0].sets { try data.toggleSet(exerciseID: item.id, setID: set.id) }
+            try data.finish()
+        }
+        try workout(retypeLastSet: false)
+        XCTAssertEqual(lb.display(data.variants[0].workingWeight), 140, accuracy: 0.001)
+        try workout(retypeLastSet: true)
+        let weights = data.variants[0].resolvedWeights.map { lb.display($0 ?? 0) }
+        XCTAssertEqual(weights[0], 145, accuracy: 0.01)
+        XCTAssertEqual(weights[2], 145, accuracy: 0.01)
+    }
+
+    func testKilogramLifterGetsKilogramRoundingIncrementsAndBar() throws {
+        var data = TrainingData.starter()
+        let saved = data.variants
+        data.settings.unit = .kg
+        XCTAssertEqual(data.settings.barWeight, 20, accuracy: 0.01)
+        // Plans already saved keep their own rounding and increments.
+        XCTAssertEqual(data.variants, saved)
+        let bench = Exercise(name: "Floor press", muscle: "Chest", equipment: "Barbell")
+        data.exercises.append(bench)
+        let dayID = data.routines[0].id
+        try data.addExercises([bench.id], to: dayID)
+        let v = data.variants.firstIndex { $0.exerciseID == bench.id }!
+        data.variants[v].setWeight(100, for: data.variants[v].sets[0].id)
+        try data.applyWarmups(WarmupPreset.standard.sets, toVariants: [data.variants[v].id])
+        // 50%, 70% and 85% of 100 kg, on 2.5 kg steps.
+        let warmups = data.variants[v].resolvedWeights.prefix(3).map { $0 ?? 0 }
+        XCTAssertEqual(warmups[0], 50, accuracy: 0.01)
+        XCTAssertEqual(warmups[1], 70, accuracy: 0.01)
+        XCTAssertEqual(warmups[2], 85, accuracy: 0.01)
+        XCTAssertEqual(data.variants[v].progression.increment, 2.5, accuracy: 0.001)
+        // A swap to a new exercise starts in kilograms too.
+        let floor = Exercise(name: "Dumbbell floor press", muscle: "Chest", equipment: "Dumbbell")
+        data.exercises.append(floor)
+        let slot = data.routines[0].slots.last!
+        try data.swapSlotExercise(routineID: dayID, slotID: slot.id, to: floor.id)
+        let swapped = try XCTUnwrap(data.routines[0].slots.last.flatMap { data.variant($0.variantID) })
+        XCTAssertEqual(swapped.rounding, 2.5, accuracy: 0.001)
+        // A bar someone set stays; a bar at the kilogram standard follows a switch back to pounds.
+        data.settings.unit = .lb
+        XCTAssertEqual(WeightUnit.lb.display(data.settings.barWeight), 45, accuracy: 0.01)
+        data.settings.barWeight = WeightUnit.lb.kilograms(35)
+        data.settings.unit = .kg
+        XCTAssertEqual(WeightUnit.lb.display(data.settings.barWeight), 35, accuracy: 0.01)
+    }
+
+    func testConvertingTheSetAfterADropDropsFromThatDrop() throws {
+        let lb = WeightUnit.lb
+        let curl = Exercise(name: "Curl", muscle: "Biceps", equipment: "Dumbbell")
+        let plan = Variant(exerciseID: curl.id, label: "Day", workingWeight: lb.kilograms(100), sets: (0..<4).map { _ in SetPlan(reps: 10, repCeiling: nil) })
+        var (data, day) = oneDayLibrary([curl], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.convertSessionSet(exerciseID: item.id, setID: item.sets[1].id, to: .drop)
+        try data.convertSessionSet(exerciseID: item.id, setID: item.sets[2].id, to: .drop)
+        var live = data.activeSession!.exercises[0].sets.map { lb.display($0.weight ?? 0) }
+        XCTAssertEqual(live[1], 80, accuracy: 0.01)
+        // 80% of the 80 lb drop is 64 lb, rounded down to 62.5 lb; the Drop button's two-drop chain gives the same.
+        XCTAssertEqual(live[2], 62.5, accuracy: 0.01)
+        // A weight typed for a drop is what the next drop comes off: 80% of 70 lb is 56, rounded down to 55.
+        try data.setLoggedWeight(lb.kilograms(70), exerciseID: item.id, setID: item.sets[2].id)
+        try data.convertSessionSet(exerciseID: item.id, setID: item.sets[3].id, to: .drop)
+        live = data.activeSession!.exercises[0].sets.map { lb.display($0.weight ?? 0) }
+        XCTAssertEqual(live[3], 55, accuracy: 0.01)
+        // The day editor's conversion.
+        var saved = plan
+        saved.convertSet(saved.sets[1].id, to: .drop, defaults: TechniqueDefaults())
+        saved.convertSet(saved.sets[2].id, to: .drop, defaults: TechniqueDefaults())
+        XCTAssertEqual(lb.display(saved.resolvedWeights[2] ?? 0), 62.5, accuracy: 0.01)
+    }
+
+    func testWorkingSetAddedAfterAFailureSetIsNotAmrap() throws {
+        let row = Exercise(name: "Row", muscle: "Back", equipment: "Barbell")
+        let plan = Variant(exerciseID: row.id, label: "Day", workingWeight: 60, sets: (0..<3).map { _ in SetPlan(reps: 8, repCeiling: nil) })
+        var (data, day) = oneDayLibrary([row], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        var failure = item.sets[2].plan; failure.changeType(to: .failure)
+        try data.replaceSetPlan(exerciseID: item.id, setID: item.sets[2].id, plan: failure)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[2].plan.repTarget, "8+")
+        try data.addTypedSet(to: item.id, kind: .working)
+        let added = data.activeSession!.exercises[0].sets.last!
+        XCTAssertEqual(added.plan.kind, .working)
+        XCTAssertFalse(added.plan.amrap)
+        XCTAssertEqual(added.plan.repTarget, "8")
+        XCTAssertEqual(added.reps, 8)
+        // Another Failure set after it aims past the target again.
+        try data.addTypedSet(to: item.id, kind: .failure)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.last!.plan.repTarget, "8+")
+    }
+
+    func testSupersetMissKeepsDropAndMyoRest() throws {
+        let curl = Exercise(name: "Curl", muscle: "Biceps", equipment: "Dumbbell")
+        let pushdown = Exercise(name: "Pushdown", muscle: "Triceps", equipment: "Cable")
+        let curlPlan = Variant(exerciseID: curl.id, label: "Day", workingWeight: 15, sets: SetTechniques.myo(activationReps: 15, miniReps: 5, miniSets: 2, rest: 20))
+        let pushPlan = Variant(exerciseID: pushdown.id, label: "Day", workingWeight: 20, sets: [SetPlan(reps: 10, repCeiling: nil)])
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        // Alone, an activation that falls short of 15 still rests 20 seconds before its mini-sets.
+        var (data, day) = oneDayLibrary([curl, pushdown], [curlPlan, pushPlan])
+        data.settings.failRest = 180
+        try data.start(routineID: day.id)
+        var item = data.activeSession!.exercises[0]
+        data.activeSession!.exercises[0].sets[0].reps = 12
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(20))
+        // In a superset it should be the same.
+        (data, day) = oneDayLibrary([curl, pushdown], [curlPlan, pushPlan], group: "g")
+        data.settings.failRest = 180
+        try data.start(routineID: day.id)
+        item = data.activeSession!.exercises[0]
+        data.activeSession!.exercises[0].sets[0].reps = 12
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(20))
+        // A working set short of its target, with a drop right after it, goes straight to the drop.
+        var dropPlan = Variant(exerciseID: curl.id, label: "Day", workingWeight: 15, sets: [SetPlan(reps: 10, repCeiling: nil)])
+        dropPlan.addTechnique(.drop, plans: TechniqueDefaults().plans(.drop), replacing: false)
+        (data, day) = oneDayLibrary([curl, pushdown], [dropPlan, pushPlan], group: "g")
+        data.settings.failRest = 180
+        try data.start(routineID: day.id)
+        item = data.activeSession!.exercises[0]
+        data.activeSession!.exercises[0].sets[0].reps = 7
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+        XCTAssertNil(data.restDeadline)
+        // A miss on the last set before moving to the other exercise still gets the longer rest.
+        data.activeSession!.exercises[0].sets[1].reps = 5
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: now)
+        let push = data.activeSession!.exercises[1]
+        data.activeSession!.exercises[1].sets[0].reps = 6
+        try data.toggleSet(exerciseID: push.id, setID: push.sets[0].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(180))
+    }
+
+    func testUncheckingAMissedMiniSetRestoresThePlannedCluster() throws {
+        let raise = Exercise(name: "Lateral raise", muscle: "Shoulders", equipment: "Dumbbell")
+        // The day plans three mini-sets; the app-wide MYO setup says four.
+        let plan = Variant(exerciseID: raise.id, label: "Day", workingWeight: 8, sets: SetTechniques.myo(activationReps: 15, miniReps: 5, miniSets: 3, rest: 20))
+        var (data, day) = oneDayLibrary([raise], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        let mini = item.sets[2]
+        func minis() -> Int { data.activeSession!.exercises[0].sets.filter { $0.plan.kind == .myoMini }.count }
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id)
+        data.activeSession!.exercises[0].sets[2].reps = 3
+        try data.toggleSet(exerciseID: item.id, setID: mini.id)
+        XCTAssertEqual(minis(), 2)
+        // Unchecking the mistyped mini-set brings back the one mini-set it removed, not two.
+        try data.toggleSet(exerciseID: item.id, setID: mini.id)
+        XCTAssertEqual(minis(), 3)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.restSeconds), [20, 20, 20, nil])
+        // A miss on the last planned mini-set removes nothing, so unchecking it adds nothing.
+        data.activeSession!.exercises[0].sets[2].reps = 5
+        try data.toggleSet(exerciseID: item.id, setID: mini.id)
+        let last = data.activeSession!.exercises[0].sets[3]
+        data.activeSession!.exercises[0].sets[3].reps = 2
+        try data.toggleSet(exerciseID: item.id, setID: last.id)
+        try data.toggleSet(exerciseID: item.id, setID: last.id)
+        XCTAssertEqual(minis(), 3)
+        // Finished history keeps no record of it.
+        try data.toggleSet(exerciseID: item.id, setID: last.id)
+        try data.finish()
+        XCTAssertNil(data.sessions[0].exercises[0].removedMiniSets)
+    }
+
+    func testSamePlanTwiceInAWorkoutProgressesTheSameWhicheverComesFirst() throws {
+        let squat = Exercise(name: "Squat", muscle: "Legs", equipment: "Barbell")
+        var plan = Variant(exerciseID: squat.id, label: "Day", workingWeight: 100, sets: (0..<3).map { _ in SetPlan(reps: 5, repCeiling: nil) })
+        plan.progression.mode = .linear; plan.progression.deloadAfter = 1; plan.progression.increment = 2.5; plan.rounding = 2.5
+        func result(addedFirst: Bool) throws -> Double {
+            var (data, day) = oneDayLibrary([squat], [plan])
+            data.settings.autoOrder = false
+            try data.start(routineID: day.id)
+            // The same exercise added again: the same plan, with a set short of its target.
+            try data.addExerciseToSession(squat.id)
+            if addedFirst { data.activeSession!.exercises.swapAt(0, 1) }
+            for e in data.activeSession!.exercises.indices {
+                let item = data.activeSession!.exercises[e]
+                for (s, set) in item.sets.enumerated() {
+                    if item.slotID == nil, s == 2 { data.activeSession!.exercises[e].sets[s].reps = 3 }
+                    try data.toggleSet(exerciseID: item.id, setID: set.id)
+                }
+            }
+            try data.finish()
+            return data.variants[0].workingWeight
+        }
+        XCTAssertEqual(try result(addedFirst: false), try result(addedFirst: true), accuracy: 0.001)
+    }
+
+    func testSyncKeepsRecordKindsFromANewerAppVersion() throws {
+        let original = TrainingData.starter()
+        var newer = DeviceSyncState(), older = DeviceSyncState()
+        try newer.capture(original)
+        // A record of a kind this build does not read, written by a newer build.
+        let key = "futurekind/\(UUID().uuidString)"
+        newer.clock += 1
+        newer.records[key] = SyncRecord(revision: SyncRevision(counter: newer.clock, device: newer.deviceID), payload: Data("{}".utf8))
+        let local = try older.merge([newer], into: TrainingData())
+        XCTAssertNotNil(older.records[key]?.payload)
+        // The older device's next sync captures first, with no edit in between.
+        try older.capture(local)
+        XCTAssertNotNil(older.records[key]?.payload)
+        // The newer device merges the older one's replica and must still have its record.
+        _ = try newer.merge([older], into: original)
+        XCTAssertNotNil(newer.records[key]?.payload)
+    }
+
+    func testSyncSurvivesADayDeletedWhileAnotherDeviceTrains() throws {
+        let original = TrainingData.starter()
+        // Fixed device ids so the training device's program edit wins the revision tie.
+        let tablet = DeviceSyncState(deviceID: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!)
+        let phone = DeviceSyncState(deviceID: UUID(uuidString: "FFFFFFFF-0000-0000-0000-000000000001")!)
+        var tabletState = tablet, phoneState = phone
+        try tabletState.capture(original)
+        var phoneData = try phoneState.merge([tabletState], into: original)
+        var tabletData = original
+        let program = try XCTUnwrap(original.activeProgram)
+        // Phone: the program's next workout, which advances the program.
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        try phoneData.start(routineID: program.dayIDs[0], now: start)
+        let item = phoneData.activeSession!.exercises[1]
+        try phoneData.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(300))
+        try phoneData.finish(now: start.addingTimeInterval(3600))
+        // Tablet, before it sees that: deletes the program's third day.
+        tabletData.removeDay(program.dayIDs[2])
+        try tabletState.capture(tabletData); try phoneState.capture(phoneData)
+        // Each device merges the other's replica. Neither should be stuck.
+        let phoneMerged = try phoneState.merge([tabletState], into: phoneData)
+        let tabletMerged = try tabletState.merge([phoneState], into: tabletData)
+        XCTAssertEqual(phoneMerged.sessions.count, 1); XCTAssertEqual(tabletMerged.sessions.count, 1)
+        XCTAssertNil(phoneMerged.routine(program.dayIDs[2]))
+        // The program keeps its other days and moves on to the second, as the workout did.
+        XCTAssertEqual(phoneMerged.program(program.id)?.dayIDs, Array(program.dayIDs.prefix(2)))
+        XCTAssertEqual(phoneMerged.program(program.id)?.nextDayID, program.dayIDs[1])
+        XCTAssertEqual(phoneMerged.programs, tabletMerged.programs)
+    }
+
+    func testSyncSurvivesTheSameCustomSetTypeCreatedOnTwoDevices() throws {
+        let original = TrainingData.starter()
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(original); _ = try right.merge([left], into: original)
+        var a = original, b = original
+        try a.saveSetType(CustomSetType(name: "Paused", badge: "P"))
+        try b.saveSetType(CustomSetType(name: "Paused", badge: "P"))
+        // Each device uses its own copy in a saved day and a quick-add button.
+        a.variants[0].sets[0].customTypeID = a.customSetTypes[0].id
+        b.variants[1].sets[0].customTypeID = b.customSetTypes[0].id
+        b.settings.quickAdd = ["drop", "type:\(b.customSetTypes[0].id.uuidString)"]
+        try left.capture(a); try right.capture(b)
+        let merged = try right.merge([left], into: b)
+        XCTAssertEqual(merged.customSetTypes.filter { $0.name == "Paused" }.count, 1)
+        let kept = merged.customSetTypes[0].id
+        XCTAssertEqual(merged.variants.first { $0.id == a.variants[0].id }?.sets[0].customTypeID, kept)
+        XCTAssertEqual(merged.variants.first { $0.id == b.variants[1].id }?.sets[0].customTypeID, kept)
+        XCTAssertEqual(merged.settings.quickAdd, ["drop", "type:\(kept.uuidString)"])
+        // The other device ends up with the same one.
+        var aState = left
+        try aState.capture(a)
+        var bState = right
+        try bState.capture(merged)
+        let other = try aState.merge([bState], into: a)
+        XCTAssertEqual(other.customSetTypes, merged.customSetTypes)
+    }
+
+    func testSyncSurvivesTheSameSwapMadeOnTwoDevices() throws {
+        let original = TrainingData.starter()
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(original); _ = try right.merge([left], into: original)
+        var a = original, b = original
+        let day = original.dayTemplates[0], slot = day.slots[0]
+        let dumbbell = try XCTUnwrap(original.exercises.first { $0.name == "Incline dumbbell press" })
+        // Both devices swap the same exercise in the same day before they sync.
+        try a.swapSlotExercise(routineID: day.id, slotID: slot.id, to: dumbbell.id)
+        try b.swapSlotExercise(routineID: day.id, slotID: slot.id, to: dumbbell.id)
+        try left.capture(a); try right.capture(b)
+        let merged = try right.merge([left], into: b)
+        XCTAssertNoThrow(try merged.validated())
+        let planID = merged.routine(day.id)?.slots[0].variantID
+        XCTAssertEqual(planID.flatMap(merged.variant)?.exerciseID, dumbbell.id)
+    }
+
+    func testSaveKeepsOnlyAValidFileAsPrevious() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("data.json"))
+        var data = TrainingData.starter()
+        func previousNotes() throws -> String { try LocalRepository.decode(Data(contentsOf: repo.backupURL)).routines[0].notes }
+        try repo.save(data)
+        data.routines[0].notes = "second"
+        try repo.save(data)
+        XCTAssertEqual(try previousNotes(), "")
+        // A damaged file written by something else is not kept, even right after this process saved.
+        try Data("broken".utf8).write(to: repo.url)
+        data.routines[0].notes = "third"
+        try repo.save(data)
+        XCTAssertEqual(try previousNotes(), "")
+        // A copy of the repository that loaded the file knows it is valid.
+        let reader = LocalRepository(url: repo.url)
+        _ = try reader.load()
+        data.routines[0].notes = "fourth"
+        try reader.save(data)
+        XCTAssertEqual(try previousNotes(), "third")
+    }
+
+    func testSyncReadsAnotherDevicesChangeToARecordThisDeviceCaptured() throws {
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        var a = TrainingData.starter()
+        try a.start(routineID: a.dayTemplates[0].id, now: start)
+        let item = a.activeSession!.exercises[1]
+        try a.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(60))
+        try a.finish(now: start.addingTimeInterval(600))
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(a)
+        var b = try right.merge([left], into: TrainingData())
+        try right.capture(b)
+        let dayID = a.dayTemplates[0].id, sessionID = a.sessions[0].id
+        // The other device edits records this one captured and has not changed since.
+        b.routines[b.routines.firstIndex { $0.id == dayID }!].notes = "from the other device"
+        b.sessions[0].notes = "felt strong"
+        try right.capture(b)
+        let fromFile = try DeviceSyncState.decode(left.encoded())
+        a = try left.merge([right], into: a)
+        XCTAssertEqual(a.routine(dayID)?.notes, "from the other device")
+        XCTAssertEqual(a.sessions.first { $0.id == sessionID }?.notes, "felt strong")
+        // The same merge from a replica read back from its file, with nothing remembered, gives the same library.
+        var reread = fromFile
+        XCTAssertEqual(try reread.merge([right], into: TrainingData.starter()).sessions, a.sessions)
+        // This device's next edit to that record goes out, not the value it had before the merge.
+        a.routines[a.routines.firstIndex { $0.id == dayID }!].notes = "edited here"
+        try left.capture(a)
+        b = try right.merge([left], into: b)
+        XCTAssertEqual(b.routine(dayID)?.notes, "edited here")
+        XCTAssertEqual(left.records, right.records)
+    }
+
+    func testHealthSplitsAWatchWorkoutAcrossALiftAndALaterShorterRun() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        let lift = try finishSession(&data, day: 0, at: start, minutes: 60, exercises: [1])
+        let run = try finishSession(&data, day: 1, at: start.addingTimeInterval(62 * 60), minutes: 25, exercises: [2])
+        // One watch workout left running through both: 5 kcal a minute while lifting, 12 while running.
+        let segments = (0..<87).map { minute in
+            HealthSegment(start: start.addingTimeInterval(Double(minute) * 60), end: start.addingTimeInterval(Double(minute + 1) * 60), kcal: minute < 61 ? 5 : 12)
+        }
+        let total = segments.reduce(0) { $0 + $1.kcal }
+        let watch = HealthWorkout(start: start, end: start.addingTimeInterval(87 * 60), sourceName: "Apple Watch", activityName: "Strength training", activeKcal: total, averageHeartRate: 130, energySegments: segments)
+        var other = data
+        _ = data.reconcileHealth([watch], now: start.addingTimeInterval(3 * 3600))
+        XCTAssertEqual(data.sessions.first { $0.id == lift }?.health?.activeKcal ?? 0, 61 * 5, accuracy: 0.001)
+        XCTAssertEqual(data.sessions.first { $0.id == run }?.health?.activeKcal ?? 0, 26 * 12, accuracy: 0.001)
+        // A watch workout that ends a few minutes after the lift, before the run starts, stays with the lift.
+        let short = HealthWorkout(start: start, end: start.addingTimeInterval(61 * 60), sourceName: "Apple Watch", activityName: "Strength training", activeKcal: 300)
+        _ = other.reconcileHealth([short], now: start.addingTimeInterval(3 * 3600))
+        XCTAssertEqual(other.sessions.first { $0.id == lift }?.health?.activeKcal ?? 0, 300, accuracy: 0.001)
+        XCTAssertNil(other.sessions.first { $0.id == run }?.health?.activeKcal)
+    }
+
+    func testTwoFreshInstallsDoNotDuplicateTheStarterLibraryWhenSynced() throws {
+        let phone = TrainingData.starter(), tablet = TrainingData.starter()
+        XCTAssertEqual(phone, tablet)
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(phone); try right.capture(tablet)
+        let merged = try right.merge([left], into: tablet)
+        XCTAssertEqual(merged.exercises.count, phone.exercises.count)
+        XCTAssertEqual(merged.programs.count, 1)
+        XCTAssertEqual(merged.routines.count, phone.routines.count)
+        XCTAssertEqual(merged.variants.count, phone.variants.count)
+    }
+
+    func testHistoryCSVKeepsAMRAPAndFailureTargets() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        try data.start(routineID: data.dayTemplates[0].id, now: start)
+        var item = data.activeSession!.exercises[1]
+        item.sets[0].plan.amrap = true; item.sets[0].plan.reps = 5; item.sets[0].plan.repCeiling = nil; item.sets[0].reps = 9
+        item.sets[1].plan.changeType(to: .failure); item.sets[1].reps = 11
+        data.activeSession!.exercises[1] = item
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(60))
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: start.addingTimeInterval(120))
+        try data.finish(now: start.addingTimeInterval(1800))
+        let before = data.sessions[0].exercises.first { $0.id == item.id }!.sets.filter { $0.completedAt != nil }
+        XCTAssertEqual(before.compactMap(\.plan.repTarget), ["5+", "8+"])
+        let after = try HistoryCSV.decode(HistoryCSV.export(data)).content.sessions[0].exercises.first { $0.id == item.id }!.sets
+        XCTAssertEqual(after.compactMap(\.plan.repTarget), ["5+", "8+"])
+        // A file from an earlier build, without the column, reads as plain targets.
+        var table = try CSVCodec.parse(HistoryCSV.export(data))
+        let column = try XCTUnwrap(table[0].firstIndex(of: "target_amrap"))
+        table = table.map { row in var copy = row; copy.remove(at: column); return copy }
+        let legacy = try HistoryCSV.decode(CSVCodec.render(table)).content.sessions[0].exercises.first { $0.id == item.id }!.sets
+        XCTAssertEqual(legacy.compactMap(\.plan.repTarget), ["5", "8-10"])
+    }
+
+    func testDayCSVKeepsAnExerciseThatHasNoSets() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = data.variants.firstIndex { $0.id == day.slots[1].variantID }!
+        data.variants[v].sets = []
+        let bundle = try RoutineCSV.decode(RoutineCSV.export(data, dayID: day.id))
+        XCTAssertEqual(bundle.content.routines.first?.slots.count, day.slots.count)
+        XCTAssertEqual(bundle.content.routines.first?.slots.map { bundle.content.variant($0.variantID)?.sets.count }, [5, 0, 3])
+        // A day whose only exercise has no sets exports and imports too.
+        data.routines[data.routines.firstIndex { $0.id == day.id }!].slots = [day.slots[1]]
+        var target = TrainingData.starter()
+        let imported = try target.importRoutines(RoutineCSV.decode(RoutineCSV.export(data, dayID: day.id)))
+        XCTAssertTrue(imported.isEmpty)
+        XCTAssertEqual(target.dayTemplates.last?.slots.count, 1)
+    }
+
+    func testStrongReimportInAnotherTimeZoneSkipsKnownWorkouts() throws {
+        let saved = NSTimeZone.default
+        defer { NSTimeZone.default = saved }
+        let bytes = CSVCodec.render([
+            ["Date", "Workout Name", "Duration", "Exercise Name", "Set Order", "Weight", "Reps", "Distance", "Seconds", "Notes", "Workout Notes", "RPE"],
+            ["2026-10-18 09:30:00", "Upper", "1h", "Bench press", "1", "135", "5", "", "", "", "", ""]])
+        var options = ExternalHistoryCSV.detect(try CSVCodec.parse(bytes)[0]); options.weightUnit = .lb
+        NSTimeZone.default = TimeZone(identifier: "America/New_York")!
+        var local = TrainingData()
+        XCTAssertEqual(try local.importHistory(ExternalHistoryCSV.decode(bytes, options: options)), 1)
+        // The same file, imported again after travelling.
+        NSTimeZone.default = TimeZone(identifier: "Europe/Berlin")!
+        XCTAssertEqual(try local.importHistory(ExternalHistoryCSV.decode(bytes, options: options)), 0)
+        // A workout an earlier build imported, under the id it gave, is still recognised in the same time zone.
+        NSTimeZone.default = TimeZone(identifier: "America/New_York")!
+        let bundle = try ExternalHistoryCSV.decode(bytes, options: options)
+        let earlier = try XCTUnwrap(bundle.previousSessionIDs[bundle.content.sessions[0].id])
+        var older = TrainingData()
+        XCTAssertEqual(try older.importHistory(bundle), 1)
+        older.sessions[0].id = earlier
+        XCTAssertEqual(try older.importHistory(ExternalHistoryCSV.decode(bytes, options: options)), 0)
+    }
+
+    func testHealthRemovesItsOwnCopyWhenSyncDeletesTheSession() throws {
+        var (data, id, start) = try healthLibrary()
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start.addingTimeInterval(-86_400))
+        let copy = HealthWorkout(start: start, end: start.addingTimeInterval(70 * 60), sourceName: "Setform", isOwn: true, sessionID: id, activityName: "Strength training")
+        data.recordSavedHealthWorkout(copy.id, for: id)
+        XCTAssertEqual(data.reconcileHealth([copy], now: start.addingTimeInterval(3 * 3600)).deletions, [])
+        // Another device deleted the workout; the merge removes it here without going through deleteSession.
+        var here = DeviceSyncState(), there = DeviceSyncState()
+        try here.capture(data)
+        var other = try there.merge([here], into: TrainingData())
+        other.sessions.removeAll { $0.id == id }
+        try there.capture(other)
+        data = try here.merge([there], into: data)
+        XCTAssertNil(data.sessions.first { $0.id == id })
+        XCTAssertEqual(data.reconcileHealth([copy], now: start.addingTimeInterval(4 * 3600)).deletions, [copy.id])
+        // It is asked for once, and never reaches the shared folder.
+        XCTAssertEqual(data.reconcileHealth([], now: start.addingTimeInterval(5 * 3600)).deletions, [])
+        // A copy this app saved on another device, for a workout this device never had, is left alone:
+        // its workout may simply not have synced here yet.
+        let elsewhere = HealthWorkout(start: start.addingTimeInterval(86_400), end: start.addingTimeInterval(90_000), sourceName: "Setform", isOwn: true, sessionID: UUID(), activityName: "Strength training")
+        XCTAssertEqual(data.reconcileHealth([elsewhere], now: start.addingTimeInterval(2 * 86_400)).deletions, [])
+    }
+
+    func testMonthComparisonOnItsLastDayStillUsesEqualElapsedDays() {
+        let calendar = comparisonCalendar()
+        for (month, day) in [(3, 30), (3, 31), (10, 31)] {
+            let now = comparisonDate(2026, month, day, calendar)
+            let ranges = ComparisonPeriod.month.ranges(month: now, now: now, calendar: calendar)
+            let current = calendar.dateComponents([.day], from: ranges.current.start, to: ranges.current.end).day
+            let previous = calendar.dateComponents([.day], from: ranges.previous.start, to: ranges.previous.end).day
+            XCTAssertEqual(current, previous)
+        }
+        // A month that has ended compares whole months.
+        let april = comparisonDate(2026, 4, 2, calendar)
+        let march = ComparisonPeriod.month.ranges(month: comparisonDate(2026, 3, 15, calendar), now: april, calendar: calendar)
+        XCTAssertEqual(calendar.dateComponents([.day], from: march.previous.start, to: march.previous.end).day, 28)
+    }
+
+    func testLibraryTooLargeToLoadIsNeverSaved() throws {
+        // The real limit is 100 MB, about 10,000 long workouts; a small one stands in for it here.
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        try data.start(routineID: data.dayTemplates[0].id, now: start)
+        let item = data.activeSession!.exercises[1]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(60))
+        try data.finish(now: start.addingTimeInterval(600))
+        let size = try LocalRepository.encode(data).count
+        // Whatever encode writes under a limit, decode reads under the same limit.
+        XCTAssertNoThrow(try LocalRepository.decode(LocalRepository.encode(data, limit: size), limit: size))
+        // One more workout goes over it, and is refused when saving rather than when loading.
+        var session = data.sessions[0]; session.id = UUID()
+        session.changeStart(to: start.addingTimeInterval(86_400))
+        for e in session.exercises.indices { session.exercises[e].id = UUID() }
+        data.sessions.append(session)
+        XCTAssertThrowsError(try LocalRepository.encode(data, limit: size))
+        // Sync replicas keep to their reader's limit too.
+        var state = DeviceSyncState()
+        try state.capture(data)
+        let replica = try state.encoded().count
+        XCTAssertNoThrow(try DeviceSyncState.decode(state.encoded(limit: replica), limit: replica))
+        XCTAssertThrowsError(try state.encoded(limit: replica - 1))
+    }
+
+    func testSupersetWarmupShortOfItsRepsKeepsWarmupRest() throws {
+        let curl = Exercise(name: "Curl", muscle: "Biceps", equipment: "Dumbbell")
+        let pushdown = Exercise(name: "Pushdown", muscle: "Triceps", equipment: "Cable")
+        let curlPlan = Variant(exerciseID: curl.id, label: "Day", workingWeight: 15, sets: [SetPlan(kind: .warmup, load: .percent, reps: 5, repCeiling: nil), SetPlan(reps: 10, repCeiling: nil)])
+        let pushPlan = Variant(exerciseID: pushdown.id, label: "Day", workingWeight: 20, sets: [SetPlan(reps: 10, repCeiling: nil)])
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        for group in ["", "g"] {
+            var (data, day) = oneDayLibrary([curl, pushdown], [curlPlan, pushPlan], group: group)
+            data.settings.failRest = 180
+            try data.start(routineID: day.id)
+            let item = data.activeSession!.exercises[0]
+            data.activeSession!.exercises[0].sets[0].reps = 3
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+            XCTAssertEqual(data.restDeadline, now.addingTimeInterval(60))
+        }
     }
 }

@@ -40,10 +40,11 @@ public extension Variant {
         }
     }
 
-    /// Progression changes matching anchors as well as the legacy base.
+    /// Progression changes matching anchors as well as the legacy base. A typed weight matches when it is the
+    /// same load, as `finish` judges it, even if it differs from the progressed one in the last bit.
     mutating func progressWeight(to weight: Double) {
         let previous = referenceWeight
-        for index in sets.indices where sets[index].load == .working && sets[index].weightOverride == previous {
+        for index in sets.indices where sets[index].load == .working && sets[index].weightOverride.map({ sameWeight($0, previous) }) == true {
             sets[index].weightOverride = weight
         }
         workingWeight = weight
@@ -61,8 +62,10 @@ public extension SessionExercise {
         }
     }
 
-    /// Working-weight sets, and bodyweight sets whose entry is the added or assisted load.
-    private func followsEntries(_ plan: SetPlan) -> Bool { plan.load == .working || (mode == .bodyweight && plan.load == .none) }
+    /// Working-weight sets, and bodyweight sets whose entry is the added or assisted load. A plan saves that
+    /// load as a fixed weight, so a bodyweight set with a fixed load is an entry too.
+    private func followsEntries(_ plan: SetPlan) -> Bool { plan.load == .working || isBodyweightEntry(plan) }
+    private func isBodyweightEntry(_ plan: SetPlan) -> Bool { mode == .bodyweight && (plan.load == .none || plan.load == .fixed) }
 
     fileprivate mutating func setWeight(_ weight: Double?, at index: Int, fallback: Double) {
         resolveLegacyWeightEntries(fallback: fallback)
@@ -76,7 +79,7 @@ public extension SessionExercise {
                 if followsEntries(set.plan) && (set.weightIsEdited == true || set.completedAt != nil) { break }
                 guard set.completedAt == nil, set.weightIsEdited != true,
                       followsEntries(set.plan) || set.plan.load == .percent else { continue }
-                if set.plan.load == .none { sets[next].weight = weight; continue }
+                if isBodyweightEntry(set.plan) { sets[next].weight = weight; continue }
                 sets[next].weight = weight.flatMap { set.plan.resolvedWeight(working: $0, increment: roundingIncrement ?? 0) }
             }
         }
@@ -110,9 +113,12 @@ public extension TrainingData {
             var plan = set.plan
             switch plan.load {
             case .working: plan.weightOverride = set.weightIsEdited == true ? set.weight : nil
+            case .fixed where item.mode == .bodyweight, .none where item.mode == .bodyweight:
+                // A bodyweight set saves its added or assisted load; empty is bodyweight only.
+                if let added = set.weight, added != 0 { plan.load = .fixed; plan.fixedWeight = added }
+                else { plan.load = .none; plan.fixedWeight = 0 }
             case .fixed: plan.fixedWeight = set.weight ?? plan.fixedWeight
-            case .none:
-                if item.mode == .bodyweight, let added = set.weight, added != 0 { plan.load = .fixed; plan.fixedWeight = added }
+            case .none: break
             case .percent: break
             }
             return plan

@@ -26,7 +26,8 @@ public enum ComparisonPeriod: String, CaseIterable, Identifiable {
         let months = self == .month ? 1 : self == .quarter ? 3 : 12
         let start = offset(.month, 1 - months, shown.start)
         let previousStart = offset(.month, -months, start)
-        if end < shown.end {
+        // A period is unfinished while today is in it, its last day included.
+        if end < shown.end || now < shown.end {
             let elapsed = calendar.dateComponents([.day], from: start, to: end).day ?? 0
             let previousEnd = min(offset(.day, elapsed, previousStart), start)
             return (DateInterval(start: start, end: end),
