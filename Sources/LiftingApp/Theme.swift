@@ -313,9 +313,10 @@ struct SavedNameField: View {
     }
 }
 
-/// A text field for a saved note or name outside the workout. Typing stays in the field and is saved after a
-/// short pause, when editing ends, when the field leaves the screen, and when the app leaves the foreground,
-/// so a keystroke never revalidates and saves the whole library.
+/// A text field for a saved note or name. Typing stays in the field and is saved after a short pause, when
+/// editing ends, when the field leaves the screen, and when the app leaves the foreground, so a keystroke never
+/// revalidates and saves the whole library. Text not saved yet is also held by the store, which saves it before
+/// a workout ends: Save Workout can be tapped while the finish sheet's name is still being typed.
 struct DeferredTextField: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.scenePhase) private var phase
@@ -325,9 +326,11 @@ struct DeferredTextField: View {
     /// Text that may be saved. Anything else is kept in the field while typing and replaced by the saved
     /// value when editing ends.
     var accepts: (String) -> Bool = { _ in true }
+    var focusChanged: (Bool) -> Void = { _ in }
     let save: (String) -> Void
     @State private var draft = ""
     @State private var pending: Task<Void, Never>?
+    @State private var key = UUID().uuidString
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -337,6 +340,7 @@ struct DeferredTextField: View {
             // A change made elsewhere, such as a sync or an undo, shows unless the field is being typed in.
             .onChange(of: value) { _, saved in if !focused && pending == nil { draft = saved } }
             .onChange(of: focused) { _, active in
+                focusChanged(active)
                 guard !active else { return }
                 commit()
                 if !accepts(draft) { draft = value }
@@ -352,16 +356,19 @@ struct DeferredTextField: View {
     }
     private func schedule(_ text: String) {
         pending?.cancel(); pending = nil
-        guard text != value, accepts(text) else { return }
+        guard text != value, accepts(text) else { store.releaseText(key); return }
+        store.holdText(key) { [save] in save(text) }
         pending = Task { @MainActor in
             try? await Task.sleep(for: .seconds(0.5))
             guard !Task.isCancelled else { return }
             pending = nil
+            store.releaseText(key)
             save(text)
         }
     }
     private func commit() {
         pending?.cancel(); pending = nil
+        store.releaseText(key)
         if draft != value, accepts(draft) { save(draft) }
     }
 }

@@ -77,8 +77,8 @@ struct WorkoutView: View {
             .sheet(isPresented: $sessionNotes) {
                 NavigationStack {
                     ThemedForm {
-                        Section("Name") { WorkoutNameField(name: store.data.activeSession?.name ?? "") }
-                        Section("Note") { WorkoutTextField("Workout note", text: store.data.activeSession?.notes ?? "", axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(5...12) }
+                        Section("Name") { DeferredTextField(title: "Name", value: store.data.activeSession?.name ?? "", accepts: isValidName) { value in store.editActive { $0.name = value } } }
+                        Section("Note") { DeferredTextField(title: "Workout note", value: store.data.activeSession?.notes ?? "", axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(5...12) }
                     }.formStyle(.grouped).navigationTitle("Workout").inlineTitle()
                 }.sheetSize()
             }
@@ -141,8 +141,8 @@ struct WorkoutView: View {
                         if session.completedSets == 0 { Text("Log at least one set to save this workout.") }
                         else if session.completedSets < session.totalSets { Text("\(counted(session.totalSets - session.completedSets, "unchecked set")) will be saved as skipped.") }
                     }
-                    Section("Name") { WorkoutNameField(name: session.name).accessibilityIdentifier("finish.name") }
-                    Section("Workout note") { WorkoutTextField("Note", text: session.notes, axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(3...6) }
+                    Section("Name") { DeferredTextField(title: "Name", value: session.name, accepts: isValidName) { value in store.editActive { $0.name = value } }.accessibilityIdentifier("finish.name") }
+                    Section("Workout note") { DeferredTextField(title: "Note", value: session.notes, axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(3...6) }
                     Section {
                         Button { store.finish(); finishing = false } label: { Text("Save Workout").frame(maxWidth: .infinity, minHeight: 26) }.buttonStyle(AccentButtonStyle()).disabled(session.completedSets == 0).accessibilityIdentifier("workout.save")
                             .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
@@ -325,7 +325,7 @@ struct WorkoutExerciseCard: View {
                                 editWarmupRest: {
                                     sheet = .keypad(.rest(item.warmupRestSeconds ?? store.data.settings.warmupRestDefault, title: "Rest After Warm-ups", context: item.name) { seconds in editItem { $0.warmupRestSeconds = seconds } })
                                 }, restSettings: { sheet = .rest })
-                WorkoutTextField("Add a note", text: item.notes, axis: .vertical, focusChanged: { noteFocused = $0 }) { [store, exerciseID] value in store.editExercise(exerciseID) { $0.notes = value } }
+                DeferredTextField(title: "Add a note", value: item.notes, axis: .vertical, focusChanged: { noteFocused = $0 }) { [store, exerciseID] value in store.editExercise(exerciseID) { $0.notes = value } }
                     .font(.subheadline).lineLimit(1...5).foregroundStyle(.primary).padding(.bottom, 4).accessibilityIdentifier("workout.\(exerciseID).noteField")
                 if let from = item.substitutedFrom { Label("Instead of \(from)", systemImage: "arrow.triangle.2.circlepath").font(.footnote).foregroundStyle(.secondary) }
                 if !item.recurringNotes.isEmpty { Label(item.recurringNotes, systemImage: "pin.fill").font(.footnote).foregroundStyle(.secondary) }
@@ -491,62 +491,6 @@ struct CardioTimer: View {
                     }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.\(exerciseID).timerLog")
                 }
             }
-        }
-    }
-}
-
-/// A text field in the workout that saves after a short pause in typing, when it loses focus, and when it goes
-/// away, not on every keystroke, since each save validates and writes the whole library. Text not saved yet is
-/// held by the store, which saves it before the workout ends or the app leaves the foreground.
-struct WorkoutTextField: View {
-    @EnvironmentObject private var store: AppStore
-    let title: String
-    /// The saved text.
-    let text: String
-    let axis: Axis
-    /// Text that is not accepted, such as an empty name, is not saved and goes back to the saved text when editing ends.
-    let accepts: (String) -> Bool
-    let focusChanged: (Bool) -> Void
-    let save: (String) -> Void
-    @State private var draft: String
-    @State private var key = UUID().uuidString
-    @FocusState private var focused: Bool
-    init(_ title: String, text: String, axis: Axis = .horizontal, accepts: @escaping (String) -> Bool = { _ in true },
-         focusChanged: @escaping (Bool) -> Void = { _ in }, save: @escaping (String) -> Void) {
-        self.title = title; self.text = text; self.axis = axis; self.accepts = accepts; self.focusChanged = focusChanged; self.save = save
-        _draft = State(initialValue: text)
-    }
-    var body: some View {
-        TextField(title, text: $draft, axis: axis).focused($focused)
-            .onChange(of: draft) { _, value in
-                if value != text, accepts(value) { store.holdText(key) { [save] in save(value) } } else { store.releaseText(key) }
-            }
-            .task(id: draft) {
-                guard draft != text else { return }
-                do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-                commit()
-            }
-            .onChange(of: focused) { _, active in
-                focusChanged(active)
-                if !active { commit(); if !accepts(draft) { draft = text } }
-            }
-            .onChange(of: text) { _, value in if !focused { draft = value } }
-            .onSubmit { focused = false }
-            .onDisappear { commit() }
-    }
-    private func commit() {
-        store.releaseText(key)
-        if draft != text, accepts(draft) { save(draft) }
-    }
-}
-
-/// The workout's name: never saved empty or longer than 200 characters, like other names.
-struct WorkoutNameField: View {
-    @EnvironmentObject private var store: AppStore
-    let name: String
-    var body: some View {
-        WorkoutTextField("Name", text: name, accepts: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 200 }) { [store] value in
-            store.editActive { $0.name = value }
         }
     }
 }

@@ -100,7 +100,6 @@ struct NumberEditor: View {
                     }
                     NumericDisplay(entry: $entry, title: edit.title, placeholder: edit.placeholder)
                     NumericKeys(entry: $entry, step: edit.step, presets: edit.presets)
-                    StoreErrorRow()
                 }.padding(20)
             }.navigationTitle(edit.title).inlineTitle()
                 .toolbar {
@@ -112,6 +111,8 @@ struct NumberEditor: View {
                 }
         }
         .interactiveDismissDisabled(!entry.isValid)
+        // An error from saving shows over the keypad, not after it closes.
+        .storeErrorAlert()
         .onDisappear {
             guard !resolved else { return }
             let changed = entry.changed
@@ -233,7 +234,6 @@ struct RepValuesEditor: View {
                     }
                     if mode != .none { NumericKeys(entry: mode == .range ? keyed : $lower, step: 1) }
                     if mode == .range && !valid { Text("Maximum reps must be at least the minimum.").font(.footnote).foregroundStyle(.red) }
-                    StoreErrorRow()
                 }.padding(20)
             }.navigationTitle("Rep Target").inlineTitle()
         }.modifier(KeypadPresentation(height: (mode == .range ? 580 : 500) + (adjacent == nil ? 0 : 44)))
@@ -307,7 +307,6 @@ struct LoadRuleEditor: View {
                     case .none: EmptyView()
                     }
                     if plan.load != .none { NumericKeys(entry: $entry, step: plan.load == .percent || unit == .lb ? 5 : 2.5) }
-                    StoreErrorRow()
                 }.padding(20)
             }.navigationTitle("Weight Settings").inlineTitle()
         }
