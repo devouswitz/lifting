@@ -25,6 +25,7 @@ import LiftingCore
     private var creditCache: [MuscleCredit]?
     private var muscleNameCache: [String]?
     private var weeklyCache: [WeeklyKey: (current: [String: Double], previous: [String: Double]?)] = [:]
+    private var fullWeekCache: [WeeklyKey: (current: [String: Double], previous: [String: Double]?, span: MuscleSpan)] = [:]
     private var muscleBucketCache: [MuscleBucketKey: [MuscleBucket]] = [:]
     private var effortCache: [UUID: [CardioEffort]] = [:]
     private var cardioCache: [CardioKey: [VolumeBucket]] = [:]
@@ -188,6 +189,17 @@ import LiftingCore
         if let cached = weeklyCache[key] { return cached }
         let result = credits.weeklySets(days: days, now: .now, includeSecondary: secondary)
         weeklyCache[key] = result
+        return result
+    }
+
+    /// Sets a week per muscle over whole weeks before the week in progress, the period before, and the weeks
+    /// they cover (`Array.weeklySets(weeks:)`). The Muscles list, a muscle's screen, and its exercise rows all
+    /// read these weeks.
+    func fullWeekSets(weeks: Int, secondary: Bool) -> (current: [String: Double], previous: [String: Double]?, span: MuscleSpan) {
+        let key = WeeklyKey(days: weeks, secondary: secondary)
+        if let cached = fullWeekCache[key] { return cached }
+        let result = credits.weeklySets(weeks: weeks, now: .now, includeSecondary: secondary, calendar: .current)
+        fullWeekCache[key] = result
         return result
     }
 

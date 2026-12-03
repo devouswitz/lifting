@@ -2,20 +2,20 @@ import SwiftUI
 import Charts
 import LiftingCore
 
-/// One muscle's weekly sets over time against its target, and the exercises behind them.
+/// One muscle's weekly sets over time against its target, and the exercises behind them. The figure, the
+/// average line, and the exercise rows read the same whole weeks as the Muscles list; the week or month in
+/// progress is drawn lighter and left out of them.
 struct MuscleScreen: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) private var palette
     @Environment(\.colorScheme) private var scheme
     let muscle: String
     let programID: UUID?
-    @State private var window: MuscleWindow
+    /// Shared with the Muscles list, so both read the same weeks. 7D there opens 4W here.
+    @AppStorage("muscles.range") private var savedWindow = MuscleWindow.month
     @State private var selectedDate: Date?
 
-    init(muscle: String, programID: UUID?, window: MuscleWindow) {
-        self.muscle = muscle; self.programID = programID
-        _window = State(initialValue: window == .week ? .month : window)
-    }
+    private var window: MuscleWindow { savedWindow == .week ? .month : savedWindow }
 
     /// One period's sets, in sets a week, split into direct and half-credit secondary sets.
     private struct Period: Identifiable {
@@ -31,30 +31,34 @@ struct MuscleScreen: View {
         let secondary = store.data.settings.countsSecondaryMuscles
         let target = store.data.settings.muscleTarget(for: muscle)
         let monthly = window.monthly
-        let periods = history.muscleBuckets(muscle: muscle, since: window.since, monthly: monthly).map { bucket in
+        let weekly = history.fullWeekSets(weeks: window.weeks, secondary: secondary)
+        let span = weekly.span
+        let periods = history.muscleBuckets(muscle: muscle, since: span.start, monthly: monthly).map { bucket in
             // Months read in sets a week too, so the axis keeps one unit.
             let weeks = monthly ? Double(bucket.days) / 7 : 1
             return Period(start: bucket.start, primary: bucket.direct / weeks, secondary: secondary ? bucket.secondary * 0.5 / weeks : 0)
         }
-        let complete = periods.count > 1 ? Array(periods.dropLast()) : periods
-        let average = complete.isEmpty ? 0 : complete.reduce(0) { $0 + $1.total } / Double(complete.count)
+        let average = weekly.current[muscle] ?? 0
         let selected = selectedDate.flatMap { date in periods.lastIndex { $0.start <= date } }
-        let exercises = history.credits.exercises(for: muscle, since: window.since, until: .now.addingTimeInterval(1)).filter { secondary || $0.direct > 0 }
+        let exercises = history.credits.exercises(for: muscle, since: span.start, until: span.end).filter { secondary || $0.direct > 0 }
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 14) {
-                    Picker("Range", selection: $window) { ForEach(MuscleWindow.allCases.filter { $0 != .week }) { Text($0.title).tag($0) } }
-                        .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("muscle.range")
+                    Picker("Range", selection: Binding(get: { window }, set: { savedWindow = $0 })) {
+                        ForEach(MuscleWindow.allCases.filter { $0 != .week }) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("muscle.range")
                     if periods.allSatisfy({ $0.total == 0 }) {
                         EmptyState(symbol: "figure.strengthtraining.traditional", text: "No sets for \(muscle) in this range.", compact: true)
                     } else {
-                        headline(periods: periods, complete: complete.count, average: average, selected: selected, target: target, monthly: monthly)
-                        chart(periods, complete: complete.count, average: average, selected: selected, target: target, monthly: monthly)
+                        headline(periods: periods, span: span, average: average, selected: selected, target: target, monthly: monthly)
+                        chart(periods, span: span, average: average, selected: selected, target: target, monthly: monthly)
                         FlowLayout(spacing: 16) {
                             legend("Primary") { RoundedRectangle(cornerRadius: 2).fill(progressColor(0, scheme: scheme)).frame(width: 14, height: 8) }
                             if secondary { legend("Secondary, ½") { RoundedRectangle(cornerRadius: 2).fill(progressColor(0, scheme: scheme).opacity(0.45)).frame(width: 14, height: 8) } }
+                            legend(PartialBar.label(monthly: monthly)) { RoundedRectangle(cornerRadius: 2).fill(progressColor(0, scheme: scheme).opacity(PartialBar.opacity)).frame(width: 14, height: 8) }
                             if target != nil { legend("Target") { RoundedRectangle(cornerRadius: 2).fill(Color.primary.opacity(scheme == .dark ? 0.14 : 0.08)).frame(width: 14, height: 10) } }
-                            if periods.count > 1 { legend("Average") { Rectangle().fill(Color.secondary).frame(width: 14, height: 1) } }
+                            if !span.inProgress { legend("Average") { Rectangle().fill(Color.secondary).frame(width: 14, height: 1) } }
                         }.accessibilityElement(children: .combine)
                     }
                     Divider()
@@ -71,7 +75,6 @@ struct MuscleScreen: View {
 
                 if !exercises.isEmpty {
                     SectionTitle(title: "Exercises")
-                    let weeks = trainedWeeks(history.credits.first?.date)
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(exercises, id: \.exerciseID) { entry in
                             NavigationLink { ExerciseProgress(exerciseID: entry.exerciseID, programID: programID) } label: {
@@ -81,7 +84,7 @@ struct MuscleScreen: View {
                                         Text(entry.direct > 0 ? "Primary" : "Secondary, ½").font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    Text("\(number((Double(entry.direct) + (secondary ? Double(entry.secondary) / 2 : 0)) / weeks, decimals: 1)) a week")
+                                    Text("\(number((Double(entry.direct) + (secondary ? Double(entry.secondary) / 2 : 0)) / Double(span.weeks), decimals: 1)) a week")
                                         .font(.subheadline).monospacedDigit()
                                     Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
                                 }.padding(.vertical, 8).contentShape(Rectangle()).accessibilityElement(children: .combine)
@@ -91,39 +94,39 @@ struct MuscleScreen: View {
                     }.card(padding: 16)
                 }
             }
-            .padding(16).readableWidth()
+            .padding(16).padding(.bottom, tabBarRoom).readableWidth()
         }
         .background(palette.background)
         .navigationTitle(muscle).inlineTitle()
         .onChange(of: window) { _, _ in selectedDate = nil }
     }
 
-    /// The average, or the selected period's sets.
-    private func headline(periods: [Period], complete: Int, average: Double, selected: Int?, target: MuscleTarget?, monthly: Bool) -> some View {
-        let value = selected.map { periods[$0].total } ?? (periods.count > 1 ? average : periods.first?.total ?? 0)
+    /// The average over the whole weeks, or the selected period's sets.
+    private func headline(periods: [Period], span: MuscleSpan, average: Double, selected: Int?, target: MuscleTarget?, monthly: Bool) -> some View {
+        let value = selected.map { periods[$0].total } ?? average
         let caption: String
         if let selected {
             let start = periods[selected].start
-            caption = selected == periods.count - 1 ? (monthly ? "This month so far" : "This week so far") : monthly ? start.formatted(.dateTime.month(.wide).year()) : "Week of \(shortDate(start))"
+            caption = selected == periods.count - 1 ? PartialBar.label(monthly: monthly) : monthly ? start.formatted(.dateTime.month(.wide).year()) : "Week of \(shortDate(start))"
         } else {
-            let span = periods.count > 1 ? "average of \(complete) full \(monthly ? (complete == 1 ? "month" : "months") : (complete == 1 ? "week" : "weeks"))" : nil
-            caption = [target.map { "Target \(targetText($0))" }, span].compactMap { $0 }.joined(separator: " · ")
+            let weeks = span.inProgress ? "this week so far" : "average of \(counted(span.weeks, "full week"))"
+            caption = [target.map { "Target \(targetText($0))" }, weeks].compactMap { $0 }.joined(separator: " · ")
         }
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(number(value, decimals: 1)).font(.title2.weight(.semibold)).monospacedDigit()
                 Text("sets a week").font(.subheadline).foregroundStyle(.secondary)
             }
-            if !caption.isEmpty { Text(caption).font(.caption).foregroundStyle(.secondary) }
+            Text(caption).font(.caption).foregroundStyle(.secondary)
         }.accessibilityElement(children: .combine)
     }
 
-    private func chart(_ periods: [Period], complete: Int, average: Double, selected: Int?, target: MuscleTarget?, monthly: Bool) -> some View {
+    private func chart(_ periods: [Period], span: MuscleSpan, average: Double, selected: Int?, target: MuscleTarget?, monthly: Bool) -> some View {
         let color = progressColor(0, scheme: scheme)
         let component: Calendar.Component = monthly ? .month : .weekOfYear
         let start = periods.first?.start ?? .now
         let end = periods.last.flatMap { Calendar.current.date(byAdding: component, value: 1, to: $0.start) } ?? .now
-        let span = end.timeIntervalSince(start)
+        let width = end.timeIntervalSince(start)
         let top = max(periods.map(\.total).max() ?? 0, target?.high ?? 0, average) * 1.1
         return Chart {
             if let target {
@@ -132,14 +135,16 @@ struct MuscleScreen: View {
             }
             ForEach(Array(periods.enumerated()), id: \.offset) { index, period in
                 let opacity = selected == nil || selected == index ? 1.0 : 0.45
+                // The period in progress is lighter, so a short bar reads as unfinished rather than as a bad week.
+                let partial = index == periods.count - 1 ? PartialBar.opacity : 1
                 BarMark(x: .value(monthly ? "Month" : "Week", period.start, unit: component), y: .value("Sets", period.primary))
-                    .foregroundStyle(color).opacity(opacity)
+                    .foregroundStyle(color.opacity(partial)).opacity(opacity)
                 if period.secondary > 0 {
                     BarMark(x: .value(monthly ? "Month" : "Week", period.start, unit: component), y: .value("Sets", period.secondary))
-                        .foregroundStyle(color.opacity(0.45)).opacity(opacity)
+                        .foregroundStyle(color.opacity(0.45 * partial)).opacity(opacity)
                 }
             }
-            if periods.count > 1 { RuleMark(y: .value("Average", average)).foregroundStyle(Color.secondary).lineStyle(StrokeStyle(lineWidth: 1)) }
+            if !span.inProgress { RuleMark(y: .value("Average", average)).foregroundStyle(Color.secondary).lineStyle(StrokeStyle(lineWidth: 1)) }
         }
         .chartXScale(domain: start...end)
         .chartYScale(domain: 0...max(top, 1))
@@ -150,27 +155,23 @@ struct MuscleScreen: View {
                 AxisValueLabel { if let amount = value.as(Double.self) { Text(number(amount, decimals: 0)) } }
             }
         }
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: monthly && span <= 400 * 86_400 ? .dateTime.month(.abbreviated) : axisDateFormat(span: span)) } }
+        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: monthly && width <= 400 * 86_400 ? .dateTime.month(.abbreviated) : axisDateFormat(span: width)) } }
         .frame(height: 200)
         .accessibilityLabel("Weekly sets for \(muscle)")
-        .accessibilityValue(spoken(periods, complete: complete, average: average, target: target, monthly: monthly))
+        .accessibilityValue(spoken(periods, span: span, average: average, target: target, monthly: monthly))
     }
 
-    private func spoken(_ periods: [Period], complete: Int, average: Double, target: MuscleTarget?, monthly: Bool) -> String {
-        let unit = monthly ? "month" : "week"
-        var parts = ["Average \(number(average, decimals: 1)) a week over \(counted(complete, unit))."]
+    private func spoken(_ periods: [Period], span: MuscleSpan, average: Double, target: MuscleTarget?, monthly: Bool) -> String {
+        var parts = [span.inProgress ? "\(number(average, decimals: 1)) sets this week so far." : "Average \(number(average, decimals: 1)) a week over \(counted(span.weeks, "full week"))."]
         if let target {
             parts.append("Target \(number(target.low)) to \(number(target.high)).")
-            let full = periods.prefix(complete)
-            let statuses = full.map { target.status($0.total) }
-            parts.append("\(counted(statuses.filter { $0 == .within }.count, unit)) in range, \(statuses.filter { $0 == .under }.count) under, \(statuses.filter { $0 == .over }.count) over.")
+            let unit = monthly ? "month" : "week"
+            let statuses = periods.dropLast().map { target.status($0.total) }
+            if !statuses.isEmpty {
+                parts.append("\(counted(statuses.filter { $0 == .within }.count, unit)) in range, \(statuses.filter { $0 == .under }.count) under, \(statuses.filter { $0 == .over }.count) over.")
+            }
         }
         return parts.joined(separator: " ")
-    }
-
-    private func trainedWeeks(_ first: Date?) -> Double {
-        guard let first else { return 1 }
-        return max(1, Date.now.timeIntervalSince(max(first, window.since)) / (7 * 86_400))
     }
 
     private func legend<Mark: View>(_ title: String, @ViewBuilder mark: () -> Mark) -> some View {
@@ -253,7 +254,7 @@ struct MuscleTargetEditor: View {
                 Button("No Target") { choice = .off }.disabled(current == .off || (!targeted && current == .standard))
             }
         }
-        .formStyle(.grouped).navigationTitle(muscle).inlineTitle()
+        .formStyle(.grouped).navigationTitle("\(muscle) Target").inlineTitle()
         .onDisappear(perform: save)
     }
 

@@ -93,8 +93,19 @@ extension View {
     }
     /// Keeps a scrolling page at a comfortable width on iPad and Mac, centered. No effect on iPhone.
     func readableWidth() -> some View { frame(maxWidth: 700).frame(maxWidth: .infinity) }
+    /// Room under a form's last row for the shrunken tab bar (`tabBarRoom`).
+    func tabBarClearance() -> some View { contentMargins(.bottom, tabBarRoom, for: .scrollContent) }
     func sheetSize() -> some View { self.frame(idealWidth: 480, idealHeight: 700).presentationDetents([.large]) }
 }
+
+/// From iOS 26.1 the tab bar shrinks to a button in the bottom corner as a page scrolls, and sits on whatever is
+/// under it. This much room after a page's last row lets that row scroll clear of it.
+let tabBarRoom: CGFloat = {
+    #if os(iOS)
+    if #available(iOS 26.1, *) { return 64 }
+    #endif
+    return 0
+}()
 
 /// Grouped form that uses the Background and Cards color roles.
 struct ThemedForm<Content: View>: View {

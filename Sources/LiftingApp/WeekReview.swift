@@ -109,7 +109,7 @@ struct WeekReview: View {
             Text(current ? "Sets so far this week" : "Sets this week").font(.caption).foregroundStyle(.secondary)
             VStack(spacing: 4) {
                 ForEach(rows.rows) { row in
-                    NavigationLink { MuscleScreen(muscle: row.name, programID: programID, window: .month) } label: {
+                    NavigationLink { MuscleScreen(muscle: row.name, programID: programID) } label: {
                         MuscleBarRow(row: row, scale: rows.scale, spokenUnit: current ? "sets so far this week" : "sets this week", spokenPrevious: "the week before")
                     }.buttonStyle(.plain)
                 }
