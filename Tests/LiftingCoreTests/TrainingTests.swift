@@ -2840,4 +2840,29 @@ extension TrainingTests {
         data.settings.unit = .kg
         XCTAssertEqual(WeightUnit.lb.display(data.settings.barWeight), 35, accuracy: 0.01)
     }
+
+    func testConvertingTheSetAfterADropDropsFromThatDrop() throws {
+        let lb = WeightUnit.lb
+        let curl = Exercise(name: "Curl", muscle: "Biceps", equipment: "Dumbbell")
+        let plan = Variant(exerciseID: curl.id, label: "Day", workingWeight: lb.kilograms(100), sets: (0..<4).map { _ in SetPlan(reps: 10, repCeiling: nil) })
+        var (data, day) = oneDayLibrary([curl], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.convertSessionSet(exerciseID: item.id, setID: item.sets[1].id, to: .drop)
+        try data.convertSessionSet(exerciseID: item.id, setID: item.sets[2].id, to: .drop)
+        var live = data.activeSession!.exercises[0].sets.map { lb.display($0.weight ?? 0) }
+        XCTAssertEqual(live[1], 80, accuracy: 0.01)
+        // 80% of the 80 lb drop is 64 lb, rounded down to 62.5 lb; the Drop button's two-drop chain gives the same.
+        XCTAssertEqual(live[2], 62.5, accuracy: 0.01)
+        // A weight typed for a drop is what the next drop comes off: 80% of 70 lb is 56, rounded down to 55.
+        try data.setLoggedWeight(lb.kilograms(70), exerciseID: item.id, setID: item.sets[2].id)
+        try data.convertSessionSet(exerciseID: item.id, setID: item.sets[3].id, to: .drop)
+        live = data.activeSession!.exercises[0].sets.map { lb.display($0.weight ?? 0) }
+        XCTAssertEqual(live[3], 55, accuracy: 0.01)
+        // The day editor's conversion.
+        var saved = plan
+        saved.convertSet(saved.sets[1].id, to: .drop, defaults: TechniqueDefaults())
+        saved.convertSet(saved.sets[2].id, to: .drop, defaults: TechniqueDefaults())
+        XCTAssertEqual(lb.display(saved.resolvedWeights[2] ?? 0), 62.5, accuracy: 0.01)
+    }
 }

@@ -63,16 +63,20 @@ public struct TechniqueDefaults: Codable, Equatable, Sendable {
     /// Turns one set into a drop set or a MYO set, keeping its identity and any load entered for it.
     /// MYO right after a MYO set continues that cluster as a mini-set; otherwise the set becomes the
     /// activation and the mini-sets that should follow it are returned.
-    func convert(_ plan: SetPlan, to technique: Technique, after previous: SetKind?, followedByMini: Bool) -> (set: SetPlan, following: [SetPlan]) {
+    func convert(_ plan: SetPlan, to technique: Technique, after previous: SetPlan?, followedByMini: Bool) -> (set: SetPlan, following: [SetPlan]) {
         var set = plan
         set.customTypeID = nil
-        let continuing = technique == .myo && (previous == .myoActivation || previous == .myoMini)
+        let continuing = technique == .myo && (previous?.kind == .myoActivation || previous?.kind == .myoMini)
         let target = technique == .drop ? drop : continuing ? mini : activation
         set.reps = target.reps; set.repCeiling = target.repCeiling; set.amrap = target.amrap; set.rpe = target.rpe
         if technique == .drop {
             set.kind = .drop
-            // A drop follows the previous set's load, unless a weight was already entered for it.
-            if set.load == .working && set.weightOverride == nil { set.load = .percent; set.percent = 100 - dropPercent }
+            // A drop follows the previous set's load, unless a weight was already entered for it. After another
+            // drop it chains, 80% then 64% of the working weight, as the Drop button's chain does.
+            if set.load == .working && set.weightOverride == nil {
+                let from = previous.flatMap { $0.kind == .drop && $0.load == .percent ? $0.percent : nil } ?? 100
+                set.load = .percent; set.percent = from * (1 - dropPercent / 100)
+            }
             set.restSeconds = nil
             return (set, [])
         }
@@ -100,9 +104,14 @@ public extension TrainingData {
         var converting = item.sets[s].plan
         // An entered weight belongs to the set, not to the drop percentage.
         if item.sets[s].weightIsEdited == true || item.sets[s].completedAt != nil, converting.load == .working { converting.weightOverride = item.sets[s].weight }
-        let result = techniqueDefaults(for: item.exerciseID).convert(converting, to: technique, after: s > 0 ? item.sets[s - 1].plan.kind : nil, followedByMini: followed)
+        let defaults = techniqueDefaults(for: item.exerciseID)
+        let result = defaults.convert(converting, to: technique, after: s > 0 ? item.sets[s - 1].plan : nil, followedByMini: followed)
         try replaceSetPlan(exerciseID: exerciseID, setID: setID, plan: result.set)
         if technique == .drop {
+            // A weight typed for the drop before this one is what this drop comes off.
+            if result.set.load == .percent, s > 0, item.sets[s - 1].plan.kind == .drop, item.sets[s - 1].weightIsEdited == true, let previous = item.sets[s - 1].weight {
+                activeSession!.exercises[e].sets[s].weight = roundDown(previous * (1 - defaults.dropPercent / 100), to: item.roundingIncrement ?? variant.rounding)
+            }
             // An activation turned into a drop leaves its pending mini-sets behind.
             if item.sets[s].plan.kind == .myoActivation {
                 let ids = Set(item.sets.dropFirst(s + 1).prefix { $0.plan.kind == .myoMini && $0.completedAt == nil }.map(\.id))
@@ -178,7 +187,7 @@ public extension Variant {
     mutating func convertSet(_ id: UUID, to technique: Technique, defaults: TechniqueDefaults) {
         guard let index = sets.firstIndex(where: { $0.id == id }) else { return }
         let followed = sets.indices.contains(index + 1) && sets[index + 1].kind == .myoMini
-        let result = defaults.convert(sets[index], to: technique, after: index > 0 ? sets[index - 1].kind : nil, followedByMini: followed)
+        let result = defaults.convert(sets[index], to: technique, after: index > 0 ? sets[index - 1] : nil, followedByMini: followed)
         if technique == .drop, sets[index].kind == .myoActivation {
             let ids = Set(sets.dropFirst(index + 1).prefix { $0.kind == .myoMini }.map(\.id))
             sets.removeAll { ids.contains($0.id) }
