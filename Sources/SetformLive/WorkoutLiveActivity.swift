@@ -99,8 +99,9 @@ struct WorkoutMoment {
         let state = context.state
         clockStart = state.clockStart; pausedAfter = state.pausedAfter
         guard pausedAfter == nil, let end = state.restEnd else { return }
-        // The content goes stale at the end of the rest, which is what redraws it without the app.
-        if !context.isStale, end > Date() { resting = min(state.restStart ?? end, end.addingTimeInterval(-1))...end }
+        // The content goes stale at the end of the rest, which redraws it without the app; the app, while it runs,
+        // also sends a state marked done. Either one, or a redraw for any other reason after the end, reads done.
+        if state.restDone != true, !context.isStale, end > Date() { resting = min(state.restStart ?? end, end.addingTimeInterval(-1))...end }
         else { restDone = true }
     }
 
@@ -210,7 +211,7 @@ struct SmallWorkout: View {
                 if workout.resting != nil {
                     Button(intent: SkipRestIntent()) { ButtonLabel(text: "Skip", ink: colors.onRest, fill: colors.rest).frame(width: 56) }
                         .buttonStyle(.plain).accessibilityLabel("Skip rest")
-                } else if let exerciseID = context.state.exerciseID, let setID = context.state.setID {
+                } else if context.state.needsWeight != true, let exerciseID = context.state.exerciseID, let setID = context.state.setID {
                     Button(intent: CompleteSetIntent(exerciseID: exerciseID, setID: setID)) {
                         Image(systemName: "checkmark").font(.system(size: 20, weight: .bold)).foregroundStyle(colors.onCompleted)
                             .frame(width: 44, height: 44).background(colors.completed, in: Circle())
@@ -222,8 +223,9 @@ struct SmallWorkout: View {
 }
 
 /// During a rest, − and + by the app's step and Skip, in the Rest color; between rests, Complete Set for the
-/// set named above, in the Completed color. Each is at least 44 points tall for a gloved thumb. They are left
-/// out on the dimmed Always On screen, where the lines above read on their own.
+/// set named above, in the Completed color, or Enter Weight, which opens its weight keypad in the app when the set
+/// has no weight yet. Each is at least 44 points tall for a gloved thumb. They are left out on the dimmed Always
+/// On screen, where the lines above read on their own.
 struct WorkoutButtons: View {
     @Environment(\.isLuminanceReduced) private var dimmed
     let context: ActivityViewContext<WorkoutActivityAttributes>
@@ -243,9 +245,14 @@ struct WorkoutButtons: View {
                     .accessibilityLabel("Skip rest")
             }.buttonStyle(.plain)
         } else if let exerciseID = context.state.exerciseID, let setID = context.state.setID {
-            Button(intent: CompleteSetIntent(exerciseID: exerciseID, setID: setID)) {
-                ButtonLabel(text: "Complete Set", symbol: "checkmark", ink: colors.onCompleted, fill: colors.completed)
-            }.buttonStyle(.plain).accessibilityLabel("Complete Set")
+            if context.state.needsWeight == true, let url = URL(string: "setform://workout/weight?exercise=\(exerciseID.uuidString)&set=\(setID.uuidString)") {
+                Link(destination: url) { ButtonLabel(text: "Enter Weight", symbol: "scalemass", ink: .primary, fill: Color.secondary.opacity(0.25)) }
+                    .accessibilityLabel("Enter Weight")
+            } else {
+                Button(intent: CompleteSetIntent(exerciseID: exerciseID, setID: setID)) {
+                    ButtonLabel(text: "Complete Set", symbol: "checkmark", ink: colors.onCompleted, fill: colors.completed)
+                }.buttonStyle(.plain).accessibilityLabel("Complete Set")
+            }
         }
     }
     /// "15" or "1m", as on the rest bar in the app.

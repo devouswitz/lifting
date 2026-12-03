@@ -13,16 +13,19 @@ final class AppStore: ObservableObject {
     static let shared = AppStore()
     @Published var data: TrainingData {
         didSet {
-            if oldValue.sessions != data.sessions { previous = nil; bests = nil }
+            if oldValue.sessions != data.sessions { previous = nil; liftHistory = [:]; runningRecords = nil }
             DistanceDisplay.unit = data.settings.distance
             if oldValue.activeSession != data.activeSession || oldValue.restDeadline != data.restDeadline || oldValue.settings != data.settings { refreshLiveActivity() }
             // One place schedules the rest-end alert, so no path that starts, moves, or ends a rest can leave a stale one.
-            if oldValue.restDeadline != data.restDeadline { restAlerts.schedule(data.restDeadline) }
+            if oldValue.restDeadline != data.restDeadline { restAlerts.schedule(data.restDeadline); clearRestDone() }
         }
     }
     /// The latest logged sets of each day track and of each exercise, and every exercise's best set, built on first use.
     private var previous: (byVariant: [UUID: [LoggedSet]], byExercise: [UUID: [LoggedSet]])?
-    private var bests: [UUID: TopSet]?
+    /// Each lift's saved workouts, built when first needed, and the running workout's records for the workout as
+    /// it was when they were worked out.
+    private var liftHistory: [UUID: [LiftSession]] = [:]
+    private var runningRecords: (session: Session, records: [UUID: RecordKind])?
     /// A short confirmation shown at the top of the screen, then cleared.
     @Published var notice: Notice?
     @Published var error: String?
@@ -39,6 +42,8 @@ final class AppStore: ObservableObject {
     private var forgottenCheck: Task<Void, Never>?
     @Published var autoFocusedExerciseID: UUID?
     @Published var autoFocusRevision = 0
+    /// A set whose weight keypad the workout screen should open, asked for by Enter Weight on the Lock Screen.
+    @Published var weightRequest: SetAddress?
     /// When the current rest began, so the rest ring keeps its scale across ±15 and reopening the workout.
     @Published var restStartedAt: Date? { didSet { refreshLiveActivity() } }
     /// Bumped when a workout ends, so Train returns to its first screen.
@@ -144,15 +149,20 @@ final class AppStore: ObservableObject {
         return previous?.byVariant[item.variantID] ?? previous?.byExercise[item.exerciseID] ?? []
     }
 
-    /// True for the workout's heaviest set of a lift when it beats every set of that lift in history.
-    func isRecord(_ set: LoggedSet, in item: SessionExercise) -> Bool {
-        if bests == nil { bests = data.bestSets() }
-        guard item.mode == .strength, let best = bests?[item.exerciseID], let lift = set.lifted, outlifts(lift, (best.weight, best.reps)) else { return false }
-        // Of equal sets, the first one logged holds the record.
-        return !item.sets.contains { rival in
-            guard rival.id != set.id, let other = rival.lifted else { return false }
-            return outlifts(other, lift) || (!outlifts(lift, other) && (rival.completedAt ?? .distantFuture) < (set.completedAt ?? .distantPast))
+    /// The record a logged set of the running workout holds so far, judged as History judges a saved workout:
+    /// weight, estimated 1RM, or reps.
+    func recordKind(_ set: LoggedSet) -> RecordKind? {
+        guard set.completedAt != nil, let session = data.activeSession else { return nil }
+        if runningRecords?.session != session {
+            let records = data.records(inRunning: session) { id in
+                if let saved = liftHistory[id] { return saved }
+                let saved = data.liftSessions(exerciseID: id)
+                liftHistory[id] = saved
+                return saved
+            }
+            runningRecords = (session, Dictionary(records.map { ($0.setID, $0.kind) }, uniquingKeysWith: { first, _ in first }))
         }
+        return runningRecords?.records[set.id]
     }
 
     /// Adds or removes a screen that can show `error`. A pending error is shown again by whichever is now in front.
@@ -183,11 +193,14 @@ final class AppStore: ObservableObject {
     func start(_ routine: Routine) { perform { try $0.start(routineID: routine.id) }; if data.activeSession != nil { closingSession = nil; workoutPresented = true } }
     func emptyWorkout() { perform { d in guard d.activeSession == nil else { return }; d.activeSession = Session(name: Session.unplannedName) }; closingSession = nil; workoutPresented = true }
     /// Saves the workout and opens it on Train, where Back returns to the first screen.
-    /// A forgotten workout ends when it was last touched instead of now.
-    func finish(forgotten: Bool = false) {
+    /// A forgotten workout ends when it was last touched instead of now. `end` is when Finish was tapped, so the
+    /// time spent on the Finish sheet is not counted; a set logged after it moves the end to that set.
+    func finish(forgotten: Bool = false, at end: Date? = nil) {
         commitPendingText()
         let ending = workoutPresented ? data.activeSession : nil
-        guard let id = data.activeSession?.id, perform({ try forgotten ? $0.finishForgotten() : $0.finish() }) else { return }
+        let lastSet = data.activeSession?.exercises.flatMap(\.sets).compactMap(\.completedAt).max() ?? .distantPast
+        let now = max(end ?? Date(), lastSet)
+        guard let id = data.activeSession?.id, perform({ try forgotten ? $0.finishForgotten() : $0.finish(now: now) }) else { return }
         closingSession = ending
         workoutPresented = false; trainPath = NavigationPath([SessionRoute(id: id)]); trainRevision += 1; scheduleHealthCheck()
         #if os(iOS)
@@ -221,10 +234,13 @@ final class AppStore: ObservableObject {
         editExercise(exerciseID) { e in if let i = e.sets.firstIndex(where: { $0.id == setID }) { change(&e.sets[i]) } }
     }
     /// Completes a pending set once it has a rep count, or will take one when checked, as confirming reps on the keypad does.
-    func completeIfLogged(_ exerciseID: UUID, _ setID: UUID) {
+    /// A set that still needs a weight is not logged; its weight keypad is returned to go on to, and confirming that logs it.
+    @discardableResult func completeIfLogged(_ exerciseID: UUID, _ setID: UUID) -> NumericEdit? {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let set = item.sets.first(where: { $0.id == setID }),
-              set.completedAt == nil, set.reps != nil || fillCount(set, in: item) != nil else { return }
+              set.completedAt == nil, set.reps != nil || fillCount(set, in: item) != nil else { return nil }
+        if let weight = weightBeforeLogging(exerciseID: exerciseID, setID: setID) { return weight }
         toggle(exerciseID, setID)
+        return nil
     }
     /// The count a pending range or AMRAP set will be logged with when checked, when Settings fills one.
     func fillCount(_ set: LoggedSet, in item: SessionExercise) -> Int? {
@@ -264,8 +280,10 @@ final class AppStore: ObservableObject {
         } else if data.restDeadline != previousDeadline { restStartedAt = nil }
         if logged {
             haptic()
-            if let item = data.activeSession?.exercises.first(where: { $0.sets.contains { $0.id == setID } }), let set = item.sets.first(where: { $0.id == setID }), isRecord(set, in: item) {
-                announce("Record: \(item.name) \(number(data.settings.unit.display(set.weight ?? 0))) \(data.settings.unit.rawValue) × \(set.reps ?? 0)", symbol: "star.fill", role: .best)
+            // Weight and estimated 1RM records are announced; a reps record gets its outline star on the set only.
+            if let item = data.activeSession?.exercises.first(where: { $0.sets.contains { $0.id == setID } }), let set = item.sets.first(where: { $0.id == setID }),
+               let kind = recordKind(set), kind != .reps {
+                announce("Record: \(item.name) \(setText(weight: set.weight, reps: set.reps ?? 0, mode: item.mode, unit: data.settings.unit))", symbol: "star.fill", role: .best)
             }
             // Scroll only when focus moves to another exercise, so rows stay put while logging the same one.
             if data.activeSession?.linkTitle(for: exerciseID) != nil, let target = data.activeSession?.exercises.first(where: { $0.collapsed == false }), target.id != exerciseID {
@@ -284,6 +302,19 @@ final class AppStore: ObservableObject {
         if expired, data.restDeadline != nil { restStartedAt = now }
     }
     func skipRest() { perform { $0.restDeadline = nil } }
+    /// How long "Rest done" stays before the rest clears itself, on the rest bar, the minimized bar, and the Lock Screen.
+    static let restDoneShown: TimeInterval = 60
+    private var restDoneClear: Task<Void, Never>?
+    /// Clears a rest once it has been done for `restDoneShown`, unless a newer rest has replaced it.
+    func clearRestDone() {
+        restDoneClear?.cancel(); restDoneClear = nil
+        guard let deadline = data.restDeadline else { return }
+        restDoneClear = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, deadline.addingTimeInterval(Self.restDoneShown).timeIntervalSinceNow)))
+            guard !Task.isCancelled, let self, self.data.restDeadline == deadline else { return }
+            self.perform { $0.restDeadline = nil }
+        }
+    }
     @discardableResult func saveVariant(_ variant: Variant) -> Bool {
         var variant = variant
         if let first = variant.sets.first(where: { $0.kind != .warmup && $0.load == .working }), let weight = first.weightOverride { variant.workingWeight = weight }
@@ -306,14 +337,21 @@ final class AppStore: ObservableObject {
         refreshWorkoutReminders()
         refreshLiveActivity()
         watchForForgottenWorkout()
+        // A rest left from before the launch clears itself as one that ran out now would.
+        clearRestDone()
     }
-    /// A tap on the Lock Screen or Dynamic Island opens the workout.
+    /// A tap on the Lock Screen or Dynamic Island opens the workout; Enter Weight there also opens the set's weight keypad.
     func open(_ url: URL) {
-        if url.scheme == "setform", url.host == "workout", data.activeSession != nil { workoutPresented = true }
+        guard url.scheme == "setform", url.host == "workout", data.activeSession != nil else { return }
+        workoutPresented = true
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func id(_ name: String) -> UUID? { items.first { $0.name == name }?.value.flatMap(UUID.init(uuidString:)) }
+        if url.path == "/weight", let exerciseID = id("exercise"), let setID = id("set") { weightRequest = SetAddress(exerciseID: exerciseID, setID: setID) }
     }
     /// Brings the Lock Screen and Dynamic Island up to date with the workout, or clears them when there is none.
     func refreshLiveActivity() {
         #if os(iOS)
+        if liveActivity.restEnded == nil { liveActivity.restEnded = { [weak self] in self?.refreshLiveActivity() } }
         let next = data.activeSession?.nextSet
         liveActivity.show(data, restStartedAt: restStartedAt, fill: next.flatMap { fillCount($0.set, in: $0.exercise) })
         #endif
@@ -422,6 +460,12 @@ final class SaveQueue: @unchecked Sendable {
     func flush() { queue.sync {} }
 }
 
+/// One set of one exercise in the workout.
+struct SetAddress: Equatable {
+    let exerciseID: UUID
+    let setID: UUID
+}
+
 /// A short confirmation of something that just happened, optionally with a way to take it back.
 struct Notice: Identifiable, Equatable {
     let id = UUID()
@@ -442,6 +486,8 @@ final class RestAlerts: @unchecked Sendable {
             let current = self.generation
             let center = UNUserNotificationCenter.current()
             center.removePendingNotificationRequests(withIdentifiers: ["rest"])
+            // A rest that changed, ended, or gave way to the next set's rest makes a delivered alert stale.
+            center.removeDeliveredNotifications(withIdentifiers: ["rest"])
             guard let deadline, deadline.timeIntervalSinceNow > 0 else { return }
             center.getNotificationSettings { settings in
                 guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else { return }
@@ -515,13 +561,13 @@ func workTarget(_ work: [SetPlan]) -> String? {
 }
 
 /// One-line prescription in the app's standard form, for example "3 × 5 · 95 lb · RPE 8".
-func planSummary(_ variant: Variant, unit: WeightUnit) -> String {
+func planSummary(_ variant: Variant, unit: WeightUnit, plates: PlateSet? = nil) -> String {
     let work = prescribedWork(variant.sets)
     guard let first = work.first, let target = workTarget(work) else { return counted(variant.sets.count, "warm-up") }
     var parts = [target]
-    // An unset working weight resolves to zero; that is unknown, so it is left out.
-    let weights = zip(variant.sets, variant.resolvedWeights).compactMap { $0.kind == .warmup ? nil : $1 }.filter { $0 > 0 }
-    if !weights.isEmpty { parts.append(weightSummary(weights, unit: unit)) }
+    // The working sets' weight, as the exercise's other summaries give it. An unset working weight resolves to zero;
+    // that is unknown, so it is left out.
+    if let load = workingLoadSummary(variant.sets, weights: variant.resolvedWeights(plates: plates), mode: .strength, unit: unit) { parts.append(load) }
     if first.repTarget != nil, let seconds = first.seconds { parts.append(clockText(seconds)) }
     if let rpe = first.rpe { parts.append("RPE \(number(rpe))") }
     return parts.joined(separator: " · ")

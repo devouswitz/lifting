@@ -79,7 +79,7 @@ public extension TrainingData {
         set.plan.changeType(to: resolved, customTypeID: customTypeID)
         if fromTechnique {
             set.plan.load = item.mode == .strength ? .working : .none
-            set.weight = set.plan.resolvedWeight(working: item.workingLoad(fallback: variant.workingWeight), increment: item.roundingIncrement ?? variant.rounding)
+            set.weight = set.plan.resolvedWeight(working: item.workingLoad(fallback: variant.workingWeight), increment: item.roundingIncrement ?? variant.rounding, plates: plateSet(for: item.exerciseID))
         }
         set.plan.restSeconds = nil
         set.reps = set.plan.initialReps

@@ -74,12 +74,12 @@ struct SetTypeButton<Label: View>: View {
     var body: some View {
         badge
             .confirmationDialog("Set Type", isPresented: $choosing, titleVisibility: .visible) {
-                Button("Working") { select(.working) }
-                Button("Warm-up") { select(.warmup) }
-                Button("Drop") { convert(.drop) }
-                Button("MYO") { convert(.myo) }
-                Button("Failure") { select(.failure) }
-                ForEach(store.data.customSetTypes) { type in Button(type.name) { select(type.countsAs, customID: type.id) } }
+                Button(marked("Working")) { select(.working) }
+                Button(marked("Warm-up")) { select(.warmup) }
+                Button(marked("Drop")) { convert(.drop) }
+                Button(marked("MYO")) { convert(.myo) }
+                Button(marked("Failure")) { select(.failure) }
+                ForEach(store.data.customSetTypes) { type in Button(marked(type.name)) { select(type.countsAs, customID: type.id) } }
                 Button("Set Details", action: details)
                 if let duplicate { Button("Duplicate Set", action: duplicate) }
                 if let delete { Button("Delete Set", role: .destructive, action: delete) }
@@ -100,6 +100,21 @@ struct SetTypeButton<Label: View>: View {
         } else {
             Button { choosing = true } label: { face }.buttonStyle(.plain).longPress("Set details", teaches: .badge, perform: details)
         }
+    }
+    /// The type the set has now, checked in the list.
+    private func marked(_ name: String) -> String {
+        let current: String
+        if let id = plan.customTypeID, let type = store.data.customSetTypes.first(where: { $0.id == id }) { current = type.name }
+        else {
+            switch plan.kind {
+            case .working: current = "Working"
+            case .warmup: current = "Warm-up"
+            case .drop: current = "Drop"
+            case .myoActivation, .myoMini: current = "MYO"
+            case .failure: current = "Failure"
+            }
+        }
+        return name == current ? "✓ \(name)" : name
     }
     private func select(_ kind: SetKind, customID: UUID? = nil) {
         var edited = plan

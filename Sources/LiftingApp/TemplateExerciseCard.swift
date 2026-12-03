@@ -45,12 +45,13 @@ struct TemplateExerciseCard: View {
     }
 
     var body: some View {
-        let weights = variant.resolvedWeights
-        ExerciseCard(name: exercise?.name ?? "Exercise", link: groupTitle, summary: planSummary(variant, unit: unit), expanded: expanded, toggle: toggle,
+        let plates = store.data.plateSet(for: variant.exerciseID)
+        let weights = variant.resolvedWeights(plates: plates)
+        ExerciseCard(name: exercise?.name ?? "Exercise", link: groupTitle, summary: planSummary(variant, unit: unit, plates: plates), expanded: expanded, toggle: toggle,
                      order: CardOrder(id: slotID, canMoveUp: canMoveUp, canMoveDown: canMoveDown, reordering: reordering, move: move), remove: remove, swap: substitute) {
             EmptyView()
         } menu: { menuItems } content: {
-            ExerciseInfoRow(exerciseID: variant.exerciseID, swap: swap, load: loadSummary(zip(variant.sets, weights).compactMap { $0.kind == .warmup ? nil : $1 }, mode: mode, unit: unit),
+            ExerciseInfoRow(exerciseID: variant.exerciseID, swap: swap, load: workingLoadSummary(variant.sets, weights: weights, mode: mode, unit: unit),
                             rest: variant.restSeconds,
                             warmupRest: variant.sets.contains { $0.kind == .warmup } ? variant.warmupRestSeconds ?? store.data.settings.warmupRestDefault : nil,
                             editRest: { sheet = .keypad(.rest(variant.restSeconds, context: exercise?.name) { seconds in var edited = variant; edited.restSeconds = seconds; return store.saveVariant(edited) }) },
@@ -104,7 +105,7 @@ struct TemplateExerciseCard: View {
         }
         if let remove {
             Divider()
-            Button("Remove Exercise", systemImage: "trash", role: .destructive, action: remove)
+            DestructiveMenuButton(title: "Remove Exercise", systemImage: "trash", action: remove)
         }
     }
 

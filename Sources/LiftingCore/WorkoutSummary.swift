@@ -97,6 +97,25 @@ public extension TrainingData {
         return Self.recordSets(records, in: session)
     }
 
+    /// The running workout's records so far, judged as `records(in:)` will judge them once it is saved, so the star
+    /// on a set while lifting is the one History shows. `history` gives a lift's saved workouts, oldest first
+    /// (`liftSessions(exerciseID:)`), which a caller can keep from one logged set to the next.
+    func records(inRunning session: Session, now: Date = Date(), history: (UUID) -> [LiftSession]) -> [RecordSet] {
+        var running = session
+        // Saved, it takes the weigh-in in effect when it ends.
+        running.bodyWeight = running.bodyWeight ?? bodyWeight(at: now)
+        // The workout on its own, so its sets are gathered exactly as a saved workout's are.
+        var alone = TrainingData(); alone.sessions = [running]
+        var records: [LiftRecord] = []
+        for id in Self.liftOrder(session) {
+            guard let mode = exercise(id)?.mode ?? session.exercises.first(where: { $0.exerciseID == id })?.mode,
+                  let now = alone.liftSessions(exerciseID: id).first else { continue }
+            let earlier = history(id).filter { $0.id != session.id && $0.date < session.startedAt }
+            records += Self.liftRecords(earlier + [now], exerciseID: id, mode: mode).filter { $0.sessionID == session.id }
+        }
+        return Self.recordSets(records, in: session)
+    }
+
     /// Strength and bodyweight lifts in the order the workout first has them.
     static func liftOrder(_ session: Session) -> [UUID] {
         var seen: Set<UUID> = []

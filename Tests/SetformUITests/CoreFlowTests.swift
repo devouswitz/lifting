@@ -83,6 +83,27 @@ final class CoreFlowTests: XCTestCase {
         expect("1 change from the plan")
     }
 
+    func testCheckingASetWithNoWeightAsksForTheWeightFirst() {
+        launch()
+        startWorkout()
+        // An exercise swapped in that has never been done has no weight yet.
+        expect("Expand Overhead press").swipeLeft()
+        tap("Swap Overhead press")
+        tap("exercise.search")
+        app.typeText("Seated dumbbell")
+        tap("Seated dumbbell press")
+        expect("Collapse Seated dumbbell press")
+        // Its check opens the weight keypad rather than logging a set with no weight.
+        tap(".complete")
+        expect("number.value")
+        XCTAssertFalse(element("1 of 19").exists, "Expected nothing logged before a weight")
+        // Confirming a weight logs the set.
+        app.buttons["5"].firstMatch.tap()
+        app.buttons["0"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expect("1 of 19")
+    }
+
     func testSavedDaySwipeSwapsAndRemovesWithUndo() {
         launch()
         app.swipeUp()

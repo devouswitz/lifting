@@ -16,6 +16,9 @@ struct WorkoutActivityAttributes: ActivityAttributes, Equatable {
         /// The rest that is running or has run out. Nil between rests.
         var restStart: Date?
         var restEnd: Date?
+        /// True once the rest has run out, sent by the app at the end of the rest so the activity says so even if
+        /// the stale date did not redraw it. Optional so a state from an earlier build still decodes.
+        var restDone: Bool?
         /// The workout's start moved forward by its pauses, so a timer from here reads the time trained.
         var clockStart: Date
         /// The time trained, while the workout is paused.
@@ -25,6 +28,8 @@ struct WorkoutActivityAttributes: ActivityAttributes, Equatable {
         var setID: UUID?
         /// How far the rest buttons move the rest, in seconds (Settings > Workout).
         var restStep: Int?
+        /// The named set is on a lift that uses weight and has none yet, so it is logged from the app's keypad.
+        var needsWeight: Bool?
     }
     /// The app's rest color for each appearance, as 0xRRGGBB.
     var restLight: UInt32

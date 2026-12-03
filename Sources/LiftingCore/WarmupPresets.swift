@@ -48,7 +48,8 @@ public extension TrainingData {
             let copies = Self.warmupCopies(plans)
             if replacing { activeSession!.exercises[e].sets.removeAll { $0.plan.kind == .warmup && $0.completedAt == nil } }
             let position = activeSession!.exercises[e].sets.firstIndex { $0.plan.kind != .warmup && $0.completedAt == nil } ?? activeSession!.exercises[e].sets.count
-            activeSession!.exercises[e].sets.insert(contentsOf: copies.map { LoggedSet(plan: $0, variant: variant) }, at: position)
+            let plates = plateSet(for: item.exerciseID)
+            activeSession!.exercises[e].sets.insert(contentsOf: copies.map { LoggedSet(plan: $0, variant: variant, plates: plates) }, at: position)
             activeSession!.exercises[e].keepExpanded = nil
             if saveFuture { try applyWarmups(plans, toVariants: [variant.id], replacing: replacing) }
         }

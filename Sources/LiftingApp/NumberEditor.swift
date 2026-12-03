@@ -8,6 +8,8 @@ struct NumericEdit: Identifiable {
     var context: String? = nil
     /// One quiet line under the context, such as the set's target and last time's set.
     var note: String? = nil
+    /// For a lift loaded on a bar, the plates for the value being entered, as a second quiet line.
+    var plates: ((Double) -> String?)? = nil
     let value: Double?
     /// Shown in grey while the value is empty, such as a target RPE.
     var placeholder: String? = nil
@@ -19,8 +21,9 @@ struct NumericEdit: Identifiable {
     var presets: [Double] = []
     var previous: (() -> NumericEdit?)? = nil
     var next: (() -> NumericEdit?)? = nil
-    /// Runs after an entry is confirmed: the checkmark, Next Set, or a changed value dismissed by swipe.
-    var confirm: (() -> Void)? = nil
+    /// Runs after an entry is confirmed: the checkmark, a count chip, Next Set, or a changed value dismissed by swipe.
+    /// It can return a keypad to go on to, such as the weight a set still needs before it is logged.
+    var confirm: (() -> NumericEdit?)? = nil
     let onSave: (Double?) -> Bool
 }
 
@@ -91,21 +94,25 @@ struct NumberEditor: View {
                 VStack(spacing: 12) {
                     if let context = edit.context { Text(context).font(.subheadline).foregroundStyle(.secondary) }
                     if let note = edit.note { Text(note).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(2).multilineTextAlignment(.center).padding(.top, -6) }
+                    if let plates = edit.plates, let line = entry.value.flatMap(plates) {
+                        Text(line).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(2).multilineTextAlignment(.center).padding(.top, -6)
+                            .accessibilityIdentifier("number.plates")
+                    }
                     if edit.previous != nil || edit.next != nil {
-                        HStack {
-                            Button("Previous Set", systemImage: "chevron.left") { advance(edit.previous, confirming: false) }.disabled(edit.previous == nil)
-                            Spacer()
-                            Button("Next Set", systemImage: "chevron.right") { advance(edit.next, confirming: true) }.disabled(edit.next == nil)
-                        }.font(.subheadline).buttonStyle(.plain).frame(minHeight: 44).disabled(!entry.isValid)
+                        SetSteps(previous: edit.previous.map { destination in { advance(destination, confirming: false) } },
+                                 next: edit.next.map { destination in { advance(destination, confirming: true) } }).disabled(!entry.isValid)
                     }
                     NumericDisplay(entry: $entry, title: edit.title, placeholder: edit.placeholder)
-                    NumericKeys(entry: $entry, step: edit.step, presets: edit.presets)
+                    // A count chip is a whole answer: it is entered and confirmed in one tap.
+                    NumericKeys(entry: $entry, step: edit.step, presets: edit.presets, choose: edit.format == .duration ? nil : { value in
+                        entry.press(.set(value)); finish()
+                    })
                 }.padding(20)
             }.navigationTitle(edit.title).inlineTitle()
                 .toolbar {
                     if !entry.isValid { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { resolved = true; dismiss() } } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done", systemImage: "checkmark") { if commit() { edit.confirm?(); resolved = true; dismiss() } }
+                        Button("Done", systemImage: "checkmark") { finish() }
                             .labelStyle(.iconOnly).disabled(!entry.isValid).keyboardShortcut(.defaultAction)
                     }
                 }
@@ -116,9 +123,9 @@ struct NumberEditor: View {
         .onDisappear {
             guard !resolved else { return }
             let changed = entry.changed
-            if commit(), changed { edit.confirm?() }
+            if commit(), changed { _ = edit.confirm?() }
         }
-        .modifier(KeypadPresentation(height: (edit.presets.isEmpty ? 540 : 590) + (edit.note == nil ? 0 : 20)))
+        .modifier(KeypadPresentation(height: (edit.presets.isEmpty ? 540 : 590) + (edit.note == nil ? 0 : 20) + (edit.plates == nil ? 0 : 20)))
     }
     private func commit() -> Bool {
         guard entry.isValid else { return false }
@@ -127,10 +134,19 @@ struct NumberEditor: View {
         entry = KeypadValue(edit, value: entry.value)
         return true
     }
+    /// Confirms the entry and closes, unless the confirmation asks for another value first.
+    private func finish() {
+        guard commit() else { return }
+        if let follow = edit.confirm?() { show(follow); return }
+        resolved = true; dismiss()
+    }
     private func advance(_ destination: (() -> NumericEdit?)?, confirming: Bool) {
         guard commit() else { return }
-        if confirming { edit.confirm?() }
+        if confirming, let follow = edit.confirm?() { show(follow); return }
         guard let next = destination?() else { return }
+        show(next)
+    }
+    private func show(_ next: NumericEdit) {
         edit = next
         entry = KeypadValue(next)
     }
@@ -171,6 +187,8 @@ struct RepValuesEditor: View {
     @State var plan: SetPlan
     let save: (SetPlan) -> Bool
     var adjacent: ((UUID, Int) -> SetPlan?)? = nil
+    /// The exercise and set, "Bench press, set 2", as the other keypads name them.
+    var context: String? = nil
     @State private var mode: RepTargetMode
     @State private var lower: KeypadValue
     @State private var upper: KeypadValue
@@ -178,8 +196,8 @@ struct RepValuesEditor: View {
     /// Which value the keys type into while a range is shown.
     private enum Bound { case lower, upper, exact }
     @State private var bound = Bound.lower
-    init(plan: SetPlan, save: @escaping (SetPlan) -> Bool, adjacent: ((UUID, Int) -> SetPlan?)? = nil) {
-        _plan = State(initialValue: plan); self.save = save; self.adjacent = adjacent
+    init(plan: SetPlan, context: String? = nil, save: @escaping (SetPlan) -> Bool, adjacent: ((UUID, Int) -> SetPlan?)? = nil) {
+        _plan = State(initialValue: plan); self.save = save; self.adjacent = adjacent; self.context = context
         _mode = State(initialValue: RepTargetMode(plan))
         _lower = State(initialValue: .integer(plan.reps))
         _upper = State(initialValue: .integer(plan.repCeiling))
@@ -208,6 +226,7 @@ struct RepValuesEditor: View {
         DraftEditor(valid: valid, changed: !edited.hasSameTarget(as: plan), save: commit) {
             ScrollView {
                 VStack(spacing: 12) {
+                    if let context { Text(context).font(.subheadline).foregroundStyle(.secondary) }
                     Picker("Target", selection: $mode) { ForEach(RepTargetMode.allCases) { Text($0.rawValue).tag($0) } }
                         .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("reps.mode")
                         .onChange(of: mode) { _, value in
@@ -215,11 +234,8 @@ struct RepValuesEditor: View {
                             if value == .range, upper.value == nil, let low = lower.value { upper = .integer(Int(low) + 2) }
                         }
                     if let adjacent {
-                        HStack {
-                            Button("Previous Set", systemImage: "chevron.left") { advance(-1) }.disabled(adjacent(plan.id, -1) == nil)
-                            Spacer()
-                            Button("Next Set", systemImage: "chevron.right") { advance(1) }.disabled(adjacent(plan.id, 1) == nil)
-                        }.font(.subheadline).buttonStyle(.plain).frame(minHeight: 44).disabled(!valid)
+                        SetSteps(previous: adjacent(plan.id, -1) == nil ? nil : { advance(-1) },
+                                 next: adjacent(plan.id, 1) == nil ? nil : { advance(1) }).disabled(!valid)
                     }
                     switch mode {
                     case .none: EmptyView()
@@ -236,7 +252,7 @@ struct RepValuesEditor: View {
                     if mode == .range && !valid { Text("Maximum reps must be at least the minimum.").font(.footnote).foregroundStyle(.red) }
                 }.padding(20)
             }.navigationTitle("Rep Target").inlineTitle()
-        }.modifier(KeypadPresentation(height: (mode == .range ? 580 : 500) + (adjacent == nil ? 0 : 44)))
+        }.modifier(KeypadPresentation(height: (mode == .range ? 580 : 500) + (adjacent == nil ? 0 : 44) + (context == nil ? 0 : 24)))
     }
     private func commit() -> Bool {
         guard valid else { return false }
@@ -350,6 +366,8 @@ private struct NumericKeys: View {
     @Binding var entry: KeypadValue
     let step: Double
     var presets: [Double] = []
+    /// Takes a preset as the answer, instead of only filling it in.
+    var choose: ((Double) -> Void)? = nil
     private var duration: Bool { if case .duration = entry { return true }; return false }
     var body: some View {
         VStack(spacing: 10) {
@@ -358,11 +376,14 @@ private struct NumericKeys: View {
                 let role: ColorRole = duration ? .rest : .action
                 HStack(spacing: 6) {
                     ForEach(presets, id: \.self) { value in
-                        Button { entry.press(.set(value)) } label: {
+                        // The value on the display is the chosen one, filled.
+                        let chosen = entry.value.map { abs($0 - value) < 0.001 } ?? false
+                        Button { if let choose { choose(value) } else { entry.press(.set(value)) } } label: {
                             Text(duration ? clockText(value) : number(value))
                                 .font(.subheadline.weight(.semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
-                                .frame(maxWidth: .infinity, minHeight: 40).background(palette.wash(role), in: Capsule()).contentShape(Capsule())
-                        }.buttonStyle(.plain).foregroundStyle(palette.color(role))
+                                .foregroundStyle(chosen ? palette.on(role) : palette.color(role))
+                                .frame(maxWidth: .infinity, minHeight: 40).background(chosen ? palette.color(role) : palette.wash(role), in: Capsule()).contentShape(Capsule())
+                        }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
                     }
                 }
             }
@@ -395,6 +416,21 @@ private struct NumericKeys: View {
             if !key.characters.isEmpty, key.characters.allSatisfy({ "0123456789.,".contains($0) }) { entry.press(.digit(key.characters)); return .handled }
             return .ignored
         }
+    }
+}
+
+/// Previous Set and Next Set on a keypad, in the Action color, each chevron on its outer side.
+private struct SetSteps: View {
+    let previous: (() -> Void)?
+    let next: (() -> Void)?
+    var body: some View {
+        HStack {
+            Button { previous?() } label: { HStack(spacing: 6) { Image(systemName: "chevron.left"); Text("Previous Set") } }
+                .disabled(previous == nil).accessibilityLabel("Previous Set")
+            Spacer()
+            Button { next?() } label: { HStack(spacing: 6) { Text("Next Set"); Image(systemName: "chevron.right") } }
+                .disabled(next == nil).accessibilityLabel("Next Set")
+        }.font(.subheadline.weight(.medium)).buttonStyle(.borderless).frame(minHeight: 44)
     }
 }
 
