@@ -81,6 +81,7 @@ struct SettingsView: View {
                 Toggle(isOn: setting(\.showsGestureHints)) { TileLabel(title: "Gesture Hints", symbol: "hand.draw.fill", color: palette.action) }.accessibilityIdentifier("settings.hints")
                 Toggle(isOn: setting(\.keepAwake)) { TileLabel(title: "Keep Screen On During Workouts", symbol: "sun.max.fill", color: .orange) }
             }
+            ProgressSettingsSection()
             Section("Plates") {
                 NumberRow("Bar Weight (\(store.data.settings.unit.rawValue))", value: Binding(get: { store.data.settings.barWeight }, set: { value in store.perform { $0.settings.barWeight = value } }), factor: store.data.settings.unit.kilograms(1))
                 NavigationLink { PlateInventoryView() } label: { TileLabel(title: "Plate Sizes", symbol: "circle.circle.fill", color: .gray) }

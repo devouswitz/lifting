@@ -22,6 +22,8 @@ struct ProgressView: View {
     /// Charted lifts switched off from the legend.
     @AppStorage("progress.hiddenLifts") private var hiddenLifts = ""
     @State private var view = ProgressMode.exercises
+    @AppStorage("progress.scale") private var scale = ChartScale.change
+    @State private var choosingLifts = false
 
     var body: some View {
         let history = ProgressHistory.current(store.data, programID: selectedProgramID, includeHidden: false)
@@ -72,9 +74,11 @@ struct ProgressView: View {
             }.card(padding: 16)
         } else {
             switch layout {
-            case .lifts, .week:
+            case .lifts:
                 RecordsCard(history: history, programID: selectedProgramID)
                 LiftsCard(history: history, programID: selectedProgramID, range: $range)
+            case .week:
+                WeekReview(programID: selectedProgramID)
             case .chart:
                 chartCard(history)
                 RecordsCard(history: history, programID: selectedProgramID)
@@ -113,18 +117,35 @@ extension ProgressView {
     @ViewBuilder private func chartCard(_ history: ProgressHistory) -> some View {
         let lifts = chartedLifts(history)
         let tracks = history.liftTracks(lifts.filter(\.on).map { ($0.slot, $0.exercise) }, metric: metric, range: range)
+        // Lifts on their own scales share one axis as change from the start of the range.
+        let scalable = [.weight, .estimatedMax, .volume].contains(metric) && lifts.filter(\.on).count > 1
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                liftMenu(lifts, history: history)
+                Button { choosingLifts = true } label: {
+                    HStack(spacing: 4) {
+                        Text(lifts.isEmpty ? "Choose lifts" : "\(lifts.filter(\.on).count) of \(lifts.count) lifts").lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                    }
+                }.accessibilityLabel("Charted lifts").accessibilityIdentifier("progress.lifts")
                 Spacer(minLength: 8)
+                if scalable {
+                    Picker("Scale", selection: $scale) { ForEach(ChartScale.allCases) { Text($0.title).tag($0) } }
+                        .labelsHidden().pickerStyle(.menu).accessibilityIdentifier("progress.scale")
+                }
                 ProgressMetricPicker(metric: $metric, metrics: [.estimatedMax, .weight, .volume, .topReps, .reps])
             }
             ProgressRangePicker(range: $range)
             ProgressLineChart(tracks: tracks, metric: metric, unit: store.data.settings.unit, height: 270, showsLegend: false, labelsLineEnds: true,
+                              scale: scalable ? scale : .actual,
                               emptyText: lifts.isEmpty ? "Choose lifts to chart from the menu above." : "Turn on a lift below to chart it.")
-            liftLegend(lifts, showsLightDays: tracks.contains { track in track.points.contains { track.light.contains($0.id) } })
+            liftLegend(lifts, highReps: metric == .estimatedMax && !(scalable && scale == .change) ? Set(tracks.filter(\.highReps).map(\.id)) : [],
+                       showsLightDays: tracks.contains { track in track.points.contains { track.light.contains($0.id) } })
         }
         .card()
+        .sheet(isPresented: $choosingLifts) {
+            LiftPicker(lifts: history.lifts, charted: Set(lifts.map(\.exercise.id)), limit: Self.liftLimit) { id, charted in setCharted(id, charted) }
+                .environment(\.palette, palette)
+        }
     }
 
     /// The charted lifts logged in the current program filter, in slot order.
@@ -174,34 +195,15 @@ extension ProgressView {
         save(slots, hidden: hidden)
     }
 
-    private func liftMenu(_ lifts: [ChartedLift], history: ProgressHistory) -> some View {
-        let charted = Set(lifts.map(\.exercise.id))
-        let full = slots.compactMap { $0 }.count >= Self.liftLimit
-        return Menu {
-            Section("Chart up to \(Self.liftLimit) lifts") {
-                ForEach(history.lifts) { exercise in
-                    Toggle(exercise.name, isOn: Binding(get: { charted.contains(exercise.id) }, set: { setCharted(exercise.id, $0) }))
-                        .disabled(full && !charted.contains(exercise.id))
-                }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text(lifts.isEmpty ? "Choose lifts" : "\(lifts.filter(\.on).count) of \(lifts.count) lifts").lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
-            }
-        }
-        .accessibilityLabel("Charted lifts").accessibilityIdentifier("progress.lifts")
-    }
-
     /// The legend doubles as the switch for each charted lift.
-    private func liftLegend(_ lifts: [ChartedLift], showsLightDays: Bool) -> some View {
+    private func liftLegend(_ lifts: [ChartedLift], highReps: Set<UUID>, showsLightDays: Bool) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], alignment: .leading, spacing: 2) {
             ForEach(lifts, id: \.exercise.id) { lift in
                 let color = progressColor(lift.slot, scheme: scheme)
                 Button { toggleShown(lift.exercise.id) } label: {
                     HStack(spacing: 7) {
                         Circle().fill(lift.on ? color : .clear).overlay(Circle().strokeBorder(lift.on ? color : Color.secondary.opacity(0.6), lineWidth: 1.5)).frame(width: 9, height: 9)
-                        Text(lift.exercise.name).font(.footnote).foregroundStyle(lift.on ? Color.primary : Color.secondary).lineLimit(1)
+                        Text(highReps.contains(lift.exercise.id) ? "\(lift.exercise.name) (high reps)" : lift.exercise.name).font(.footnote).foregroundStyle(lift.on ? Color.primary : Color.secondary).lineLimit(1)
                     }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -214,5 +216,46 @@ extension ProgressView {
                 }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).accessibilityElement(children: .combine)
             }
         }
+    }
+}
+
+/// Chooses the charted lifts from a searchable list, up to the limit.
+private struct LiftPicker: View {
+    @Environment(\.dismiss) private var dismiss
+    let lifts: [Exercise]
+    @State var charted: Set<UUID>
+    let limit: Int
+    let change: (UUID, Bool) -> Void
+    @State private var search = ""
+
+    var body: some View {
+        let shown = lifts.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+        NavigationStack {
+            ThemedForm {
+                Section {
+                    if shown.isEmpty { Text("No matching exercises.").foregroundStyle(.secondary) }
+                    ForEach(shown) { exercise in
+                        let on = charted.contains(exercise.id)
+                        Button {
+                            if on { charted.remove(exercise.id) } else { charted.insert(exercise.id) }
+                            change(exercise.id, !on)
+                        } label: {
+                            HStack {
+                                Text(exercise.name).foregroundStyle(Color.primary)
+                                Spacer()
+                                if on { Image(systemName: "checkmark").fontWeight(.semibold) }
+                            }.contentShape(Rectangle())
+                        }
+                        .disabled(!on && charted.count >= limit)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                } footer: { Text("Chart up to \(limit) lifts.") }
+            }
+            .formStyle(.grouped)
+            .searchable(text: $search, prompt: "Search lifts")
+            .navigationTitle("Chart Lifts").inlineTitle()
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button { dismiss() } label: { Image(systemName: "checkmark") }.accessibilityLabel("Done") } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
