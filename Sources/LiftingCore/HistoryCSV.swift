@@ -148,7 +148,8 @@ public extension TrainingData {
                 let taken = routines.contains { $0.slots.contains { $0.variantID == track.id } }
                 let planID = taken ? copyPlan(track, label: [program(programID)?.name, routines[r].name].compactMap { $0 }.joined(separator: " · ")) : track.id
                 if let index = variants.firstIndex(where: { $0.id == planID }) {
-                    let base = item.sets.first(where: { $0.plan.kind == .working || $0.plan.kind == .failure || $0.plan.kind == .myoActivation })?.weight ?? item.sets.first(where: { $0.plan.kind != .warmup })?.weight ?? 0
+                    // A bodyweight exercise's logged weight is added or assisted load, kept as each set's fixed load.
+                    let base = item.mode == .bodyweight ? 0 : item.sets.first(where: { $0.plan.kind == .working || $0.plan.kind == .failure || $0.plan.kind == .myoActivation })?.weight ?? item.sets.first(where: { $0.plan.kind != .warmup })?.weight ?? 0
                     variants[index].workingWeight = base
                     variants[index].sets = item.sets.map { logged in
                         var plan = logged.plan; plan.id = UUID()

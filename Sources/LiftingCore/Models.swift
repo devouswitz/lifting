@@ -239,8 +239,11 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
             return set
         }
     }
+    /// The load working sets are built from. A bodyweight exercise's entries are added or assisted weight,
+    /// not a working weight, so its working weight stays as planned.
     public func workingLoad(fallback: Double) -> Double {
-        sets.first(where: { $0.plan.kind != .warmup && $0.plan.load != .none })?.weight ?? workingWeight ?? fallback
+        guard mode != .bodyweight else { return workingWeight ?? fallback }
+        return sets.first(where: { $0.plan.kind != .warmup && $0.plan.load != .none })?.weight ?? workingWeight ?? fallback
     }
     /// Rest after a logged set: its own rest, else warm-up rest, else the longer rest after a missed target
     /// when one is set, else the exercise's rest.

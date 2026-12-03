@@ -2683,4 +2683,68 @@ extension TrainingTests {
         try data.skipNextDay(in: programID)
         XCTAssertNoThrow(try data.validated())
     }
+
+    func testAssistedLoadSavedToPlanStaysEditable() throws {
+        let pullup = Exercise(name: "Assisted pull-up", muscle: "Back", equipment: "Machine", mode: .bodyweight)
+        let plan = Variant.standard(for: pullup, label: "Day")
+        var (data, day) = oneDayLibrary([pullup], [plan])
+        try data.start(routineID: day.id)
+        var item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(-20, exerciseID: item.id, setID: item.sets[0].id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [-20, -20, -20])
+        try data.saveSessionPlan(item.id)
+        for set in data.activeSession!.exercises[0].sets { try data.toggleSet(exerciseID: item.id, setID: set.id) }
+        try data.finish()
+        XCTAssertNoThrow(try data.validated())
+        // Next workout: less assistance on the first set.
+        try data.start(routineID: day.id)
+        item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(-15, exerciseID: item.id, setID: item.sets[0].id)
+        // AppStore.perform runs validated() after every change; this is the check that rejected the edit.
+        XCTAssertNoThrow(try data.validated())
+        XCTAssertEqual(data.activeSession!.exercises[0].workingWeight ?? 0, 0, accuracy: 0.001)
+        // Later untouched sets follow, as they did in the first workout.
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [-15, -15, -15])
+    }
+
+    func testBodyweightAddedLoadClearedTodayIsClearedInPlan() throws {
+        let dip = Exercise(name: "Dip", muscle: "Chest", equipment: "Bodyweight", mode: .bodyweight)
+        let plan = Variant.standard(for: dip, label: "Day")
+        var (data, day) = oneDayLibrary([dip], [plan])
+        try data.start(routineID: day.id)
+        var item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(10, exerciseID: item.id, setID: item.sets[0].id)
+        try data.saveSessionPlan(item.id)
+        data.activeSession = nil
+        try data.start(routineID: day.id)
+        item = data.activeSession!.exercises[0]
+        // Bodyweight only today: empty means bodyweight only.
+        for set in item.sets { try data.setLoggedWeight(nil, exerciseID: item.id, setID: set.id) }
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [nil, nil, nil])
+        try data.saveSessionPlan(item.id)
+        data.activeSession = nil
+        try data.start(routineID: day.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [nil, nil, nil])
+    }
+
+    func testProgramFromAssistedHistoryKeepsTheAssistance() throws {
+        let pullup = Exercise(name: "Assisted pull-up", muscle: "Back", equipment: "Machine", mode: .bodyweight)
+        let plan = Variant.standard(for: pullup, label: "Day")
+        var (source, day) = oneDayLibrary([pullup], [plan])
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        try source.start(routineID: day.id, now: start)
+        let item = source.activeSession!.exercises[0]
+        try source.setLoggedWeight(-20, exerciseID: item.id, setID: item.sets[0].id)
+        for set in source.activeSession!.exercises[0].sets { try source.toggleSet(exerciseID: item.id, setID: set.id, now: start.addingTimeInterval(60)) }
+        try source.finish(now: start.addingTimeInterval(600))
+        let bundle = try HistoryCSV.decode(HistoryCSV.export(source))
+        var target = TrainingData.starter()
+        try target.importHistory(bundle)
+        try target.createProgramFromHistory(bundle, name: "Rebuilt")
+        XCTAssertNoThrow(try target.validated())
+        let rebuilt = try XCTUnwrap(target.activeProgram?.dayIDs.first.flatMap(target.routine)?.slots.first.flatMap { target.variant($0.variantID) })
+        XCTAssertEqual(rebuilt.workingWeight, 0)
+        try target.start(routineID: target.activeProgram!.dayIDs[0])
+        XCTAssertEqual(target.activeSession!.exercises[0].sets.map(\.weight), [-20, -20, -20])
+    }
 }
