@@ -233,14 +233,21 @@ public extension TrainingData {
         }
     }
 
+    /// A set about to be logged: its values are in range and something was entered or targeted.
     static func validateLoggedSet(_ set: LoggedSet) throws {
+        try validateSetValues(set)
+        guard set.reps != nil || set.seconds != nil || set.meters != nil || set.rpe != nil || set.weight != nil || set.plan.reps != nil || set.plan.amrap else { throw TrainingError.invalid("Enter reps, time, distance, weight, or RPE.") }
+    }
+
+    /// Range checks for any stored set. A pending set may be empty: a day can plan a set whose values are
+    /// filled in only when it is done, so emptiness is checked when a set is logged, not when it is stored.
+    static func validateSetValues(_ set: LoggedSet) throws {
         if let weight = set.weight, !weight.isFinite || abs(weight) > 10_000_000 { throw TrainingError.invalid("Enter a valid weight.") }
         for value in [set.seconds, set.meters].compactMap({ $0 }) {
             guard value.isFinite && value >= 0 && value <= 10_000_000 else { throw TrainingError.invalid("Enter a valid nonnegative value.") }
         }
         if let reps = set.reps, !(0...10000).contains(reps) { throw TrainingError.invalid("Reps must be between 0 and 10,000.") }
         if let rpe = set.rpe, !rpe.isFinite || !(0...10).contains(rpe) { throw TrainingError.invalid("RPE must be between 0 and 10.") }
-        guard set.reps != nil || set.seconds != nil || set.meters != nil || set.rpe != nil || set.weight != nil || set.plan.reps != nil || set.plan.amrap else { throw TrainingError.invalid("Enter reps, time, distance, weight, or RPE.") }
     }
 
     func validated() throws -> TrainingData {
@@ -294,7 +301,7 @@ public extension TrainingData {
             for item in session.exercises {
                 guard group(item.group, rest: item.groupRestSeconds, transition: item.transitionSeconds), (item.muscle?.count ?? 0) <= 200, (item.secondaryMuscles ?? []).count <= 50, (item.secondaryMuscles ?? []).allSatisfy({ $0.count <= 200 }) else { throw TrainingError.invalid("Invalid workout muscle or group settings.") }
                 guard variant(item.variantID)?.exerciseID == item.exerciseID, exercise(item.exerciseID) != nil, unique(item.sets), (0...86400).contains(item.restSeconds), number(item.timerElapsed), item.workingWeight.map({ number($0) }) ?? true, item.roundingIncrement.map({ number($0) }) ?? true, item.sets.allSatisfy({ $0.plan.isValid }) else { throw TrainingError.invalid("A session references a missing exercise or variant.") }
-                for set in item.sets { try Self.validateLoggedSet(set) }
+                for set in item.sets { try set.completedAt == nil ? Self.validateSetValues(set) : Self.validateLoggedSet(set) }
             }
         }
         guard sessions.allSatisfy({ $0.endedAt != nil }), activeSession?.endedAt == nil,

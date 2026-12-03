@@ -2640,3 +2640,47 @@ final class TrainingTests: XCTestCase {
         XCTAssertNoThrow(try data.validated())
     }
 }
+
+// Core training and data fixes after the Build 25 review.
+extension TrainingTests {
+    /// One day holding the given plans, linked as one group when `group` is set.
+    private func oneDayLibrary(_ exercises: [Exercise], _ variants: [Variant], group: String = "") -> (TrainingData, Routine) {
+        var data = TrainingData()
+        data.exercises = exercises; data.variants = variants
+        var day = Routine(name: "Day")
+        for variant in variants {
+            var slot = RoutineSlot(variantID: variant.id, group: group)
+            if !group.isEmpty { slot.groupRestSeconds = 90; slot.transitionSeconds = 0 }
+            day.slots.append(slot)
+        }
+        data.routines = [day]
+        return (data, day)
+    }
+
+    func testDayWithUntargetedSetsCanStartAndBeSkipped() throws {
+        // A run logged by distance only: the 20:00 time and RPE 6 targets cleared in the day editor.
+        let run = Exercise(name: "Run", muscle: "Cardio", mode: .cardio)
+        var runPlan = Variant.standard(for: run, label: "Day")
+        runPlan.sets[0].seconds = nil; runPlan.sets[0].rpe = nil
+        var (data, day) = oneDayLibrary([run], [runPlan])
+        XCTAssertNoThrow(try data.validated())
+        try data.start(routineID: day.id)
+        XCTAssertNoThrow(try data.validated())
+        // A new lift whose sets were set to No count before any weight was entered.
+        let press = Exercise(name: "Press", muscle: "Shoulders", equipment: "Barbell")
+        var pressPlan = Variant.standard(for: press, label: "Day")
+        for index in pressPlan.sets.indices { pressPlan.sets[index].reps = nil; pressPlan.sets[index].repCeiling = nil }
+        (data, day) = oneDayLibrary([press], [pressPlan])
+        XCTAssertNoThrow(try data.validated())
+        try data.start(routineID: day.id)
+        XCTAssertNoThrow(try data.validated())
+        // An empty set still cannot be checked off.
+        let item = data.activeSession!.exercises[0]
+        XCTAssertThrowsError(try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id))
+        // Skip Workout on the same day trips the same check.
+        data.activeSession = nil
+        let programID = try data.createProgram(name: "Block", templateIDs: [day.id])
+        try data.skipNextDay(in: programID)
+        XCTAssertNoThrow(try data.validated())
+    }
+}
