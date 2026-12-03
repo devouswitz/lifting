@@ -35,8 +35,10 @@ public extension TrainingData {
             advanceLinkedFlow(after: exerciseID, setID: setID, now: now)
             if settings.ordersExercisesAsLogged { orderAsLogged(exercise: e) }
         } else {
+            // The rest belongs to the latest logged set; unchecking an earlier set leaves it running.
+            let latest = activeSession!.exercises.flatMap(\.sets).compactMap(\.completedAt).max()
+            if activeSession!.exercises[e].sets[s].completedAt == latest { restDeadline = nil }
             activeSession!.exercises[e].sets[s].completedAt = nil
-            restDeadline = nil
             resumeMyoCluster(exercise: e, set: s)
         }
     }
@@ -174,7 +176,6 @@ public extension TrainingData {
            let s = routines[r].slots.firstIndex(where: { $0.id == old.slotID }) {
             routines[r].slots[s].variantID = replacement.id
         }
-        restDeadline = nil
     }
 
     /// The track an exercise uses when it stands in for another. Returning to an exercise resumes

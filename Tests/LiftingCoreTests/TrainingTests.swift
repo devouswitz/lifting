@@ -1530,6 +1530,44 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.variants[i].workingWeight, after)
     }
 
+    func testEditingAnotherExerciseKeepsTheRunningRest() throws {
+        var data = TrainingData.starter()
+        let now = Date(timeIntervalSince1970: 1000)
+        try data.start(routineID: data.routines[0].id, now: now)
+        let first = data.activeSession!.exercises[0], second = data.activeSession!.exercises[1]
+        try data.toggleSet(exerciseID: first.id, setID: first.sets[0].id, now: now)
+        let rest = try XCTUnwrap(data.restDeadline)
+        // Swap, warm-ups, link, and unlink on the next exercise leave the rest of the set just logged running.
+        let other = data.exercises.first { $0.id != second.exerciseID && $0.mode == second.mode }!
+        try data.substitute(sessionExerciseID: second.id, with: other.id, future: false)
+        XCTAssertEqual(data.restDeadline, rest)
+        let swapped = data.activeSession!.exercises[1]
+        try data.applyWarmups([SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 8, repCeiling: nil)], toSessionExercises: [swapped.id])
+        XCTAssertEqual(data.restDeadline, rest)
+        try data.linkSessionExercises([first.id, swapped.id], rest: 90)
+        XCTAssertEqual(data.restDeadline, rest)
+        data.unlinkSessionGroup(data.activeSession!.exercises[0].group!)
+        XCTAssertEqual(data.restDeadline, rest)
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testUncheckingAnEarlierSetKeepsTheRestOfTheLatestOne() throws {
+        var data = TrainingData.starter()
+        let now = Date(timeIntervalSince1970: 1000)
+        try data.start(routineID: data.routines[0].id, now: now)
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: now.addingTimeInterval(60))
+        let rest = try XCTUnwrap(data.restDeadline)
+        // The first set was not the latest, so the rest after the second keeps running.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now.addingTimeInterval(70))
+        XCTAssertEqual(data.restDeadline, rest)
+        XCTAssertNil(data.activeSession!.exercises[0].sets[0].completedAt)
+        // Unchecking the latest set ends its rest.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: now.addingTimeInterval(80))
+        XCTAssertNil(data.restDeadline)
+    }
+
     func testRestDeadlineAndUndo() throws {
         var data = TrainingData.starter()
         let now = Date(timeIntervalSince1970: 1000)

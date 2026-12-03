@@ -45,7 +45,6 @@ public extension TrainingData {
             guard session.exercises.filter({ ids.contains($0.id) }).allSatisfy({ $0.slotID != nil }), slots.count >= 2 else { throw TrainingError.invalid("Save added exercises to the day before linking future sessions.") }
             try linkRoutineExercises(routineID: routineID, slots: slots, rest: rest, transition: transition)
         }
-        restDeadline = nil
     }
     mutating func unlinkSessionGroup(_ group: String, saveFuture: Bool = false) {
         guard let session = activeSession else { return }
@@ -58,7 +57,6 @@ public extension TrainingData {
                 for i in routines[index].slots.indices where slots.contains(routines[index].slots[i].id) { routines[index].slots[i].group = ""; routines[index].slots[i].groupRestSeconds = nil; routines[index].slots[i].transitionSeconds = nil }
             }
         }
-        restDeadline = nil
     }
     mutating func advanceLinkedFlow(after exerciseID: UUID, setID: UUID, now: Date) {
         guard let session = activeSession, let current = session.exercises.first(where: { $0.id == exerciseID }),
