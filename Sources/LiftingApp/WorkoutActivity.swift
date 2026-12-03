@@ -19,7 +19,7 @@ final class WorkoutActivity {
     /// Shows the workout as it stands now, or ends the activity when there is none. Only the newest state
     /// is sent; a call made while another is being applied replaces it.
     func show(_ data: TrainingData, restStartedAt: Date?) {
-        wanted = data.activeSession.map { Target(attributes: Self.attributes($0, data.settings), state: Self.state($0, data, restStartedAt)) }
+        wanted = data.activeSession.map { Target(attributes: Self.attributes(data.settings), state: Self.state($0, data, restStartedAt)) }
         guard !running else { return }
         running = true
         Task {
@@ -52,9 +52,9 @@ final class WorkoutActivity {
         }
     }
 
-    private static func attributes(_ session: Session, _ settings: LiftingCore.Settings) -> WorkoutActivityAttributes {
+    private static func attributes(_ settings: LiftingCore.Settings) -> WorkoutActivityAttributes {
         let colors = settings.colors ?? ColorTheme()
-        return WorkoutActivityAttributes(name: session.name, restLight: colors.hex(.rest, dark: false), restDark: colors.hex(.rest, dark: true))
+        return WorkoutActivityAttributes(restLight: colors.hex(.rest, dark: false), restDark: colors.hex(.rest, dark: true))
     }
 
     private static func state(_ session: Session, _ data: TrainingData, _ restStartedAt: Date?) -> WorkoutActivityAttributes.ContentState {
@@ -62,7 +62,7 @@ final class WorkoutActivity {
         let paused = (session.pauses ?? []).reduce(0) { $0 + $1.duration }
         // After a relaunch the rest's start is the set that began it.
         let restStart = restStartedAt ?? session.exercises.flatMap(\.sets).compactMap(\.completedAt).max()
-        return .init(exercise: next?.exercise.name, detail: next.map { nextSetText($0, unit: data.settings.unit) },
+        return .init(name: session.name, exercise: next?.exercise.name, detail: next.map { nextSetText($0, unit: data.settings.unit) },
                      completed: session.completedSets, total: session.totalSets,
                      restStart: data.restDeadline.flatMap { _ in restStart }, restEnd: data.restDeadline,
                      clockStart: session.startedAt.addingTimeInterval(paused),
