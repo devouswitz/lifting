@@ -65,6 +65,9 @@ struct WeekReview: View {
         .accessibilityIdentifier("week.card")
     }
 
+    /// The week's start up to, not including, the next week's.
+    private func inWeek(_ date: Date, _ week: DateInterval) -> Bool { date >= week.start && date < week.end }
+
     private func move(_ weeks: Int) {
         week = calendar.date(byAdding: .weekOfYear, value: weeks, to: week) ?? week
     }
@@ -119,7 +122,7 @@ struct WeekReview: View {
     // MARK: Records
 
     private func recordsCard(_ history: ProgressHistory, shown: DateInterval) -> some View {
-        let records = history.recordFeed().filter { shown.contains($0.date) }
+        let records = history.recordFeed().filter { inWeek($0.date, shown) }
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Records").font(.headline)
@@ -147,12 +150,12 @@ struct WeekReview: View {
     private func weekLifts(_ history: ProgressHistory, shown: DateInterval) -> [WeekLift] {
         let unit = store.data.settings.unit
         var order: [UUID] = []
-        for session in history.data.sessions.filter({ shown.contains($0.startedAt) && $0.skipped != true }).sorted(by: { $0.startedAt < $1.startedAt }) {
+        for session in history.data.sessions.filter({ inWeek($0.startedAt, shown) && $0.skipped != true }).sorted(by: { $0.startedAt < $1.startedAt }) {
             for item in session.exercises where item.mode != .cardio && !item.comparableSets.isEmpty && !order.contains(item.exerciseID) { order.append(item.exerciseID) }
         }
         return order.compactMap { id in
             let series = history.liftSeries(id)
-            guard let index = series.sessions.lastIndex(where: { shown.contains($0.date) }) else { return nil }
+            guard let index = series.sessions.lastIndex(where: { inWeek($0.date, shown) }) else { return nil }
             let latest = series.sessions[index]
             let sessions = history.data(for: id).sessions
             let item = sessions.first { $0.id == latest.id }?.exercises.first { $0.exerciseID == id }

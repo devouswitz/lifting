@@ -173,7 +173,7 @@ struct ExerciseProgress: View {
     /// 60 days before it, so one heavy morning does not move it.
     private func bodyWeightRatio(_ series: LiftSeries) -> Double? {
         guard series.basis == .estimatedMax, let point = series.latestPoint else { return nil }
-        guard let average = store.data.bodyWeightTrend(since: point.date.addingTimeInterval(-60 * 86_400)).last(where: { $0.date <= point.date })?.average, average > 0 else { return nil }
+        guard let average = BodyWeightHistory.current(store.data.bodyWeights).trend.last(where: { $0.date <= point.date && $0.date >= point.date.addingTimeInterval(-60 * 86_400) })?.average, average > 0 else { return nil }
         return point.value / average
     }
 
@@ -299,7 +299,7 @@ struct HiddenExercisesView: View {
                         Button("Show") { store.setHiddenFromProgress(exercise.id, false) }.buttonStyle(.borderless).accessibilityLabel("Show \(exercise.name) in Progress")
                     }
                 }
-            } footer: { Text("Hidden exercises are left out of the Progress chart and records. Their history is kept.") }
+            } footer: { Text("Hidden exercises are left out of Lifts, the chart, and records. Their history is kept and still counts in Muscles and Cardio.") }
         }
         .formStyle(.grouped).navigationTitle("Hidden Exercises").inlineTitle()
     }

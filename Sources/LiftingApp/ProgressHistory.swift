@@ -23,6 +23,7 @@ import LiftingCore
     private var rowCache: [ProgressRange: [LiftRow]] = [:]
     private var feedCache: [LiftRecord]?
     private var creditCache: [MuscleCredit]?
+    private var muscleNameCache: [String]?
     private var weeklyCache: [WeeklyKey: (current: [String: Double], previous: [String: Double]?)] = [:]
     private var muscleBucketCache: [MuscleBucketKey: [MuscleBucket]] = [:]
     private var effortCache: [UUID: [CardioEffort]] = [:]
@@ -164,6 +165,21 @@ import LiftingCore
         let credits = data.muscleCredits()
         creditCache = credits
         return credits
+    }
+
+    /// Muscles in use: logged, assigned to an exercise, or targeted by default; Cardio is left out.
+    var muscleNames: [String] {
+        if let muscleNameCache { return muscleNameCache }
+        var names = Set(MuscleGroups.targeted)
+        for credit in credits { names.insert(credit.primary); names.formUnion(credit.secondary) }
+        for exercise in data.exercises where exercise.mode != .cardio {
+            names.insert(MuscleGroups.clean(exercise.muscle))
+            names.formUnion((exercise.secondaryMuscles ?? []).map(MuscleGroups.clean))
+        }
+        names.remove("Cardio")
+        let sorted = MuscleGroups.sorted(Array(names))
+        muscleNameCache = sorted
+        return sorted
     }
 
     /// Sets per muscle over the `days` before now, and the period before (`Array.weeklySets`).

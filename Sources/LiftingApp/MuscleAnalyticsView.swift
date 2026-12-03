@@ -175,13 +175,13 @@ struct MuscleRow: Identifiable {
     var id: String { name }
 }
 
-enum MuscleRows {
+@MainActor enum MuscleRows {
     /// Every muscle with a target, even at zero, and any muscle with sets now or before, in body order. The
     /// scale reaches the largest value, earlier value, or target, plus a tenth, rounded up to a multiple of 5.
     static func make(current: [String: Double], previous: [String: Double]?, settings: LiftingCore.Settings, history: ProgressHistory) -> (rows: [MuscleRow], scale: Double) {
         var names = Set(current.keys)
         if let previous { names.formUnion(previous.keys) }
-        names.formUnion(MuscleTargetsView.muscles(history: history).filter { settings.muscleTarget(for: $0) != nil })
+        names.formUnion(history.muscleNames.filter { settings.muscleTarget(for: $0) != nil })
         let rows = MuscleGroups.sorted(Array(names)).map { name in
             MuscleRow(name: name, value: current[name] ?? 0, previous: previous.map { $0[name] ?? 0 }, target: settings.muscleTarget(for: name))
         }

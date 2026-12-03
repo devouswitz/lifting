@@ -183,18 +183,6 @@ struct MuscleTargetsView: View {
     @EnvironmentObject var store: AppStore
     @State private var draft: MuscleTarget?
 
-    /// Muscles in use: logged, assigned to an exercise, or targeted by default.
-    static func muscles(history: ProgressHistory) -> [String] {
-        var names = Set(MuscleGroups.targeted)
-        for credit in history.credits { names.insert(credit.primary); names.formUnion(credit.secondary) }
-        for exercise in history.data.exercises where exercise.mode != .cardio {
-            names.insert(MuscleGroups.clean(exercise.muscle))
-            names.formUnion((exercise.secondaryMuscles ?? []).map(MuscleGroups.clean))
-        }
-        names.remove("Cardio")
-        return MuscleGroups.sorted(Array(names))
-    }
-
     var body: some View {
         let settings = store.data.settings
         let target = draft ?? settings.defaultMuscleTarget
@@ -206,7 +194,7 @@ struct MuscleTargetsView: View {
                 Text("Used for \(MuscleGroups.targeted.formatted(.list(type: .and))) unless a muscle has its own. 10 to 20 is a common estimate for muscle growth, not a rule.")
             }
             Section("Muscles") {
-                ForEach(Self.muscles(history: ProgressHistory.current(store.data)), id: \.self) { muscle in
+                ForEach(ProgressHistory.current(store.data).muscleNames, id: \.self) { muscle in
                     NavigationLink { MuscleTargetEditor(muscle: muscle) } label: {
                         HStack {
                             Text(muscle)
