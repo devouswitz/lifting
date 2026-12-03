@@ -245,7 +245,7 @@ struct WorkoutButtons: View {
         } else if let exerciseID = context.state.exerciseID, let setID = context.state.setID {
             Button(intent: CompleteSetIntent(exerciseID: exerciseID, setID: setID)) {
                 ButtonLabel(text: "Complete Set", symbol: "checkmark", ink: colors.onCompleted, fill: colors.completed)
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).accessibilityLabel("Complete Set")
         }
     }
     /// "15" or "1m", as on the rest bar in the app.
