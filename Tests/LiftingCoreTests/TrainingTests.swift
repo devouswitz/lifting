@@ -2719,6 +2719,62 @@ final class TrainingTests: XCTestCase {
         XCTAssertNil(data.activeSession?.nextSet)
     }
 
+    func testCompleteSetLogsOnlyTheSetTheLockScreenNamed() throws {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let named = try XCTUnwrap(data.activeSession?.nextSet)
+        XCTAssertEqual(data.activeSession?.pendingSet(exerciseID: named.exercise.id, setID: named.set.id)?.id, named.set.id)
+        try data.toggleSet(exerciseID: named.exercise.id, setID: named.set.id)
+        XCTAssertNotNil(data.activeSession?.exercises[0].sets[0].completedAt)
+        // A second tap from an activity not yet redrawn finds nothing to log, so it cannot uncheck the set.
+        XCTAssertNil(data.activeSession?.pendingSet(exerciseID: named.exercise.id, setID: named.set.id))
+        let next = try XCTUnwrap(data.activeSession?.nextSet)
+        XCTAssertEqual(next.set.id, data.activeSession!.exercises[0].sets[1].id)
+        XCTAssertEqual(data.activeSession?.pendingSet(exerciseID: next.exercise.id, setID: next.set.id)?.id, next.set.id)
+        // A set removed in the app is not logged either.
+        data.removeSessionExercise(next.exercise.id)
+        XCTAssertNil(data.activeSession?.pendingSet(exerciseID: next.exercise.id, setID: next.set.id))
+        // A range set logged from the Lock Screen fills its count as the check does.
+        let row = data.activeSession!.exercises[0]
+        var range = row.sets[0]
+        range.plan.reps = 8; range.plan.repCeiling = 12; range.reps = nil
+        data.activeSession!.exercises[0].sets[0] = range
+        XCTAssertEqual(data.activeSession?.pendingSet(exerciseID: row.id, setID: range.id)?.filledReps(previous: nil), 8)
+        try data.toggleSet(exerciseID: row.id, setID: range.id)
+        XCTAssertEqual(data.activeSession?.exercises[0].sets[0].reps, 8)
+    }
+
+    func testStartNextWorkoutStartsTheLoadedProgramsNextDayOrOpensTheRunningOne() throws {
+        var data = TrainingData.starter()
+        let program = try XCTUnwrap(data.activeProgram)
+        let day = try XCTUnwrap(program.nextDayID)
+        XCTAssertEqual(data.nextWorkout, .start(day))
+        try data.start(routineID: day)
+        XCTAssertEqual(data.nextWorkout, .resume)
+        data.activeSession = Session(name: Session.unplannedName)
+        XCTAssertEqual(data.nextWorkout, .resume)
+        data.activeSession = nil
+        let routine = try XCTUnwrap(data.routines.firstIndex { $0.id == day })
+        data.routines[routine].slots = []
+        XCTAssertEqual(data.nextWorkout, .unavailable("Add an exercise to \(data.routines[routine].name) first."))
+        data.activeProgramID = nil
+        XCTAssertEqual(data.nextWorkout, .unavailable("Load a program in Setform first."))
+    }
+
+    func testLogBodyWeightReadsTheAppsUnit() throws {
+        var data = TrainingData.starter()
+        data.settings.unit = .lb
+        let date = Date(timeIntervalSince1970: 1_792_000_000)
+        let entry = try data.logBodyWeight(180, at: date)
+        XCTAssertEqual(entry.kilograms, 81.6466, accuracy: 0.0001)
+        XCTAssertEqual(data.bodyWeight(at: date) ?? 0, 81.6466, accuracy: 0.0001)
+        data.settings.unit = .kg
+        try data.logBodyWeight(80, at: date.addingTimeInterval(60))
+        XCTAssertEqual(data.bodyWeights.map(\.kilograms).last, 80)
+        XCTAssertThrowsError(try data.logBodyWeight(0))
+        XCTAssertEqual(data.bodyWeights.count, 2)
+    }
+
     func testChangingSetTypeAcrossWarmupsDropsTheSetsOwnRest() {
         var plan = SetPlan(reps: 8, repCeiling: 12, restSeconds: 180)
         plan.changeType(to: .warmup)
