@@ -139,7 +139,7 @@ struct DayRoute: Hashable { let id: UUID }
 /// The workout just saved, shown on Train when it finishes.
 struct SessionRoute: Hashable { let id: UUID }
 
-/// The program's next day: its exercises with targets and working weights, and the Start control.
+/// The program's next day: the Start control, then its exercises with targets and working weights.
 struct NextDayCard: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
@@ -158,8 +158,9 @@ struct NextDayCard: View {
                 }.buttonStyle(.plain)
                 DayMenu(day: day, program: program)
             }
-            if !day.slots.isEmpty { ExerciseTargets(day: day) }
+            // Start sits under the title, as on the day's own screen, so it shows without scrolling.
             StartDayButton(day: day)
+            if !day.slots.isEmpty { ExerciseTargets(day: day) }
         }.card(padding: 16)
     }
     /// When this day was last trained: "Last done today", "3 days ago", or its date once it is two weeks back.

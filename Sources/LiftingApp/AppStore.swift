@@ -79,7 +79,7 @@ final class AppStore: ObservableObject {
         saver = SaveQueue(repository!)
         do {
             let loaded = try repository!.load()
-            data = loaded?.data ?? (demo ? .demo() : .starter())
+            data = loaded?.data ?? (showcase ? .showcase() : demo ? .demo() : .starter())
             if loaded?.recoveredBackup == true { error = "Recovered the previous local save. Export a backup now." }
         } catch {
             data = TrainingData(); storageBlocked = true; self.error = error.localizedDescription
