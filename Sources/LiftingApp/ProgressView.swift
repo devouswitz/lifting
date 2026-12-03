@@ -35,8 +35,8 @@ struct ProgressView: View {
                 switch view {
                 case .exercises: exercises(history)
                 case .muscles: MuscleAnalyticsView(programID: selectedProgramID).card()
-                case .cardio: VStack(alignment: .leading, spacing: 14) { ProgressRangePicker(range: $range); CardioProgressView(programID: selectedProgramID, since: range.since, days: range.rawValue) }.card()
-                case .body: VStack(alignment: .leading, spacing: 14) { ProgressRangePicker(range: $range); BodyWeightView(since: range.since) }.card()
+                case .cardio: CardioProgressView(programID: selectedProgramID, range: $range).card()
+                case .body: BodyWeightView(range: $range).card()
                 }
             }
             .padding(16).readableWidth()
