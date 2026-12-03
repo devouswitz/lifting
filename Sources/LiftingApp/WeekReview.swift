@@ -163,7 +163,7 @@ struct WeekReview: View {
             let text: String
             if let item, let earlier, let before = TrainingData.sameLift(as: item, in: earlier) {
                 text = TrainingData.difference(item, from: before).map { WorkoutSummaryText.difference($0, unit: unit) } ?? "–"
-            } else { text = index == 0 ? "First time" : "–" }
+            } else { text = index == 0 ? "First session" : "–" }
             return WeekLift(series: series, latest: latest, difference: text)
         }
     }
