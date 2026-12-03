@@ -13,6 +13,8 @@ struct SetformApp: App {
                 #endif
                 .task { store.prepareNotifications(); await store.startHealth() }
                 .task { await store.runSyncLoop() }
+                // Older libraries, and restored backups, get the starter exercises' specific muscles once.
+                .onChange(of: store.data.settings.muscleRevision == nil, initial: true) { _, pending in if pending { store.refineStarterMusclesOnce() } }
                 .onOpenURL { store.open($0) }
                 .onChange(of: phase) { _, value in
                     if value == .active { store.refreshLiveActivity(); store.watchForForgottenWorkout(); Task { await store.syncNow(); await store.refreshHealth() } }

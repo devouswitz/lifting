@@ -24,6 +24,7 @@ import LiftingCore
     private var feedCache: [LiftRecord]?
     private var creditCache: [MuscleCredit]?
     private var weeklyCache: [WeeklyKey: (current: [String: Double], previous: [String: Double]?)] = [:]
+    private var muscleBucketCache: [MuscleBucketKey: [MuscleBucket]] = [:]
     private var effortCache: [UUID: [CardioEffort]] = [:]
     private var cardioCache: [CardioKey: [VolumeBucket]] = [:]
     private var statsCache: [DateInterval: HistoryPeriodStats] = [:]
@@ -34,6 +35,7 @@ import LiftingCore
     private struct LightKey: Hashable { let exerciseID: UUID, variantID: UUID?, repCap: Int? }
     private struct WeeklyKey: Hashable { let days: Int, secondary: Bool }
     private struct CardioKey: Hashable { let since: Date, exerciseID: UUID?, distance: Bool, monthly: Bool }
+    private struct MuscleBucketKey: Hashable { let muscle: String?, since: Date, monthly: Bool }
 
     private struct Source: Equatable {
         let sessions: [Session], exercises: [Exercise], variants: [Variant], programs: [TrainingProgram], unit: WeightUnit, distance: DistanceUnit
@@ -171,6 +173,15 @@ import LiftingCore
         let result = credits.weeklySets(days: days, now: .now, includeSecondary: secondary)
         weeklyCache[key] = result
         return result
+    }
+
+    /// Weeks or months of sets and volume, from the one holding `since` to the one in progress.
+    func muscleBuckets(muscle: String?, since: Date, monthly: Bool) -> [MuscleBucket] {
+        let key = MuscleBucketKey(muscle: muscle, since: since, monthly: monthly)
+        if let cached = muscleBucketCache[key] { return cached }
+        let buckets = credits.buckets(muscle: muscle, since: since, until: .now, monthly: monthly, calendar: .current)
+        muscleBucketCache[key] = buckets
+        return buckets
     }
 
     /// Workouts, sets, reps, duration, and volume in a period.

@@ -45,7 +45,7 @@ public struct MuscleTarget: Codable, Equatable, Sendable {
     public var high: Double
     public init(low: Double, high: Double) { self.low = low; self.high = high }
     public static let standard = MuscleTarget(low: 10, high: 20)
-    public static let none = MuscleTarget(low: 0, high: 0)
+    public static let noTarget = MuscleTarget(low: 0, high: 0)
     public var isNone: Bool { low == 0 && high == 0 }
     public var isValid: Bool { low.isFinite && high.isFinite && 0 <= low && low <= high && high <= 100 }
     /// Under below the range, over above it, with 0.05 of slack for a value shown to one decimal.

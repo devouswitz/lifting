@@ -2891,7 +2891,7 @@ final class TrainingTests: XCTestCase {
         var settings = Settings()
         XCTAssertEqual(settings.muscleTarget(for: "Chest"), .standard)
         XCTAssertNil(settings.muscleTarget(for: "Core"))
-        settings.muscleTargets = [ExerciseCategory.key("Core"): MuscleTarget(low: 6, high: 12), ExerciseCategory.key("Chest"): .none]
+        settings.muscleTargets = [ExerciseCategory.key("Core"): MuscleTarget(low: 6, high: 12), ExerciseCategory.key("Chest"): .noTarget]
         XCTAssertEqual(settings.muscleTarget(for: "Core"), MuscleTarget(low: 6, high: 12))
         XCTAssertNil(settings.muscleTarget(for: "Chest"))
         var data = TrainingData.starter()
