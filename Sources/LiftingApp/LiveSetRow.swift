@@ -69,7 +69,7 @@ struct LiveSetRow: View {
                         // The target RPE shows in grey; only an entered RPE is logged.
                         cell(title: "RPE", value: set.rpe.map { number($0) }, field: .rpe, labeled: stacked, placeholder: set.plan.rpe.map { number($0) })
                             .frame(maxWidth: stacked || !columns.hasMeasurements ? .infinity : 44)
-                        let record = store.isRecord(set, in: item)
+                        let record = store.recordKind(set)
                         Button {
                             // A weighted lift is never logged without a weight: the check asks for it first.
                             if let weight = store.weightBeforeLogging(exerciseID: exerciseID, setID: setID) { present(.keypad(weight)) }
@@ -80,16 +80,16 @@ struct LiveSetRow: View {
                                 .foregroundStyle(done ? palette.on(.completed) : Color.secondary.opacity(0.5))
                                 .frame(width: 32, height: 32)
                                 .background(done ? palette.completed : palette.field, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                // The workout's best set of this lift, when it beats every earlier one.
+                                // A record so far, starred as History will star it: filled for weight or estimated 1RM, outlined for reps.
                                 .overlay(alignment: .topTrailing) {
-                                    if record {
-                                        Image(systemName: "star.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(palette.best)
+                                    if let record {
+                                        Image(systemName: record == .reps ? "star" : "star.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(palette.best)
                                             .padding(3).background(palette.card, in: Circle()).offset(x: 6, y: -6)
                                             .transition(.scale.combined(with: .opacity))
                                     }
                                 }
                                 .frame(width: 44, height: 44).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityLabel("\(set.completedAt == nil ? "Complete" : "Undo") \(palette.title(set.plan).lowercased()) set \(setLabel(item))").accessibilityValue(record ? "Record" : "").accessibilityIdentifier("workout.\(exerciseID).\(setID).complete")
+                        }.buttonStyle(.plain).accessibilityLabel("\(set.completedAt == nil ? "Complete" : "Undo") \(palette.title(set.plan).lowercased()) set \(setLabel(item))").accessibilityValue(record == nil ? "" : record == .reps ? "Reps record" : "Record").accessibilityIdentifier("workout.\(exerciseID).\(setID).complete")
                     }
                 }
                 if let rest = set.plan.restSeconds {

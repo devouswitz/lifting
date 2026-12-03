@@ -2,6 +2,7 @@
 import ActivityKit
 import Foundation
 import LiftingCore
+import UIKit
 
 /// Keeps the Lock Screen and Dynamic Island in step with the workout: the next set, the rest countdown,
 /// and the time trained. One activity runs per workout; it ends when the workout is finished or discarded.
@@ -16,12 +17,17 @@ final class WorkoutActivity {
     private var applied: Target?
     private var running = false
     private var applying: Task<Void, Never>?
+    /// Asks the store to show the workout again. Called when a rest runs out, to send the "Rest done" state.
+    var restEnded: (() -> Void)?
+    private var timedEnd: Date?
+    private var restEndTimer: Task<Void, Never>?
 
     /// Shows the workout as it stands now, or ends the activity when there is none. Only the newest state
     /// is sent; a call made while another is being applied replaces it. `fill` is the count checking the
     /// next set will log, when Settings fills one.
     func show(_ data: TrainingData, restStartedAt: Date?, fill: Int? = nil) {
         wanted = data.activeSession.map { Target(attributes: Self.attributes(data.settings), state: Self.state($0, data, restStartedAt, fill)) }
+        timeRestEnd(wanted?.state.restDone == false ? wanted?.state.restEnd : nil)
         guard !running else { return }
         running = true
         applying = Task {
@@ -38,6 +44,24 @@ final class WorkoutActivity {
     /// app can be suspended as soon as it returns.
     func settled() async { await applying?.value }
 
+    /// The stale date redraws the activity as "Rest done" with the app suspended, but iOS does not always redraw
+    /// it, notably when a − or + from the Lock Screen moved the end. So while the app runs, which includes the
+    /// half minute or so iOS gives it after a Lock Screen button or after leaving the screen, it also sends the
+    /// done state itself the moment the rest ends.
+    private func timeRestEnd(_ end: Date?) {
+        guard end != timedEnd else { return }
+        timedEnd = end
+        restEndTimer?.cancel(); restEndTimer = nil
+        guard let end, end > Date() else { return }
+        restEndTimer = Task { [weak self] in
+            let time = BackgroundTime("Rest end")
+            defer { time.end() }
+            do { try await Task.sleep(for: .seconds(end.timeIntervalSinceNow + 0.05)) } catch { return }
+            self?.restEnded?()
+            await self?.settled()
+        }
+    }
+
     private func apply(_ target: Target?) async {
         // Activities outlive the app, so one may be left from an earlier launch.
         let live = Live.activities.filter { $0.activityState == .active || $0.activityState == .stale }
@@ -48,7 +72,7 @@ final class WorkoutActivity {
             applied = nil; return
         }
         // When the rest runs out the content goes stale, which redraws it as "Rest done" with the app suspended.
-        let content = ActivityContent(state: target.state, staleDate: target.state.restEnd.flatMap { $0 > Date() ? $0 : nil })
+        let content = ActivityContent(state: target.state, staleDate: target.state.restDone == false ? target.state.restEnd : nil)
         if let current {
             if applied != target { await current.update(content) }
             applied = target
@@ -69,12 +93,27 @@ final class WorkoutActivity {
         let paused = (session.pauses ?? []).reduce(0) { $0 + $1.duration }
         // After a relaunch the rest's start is the set that began it.
         let restStart = restStartedAt ?? session.exercises.flatMap(\.sets).compactMap(\.completedAt).max()
+        let now = Date()
         return .init(name: session.name, exercise: next?.exercise.name, detail: next.map { nextSetText($0, unit: data.settings.unit, fill: fill) },
                      completed: session.completedSets, total: session.totalSets,
                      restStart: data.restDeadline.flatMap { _ in restStart }, restEnd: data.restDeadline,
+                     restDone: data.restDeadline.map { $0 <= now },
                      clockStart: session.startedAt.addingTimeInterval(paused),
                      pausedAfter: session.pausedAt.map { _ in session.duration() },
-                     exerciseID: next?.exercise.id, setID: next?.set.id, restStep: data.settings.restAdjustment)
+                     exerciseID: next?.exercise.id, setID: next?.set.id, restStep: data.settings.restAdjustment,
+                     needsWeight: next.map { $0.exercise.needsWeight($0.set) } == true ? true : nil)
+    }
+}
+
+/// iOS's short allowance to keep running after the app leaves the screen, held until `end`.
+@MainActor private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+    init(_ name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in MainActor.assumeIsolated { self?.end() } }
+    }
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id); id = .invalid
     }
 }
 
