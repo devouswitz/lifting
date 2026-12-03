@@ -2865,4 +2865,65 @@ extension TrainingTests {
         saved.convertSet(saved.sets[2].id, to: .drop, defaults: TechniqueDefaults())
         XCTAssertEqual(lb.display(saved.resolvedWeights[2] ?? 0), 62.5, accuracy: 0.01)
     }
+
+    func testWorkingSetAddedAfterAFailureSetIsNotAmrap() throws {
+        let row = Exercise(name: "Row", muscle: "Back", equipment: "Barbell")
+        let plan = Variant(exerciseID: row.id, label: "Day", workingWeight: 60, sets: (0..<3).map { _ in SetPlan(reps: 8, repCeiling: nil) })
+        var (data, day) = oneDayLibrary([row], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        var failure = item.sets[2].plan; failure.changeType(to: .failure)
+        try data.replaceSetPlan(exerciseID: item.id, setID: item.sets[2].id, plan: failure)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[2].plan.repTarget, "8+")
+        try data.addTypedSet(to: item.id, kind: .working)
+        let added = data.activeSession!.exercises[0].sets.last!
+        XCTAssertEqual(added.plan.kind, .working)
+        XCTAssertFalse(added.plan.amrap)
+        XCTAssertEqual(added.plan.repTarget, "8")
+        XCTAssertEqual(added.reps, 8)
+        // Another Failure set after it aims past the target again.
+        try data.addTypedSet(to: item.id, kind: .failure)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.last!.plan.repTarget, "8+")
+    }
+
+    func testSupersetMissKeepsDropAndMyoRest() throws {
+        let curl = Exercise(name: "Curl", muscle: "Biceps", equipment: "Dumbbell")
+        let pushdown = Exercise(name: "Pushdown", muscle: "Triceps", equipment: "Cable")
+        let curlPlan = Variant(exerciseID: curl.id, label: "Day", workingWeight: 15, sets: SetTechniques.myo(activationReps: 15, miniReps: 5, miniSets: 2, rest: 20))
+        let pushPlan = Variant(exerciseID: pushdown.id, label: "Day", workingWeight: 20, sets: [SetPlan(reps: 10, repCeiling: nil)])
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        // Alone, an activation that falls short of 15 still rests 20 seconds before its mini-sets.
+        var (data, day) = oneDayLibrary([curl, pushdown], [curlPlan, pushPlan])
+        data.settings.failRest = 180
+        try data.start(routineID: day.id)
+        var item = data.activeSession!.exercises[0]
+        data.activeSession!.exercises[0].sets[0].reps = 12
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(20))
+        // In a superset it should be the same.
+        (data, day) = oneDayLibrary([curl, pushdown], [curlPlan, pushPlan], group: "g")
+        data.settings.failRest = 180
+        try data.start(routineID: day.id)
+        item = data.activeSession!.exercises[0]
+        data.activeSession!.exercises[0].sets[0].reps = 12
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(20))
+        // A working set short of its target, with a drop right after it, goes straight to the drop.
+        var dropPlan = Variant(exerciseID: curl.id, label: "Day", workingWeight: 15, sets: [SetPlan(reps: 10, repCeiling: nil)])
+        dropPlan.addTechnique(.drop, plans: TechniqueDefaults().plans(.drop), replacing: false)
+        (data, day) = oneDayLibrary([curl, pushdown], [dropPlan, pushPlan], group: "g")
+        data.settings.failRest = 180
+        try data.start(routineID: day.id)
+        item = data.activeSession!.exercises[0]
+        data.activeSession!.exercises[0].sets[0].reps = 7
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+        XCTAssertNil(data.restDeadline)
+        // A miss on the last set before moving to the other exercise still gets the longer rest.
+        data.activeSession!.exercises[0].sets[1].reps = 5
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: now)
+        let push = data.activeSession!.exercises[1]
+        data.activeSession!.exercises[1].sets[0].reps = 6
+        try data.toggleSet(exerciseID: push.id, setID: push.sets[0].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(180))
+    }
 }

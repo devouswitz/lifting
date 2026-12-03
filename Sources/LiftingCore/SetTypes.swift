@@ -75,13 +75,13 @@ public extension TrainingData {
         var set = source ?? item.sets.last ?? LoggedSet(plan: SetPlan(), variant: variant)
         let fromTechnique = source == nil && [.drop, .myoActivation, .myoMini, .warmup].contains(set.plan.kind)
         set.id = UUID(); set.plan.id = UUID(); set.completedAt = nil
-        set.plan.kind = resolved; set.plan.customTypeID = customTypeID
+        // Changing the type, not just the kind, so a copy of a Failure set leaves its AMRAP goal behind.
+        set.plan.changeType(to: resolved, customTypeID: customTypeID)
         if fromTechnique {
             set.plan.load = item.mode == .strength ? .working : .none
             set.weight = set.plan.resolvedWeight(working: item.workingLoad(fallback: variant.workingWeight), increment: item.roundingIncrement ?? variant.rounding)
         }
         set.plan.restSeconds = nil
-        if resolved == .failure && customTypeID == nil { set.plan.markToFailure() }
         set.reps = set.plan.initialReps
         activeSession!.exercises[e].sets.append(set)
     }
