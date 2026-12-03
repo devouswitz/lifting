@@ -98,19 +98,32 @@ final class TrainingTests: XCTestCase {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         try data.start(routineID: data.dayTemplates[0].id, now: start)
         let first = data.activeSession!.exercises[0], second = data.activeSession!.exercises[1]
-        try data.toggleSet(exerciseID: first.id, setID: first.sets[0].id, now: start.addingTimeInterval(60))
+        let firstWork = try XCTUnwrap(first.sets.first { $0.plan.kind == .working })
+        try data.toggleSet(exerciseID: first.id, setID: firstWork.id, now: start.addingTimeInterval(60))
         try data.finish(now: start.addingTimeInterval(600))
         var session = data.sessions[0]
         let sets = session.exercises[0].sets.count
 
-        // A missed set is a completed copy of the last working set, placed right after it.
-        let lastWorking = session.exercises[0].sets.lastIndex { $0.plan.kind == .working }!
+        // A missed set is a completed copy of the last completed working set, placed right after it; the
+        // unchecked sets after it are never the copy.
+        let lastDone = session.exercises[0].sets.lastIndex { $0.completedAt != nil && $0.plan.kind != .warmup }!
+        XCTAssertTrue(session.exercises[0].sets.contains { $0.completedAt == nil && $0.plan.kind == .working })
         let added = try XCTUnwrap(session.addSet(to: first.id))
         XCTAssertEqual(session.exercises[0].sets.count, sets + 1)
-        XCTAssertEqual(session.exercises[0].sets[lastWorking + 1].id, added)
-        XCTAssertEqual(session.exercises[0].sets[lastWorking + 1].weight, session.exercises[0].sets[lastWorking].weight)
-        XCTAssertEqual(session.exercises[0].sets[lastWorking + 1].completedAt, session.endedAt)
-        XCTAssertNotEqual(session.exercises[0].sets[lastWorking + 1].plan.id, session.exercises[0].sets[lastWorking].plan.id)
+        XCTAssertEqual(session.exercises[0].sets[lastDone + 1].id, added)
+        XCTAssertEqual(session.exercises[0].sets[lastDone + 1].weight, session.exercises[0].sets[lastDone].weight)
+        XCTAssertEqual(session.exercises[0].sets[lastDone + 1].reps, session.exercises[0].sets[lastDone].reps)
+        XCTAssertEqual(session.exercises[0].sets[lastDone + 1].completedAt, session.endedAt)
+        XCTAssertNotEqual(session.exercises[0].sets[lastDone + 1].plan.id, session.exercises[0].sets[lastDone].plan.id)
+
+        // An exercise with nothing done gets an unchecked set with the last working set's target.
+        let lastPlanned = session.exercises[1].sets.lastIndex { $0.plan.kind == .working }!
+        let pending = try XCTUnwrap(session.addSet(to: second.id))
+        let pendingSet = session.exercises[1].sets[lastPlanned + 1]
+        XCTAssertEqual(pendingSet.id, pending)
+        XCTAssertNil(pendingSet.completedAt)
+        XCTAssertEqual(pendingSet.plan.repTarget, session.exercises[1].sets[lastPlanned].plan.repTarget)
+        XCTAssertEqual(pendingSet.reps, pendingSet.plan.initialReps)
 
         // Deleting every set of an exercise takes it out, and a planned exercise is listed as left out.
         session.removeSets(Set(session.exercises[1].sets.map(\.id)), from: second.id)
@@ -122,6 +135,19 @@ final class TrainingTests: XCTestCase {
 
         data.sessions[0] = session
         XCTAssertNoThrow(try data.validated())
+    }
+
+    func testEditingAFinishedWorkoutsDurationMovesItsEndAndKeepsEarlierPauses() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var session = Session(name: "Test", startedAt: start, endedAt: start.addingTimeInterval(3600), exercises: [])
+        session.pauses = [DateInterval(start: start.addingTimeInterval(600), duration: 300), DateInterval(start: start.addingTimeInterval(3000), duration: 120)]
+        XCTAssertEqual(session.duration(), 3180)
+        session.changeDuration(to: 1800)
+        XCTAssertEqual(session.duration(), 1800)
+        XCTAssertEqual(session.endedAt, start.addingTimeInterval(2100))
+        XCTAssertEqual(session.pauses?.count, 1)
+        session.changeDuration(to: 4200)
+        XCTAssertEqual(session.duration(), 4200)
     }
 
     func testEveryQuickActionAssignmentSurvivesBackup() throws {
@@ -2961,6 +2987,51 @@ final class TrainingTests: XCTestCase {
         if case .load(let change)? = TrainingData.difference(items[2], from: items[1]) { XCTAssertEqual(change, lb(5), accuracy: 0.001) } else { XCTAssertTrue(false) }
         XCTAssertEqual(TrainingData.difference(items[3], from: items[2]), .same)
         XCTAssertEqual(TrainingData.sameLift(as: items[1], in: data.sessions[0])?.id, items[0].id)
+        // One set of three done at the same weight compares its best set: a rep more, not 27 fewer.
+        let (raises, _) = liftHistory([[(lb(20), 14, .working), (lb(20), 14, .working), (lb(20), 14, .working)], [(lb(20), 15, .working)]], exercise: "Cable lateral raise")
+        let raised = raises.sessions.map { $0.exercises[0] }
+        XCTAssertEqual(TrainingData.difference(raised[1], from: raised[0]), .reps(1))
+        // A lift with no load compares its set with the most reps.
+        let (chins, _) = liftHistory([[(nil, 10, .working), (nil, 9, .working)], [(nil, 8, .working), (nil, 11, .working)]], exercise: "Chin-up")
+        let pulled = chins.sessions.map { $0.exercises[0] }
+        XCTAssertEqual(TrainingData.difference(pulled[1], from: pulled[0]), .reps(1))
+    }
+
+    func testMuscleAveragesUseWholeWeeksBeforeTheWeekInProgress() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!; calendar.firstWeekday = 2
+        let thisWeek = calendar.dateInterval(of: .weekOfYear, for: Date(timeIntervalSince1970: 1_792_300_000))!.start
+        let now = thisWeek.addingTimeInterval(3 * 86_400 + 12 * 3600)
+        func credit(week: Int, day: Double = 1, _ muscle: String = "Chest", sets: Int, exercise: UUID = UUID()) -> MuscleCredit {
+            MuscleCredit(date: calendar.date(byAdding: .weekOfYear, value: week, to: thisWeek)!.addingTimeInterval(day * 86_400),
+                         sessionID: UUID(), exerciseID: exercise, primary: muscle, secondary: ["Triceps"], sets: sets, reps: 0, volume: 0)
+        }
+        let press = UUID(), fly = UUID()
+        // Four whole weeks of 7, 14, 7, 7, and 10 so far this week.
+        let credits = [credit(week: -4, sets: 7, exercise: press), credit(week: -3, sets: 8, exercise: press), credit(week: -3, day: 4, sets: 6, exercise: fly),
+                       credit(week: -2, sets: 7, exercise: press), credit(week: -1, sets: 7, exercise: fly), credit(week: 0, sets: 10, exercise: press)]
+        let span = credits.fullWeeks(4, now: now, calendar: calendar)
+        XCTAssertEqual(span.start, calendar.date(byAdding: .weekOfYear, value: -4, to: thisWeek))
+        XCTAssertEqual(span.end, thisWeek); XCTAssertEqual(span.weeks, 4); XCTAssertFalse(span.inProgress)
+        let weekly = credits.weeklySets(weeks: 4, now: now, includeSecondary: true, calendar: calendar)
+        XCTAssertEqual(weekly.current["Chest"] ?? 0, 8.75, accuracy: 0.001)
+        XCTAssertEqual(weekly.current["Triceps"] ?? 0, 4.375, accuracy: 0.001)
+        XCTAssertNil(weekly.previous)
+        // The exercise rows over the same weeks add up to the muscle's figure.
+        let rows = credits.exercises(for: "Chest", since: span.start, until: span.end)
+        XCTAssertEqual(Double(rows.reduce(0) { $0 + $1.direct }) / Double(span.weeks), 8.75, accuracy: 0.001)
+        // Twelve weeks reach back only to the first week trained.
+        XCTAssertEqual(credits.fullWeeks(12, now: now, calendar: calendar).weeks, 4)
+        XCTAssertEqual(credits.fullWeeks(0, now: now, calendar: calendar).weeks, 4)
+        // Two whole weeks before the window bring back the period before.
+        let longer = [credit(week: -6, "Back", sets: 4), credit(week: -5, "Back", sets: 2)] + credits
+        let compared = longer.weeklySets(weeks: 4, now: now, includeSecondary: false, calendar: calendar)
+        XCTAssertEqual(compared.previous?["Back"] ?? 0, 3, accuracy: 0.001)
+        XCTAssertNil(compared.current["Back"])
+        // Before a whole week has passed, the week so far counts as one week.
+        let fresh = [credit(week: 0, sets: 5)]
+        let early = fresh.weeklySets(weeks: 4, now: now, includeSecondary: false, calendar: calendar)
+        XCTAssertTrue(early.span.inProgress); XCTAssertEqual(early.current["Chest"], 5)
     }
 
     func testMusclesOfALoggedExerciseFollowAFinerMuscleInsideItsGroup() {

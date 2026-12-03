@@ -15,6 +15,14 @@ enum MuscleWindow: Int, CaseIterable, Identifiable {
     }
     /// Bars per month past three months.
     var monthly: Bool { self == .year || self == .all }
+    /// Whole weeks averaged; 0 is every week since the first workout.
+    var weeks: Int { rawValue / 7 }
+}
+
+/// How the week or month in progress is drawn: lighter, and marked as partial.
+enum PartialBar {
+    static let opacity = 0.35
+    static func label(monthly: Bool) -> String { monthly ? "This month so far" : "This week so far" }
 }
 
 /// Training by muscle: weekly sets against a target and the period before, or volume over time.
@@ -57,17 +65,20 @@ struct MuscleAnalyticsView: View {
     // MARK: Sets
 
     @ViewBuilder private func setsView(_ history: ProgressHistory) -> some View {
-        let weekly = history.weeklySets(days: window.rawValue, secondary: secondary)
+        // 7D is the last seven days' total; the other ranges average the whole weeks before this one.
+        let weekly: (current: [String: Double], previous: [String: Double]?, span: MuscleSpan?) = window == .week
+            ? { let sets = history.weeklySets(days: 7, secondary: secondary); return (sets.current, sets.previous, nil) }()
+            : history.fullWeekSets(weeks: window.weeks, secondary: secondary)
         Toggle("Count secondary muscles as ½ set", isOn: Binding(get: { secondary }, set: { value in store.perform { $0.settings.countsSecondaryMuscles = value } }))
             .font(.subheadline).accessibilityIdentifier("muscles.secondary")
         if weekly.current.isEmpty && (weekly.previous ?? [:]).isEmpty {
             EmptyState(symbol: "figure.strengthtraining.traditional", text: "No strength sets logged in this range.", compact: true)
         } else {
             let rows = MuscleRows.make(current: weekly.current, previous: weekly.previous, settings: store.data.settings, history: history)
-            Text(window == .week ? "Sets, last 7 days" : "Average sets a week").font(.caption).foregroundStyle(.secondary)
+            Text(setsCaption(weekly.span)).font(.caption).foregroundStyle(.secondary)
             VStack(spacing: 4) {
                 ForEach(rows.rows) { row in
-                    NavigationLink { MuscleScreen(muscle: row.name, programID: programID, window: window == .week ? .month : window) } label: {
+                    NavigationLink { MuscleScreen(muscle: row.name, programID: programID) } label: {
                         MuscleBarRow(row: row, scale: rows.scale, spokenUnit: window == .week ? "sets in the last 7 days" : "sets a week", spokenPrevious: "in the period before")
                     }.buttonStyle(.plain).accessibilityIdentifier("muscles.row.\(row.name)")
                 }
@@ -85,12 +96,21 @@ struct MuscleAnalyticsView: View {
         }
     }
 
+    /// "Average sets a week, last 4 full weeks".
+    private func setsCaption(_ span: MuscleSpan?) -> String {
+        guard let span else { return "Sets, last 7 days" }
+        return span.inProgress ? "Sets this week so far" : "Average sets a week, last \(counted(span.weeks, "full week"))"
+    }
+
     // MARK: Volume
 
     @ViewBuilder private func volumeView(_ history: ProgressHistory) -> some View {
         let monthly = window.monthly
-        let since = window.since
+        // Rates read the same whole weeks as Sets; the chart adds the week in progress, drawn as partial.
+        let span: MuscleSpan? = window == .week ? nil : history.credits.fullWeeks(window.weeks, now: .now, calendar: .current)
+        let since = span?.start ?? window.since
         let muscles = history.credits.summary(since: since, until: .now.addingTimeInterval(1)).filter { $0.volume > 0 }.sorted { $0.volume > $1.volume }
+        let shares = span.map { span in history.credits.summary(since: span.start, until: span.end).filter { $0.volume > 0 }.sorted { $0.volume > $1.volume } } ?? muscles
         // A muscle chosen in another range that has nothing here would leave the card empty with no way back.
         let muscle = muscles.contains { $0.name == self.muscle } ? self.muscle : nil
         let buckets = history.muscleBuckets(muscle: muscle, since: since, monthly: monthly)
@@ -108,7 +128,7 @@ struct MuscleAnalyticsView: View {
                 }.padding(.horizontal, 1)
             }
             let average = complete.reduce(0, +) / Double(max(complete.count, 1))
-            let span = (buckets.last?.start ?? .now).timeIntervalSince(buckets.first?.start ?? .now)
+            let width = (buckets.last?.start ?? .now).timeIntervalSince(buckets.first?.start ?? .now)
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(grouped(values[selected])) \(unit.rawValue)").font(.title2.weight(.semibold)).monospacedDigit().foregroundStyle(.primary)
                 Text(bucketCaption(buckets.map(\.start), values: values, index: selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
@@ -116,8 +136,9 @@ struct MuscleAnalyticsView: View {
             }
             Chart {
                 ForEach(Array(buckets.enumerated()), id: \.offset) { index, bucket in
+                    let partial = buckets.count > 1 && index == buckets.count - 1
                     BarMark(x: .value(monthly ? "Month" : "Week", bucket.start, unit: monthly ? .month : .weekOfYear), y: .value("Volume", values[index]))
-                        .foregroundStyle(progressColor(0, scheme: scheme)).opacity(selectedDate == nil || index == selected ? 1 : 0.45).cornerRadius(3)
+                        .foregroundStyle(progressColor(0, scheme: scheme).opacity(partial ? PartialBar.opacity : 1)).opacity(selectedDate == nil || index == selected ? 1 : 0.45).cornerRadius(3)
                 }
                 if complete.count > 1 { RuleMark(y: .value("Average", average)).foregroundStyle(Color.secondary).lineStyle(StrokeStyle(lineWidth: 1)) }
             }
@@ -129,15 +150,16 @@ struct MuscleAnalyticsView: View {
                 }
             }
             .chartYAxisLabel(unit.rawValue, position: .topLeading)
-            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: monthly && span <= 366 * 86_400 ? .dateTime.month(.abbreviated) : axisDateFormat(span: span)) } }
+            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: monthly && width <= 366 * 86_400 ? .dateTime.month(.abbreviated) : axisDateFormat(span: width)) } }
             .frame(height: 200)
             .accessibilityLabel("\(monthly ? "Monthly" : "Weekly") volume\(muscle.map { " for \($0)" } ?? "")")
             .accessibilityValue("Average \(grouped(average)) \(unit == .lb ? "pounds" : "kilograms") a \(monthly ? "month" : "week")")
+            if buckets.count > 1 { PartialBarLegend(monthly: monthly) }
             // Each muscle's share of the volume, the only by-muscle view of volume.
-            let total = muscles.reduce(0) { $0 + $1.volume }
-            let weeks = trainedWeeks(history.credits.first?.date, since: since)
+            let total = shares.reduce(0) { $0 + $1.volume }
+            let weeks = span.map { Double($0.weeks) } ?? trainedWeeks(history.credits.first?.date, since: since)
             VStack(spacing: 0) {
-                ForEach(muscles) { row in
+                ForEach(shares) { row in
                     let rate = unit.display(row.volume) / (monthly ? weeks * 7 / 30.44 : weeks)
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -147,7 +169,7 @@ struct MuscleAnalyticsView: View {
                         Spacer()
                         Text("\(number(total > 0 ? row.volume / total * 100 : 0, decimals: 0))%").monospacedDigit()
                     }.padding(.vertical, 8).accessibilityElement(children: .combine)
-                    if row.id != muscles.last?.id { Divider() }
+                    if row.id != shares.last?.id { Divider() }
                 }
             }
         }
@@ -266,6 +288,18 @@ struct MuscleBarRow: View {
         }
         if let previous = row.previous { parts.append("\(number(previous, decimals: 1)) \(spokenPrevious).") }
         return parts.joined(separator: " ")
+    }
+}
+
+/// The legend entry for a lighter bar at the end of a chart: the week or month in progress.
+struct PartialBarLegend: View {
+    @Environment(\.colorScheme) private var scheme
+    let monthly: Bool
+    var body: some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2).fill(progressColor(0, scheme: scheme).opacity(PartialBar.opacity)).frame(width: 14, height: 8)
+            Text(PartialBar.label(monthly: monthly))
+        }.font(.caption).foregroundStyle(.secondary).accessibilityElement(children: .combine)
     }
 }
 

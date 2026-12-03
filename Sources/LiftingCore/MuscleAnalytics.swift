@@ -87,6 +87,15 @@ public struct MuscleCredit: Equatable, Sendable {
     public var volume: Double
 }
 
+/// The weeks a muscle's sets a week are averaged over, `[start, end)`.
+public struct MuscleSpan: Equatable, Sendable {
+    public var start: Date
+    public var end: Date
+    public var weeks: Int
+    /// The week so far, used before there is a whole week of history.
+    public var inProgress: Bool
+}
+
 /// One week or month of sets for a muscle, or for every muscle.
 public struct MuscleBucket: Equatable, Sendable {
     public var start: Date
@@ -240,6 +249,39 @@ public extension Array where Element == MuscleCredit {
         func weight(_ entry: (direct: Int, secondary: Int)) -> Double { Double(entry.direct) + Double(entry.secondary) / 2 }
         return totals.sorted { weight($0.value) != weight($1.value) ? weight($0.value) > weight($1.value) : $0.key.uuidString < $1.key.uuidString }
             .map { (exerciseID: $0.key, direct: $0.value.direct, secondary: $0.value.secondary) }
+    }
+
+    /// The whole calendar weeks a muscle average covers: the `weeks` before the week in progress (0 is every week
+    /// since the first workout), starting no earlier than the week of the first workout. The week in progress is
+    /// never part of it. With no whole week of history yet, it is the week so far, counted as one week.
+    func fullWeeks(_ weeks: Int, now: Date, calendar: Calendar) -> MuscleSpan {
+        let current = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? now
+        let first = self.first.flatMap { calendar.dateInterval(of: .weekOfYear, for: $0.date)?.start } ?? current
+        let wanted = weeks == 0 ? first : calendar.date(byAdding: .weekOfYear, value: -weeks, to: current) ?? first
+        let start = Swift.max(wanted, first)
+        let count = calendar.dateComponents([.weekOfYear], from: start, to: current).weekOfYear ?? 0
+        guard count > 0 else { return MuscleSpan(start: current, end: now.addingTimeInterval(1), weeks: 1, inProgress: true) }
+        return MuscleSpan(start: start, end: current, weeks: count, inProgress: false)
+    }
+
+    /// Sets a week per muscle over whole weeks (`fullWeeks`), and the same number of weeks just before when at
+    /// least two whole weeks of history come before them.
+    func weeklySets(weeks: Int, now: Date, includeSecondary: Bool, calendar: Calendar) -> (current: [String: Double], previous: [String: Double]?, span: MuscleSpan) {
+        let span = fullWeeks(weeks, now: now, calendar: calendar)
+        func sets(_ start: Date, _ end: Date, weeks: Int) -> [String: Double] {
+            var result: [String: Double] = [:]
+            for row in summary(since: start, until: end) where row.setCount(includeSecondary: includeSecondary) > 0 {
+                result[row.name] = row.setCount(includeSecondary: includeSecondary) / Double(Swift.max(1, weeks))
+            }
+            return result
+        }
+        let current = sets(span.start, span.end, weeks: span.weeks)
+        guard !span.inProgress, let first = self.first.flatMap({ calendar.dateInterval(of: .weekOfYear, for: $0.date)?.start }),
+              let wanted = calendar.date(byAdding: .weekOfYear, value: -span.weeks, to: span.start) else { return (current, nil, span) }
+        let start = Swift.max(wanted, first)
+        let before = calendar.dateComponents([.weekOfYear], from: start, to: span.start).weekOfYear ?? 0
+        guard before >= Swift.min(2, span.weeks) else { return (current, nil, span) }
+        return (current, sets(start, span.start, weeks: before), span)
     }
 
     /// Sets per muscle over the `days` before `now` (0 is all of history): the total for a week, else the

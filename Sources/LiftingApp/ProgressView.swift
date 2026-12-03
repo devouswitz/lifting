@@ -33,19 +33,21 @@ struct ProgressView: View {
 
     var body: some View {
         let history = ProgressHistory.current(store.data, programID: selectedProgramID, includeHidden: false)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
-                Picker("View", selection: $view) {
-                    ForEach(ProgressMode.allCases) { mode in Text(mode == .exercises && layout == .week ? "Week" : mode.rawValue).tag(mode) }
-                }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("progress.view")
-                switch view {
-                case .exercises: exercises(history)
-                case .muscles: MuscleAnalyticsView(programID: selectedProgramID).card()
-                case .cardio: CardioProgressView(programID: selectedProgramID, range: $range).card()
-                case .body: BodyWeightView(range: $range).card()
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    Picker("View", selection: $view) {
+                        ForEach(ProgressMode.allCases) { mode in Text(mode == .exercises && layout == .week ? "Week" : mode.rawValue).tag(mode) }
+                    }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("progress.view")
+                    switch view {
+                    case .exercises: exercises(history, toSearch: { scrollToSearch(proxy) })
+                    case .muscles: MuscleAnalyticsView(programID: selectedProgramID).card()
+                    case .cardio: CardioProgressView(programID: selectedProgramID, range: $range).card()
+                    case .body: BodyWeightView(range: $range).card()
+                    }
                 }
+                .padding(16).padding(.bottom, tabBarRoom).readableWidth()
             }
-            .padding(16).readableWidth()
         }
         .background(palette.background)
         .navigationTitle("Progress")
@@ -71,7 +73,16 @@ struct ProgressView: View {
         }
     }
 
-    @ViewBuilder private func exercises(_ history: ProgressHistory) -> some View {
+    /// Once the keyboard is up, the lift search field goes to the top of the page so its results show above
+    /// the keyboard rather than behind it.
+    private func scrollToSearch(_ proxy: ScrollViewProxy) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            withAnimation { proxy.scrollTo(LiftsCard.searchID, anchor: .top) }
+        }
+    }
+
+    @ViewBuilder private func exercises(_ history: ProgressHistory, toSearch: @escaping () -> Void) -> some View {
         if history.lifts.isEmpty {
             let hidden = ProgressHistory.current(store.data, programID: selectedProgramID).exercises.filter { $0.hiddenFromProgress == true }
             VStack(alignment: .leading, spacing: 0) {
@@ -82,15 +93,26 @@ struct ProgressView: View {
             switch layout {
             case .lifts:
                 RecordsCard(history: history, programID: selectedProgramID)
-                LiftsCard(history: history, programID: selectedProgramID, range: $range)
+                LiftsCard(history: history, programID: selectedProgramID, range: $range, onSearch: toSearch)
             case .week:
                 WeekReview(programID: selectedProgramID)
             case .chart:
                 chartCard(history)
                 RecordsCard(history: history, programID: selectedProgramID)
-                LiftsCard(history: history, programID: selectedProgramID, range: $range)
+                LiftsCard(history: history, programID: selectedProgramID, range: $range, onSearch: toSearch)
             }
         }
+    }
+}
+
+/// A menu's title with the choice chevron after it, kept on one line.
+struct MenuLabel: View {
+    let title: String
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(title).lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+        }.fixedSize()
     }
 }
 
@@ -125,20 +147,32 @@ extension ProgressView {
         let tracks = history.liftTracks(lifts.filter(\.on).map { ($0.slot, $0.exercise) }, metric: metric, range: range)
         // Lifts on their own scales share one axis as change from the start of the range.
         let scalable = [.weight, .estimatedMax, .volume].contains(metric) && lifts.filter(\.on).count > 1
+        let liftsButton = Button { choosingLifts = true } label: {
+            MenuLabel(title: lifts.isEmpty ? "Choose lifts" : "\(lifts.filter(\.on).count) of \(lifts.count) lifts")
+        }.accessibilityLabel("Charted lifts").accessibilityIdentifier("progress.lifts")
+        let scaleMenu = Menu {
+            Picker("Scale", selection: $scale) { ForEach(ChartScale.allCases) { Text($0.title).tag($0) } }
+        } label: { MenuLabel(title: scale.title) }.accessibilityLabel("Scale").accessibilityValue(scale.title).accessibilityIdentifier("progress.scale")
+        let metricMenu = Menu {
+            Picker("Metric", selection: $metric) { ForEach([Metric.estimatedMax, .weight, .volume, .topReps, .reps]) { Text($0.title).tag($0) } }
+        } label: { MenuLabel(title: metric.title) }.accessibilityLabel("Metric").accessibilityValue(metric.title).accessibilityIdentifier("progress.metric")
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Button { choosingLifts = true } label: {
-                    HStack(spacing: 4) {
-                        Text(lifts.isEmpty ? "Choose lifts" : "\(lifts.filter(\.on).count) of \(lifts.count) lifts").lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
-                    }
-                }.accessibilityLabel("Charted lifts").accessibilityIdentifier("progress.lifts")
-                Spacer(minLength: 8)
-                if scalable {
-                    Picker("Scale", selection: $scale) { ForEach(ChartScale.allCases) { Text($0.title).tag($0) } }
-                        .labelsHidden().pickerStyle(.menu).accessibilityIdentifier("progress.scale")
+            // One row when the three fit on one line unbroken; otherwise the lifts get their own line.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) {
+                    liftsButton
+                    Spacer(minLength: 0)
+                    if scalable { scaleMenu }
+                    metricMenu
                 }
-                ProgressMetricPicker(metric: $metric, metrics: [.estimatedMax, .weight, .volume, .topReps, .reps])
+                VStack(alignment: .leading, spacing: 10) {
+                    liftsButton
+                    HStack(spacing: 16) {
+                        if scalable { scaleMenu }
+                        metricMenu
+                        Spacer(minLength: 0)
+                    }
+                }
             }
             ProgressRangePicker(range: $range)
             ProgressLineChart(tracks: tracks, metric: metric, unit: store.data.settings.unit, height: 270, showsLegend: false, labelsLineEnds: true,

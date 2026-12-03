@@ -5,7 +5,7 @@ import LiftingCore
 
 /// "190 lb × 7"; bodyweight sets as entered: "BW × 12", "+25 lb × 8".
 func liftSetText(_ set: LiftSet, mode: ExerciseMode, unit: WeightUnit) -> String {
-    "\(recordWeightText(set.weight, mode: mode, unit: unit)) × \(set.reps)"
+    setText(weight: set.weight, reps: set.reps, mode: mode, unit: unit)
 }
 
 /// A set's weight as a record names it: "190 lb", "BW", "+25 lb".
@@ -25,25 +25,14 @@ func spokenWeight(_ kilograms: Double, unit: WeightUnit, decimals: Int = 1) -> S
 /// An estimate, whole: estimates are not exact.
 func estimateText(_ kilograms: Double, unit: WeightUnit) -> String { "\(number(unit.display(kilograms), decimals: 0)) \(unit.rawValue)" }
 
-/// The size of a rise: whole from 1 up, one decimal below.
-private func riseText(_ value: Double) -> String { number(value, decimals: abs(value) < 1 ? 1 : 0) }
-
-/// What a record beat, by kind: "Heaviest, up 5 lb", "Est. 1RM 234 lb, up 4", "Most reps at 190 lb, up 1".
-func recordKindText(_ kind: RecordKind, value: Double, previous: Double, weight: Double?, mode: ExerciseMode, unit: WeightUnit) -> String {
-    switch kind {
-    case .weight: return "Heaviest, up \(riseText(unit.display(value) - unit.display(previous))) \(unit.rawValue)"
-    case .estimatedMax: return "Est. 1RM \(estimateText(value, unit: unit)), up \(riseText(unit.display(value) - unit.display(previous)))"
-    case .reps: return "Most reps at \(recordWeightText(weight, mode: mode, unit: unit)), up \(Int(value - previous))"
-    }
-}
 
 private func spokenKind(_ kind: RecordKind, value: Double, previous: Double, weight: Double?, mode: ExerciseMode, unit: WeightUnit) -> String {
     switch kind {
     case .weight: return "Heaviest, up \(spokenWeight(value - previous, unit: unit))"
-    case .estimatedMax: return "Estimated one rep max \(spokenWeight(value, unit: unit, decimals: 0)), up \(riseText(unit.display(value) - unit.display(previous)))"
+    case .estimatedMax: return "Estimated one rep max \(spokenWeight(value, unit: unit, decimals: 0)), up \(spokenWeight(value - previous, unit: unit))"
     case .reps:
         let at = mode == .bodyweight && abs(weight ?? 0) < 0.00001 ? "body weight" : spokenWeight(weight ?? 0, unit: unit)
-        return "Most reps at \(at), up \(Int(value - previous))"
+        return "Most reps at \(at), up \(counted(Int(value - previous), "rep"))"
     }
 }
 
@@ -94,24 +83,25 @@ enum LiftSort: String, CaseIterable, Identifiable {
     }
 }
 
-/// One lift: its name and latest set, and its change over the range.
+/// One lift: its name and latest set, and its change over the range with what it measures. The trailing
+/// figures take only the width they need, so the name has the rest of the row.
 struct LiftRowView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let row: LiftRow
     let unit: WeightUnit
     let range: ProgressRange
     var sort: LiftSort = .recent
-    @ScaledMetric(relativeTo: .subheadline) private var trailingWidth = 78.0
 
     private var series: LiftSeries { row.series }
+    private var first: Bool { series.sessions.count == 1 }
 
     var body: some View {
         Group {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 8) {
                     title
-                    HStack(spacing: 8) {
-                        Text(changeText).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        change
                         if let detail = detailText { Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit() }
                         Spacer(minLength: 0)
                         chevron
@@ -121,9 +111,9 @@ struct LiftRowView: View {
                 HStack(spacing: 12) {
                     title.frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .trailing, spacing: 4) {
-                        Text(changeText).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(row.change == nil ? .tertiary : .primary)
-                        Text(detailText ?? " ").font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    }.lineLimit(1).minimumScaleFactor(0.8).frame(width: trailingWidth, alignment: .trailing)
+                        change
+                        if let detail = detailText { Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit() }
+                    }.lineLimit(1).fixedSize()
                     chevron
                 }
             }
@@ -135,24 +125,34 @@ struct LiftRowView: View {
 
     private var title: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(row.exercise.name).font(.headline).foregroundStyle(.primary).lineLimit(2)
+            Text(row.exercise.name).font(.headline).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
             if let caption { Text(caption).font(.caption).foregroundStyle(.secondary).monospacedDigit() }
         }
     }
     private var chevron: some View { Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary) }
 
+    @ViewBuilder private var change: some View {
+        if let value = row.change {
+            Text(series.basis == .reps ? repChangeText(value) : percentText(value)).font(.subheadline.weight(.semibold)).monospacedDigit()
+        } else if first {
+            Text("First session").font(.subheadline).foregroundStyle(.secondary)
+        } else {
+            Text("–").font(.subheadline.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+    }
+
     private var caption: String? {
         guard let latest = series.latest else { return nil }
         return [shortDate(latest.date), series.trendSet(latest).map { liftSetText($0, mode: row.exercise.mode, unit: unit) }].compactMap { $0 }.joined(separator: " · ")
     }
-    private var changeText: String {
-        guard let change = row.change else { return "–" }
-        return series.basis == .reps ? repChangeText(change) : percentText(change)
-    }
+    /// What the change measures: the estimated 1RM itself, or a name for a change that is not a 1RM.
     private var detailText: String? {
-        if sort == .stalled { return series.sinceBest.flatMap { $0 > 0 ? "Best \(counted($0, "session")) ago" : nil } }
-        guard series.basis == .estimatedMax, let latest = series.latestPoint else { return nil }
-        return "1RM \(estimateText(latest.value, unit: unit))"
+        if sort == .stalled, let since = series.sinceBest, since > 0 { return "Best \(counted(since, "session")) ago" }
+        switch series.basis {
+        case .estimatedMax: return series.latestPoint.map { "1RM \(estimateText($0.value, unit: unit))" }
+        case .highRep: return first ? nil : "Weight and reps"
+        case .reps: return first ? nil : "Most reps"
+        }
     }
     private var spokenSummary: String {
         var parts: [String] = []
@@ -162,8 +162,11 @@ struct LiftRowView: View {
         }
         if series.basis == .estimatedMax, let latest = series.latestPoint { parts.append("Estimated one rep max \(spokenWeight(latest.value, unit: unit, decimals: 0)).") }
         if let change = row.change {
-            let size = series.basis == .reps ? counted(abs(Int(change.rounded())), "rep") : "\(number(abs(change * 100), decimals: abs(change) < 0.1 ? 1 : 0)) percent"
-            parts.append(change == 0 ? "No change over \(range.name)." : "\(change > 0 ? "Up" : "Down") \(size) over \(range.name).")
+            let size = series.basis == .reps ? counted(abs(Int(change.rounded())), "rep") : "\(number(abs(change * 100), decimals: 0)) percent"
+            let measure = series.basis == .reps ? " in the best set" : series.basis == .highRep ? " in weight and reps" : ""
+            parts.append(change == 0 ? "No change over \(range.name)." : "\(change > 0 ? "Up" : "Down") \(size)\(measure) over \(range.name).")
+        } else if first {
+            parts.append("First session.")
         }
         if series.sessions.count > 1 {
             if series.sinceBest == 0 { parts.append("At its best.") }
@@ -181,6 +184,7 @@ struct LiftRowView: View {
 /// A record: the star, the lift, the set, the date, and what it beat.
 struct RecordRowView: View {
     @Environment(\.palette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
     let record: LiftRecord
     let name: String
     let mode: ExerciseMode
@@ -190,14 +194,21 @@ struct RecordRowView: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: record.kind == .reps ? "star" : "star.fill").font(.subheadline).foregroundStyle(palette.best)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(name).font(.subheadline.weight(.semibold)).lineLimit(2)
-                    Spacer(minLength: 4)
-                    Text(liftSetText(record.set, mode: mode, unit: unit)).font(.subheadline).monospacedDigit()
-                    Text(shortDate(record.date)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                // At accessibility sizes the name, the set, and the date each get a line instead of sharing one.
+                if typeSize.isAccessibilitySize {
+                    Text(name).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    Text("\(liftSetText(record.set, mode: mode, unit: unit)) · \(shortDate(record.date))").font(.subheadline).monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(name).font(.subheadline.weight(.semibold)).lineLimit(2)
+                        Spacer(minLength: 4)
+                        Text(liftSetText(record.set, mode: mode, unit: unit)).font(.subheadline).monospacedDigit().fixedSize()
+                        Text(shortDate(record.date)).font(.caption).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+                    }
                 }
-                Text(recordKindText(record.kind, value: record.value, previous: record.previous, weight: record.set.weight, mode: mode, unit: unit))
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Text(recordText(record.kind, value: record.value, previous: record.previous, weight: record.set.weight, mode: mode, unit: unit))
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true)
             }
             Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
         }
@@ -255,19 +266,46 @@ struct RecordsCard: View {
     }
 }
 
-/// Every record of every kind, newest first, by month.
+/// Every record, newest first, by month, narrowed by kind and by lift. Both choices are kept on the device.
 struct RecordsScreen: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) private var palette
     let programID: UUID?
+    /// A `RecordKind` raw value; empty is every kind.
+    @AppStorage("records.kind") private var kind = ""
+    /// A lift's ID; empty, or a lift with no records here, is every lift.
+    @AppStorage("records.lift") private var savedLift = ""
+
     var body: some View {
         let history = ProgressHistory.current(store.data, programID: programID, includeHidden: false)
-        let feed = history.recordFeed()
+        let all = history.recordFeed()
+        let liftIDs = Set(all.map(\.exerciseID))
+        let lifts = history.lifts.filter { liftIDs.contains($0.id) }
+        let lift = UUID(uuidString: savedLift).flatMap { id in liftIDs.contains(id) ? id : nil }
+        let feed = all.filter { (kind.isEmpty || $0.kind.rawValue == kind) && (lift == nil || $0.exerciseID == lift) }
         let calendar = Calendar.current
         let months = Dictionary(grouping: feed) { calendar.dateInterval(of: .month, for: $0.date)?.start ?? $0.date }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
-                if feed.isEmpty { EmptyState(symbol: "star", text: "No records yet.") }
+                if all.isEmpty { EmptyState(symbol: "star", text: "No records yet.") }
+                else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Picker("Kind", selection: $kind) {
+                            Text("All").tag("")
+                            Text("Heaviest").tag(RecordKind.weight.rawValue)
+                            Text("Est. 1RM").tag(RecordKind.estimatedMax.rawValue)
+                            Text("Reps").tag(RecordKind.reps.rawValue)
+                        }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("records.kind")
+                        Menu {
+                            Picker("Lift", selection: Binding(get: { lift }, set: { savedLift = $0?.uuidString ?? "" })) {
+                                Text("All lifts").tag(UUID?.none)
+                                ForEach(lifts) { Text($0.name).tag(Optional($0.id)) }
+                            }
+                        } label: { MenuLabel(title: lift.map { history.exerciseName($0) } ?? "All lifts") }
+                            .font(.subheadline).accessibilityLabel("Lift").accessibilityValue(lift.map { history.exerciseName($0) } ?? "All lifts").accessibilityIdentifier("records.lift")
+                    }
+                    if feed.isEmpty { EmptyState(symbol: "star", text: "No records of this kind.", compact: true) }
+                }
                 ForEach(months.keys.sorted(by: >), id: \.self) { month in
                     let records = months[month] ?? []
                     VStack(alignment: .leading, spacing: 10) {
@@ -279,7 +317,7 @@ struct RecordsScreen: View {
                         VStack(alignment: .leading, spacing: 0) { RecordList(records: records, history: history, programID: programID) }.card(padding: 16)
                     }
                 }
-            }.padding(16).readableWidth()
+            }.padding(16).padding(.bottom, tabBarRoom).readableWidth()
         }
         .background(palette.background)
         .navigationTitle("Records").inlineTitle()
@@ -297,6 +335,8 @@ struct LiftsCard: View {
     @Binding var range: ProgressRange
     @AppStorage("progress.liftSort") private var sort = LiftSort.recent
     @State private var search = ""
+    /// Scrolls the page so the search field sits at the top, with the results under it above the keyboard.
+    var onSearch: (() -> Void)? = nil
 
     var body: some View {
         let hidden = ProgressHistory.current(store.data, programID: programID).exercises.filter { $0.hiddenFromProgress == true }
@@ -313,14 +353,14 @@ struct LiftsCard: View {
                 }.accessibilityLabel("Sort lifts").accessibilityValue(sort.title).accessibilityIdentifier("progress.sort")
             }
             ProgressRangePicker(range: $range)
-            if all.count > 10 { SearchField(prompt: "Search lifts", text: $search) }
+            if all.count > 10 { SearchField(prompt: "Search lifts", text: $search, onFocus: onSearch).id(LiftsCard.searchID) }
             if rows.isEmpty {
                 if !all.isEmpty { EmptyState(symbol: "magnifyingglass", text: "No matching exercises.", compact: true) }
             } else {
                 HStack {
                     Text("Lift")
                     Spacer()
-                    Text(sort == .stalled ? "Change · Best" : "Change · Est. 1RM")
+                    Text("Change")
                 }.font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(rows) { row in
@@ -341,6 +381,10 @@ struct LiftsCard: View {
         }
         .card(padding: 16)
     }
+}
+
+extension LiftsCard {
+    static let searchID = "progress.liftSearch"
 }
 
 /// The last row of the Lifts card, opening the exercises hidden from Progress.
@@ -368,7 +412,7 @@ struct LiftsScreen: View {
     var body: some View {
         ScrollView {
             LiftsCard(history: ProgressHistory.current(store.data, programID: programID, includeHidden: false), programID: programID, range: $range)
-                .padding(16).readableWidth()
+                .padding(16).padding(.bottom, tabBarRoom).readableWidth()
         }
         .background(palette.background)
         .navigationTitle("Lifts").inlineTitle()
@@ -379,10 +423,13 @@ struct SearchField: View {
     @Environment(\.palette) private var palette
     let prompt: String
     @Binding var text: String
+    var onFocus: (() -> Void)? = nil
+    @FocusState private var focused: Bool
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(prompt, text: $text).textFieldStyle(.plain).accessibilityIdentifier("progress.search")
+            TextField(prompt, text: $text).textFieldStyle(.plain).focused($focused).accessibilityIdentifier("progress.search")
+                .onChange(of: focused) { _, now in if now { onFocus?() } }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                     .buttonStyle(.plain).accessibilityLabel("Clear search")

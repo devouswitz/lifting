@@ -35,6 +35,17 @@ struct Palette: Equatable {
     func kind(_ kind: SetKind) -> Color {
         switch kind { case .warmup: return warmup; case .working: return .secondary; case .failure: return failure; default: return technique }
     }
+    /// The glyph on a settings tile filled with a role's color: white, as on the fixed system-colored tiles beside
+    /// it, unless the role has been set to a color so light that white would vanish.
+    func tileGlyph(_ role: ColorRole) -> Color {
+        let hex = colors.hex(role, dark: dark)
+        func linear(_ channel: UInt) -> Double {
+            let value = Double(channel & 255) / 255
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(UInt(hex) >> 16) + 0.7152 * linear(UInt(hex) >> 8) + 0.0722 * linear(UInt(hex))
+        return luminance > 0.7 ? .black : .white
+    }
     /// Soft fill behind content that belongs to a role, such as a completed set row.
     func wash(_ role: ColorRole) -> Color { color(role).opacity(dark ? 0.17 : 0.13) }
 }
@@ -93,8 +104,19 @@ extension View {
     }
     /// Keeps a scrolling page at a comfortable width on iPad and Mac, centered. No effect on iPhone.
     func readableWidth() -> some View { frame(maxWidth: 700).frame(maxWidth: .infinity) }
+    /// Room under a form's last row for the shrunken tab bar (`tabBarRoom`).
+    func tabBarClearance() -> some View { contentMargins(.bottom, tabBarRoom, for: .scrollContent) }
     func sheetSize() -> some View { self.frame(idealWidth: 480, idealHeight: 700).presentationDetents([.large]) }
 }
+
+/// From iOS 26.1 the tab bar shrinks to a button in the bottom corner as a page scrolls, and sits on whatever is
+/// under it. This much room after a page's last row lets that row scroll clear of it.
+let tabBarRoom: CGFloat = {
+    #if os(iOS)
+    if #available(iOS 26.1, *) { return 64 }
+    #endif
+    return 0
+}()
 
 /// Grouped form that uses the Background and Cards color roles.
 struct ThemedForm<Content: View>: View {
@@ -112,8 +134,8 @@ struct ThemedForm<Content: View>: View {
     }
 }
 
-/// Settings-style row label: a colored icon tile and a title. A tile in a color role takes that role's readable
-/// glyph color, since a role can be set to a light color; fixed system colors keep a white glyph.
+/// Settings-style row label: a colored icon tile and a title. Glyphs are white on every tile, so the column of
+/// icons reads as one; a role set to a very light color gets a black glyph instead.
 struct TileLabel: View {
     @Environment(\.palette) private var palette
     let title: String
@@ -125,7 +147,7 @@ struct TileLabel: View {
             // Color.primary, not .primary: inside a Button the hierarchical style resolves to the tint.
             Text(title).foregroundStyle(Color.primary)
         } icon: {
-            Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(role.map(palette.on) ?? .white)
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(role.map(palette.tileGlyph) ?? .white)
                 .frame(width: 28, height: 28).background(role.map(palette.color) ?? color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
     }
