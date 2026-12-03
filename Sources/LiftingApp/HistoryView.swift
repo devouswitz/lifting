@@ -155,8 +155,13 @@ struct SessionDetail: View {
     }
 
     private func workoutDetail(_ session: Session) -> some View {
-        let records = store.data.records(in: session)
+        // Records come from each lift's cached series, judged by the same rules as Progress.
+        let history = ProgressHistory.current(store.data)
+        let records = TrainingData.recordSets(TrainingData.liftOrder(session).flatMap { history.liftSeries($0).records.filter { $0.sessionID == session.id } }, in: session)
+        let recordKinds = Dictionary(records.map { ($0.setID, $0.kind) }, uniquingKeysWith: { first, _ in first })
         let earlier = store.data.previousSession(before: session)
+        // Totals are compared only with a workout of about the same size.
+        let compared = earlier.flatMap { WorkoutSummaryText.comparable(session, with: $0) ? $0 : nil }
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 16) {
@@ -165,15 +170,24 @@ struct SessionDetail: View {
                         Label("Skipped", systemImage: "forward").font(.headline).foregroundStyle(.secondary)
                     } else {
                         HStack(alignment: .top, spacing: 16) {
-                            detailMetric("Sets", value: "\(session.completedSets)", change: earlier.map { delta(Double(session.completedSets - $0.completedSets)) })
-                            detailMetric("Duration", value: clockText(session.duration()), change: earlier.map { timeDelta(session.duration() - $0.duration()) })
+                            detailMetric("Sets", value: "\(session.completedSets)", change: compared.map { delta(Double(session.completedSets - $0.completedSets)) })
+                            detailMetric("Duration", value: clockText(session.duration()), change: compared.map { timeDelta(session.duration() - $0.duration()) })
                             let total = WorkTotal(session, settings: store.data.settings)
-                            detailMetric(total.caption, value: total.value, change: earlier.flatMap { total.change(from: WorkTotal($0, settings: store.data.settings)) })
+                            detailMetric(total.caption, value: total.value, change: compared.flatMap { total.change(from: WorkTotal($0, settings: store.data.settings)) })
                         }
                         if let earlier {
                             let sameYear = Calendar.current.isDate(earlier.startedAt, equalTo: session.startedAt, toGranularity: .year)
-                            Text("Compared with \(earlier.startedAt.formatted(sameYear ? .dateTime.weekday(.wide).month(.wide).day() : .dateTime.month(.wide).day().year()))")
+                            let date = earlier.startedAt.formatted(sameYear ? .dateTime.weekday(.wide).month(.wide).day() : .dateTime.month(.wide).day().year())
+                            // A much shorter workout names the one its exercises are compared with, and its size, instead.
+                            Text(compared != nil ? "Compared with \(date)" : "Last time, \(date): \(counted(WorkoutSummaryText.workSets(earlier), "set"))")
                                 .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("history.compared")
+                        }
+                        if let text = WorkoutSummaryText.setsWithoutReps(session) { Text(text).font(.caption).foregroundStyle(.secondary) }
+                        if let muscles = WorkoutSummaryText.setsByMuscle(session, data: store.data) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Sets by muscle").font(.caption).foregroundStyle(.secondary)
+                                Text(muscles).font(.subheadline).monospacedDigit()
+                            }.accessibilityElement(children: .combine).accessibilityIdentifier("history.setsByMuscle")
                         }
                         recordList(records)
                         if let health = session.health, health.hasData {
@@ -205,14 +219,16 @@ struct SessionDetail: View {
                                 }
                                 Spacer()
                                 if records.contains(where: { $0.exerciseID == exercise.exerciseID }) {
-                                    Label("Record", systemImage: "star.fill").labelStyle(TightLabelStyle()).font(.caption.weight(.medium)).foregroundStyle(palette.best)
+                                    let heavy = records.contains { $0.exerciseID == exercise.exerciseID && $0.kind != .reps }
+                                    Label("Record", systemImage: heavy ? "star.fill" : "star").labelStyle(TightLabelStyle()).font(.caption.weight(.medium)).foregroundStyle(palette.best)
                                 }
                                 Image(systemName: "chart.xyaxis.line").font(.subheadline).foregroundStyle(palette.action)
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
+                        if let earlier, exercise.mode != .cardio { LastTimeLine(item: exercise, earlier: earlier, unit: store.data.settings.unit) }
                         if let from = exercise.substitutedFrom { Label("Instead of \(from)", systemImage: "arrow.triangle.2.circlepath").font(.caption).foregroundStyle(.secondary) }
                         else if exercise.slotID == nil, session.routineID != nil { Label("Added to this workout", systemImage: "plus").font(.caption).foregroundStyle(.secondary) }
-                        HistorySetTable(sets: exercise.sets, mode: exercise.mode, unit: store.data.settings.unit, records: Set(records.map(\.setID)))
+                        HistorySetTable(sets: exercise.sets, mode: exercise.mode, unit: store.data.settings.unit, records: recordKinds)
                         if !exercise.recurringNotes.isEmpty { Label(exercise.recurringNotes, systemImage: "pin.fill").font(.caption).foregroundStyle(.secondary) }
                         if !exercise.notes.isEmpty { Text(exercise.notes).font(.subheadline).textSelection(.enabled) }
                     }.card(padding: 16)
@@ -222,16 +238,17 @@ struct SessionDetail: View {
         }.background(palette.background)
     }
 
-    /// The lifts that set a best in this workout, with the set that did it and the best it beat.
+    /// The workout's records, with the set that made each and what it beat.
     @ViewBuilder private func recordList(_ records: [RecordSet]) -> some View {
         if !records.isEmpty {
             let unit = store.data.settings.unit
             VStack(alignment: .leading, spacing: 5) {
                 Text(counted(records.count, "record")).font(.caption).foregroundStyle(.secondary)
                 ForEach(records) { record in
+                    let text = WorkoutSummaryText.record(record, unit: unit)
                     Label {
-                        Text("\(record.name) \(loadText(record.weight, mode: record.mode, unit: unit) ?? "") × \(record.reps)")
-                    } icon: { Image(systemName: "star.fill").foregroundStyle(palette.best) }.font(.subheadline).monospacedDigit()
+                        Text("\(text.set) \(Text("· \(text.kind)").foregroundStyle(.secondary))")
+                    } icon: { Image(systemName: record.kind == .reps ? "star" : "star.fill").foregroundStyle(palette.best) }.font(.subheadline).monospacedDigit()
                 }
             }.accessibilityElement(children: .combine).accessibilityIdentifier("history.records")
         }
@@ -336,8 +353,8 @@ private struct HistorySetTable: View {
     let sets: [LoggedSet]
     let mode: ExerciseMode
     let unit: WeightUnit
-    /// The sets that were a best when logged, starred in their rows.
-    var records: Set<UUID> = []
+    /// The sets that set a record, starred in their rows: filled for weight and estimated 1RM, outlined for reps.
+    var records: [UUID: RecordKind] = [:]
     private var columns: [HistorySetColumn] { HistorySetColumn.allCases.filter { column in sets.contains { column.value($0, mode: mode, unit: unit) != nil } } }
 
     var body: some View {
@@ -359,12 +376,12 @@ private struct HistorySetTable: View {
                         Image(systemName: set.completedAt == nil ? "minus" : "checkmark").font(.caption2.weight(.semibold))
                             .foregroundStyle(set.completedAt == nil ? Color.secondary : palette.completed)
                         SetBadge(text: setBadge(sets.map(\.plan), index: index, types: palette.setTypes), plan: set.plan)
-                        if records.contains(set.id) { Image(systemName: "star.fill").font(.caption2).foregroundStyle(palette.best) }
+                        if let kind = records[set.id] { Image(systemName: kind == .reps ? "star" : "star.fill").font(.caption2).foregroundStyle(palette.best) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(columns) { column in Text(column.value(set, mode: mode, unit: unit) ?? "-").frame(maxWidth: .infinity, alignment: .trailing) }
                 }.font(.subheadline).monospacedDigit().padding(.vertical, 6).opacity(set.completedAt == nil ? 0.5 : 1)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(palette.title(set.plan)) set \(setBadge(sets.map(\.plan), index: index, types: palette.setTypes)), \(set.completedAt == nil ? "not completed" : "completed"), \(loggedSetSummary(set, mode: mode, unit: unit))\(records.contains(set.id) ? ", record" : "")")
+                    .accessibilityLabel("\(palette.title(set.plan)) set \(setBadge(sets.map(\.plan), index: index, types: palette.setTypes)), \(set.completedAt == nil ? "not completed" : "completed"), \(loggedSetSummary(set, mode: mode, unit: unit))\(records[set.id] != nil ? ", record" : "")")
                 if index < sets.count - 1 { Divider().opacity(0.5) }
             }
         }
