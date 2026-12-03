@@ -21,7 +21,7 @@ struct ProgressView: View {
         let history = ProgressHistory.current(store.data, programID: selectedProgramID, includeHidden: false)
         let hidden = ProgressHistory.current(store.data, programID: selectedProgramID).exercises.filter { $0.hiddenFromProgress == true }
         let lifts = chartedLifts(history)
-        let tracks = history.liftTracks(lifts, metric: metric, range: range)
+        let tracks = history.liftTracks(lifts.filter(\.on).map { ($0.slot, $0.exercise) }, metric: metric, range: range)
         let records = history.records(preferredMetric: metric).filter {
             search.isEmpty || $0.exercise.name.localizedCaseInsensitiveContains(search)
         }
@@ -472,16 +472,6 @@ struct HiddenExercisesView: View {
     }
 }
 
-private enum ProgressRange: Int, CaseIterable, Identifiable {
-    case month = 30, quarter = 90, year = 365, all = 0
-    var id: Int { rawValue }
-    var title: String {
-        switch self { case .month: return "1M"; case .quarter: return "3M"; case .year: return "1Y"; case .all: return "All" }
-    }
-    var since: Date {
-        self == .all ? .distantPast : Calendar.current.date(byAdding: .day, value: -rawValue, to: .now) ?? .distantPast
-    }
-}
 
 private enum ProgressMode: String, CaseIterable, Identifiable {
     case exercises = "Exercises", muscles = "Muscles", cardio = "Cardio", body = "Body Weight"
@@ -510,33 +500,7 @@ private struct ProgressMetricPicker: View {
     }
 }
 
-private struct ProgressTrack: Identifiable {
-    let id: UUID
-    let exerciseID: UUID
-    let label: String
-    let shortLabel: String
-    let colorIndex: Int
-    let points: [ProgressPoint]
-    /// Deloads and light days: plotted, but off the line and out of the statistics.
-    var light: Set<UUID> = []
-    /// The points the statistics read. A range holding only light days reads those rather than zero.
-    var regularPoints: [ProgressPoint] {
-        let regular = points.filter { !light.contains($0.id) }
-        return regular.isEmpty ? points : regular
-    }
-    var data: [ProgressChartDatum] {
-        points.map { ProgressChartDatum(id: "\(id.uuidString)-\($0.id.uuidString)", sessionID: $0.id, trackID: id, date: $0.date, value: $0.value, light: light.contains($0.id)) }
-    }
-}
 
-private struct ProgressChartDatum: Identifiable {
-    let id: String
-    let sessionID: UUID
-    let trackID: UUID
-    let date: Date
-    let value: Double
-    let light: Bool
-}
 
 private struct ProgressLineChart: View {
     @Environment(\.colorScheme) private var scheme
@@ -892,155 +856,10 @@ private struct ProgressRecordRow: View {
     private func setText(_ set: TopSet) -> String { "\(number(unit.display(set.weight))) \(unit.rawValue) × \(set.reps)" }
 }
 
-/// History as Progress reads it: the logged exercises and their tracks under one program filter.
-/// Built once per change to history and reused. An active workout changes none of what it is made from,
-/// so logging a set with Progress on screen recomputes nothing.
-@MainActor private final class ProgressHistory {
-    private struct Descriptor {
-        let id: UUID
-        let exercise: Exercise
-        let label: String
-    }
-    let data: TrainingData
-    let exercises: [Exercise]
-    private let descriptors: [Descriptor]
-    /// Each exercise's own sessions, so its charts and records never scan the rest of history.
-    private let scoped: [UUID: TrainingData]
-    // Results are kept, so an unchanged screen is handed the same values and redraws nothing.
-    private var recordCache: [Metric: [ProgressRecord]] = [:]
-    private var trackCache: [TrackKey: [ProgressTrack]] = [:]
-    private struct TrackKey: Hashable {
-        var exerciseID: UUID? = nil, variantID: UUID? = nil, lifts: [String] = []
-        let metric: Metric, range: ProgressRange
-    }
 
-    private struct Source: Equatable {
-        let sessions: [Session], exercises: [Exercise], variants: [Variant], programs: [TrainingProgram], unit: WeightUnit, distance: DistanceUnit
-    }
-    private struct Scope: Hashable {
-        let programID: UUID?, includeHidden: Bool
-    }
-    private static var cache: (source: Source, histories: [Scope: ProgressHistory])?
-
-    /// The overview leaves out exercises hidden from Progress; an exercise's own screen includes them.
-    static func current(_ data: TrainingData, programID: UUID? = nil, includeHidden: Bool = true) -> ProgressHistory {
-        let source = Source(sessions: data.sessions, exercises: data.exercises, variants: data.variants, programs: data.programs, unit: data.settings.unit, distance: DistanceDisplay.unit)
-        if cache?.source != source { cache = (source, [:]) }
-        let scope = Scope(programID: programID, includeHidden: includeHidden)
-        if let history = cache?.histories[scope] { return history }
-        let history = ProgressHistory(data: data, programID: programID, includeHidden: includeHidden)
-        cache?.histories[scope] = history
-        return history
-    }
-
-    private init(data: TrainingData, programID: UUID?, includeHidden: Bool) {
-        var data = data
-        if !includeHidden {
-            let hidden = Set(data.exercises.filter { $0.hiddenFromProgress == true }.map(\.id))
-            if !hidden.isEmpty { data.sessions = data.sessions.map { session in var copy = session; copy.exercises.removeAll { hidden.contains($0.exerciseID) }; return copy } }
-        }
-        data.sessions = data.sessions(inProgram: programID)
-        self.data = data
-        var observed: [UUID: SessionExercise] = [:]
-        var sessions: [UUID: [Session]] = [:]
-        for session in data.sessions {
-            for id in Set(session.exercises.map(\.exerciseID)) { sessions[id, default: []].append(session) }
-            for item in session.exercises where item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
-                observed[item.variantID] = item
-            }
-        }
-        scoped = sessions.mapValues { list in var copy = data; copy.sessions = list; return copy }
-        let loggedIDs = Set(observed.values.map(\.exerciseID))
-        exercises = data.exercises.filter { loggedIDs.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        descriptors = observed.values.compactMap { item in
-            guard let exercise = data.exercise(item.exerciseID) else { return nil }
-            return Descriptor(id: item.variantID, exercise: exercise, label: data.variant(item.variantID)?.label ?? item.label)
-        }.sorted {
-            if $0.exercise.name != $1.exercise.name { return $0.exercise.name.localizedStandardCompare($1.exercise.name) == .orderedAscending }
-            if $0.label != $1.label { return $0.label.localizedStandardCompare($1.label) == .orderedAscending }
-            return $0.id.uuidString < $1.id.uuidString
-        }
-    }
-
-    /// The library with only the sessions that include an exercise.
-    func data(for exerciseID: UUID) -> TrainingData {
-        if let found = scoped[exerciseID] { return found }
-        var empty = data; empty.sessions = []
-        return empty
-    }
-
-    static func metrics(for mode: ExerciseMode) -> [Metric] {
-        mode == .cardio ? [.duration, .distance, .pace, .rpe] : [.weight, .volume, .estimatedMax, .reps, .duration, .distance, .rpe]
-    }
-
-    func trackLabel(_ id: UUID, fallback: String) -> String {
-        guard let descriptor = descriptors.first(where: { $0.id == id }) else { return fallback }
-        let matches = descriptors.filter { $0.exercise.id == descriptor.exercise.id && $0.label == descriptor.label }
-        guard matches.count > 1, let index = matches.firstIndex(where: { $0.id == id }) else { return descriptor.label }
-        return "\(descriptor.label) (\(index + 1))"
-    }
-
-    func tracks(exerciseID: UUID? = nil, variantID: UUID? = nil, metric: Metric, range: ProgressRange = .all) -> [ProgressTrack] {
-        let key = TrackKey(exerciseID: exerciseID, variantID: variantID, metric: metric, range: range)
-        if let cached = trackCache[key] { return cached }
-        // Within one exercise, colors start from the first slot in track order.
-        let scoped = exerciseID.map { id in descriptors.filter { $0.exercise.id == id } } ?? descriptors
-        let tracks = scoped.enumerated().compactMap { index, descriptor -> ProgressTrack? in
-            guard variantID == nil || descriptor.id == variantID,
-                  Self.metrics(for: descriptor.exercise.mode).contains(metric) else { return nil }
-            let points = points(exerciseID: descriptor.exercise.id, variantID: descriptor.id, metric: metric, since: range.since)
-            guard !points.isEmpty else { return nil }
-            let shortLabel = trackLabel(descriptor.id, fallback: descriptor.label)
-            let siblings = descriptors.filter { $0.exercise.id == descriptor.exercise.id }
-            let label = exerciseID != nil ? shortLabel : siblings.count > 1 ? "\(descriptor.exercise.name) · \(shortLabel)" : descriptor.exercise.name
-            return ProgressTrack(id: descriptor.id, exerciseID: descriptor.exercise.id, label: label, shortLabel: shortLabel, colorIndex: index, points: points,
-                                 light: lightSessions(exerciseID: descriptor.exercise.id, variantID: descriptor.id))
-        }
-        trackCache[key] = tracks
-        return tracks
-    }
-
-    /// The overview's lines: one for each charted lift that is switched on, across all its tracks, colored by its slot.
-    func liftTracks(_ lifts: [ChartedLift], metric: Metric, range: ProgressRange) -> [ProgressTrack] {
-        let shown = lifts.filter(\.on)
-        let key = TrackKey(lifts: shown.map { "\($0.slot) \($0.exercise.id)" }, metric: metric, range: range)
-        if let cached = trackCache[key] { return cached }
-        let tracks = shown.compactMap { lift -> ProgressTrack? in
-            let points = points(exerciseID: lift.exercise.id, metric: metric, since: range.since)
-            guard !points.isEmpty else { return nil }
-            return ProgressTrack(id: lift.exercise.id, exerciseID: lift.exercise.id, label: lift.exercise.name, shortLabel: lift.exercise.name,
-                                 colorIndex: lift.slot, points: points, light: lightSessions(exerciseID: lift.exercise.id))
-        }
-        trackCache[key] = tracks
-        return tracks
-    }
-
-    /// An exercise's points, across all its tracks or for one, in the display unit.
-    private func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date) -> [ProgressPoint] {
-        data(for: exerciseID).points(exerciseID: exerciseID, variantID: variantID, metric: metric, since: since).map { point in
-            var shown = point
-            shown.value = displayed(point.value, metric: metric, unit: data.settings.unit)
-            return shown
-        }.filter { $0.value.isFinite }
-    }
-
-    /// Judged on the whole history, so the first session in a short range is compared with the ones before it.
-    private func lightSessions(exerciseID: UUID, variantID: UUID? = nil) -> Set<UUID> {
-        guard data.exercise(exerciseID)?.mode == .strength else { return [] }
-        return TrainingData.lightSessions(data(for: exerciseID).topSets(exerciseID: exerciseID, variantID: variantID))
-    }
-
-    func preferredMetric(for exercise: Exercise, variantID: UUID? = nil, preferred: Metric) -> Metric {
-        let choices: [Metric] = exercise.mode == .cardio ? [preferred, .distance, .duration, .rpe] : [preferred, .weight, .reps, .duration, .distance, .rpe]
-        for choice in choices where Self.metrics(for: exercise.mode).contains(choice) {
-            if !tracks(exerciseID: exercise.id, variantID: variantID, metric: choice).isEmpty { return choice }
-        }
-        return exercise.mode == .cardio ? .duration : .weight
-    }
-
-    func records(preferredMetric: Metric) -> [ProgressRecord] {
-        if let cached = recordCache[preferredMetric] { return cached }
-        let records = exercises.map { exercise in
+extension ProgressHistory {
+    fileprivate func records(preferredMetric: Metric) -> [ProgressRecord] {
+        exercises.map { exercise in
             // Cardio lists its distance (or time), whatever the lifts' metric.
             let metric = self.preferredMetric(for: exercise, preferred: exercise.mode == .cardio ? .distance : preferredMetric)
             let own = data(for: exercise.id)
@@ -1048,43 +867,5 @@ private struct ProgressRecordRow: View {
                                   tops: exercise.mode == .strength ? own.topSets(exerciseID: exercise.id) : [],
                                   efforts: exercise.mode == .cardio ? own.cardioEfforts(exerciseID: exercise.id) : [])
         }
-        recordCache[preferredMetric] = records
-        return records
     }
 }
-
-/// Six chart colors in a fixed order, checked to stay distinct for color-blind readers in light and dark mode.
-/// A line keeps its color by slot, so hiding one lift never repaints another.
-func progressColor(_ index: Int, scheme: ColorScheme) -> Color {
-    let light: [UInt] = [0x2A78D6, 0xEB6834, 0x1BAF7A, 0xEDA100, 0xE87BA4, 0x6250D6]
-    let dark: [UInt] = [0x3987E5, 0xD95926, 0x199E70, 0xC98500, 0xD55181, 0x9085E9]
-    return Color(hex: (scheme == .dark ? dark : light)[index % light.count])
-}
-
-private func progressUnit(_ metric: Metric, weightUnit: WeightUnit) -> String {
-    switch metric {
-    case .weight, .volume, .estimatedMax: return metric == .volume ? "\(weightUnit.rawValue) × reps" : weightUnit.rawValue
-    case .reps, .topReps: return "reps"
-    case .duration: return "min"
-    case .distance: return DistanceDisplay.unit.rawValue
-    case .pace: return "min/\(DistanceDisplay.unit.rawValue)"
-    case .rpe: return "RPE"
-    }
-}
-
-private func progressValue(_ value: Double, metric: Metric, unit: WeightUnit) -> String {
-    metric == .pace ? "\(clockText(value)) /\(DistanceDisplay.unit.rawValue)" : "\(number(value)) \(progressUnit(metric, weightUnit: unit))"
-}
-
-/// A core point value in the units shown: weights in the weight unit, distance in the distance unit,
-/// pace in seconds per distance unit.
-private func displayed(_ value: Double, metric: Metric, unit: WeightUnit) -> Double {
-    switch metric {
-    case .weight, .volume, .estimatedMax: return unit.display(value)
-    case .distance: return DistanceDisplay.value(value * 1000)
-    case .pace: return value * DistanceDisplay.unit.meters / 1000
-    default: return value
-    }
-}
-
-private func signedNumber(_ value: Double) -> String { value > 0 ? "+\(number(value))" : number(value) }
