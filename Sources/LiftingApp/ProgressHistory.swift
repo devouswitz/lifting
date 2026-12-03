@@ -151,6 +151,9 @@ import LiftingCore
         let feed = lifts.flatMap { liftSeries($0.id).records }.sorted {
             if $0.date != $1.date { return $0.date > $1.date }
             if $0.kind != $1.kind { return (kinds.firstIndex(of: $0.kind) ?? 0) < (kinds.firstIndex(of: $1.kind) ?? 0) }
+            // Records from one workout read A to Z.
+            let names = (exerciseName($0.exerciseID), exerciseName($1.exerciseID))
+            if names.0 != names.1 { return names.0.localizedCaseInsensitiveCompare(names.1) == .orderedAscending }
             return $0.id.uuidString < $1.id.uuidString
         }
         feedCache = feed
