@@ -266,19 +266,46 @@ struct RecordsCard: View {
     }
 }
 
-/// Every record of every kind, newest first, by month.
+/// Every record, newest first, by month, narrowed by kind and by lift. Both choices are kept on the device.
 struct RecordsScreen: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) private var palette
     let programID: UUID?
+    /// A `RecordKind` raw value; empty is every kind.
+    @AppStorage("records.kind") private var kind = ""
+    /// A lift's ID; empty, or a lift with no records here, is every lift.
+    @AppStorage("records.lift") private var savedLift = ""
+
     var body: some View {
         let history = ProgressHistory.current(store.data, programID: programID, includeHidden: false)
-        let feed = history.recordFeed()
+        let all = history.recordFeed()
+        let liftIDs = Set(all.map(\.exerciseID))
+        let lifts = history.lifts.filter { liftIDs.contains($0.id) }
+        let lift = UUID(uuidString: savedLift).flatMap { id in liftIDs.contains(id) ? id : nil }
+        let feed = all.filter { (kind.isEmpty || $0.kind.rawValue == kind) && (lift == nil || $0.exerciseID == lift) }
         let calendar = Calendar.current
         let months = Dictionary(grouping: feed) { calendar.dateInterval(of: .month, for: $0.date)?.start ?? $0.date }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
-                if feed.isEmpty { EmptyState(symbol: "star", text: "No records yet.") }
+                if all.isEmpty { EmptyState(symbol: "star", text: "No records yet.") }
+                else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Picker("Kind", selection: $kind) {
+                            Text("All").tag("")
+                            Text("Heaviest").tag(RecordKind.weight.rawValue)
+                            Text("Est. 1RM").tag(RecordKind.estimatedMax.rawValue)
+                            Text("Reps").tag(RecordKind.reps.rawValue)
+                        }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("records.kind")
+                        Menu {
+                            Picker("Lift", selection: Binding(get: { lift }, set: { savedLift = $0?.uuidString ?? "" })) {
+                                Text("All lifts").tag(UUID?.none)
+                                ForEach(lifts) { Text($0.name).tag(Optional($0.id)) }
+                            }
+                        } label: { MenuLabel(title: lift.map { history.exerciseName($0) } ?? "All lifts") }
+                            .font(.subheadline).accessibilityLabel("Lift").accessibilityValue(lift.map { history.exerciseName($0) } ?? "All lifts").accessibilityIdentifier("records.lift")
+                    }
+                    if feed.isEmpty { EmptyState(symbol: "star", text: "No records of this kind.", compact: true) }
+                }
                 ForEach(months.keys.sorted(by: >), id: \.self) { month in
                     let records = months[month] ?? []
                     VStack(alignment: .leading, spacing: 10) {
@@ -290,7 +317,7 @@ struct RecordsScreen: View {
                         VStack(alignment: .leading, spacing: 0) { RecordList(records: records, history: history, programID: programID) }.card(padding: 16)
                     }
                 }
-            }.padding(16).readableWidth()
+            }.padding(16).padding(.bottom, tabBarRoom).readableWidth()
         }
         .background(palette.background)
         .navigationTitle("Records").inlineTitle()
@@ -385,7 +412,7 @@ struct LiftsScreen: View {
     var body: some View {
         ScrollView {
             LiftsCard(history: ProgressHistory.current(store.data, programID: programID, includeHidden: false), programID: programID, range: $range)
-                .padding(16).readableWidth()
+                .padding(16).padding(.bottom, tabBarRoom).readableWidth()
         }
         .background(palette.background)
         .navigationTitle("Lifts").inlineTitle()

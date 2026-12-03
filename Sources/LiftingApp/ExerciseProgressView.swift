@@ -97,7 +97,7 @@ struct ExerciseProgress: View {
                 }
                 .card()
             }
-            .padding(16).readableWidth()
+            .padding(16).padding(.bottom, tabBarRoom).readableWidth()
         }
         .background(palette.background)
         .navigationTitle(exercise?.name ?? "Progress")
