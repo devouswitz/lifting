@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -7,12 +8,12 @@ struct SetformLiveBundle: WidgetBundle {
     var body: some Widget { WorkoutLiveActivity() }
 }
 
-/// The workout on the Lock Screen and in the Dynamic Island: the next set, and the rest countdown or the
-/// time trained. A tap opens the workout.
+/// The workout on the Lock Screen and in the Dynamic Island: the next set, the rest countdown or the
+/// time trained, and buttons for the rest or the next set. A tap elsewhere opens the workout.
 struct WorkoutLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WorkoutActivityAttributes.self) { context in
-            LockScreenWorkout(context: context).widgetURL(workoutURL)
+            ActivityLayout(context: context).widgetURL(workoutURL)
         } dynamicIsland: { context in
             let workout = WorkoutMoment(context)
             let tint = Color(hex: context.attributes.restDark)
@@ -27,6 +28,8 @@ struct WorkoutLiveActivity: Widget {
                     VStack(spacing: 8) {
                         WorkoutLines(context: context, workout: workout, tint: tint, clock: false)
                         RestProgress(workout: workout, tint: tint)
+                        // The island is always dark.
+                        WorkoutButtons(context: context, workout: workout, colors: ActivityColors(context.attributes, dark: true))
                     }.padding(.horizontal, 4)
                 }
             } compactLeading: {
@@ -49,8 +52,36 @@ struct WorkoutLiveActivity: Widget {
             }
             .widgetURL(workoutURL).keylineTint(tint)
         }
+        .smallFamily()
     }
     private var workoutURL: URL? { URL(string: "setform://workout") }
+}
+
+private extension WidgetConfiguration {
+    /// Adds the small layout, which the Apple Watch Smart Stack shows, from iOS 18.
+    func smallFamily() -> some WidgetConfiguration {
+        if #available(iOS 18.0, *) { return supplementalActivityFamilies([.small]) } else { return self }
+    }
+}
+
+/// The Lock Screen layout, or from iOS 18 the small one where the system asks for it.
+struct ActivityLayout: View {
+    let context: ActivityViewContext<WorkoutActivityAttributes>
+    var body: some View {
+        if #available(iOS 18.0, *) { FamilyContent(context: context) } else { LockScreenWorkout(context: context) }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct FamilyContent: View {
+    @Environment(\.activityFamily) private var family
+    let context: ActivityViewContext<WorkoutActivityAttributes>
+    var body: some View {
+        switch family {
+        case .small: SmallWorkout(context: context)
+        default: LockScreenWorkout(context: context)
+        }
+    }
 }
 
 /// Where the workout stands when the activity is drawn.
@@ -85,19 +116,23 @@ struct WorkoutClock: View {
     let workout: WorkoutMoment
     let tint: Color
     let size: CGFloat
+    /// The small layout reads from the leading edge and lets "Rest done" shrink to fit beside its button.
+    var small = false
     var body: some View {
+        let edge: Alignment = small ? .leading : .trailing
+        let text: TextAlignment = small ? .leading : .trailing
         Group {
             // A running timer asks for all the width it is offered, so each is held to what its digits need.
             if let rest = workout.resting {
-                Text(timerInterval: rest, countsDown: true).foregroundStyle(tint).multilineTextAlignment(.trailing)
-                    .frame(maxWidth: size * (rest.upperBound.timeIntervalSince(rest.lowerBound) >= 3600 ? 4.2 : 3), alignment: .trailing)
+                Text(timerInterval: rest, countsDown: true).foregroundStyle(tint).multilineTextAlignment(text)
+                    .frame(maxWidth: size * (rest.upperBound.timeIntervalSince(rest.lowerBound) >= 3600 ? 4.2 : 3), alignment: edge)
             } else if workout.restDone {
-                Text("Rest done").foregroundStyle(tint).fixedSize()
+                Text("Rest done").foregroundStyle(tint).fixedSize(horizontal: !small, vertical: false)
             } else if let paused = workout.pausedAfter {
-                Text(Duration.seconds(paused).formatted(.time(pattern: paused >= 3600 ? .hourMinuteSecond : .minuteSecond))).fixedSize()
+                Text(Duration.seconds(paused).formatted(.time(pattern: paused >= 3600 ? .hourMinuteSecond : .minuteSecond))).fixedSize(horizontal: !small, vertical: false)
             } else {
                 Text(timerInterval: workout.clockStart...max(workout.clockStart, Date()).addingTimeInterval(86_400), countsDown: false)
-                    .multilineTextAlignment(.trailing).frame(maxWidth: size * 4.2, alignment: .trailing)
+                    .multilineTextAlignment(text).frame(maxWidth: size * 4.2, alignment: edge)
             }
         }
         .font(.system(size: size, weight: .bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
@@ -144,14 +179,111 @@ struct LockScreenWorkout: View {
     let context: ActivityViewContext<WorkoutActivityAttributes>
     var body: some View {
         let workout = WorkoutMoment(context)
-        let tint = Color(hex: scheme == .dark ? context.attributes.restDark : context.attributes.restLight)
+        let colors = ActivityColors(context.attributes, dark: scheme == .dark)
         VStack(spacing: 10) {
-            WorkoutLines(context: context, workout: workout, tint: tint, clock: true)
-            RestProgress(workout: workout, tint: tint)
-        }.padding(16)
+            WorkoutLines(context: context, workout: workout, tint: colors.rest, clock: true)
+            RestProgress(workout: workout, tint: colors.rest)
+            WorkoutButtons(context: context, workout: workout, colors: colors)
+        }.padding(.horizontal, 16).padding(.vertical, 14)
+    }
+}
+
+/// The Apple Watch Smart Stack: the exercise, the clock, and one button, Skip during a rest or the check
+/// for the next set between rests.
+struct SmallWorkout: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isLuminanceReduced) private var dimmed
+    let context: ActivityViewContext<WorkoutActivityAttributes>
+    var body: some View {
+        let workout = WorkoutMoment(context)
+        let colors = ActivityColors(context.attributes, dark: scheme == .dark)
+        // Between rests, the set the check logs: "Set 3 of 4", the start of the detail line, which is all that fits.
+        let set = workout.resting == nil && workout.pausedAfter == nil ? context.state.detail?.components(separatedBy: " · ").first : nil
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(context.state.exercise ?? context.state.name).font(.caption.weight(.semibold)).lineLimit(1)
+                WorkoutClock(workout: workout, tint: colors.rest, size: 20, small: true)
+                Text(set ?? workout.label(context.state)).font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if !dimmed {
+                if workout.resting != nil {
+                    Button(intent: SkipRestIntent()) { ButtonLabel(text: "Skip", ink: colors.onRest, fill: colors.rest).frame(width: 56) }
+                        .buttonStyle(.plain).accessibilityLabel("Skip rest")
+                } else if let exerciseID = context.state.exerciseID, let setID = context.state.setID {
+                    Button(intent: CompleteSetIntent(exerciseID: exerciseID, setID: setID)) {
+                        Image(systemName: "checkmark").font(.system(size: 20, weight: .bold)).foregroundStyle(colors.onCompleted)
+                            .frame(width: 44, height: 44).background(colors.completed, in: Circle())
+                    }.buttonStyle(.plain).accessibilityLabel("Complete Set")
+                }
+            }
+        }.padding(10)
+    }
+}
+
+/// During a rest, − and + by the app's step and Skip, in the Rest color; between rests, Complete Set for the
+/// set named above, in the Completed color. Each is at least 44 points tall for a gloved thumb. They are left
+/// out on the dimmed Always On screen, where the lines above read on their own.
+struct WorkoutButtons: View {
+    @Environment(\.isLuminanceReduced) private var dimmed
+    let context: ActivityViewContext<WorkoutActivityAttributes>
+    let workout: WorkoutMoment
+    let colors: ActivityColors
+    var body: some View {
+        if dimmed {
+            EmptyView()
+        } else if workout.resting != nil {
+            let step = context.state.restStep ?? 15
+            HStack(spacing: 8) {
+                Button(intent: AdjustRestIntent(seconds: -step)) { ButtonLabel(text: "−\(stepText(step))", ink: colors.rest, fill: colors.rest.opacity(0.2)) }
+                    .accessibilityLabel("Subtract \(step) seconds")
+                Button(intent: AdjustRestIntent(seconds: step)) { ButtonLabel(text: "+\(stepText(step))", ink: colors.rest, fill: colors.rest.opacity(0.2)) }
+                    .accessibilityLabel("Add \(step) seconds")
+                Button(intent: SkipRestIntent()) { ButtonLabel(text: "Skip", ink: colors.onRest, fill: colors.rest) }
+                    .accessibilityLabel("Skip rest")
+            }.buttonStyle(.plain)
+        } else if let exerciseID = context.state.exerciseID, let setID = context.state.setID {
+            Button(intent: CompleteSetIntent(exerciseID: exerciseID, setID: setID)) {
+                ButtonLabel(text: "Complete Set", symbol: "checkmark", ink: colors.onCompleted, fill: colors.completed)
+            }.buttonStyle(.plain).accessibilityLabel("Complete Set")
+        }
+    }
+    /// "15" or "1m", as on the rest bar in the app.
+    private func stepText(_ seconds: Int) -> String { seconds % 60 == 0 ? "\(seconds / 60)m" : "\(seconds)" }
+}
+
+/// A capsule button face filling the width it is given, 44 points tall.
+struct ButtonLabel: View {
+    let text: String
+    var symbol: String?
+    let ink: Color
+    let fill: Color
+    var body: some View {
+        HStack(spacing: 6) {
+            if let symbol { Image(systemName: symbol).font(.system(size: 15, weight: .bold)) }
+            Text(text).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1)
+        }
+        .foregroundStyle(ink).frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44).background(fill, in: Capsule())
+    }
+}
+
+/// The app's Rest and Completed colors for one appearance, each with the ink that reads on it.
+struct ActivityColors {
+    let rest, onRest, completed, onCompleted: Color
+    init(_ attributes: WorkoutActivityAttributes, dark: Bool) {
+        let rest = dark ? attributes.restDark : attributes.restLight
+        // The app's default Completed color, for an activity started before it was sent.
+        let completed = (dark ? attributes.completedDark : attributes.completedLight) ?? (dark ? 0x30D158 : 0x28A745)
+        self.rest = Color(hex: rest); onRest = Color(ink: rest)
+        self.completed = Color(hex: completed); onCompleted = Color(ink: completed)
     }
 }
 
 private extension Color {
     init(hex: UInt32) { self.init(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255) }
+    /// Black on a light fill and white on a dark one, as the app chooses.
+    init(ink hex: UInt32) {
+        let r = Double((hex >> 16) & 255) / 255, g = Double((hex >> 8) & 255) / 255, b = Double(hex & 255) / 255
+        self = 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6 ? .black : .white
+    }
 }

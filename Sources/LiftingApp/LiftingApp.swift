@@ -3,7 +3,7 @@ import LiftingCore
 
 @main
 struct SetformApp: App {
-    @StateObject private var store = AppStore()
+    @StateObject private var store = AppStore.shared
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup("Setform") {
