@@ -218,25 +218,32 @@ final class AppStore: ObservableObject {
         guard data.settings.fillsRepsOnCheck, set.completedAt == nil else { return nil }
         return set.filledReps(previous: previousSet(set, in: item))
     }
-    /// The set logged last and the rest that was running before it, so undoing an accidental check brings that rest back.
-    private var lastCheck: (setID: UUID, deadline: Date?, startedAt: Date?)?
+    /// The set logged last, the rest that was running before it, and the count the check filled in, so undoing
+    /// an accidental check brings that rest back and leaves the set as it was.
+    private var lastCheck: (setID: UUID, deadline: Date?, startedAt: Date?, filled: Int?)?
     func toggle(_ exerciseID: UUID, _ setID: UUID) {
         let before = data.activeSession?.completedSets ?? 0
         let place = data.activeSession?.exercises.firstIndex { $0.id == exerciseID }
         let previousDeadline = data.restDeadline, previousStart = restStartedAt
         let item = data.activeSession?.exercises.first { $0.id == exerciseID }
-        let previous = item.flatMap { item in item.sets.first { $0.id == setID }.flatMap { previousSet($0, in: item) } }
+        let set = item?.sets.first { $0.id == setID }
+        let previous = item.flatMap { item in set.flatMap { previousSet($0, in: item) } }
         let undo = lastCheck?.setID == setID ? lastCheck : nil
         let now = Date()
         perform { d in
             try d.toggleSet(exerciseID: exerciseID, setID: setID, now: now, previous: previous)
-            // Undoing the set just logged brings back the rest that was running before it, if it has time left.
-            let unchecked = d.activeSession?.exercises.first { $0.id == exerciseID }?.sets.first { $0.id == setID }?.completedAt == nil
-            if unchecked, let undo, d.restDeadline == nil, let deadline = undo.deadline, deadline > now { d.restDeadline = deadline }
+            guard let e = d.activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
+                  let s = d.activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }),
+                  d.activeSession!.exercises[e].sets[s].completedAt == nil, let undo else { return }
+            // Undoing the set just logged brings back the rest that was running before it, if it has time left,
+            // and takes back a count the check filled in.
+            if d.restDeadline == nil, let deadline = undo.deadline, deadline > now { d.restDeadline = deadline }
+            if let filled = undo.filled, d.activeSession!.exercises[e].sets[s].reps == filled { d.activeSession!.exercises[e].sets[s].reps = nil }
         }
         let logged = (data.activeSession?.completedSets ?? 0) > before
         if logged {
-            lastCheck = (setID, previousDeadline, previousStart)
+            let filled = set?.reps == nil ? data.activeSession?.exercises.first { $0.id == exerciseID }?.sets.first { $0.id == setID }?.reps : nil
+            lastCheck = (setID, previousDeadline, previousStart, filled)
             if data.restDeadline != previousDeadline { restStartedAt = data.restDeadline == nil ? nil : now }
         } else if undo != nil {
             lastCheck = nil
