@@ -11,9 +11,10 @@ func setText(weight: Double?, reps: Int, mode: ExerciseMode, unit: WeightUnit) -
 }
 
 /// A logged set as one set reads: "195 lb × 8", "BW × 12", "20:00 · 3.2 km", with "· RPE 8" when one was
-/// entered. A set still to do shows the range it aims for ("195 lb × 6–8").
-func setText(_ set: LoggedSet, mode: ExerciseMode, unit: WeightUnit, rpe: Bool = true) -> String {
-    let load = loadText(set.weight, mode: mode, unit: unit).map { mode == .bodyweight && $0 == "BW" ? $0 : "\($0) \(unit.rawValue)" }
+/// entered. A set still to do shows the range it aims for ("195 lb × 6–8"). `unitLabel` false leaves the unit
+/// out where a column header already names it ("195 × 8").
+func setText(_ set: LoggedSet, mode: ExerciseMode, unit: WeightUnit, rpe: Bool = true, unitLabel: Bool = true) -> String {
+    let load = loadText(set.weight, mode: mode, unit: unit).map { !unitLabel || (mode == .bodyweight && $0 == "BW") ? $0 : "\($0) \(unit.rawValue)" }
     // A count, else for a set still to do the range it aims for; a set done without a count shows a dash.
     let count = set.reps.map(String.init) ?? (set.completedAt == nil ? untypedTarget(set.plan) : set.plan.repTarget.map { _ in "–" })
     var parts: [String] = []

@@ -4,14 +4,26 @@ import LiftingCore
 import UserNotifications
 
 extension WorkoutControl {
+    /// When Skip or Complete Set last changed the activity from rest to set or back.
+    @MainActor private static var lastStep: Date?
+    /// The Lock Screen can take seconds to redraw after a button, and the next state puts another button under
+    /// the same thumb (Skip, then Complete Set). A second Skip or Complete Set that soon is a repeated tap, not a
+    /// new step, so it is ignored. The − and + buttons are not limited.
+    @MainActor private static func takesStep(now: Date = Date()) -> Bool {
+        if let last = lastStep, now.timeIntervalSince(last) < 2 { return false }
+        lastStep = now
+        return true
+    }
+
     /// Carries out a Live Activity button in the app's process, then waits for the activity to redraw and the
     /// change to be written, since the app can be suspended as soon as the intent returns.
     @MainActor func run() async {
         let store = AppStore.shared
         switch self {
-        case .skipRest: store.skipRest()
+        case .skipRest: if Self.takesStep() { store.skipRest() }
         case .adjustRest(let seconds): store.adjustRest(Double(seconds))
         case .completeSet(let exerciseID, let setID):
+            guard Self.takesStep() else { break }
             let shown = store.notice?.id
             store.completeNamedSet(exerciseID: exerciseID, setID: setID)
             // The record notice is drawn inside the app, so from the Lock Screen it arrives as a notification.

@@ -87,7 +87,8 @@ struct LiveSetRow: View {
     @ViewBuilder private func copyPrevious(_ previous: LoggedSet, item: SessionExercise, unit: WeightUnit, inline: Bool) -> some View {
         let summary = setText(previous, mode: item.mode, unit: unit, rpe: false)
         if inline {
-            Button { copy(previous) } label: { Text(summary).font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(width: 64, height: 44) }
+            // The column header names the unit, so the column leaves it out.
+            Button { copy(previous) } label: { Text(setText(previous, mode: item.mode, unit: unit, rpe: false, unitLabel: false)).font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(width: 64, height: 44) }
                 .buttonStyle(.plain).accessibilityLabel("Copy previous: \(summary)")
         } else {
             Button("Copy previous: \(summary)") { copy(previous) }.font(.footnote).buttonStyle(.plain)

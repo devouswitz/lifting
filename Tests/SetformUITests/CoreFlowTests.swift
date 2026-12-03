@@ -245,8 +245,11 @@ final class CoreFlowTests: XCTestCase {
         // Between rests, Complete Set logs the set the activity names, and its rest starts.
         XCTAssertTrue(button("Complete Set").waitForExistence(timeout: 10), "Expected Complete Set once the rest is skipped")
         XCTAssertTrue(logged(1).exists, "Expected one set logged")
+        // Skip or Complete Set within two seconds of the last one is taken as a repeated tap and ignored.
+        sleep(2)
         button("Complete Set").tap()
         XCTAssertTrue(button("Skip rest").waitForExistence(timeout: 10), "Expected a rest after Complete Set")
+        sleep(2)
         button("Skip rest").tap()
         XCTAssertTrue(logged(2).waitForExistence(timeout: 10), "Expected two sets logged")
         app.activate()
