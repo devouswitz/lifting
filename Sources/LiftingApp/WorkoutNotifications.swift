@@ -7,6 +7,8 @@ final class WorkoutNotifications: NSObject, UNUserNotificationCenterDelegate {
     nonisolated private static let identifiers = ["workout.unfinished.0", "workout.unfinished.1"]
     private var update: Task<Void, Never>?
     var openWorkout: ((UUID) -> Void)?
+    /// True while the workout screen is up. Its rest bar marks the end of a rest there, so the alert stays quiet.
+    var restBarShowing: (() -> Bool)?
 
     func configure() { UNUserNotificationCenter.current().delegate = self }
 
@@ -47,6 +49,15 @@ final class WorkoutNotifications: NSObject, UNUserNotificationCenterDelegate {
                 try? await center.add(request)
                 if Task.isCancelled { return }
             }
+        }
+    }
+
+    /// With the app in front, the rest alert shows as a banner with its sound unless the workout screen is up.
+    /// Reminders about an unfinished workout stay quiet; the app asks about it itself.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let isRest = notification.request.identifier == "rest"
+        Task { @MainActor in
+            completionHandler(isRest && restBarShowing?() != true ? [.banner, .list, .sound] : [])
         }
     }
 
