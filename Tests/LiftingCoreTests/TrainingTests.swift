@@ -3248,4 +3248,19 @@ extension TrainingTests {
         let elsewhere = HealthWorkout(start: start.addingTimeInterval(86_400), end: start.addingTimeInterval(90_000), sourceName: "Setform", isOwn: true, sessionID: UUID(), activityName: "Strength training")
         XCTAssertEqual(data.reconcileHealth([elsewhere], now: start.addingTimeInterval(2 * 86_400)).deletions, [])
     }
+
+    func testMonthComparisonOnItsLastDayStillUsesEqualElapsedDays() {
+        let calendar = comparisonCalendar()
+        for (month, day) in [(3, 30), (3, 31), (10, 31)] {
+            let now = comparisonDate(2026, month, day, calendar)
+            let ranges = ComparisonPeriod.month.ranges(month: now, now: now, calendar: calendar)
+            let current = calendar.dateComponents([.day], from: ranges.current.start, to: ranges.current.end).day
+            let previous = calendar.dateComponents([.day], from: ranges.previous.start, to: ranges.previous.end).day
+            XCTAssertEqual(current, previous)
+        }
+        // A month that has ended compares whole months.
+        let april = comparisonDate(2026, 4, 2, calendar)
+        let march = ComparisonPeriod.month.ranges(month: comparisonDate(2026, 3, 15, calendar), now: april, calendar: calendar)
+        XCTAssertEqual(calendar.dateComponents([.day], from: march.previous.start, to: march.previous.end).day, 28)
+    }
 }
