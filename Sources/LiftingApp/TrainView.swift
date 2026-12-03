@@ -85,11 +85,11 @@ struct WeekSummary: View {
         if mode != .off {
             let calendar = Calendar.current
             let unit = store.data.settings.unit
-            let index = HistoryIndex.current(store.data)
+            let history = HistoryIndex.current(store.data)
             let start = calendar.dateInterval(of: .weekOfYear, for: .now)?.start ?? .now
             let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
             // Each day's workouts, newest first.
-            let daySessions = days.map { index.sessions(on: $0) ?? [] }
+            let daySessions = days.map { history.sessions(on: $0) ?? [] }
             let trained = daySessions.map { $0.filter { $0.skipped != true } }
             let volumes = trained.map { $0.reduce(0) { $0 + $1.volume } }
             let workouts = trained.reduce(0) { $0 + $1.count }
