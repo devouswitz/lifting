@@ -18,7 +18,12 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     public var deviceID: UUID
     public var clock: Int64 = 0
     public var records: [String: SyncRecord] = [:]
+    /// The value each record's payload was encoded from, so a capture encodes only what changed and a merge
+    /// decodes only what another device changed. Kept in memory, not in the replica.
+    private var captured: [String: any Sendable] = [:]
     public init(deviceID: UUID = UUID()) { self.deviceID = deviceID }
+    enum CodingKeys: String, CodingKey { case version, deviceID, clock, records }
+    public static func == (a: Self, b: Self) -> Bool { a.version == b.version && a.deviceID == b.deviceID && a.clock == b.clock && a.records == b.records }
 
     private static func encoder() -> JSONEncoder {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]; encoder.dateEncodingStrategy = .millisecondsSince1970; return encoder
@@ -27,26 +32,30 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     /// The record kinds this build writes. Records of other kinds come from a newer build and are left as they are.
     static let kinds: Set<String> = ["exercise", "variant", "routine", "program", "session", "warmup", "settype", "bodyweight", "import"]
     static func kind(of key: String) -> String { String(key.prefix { $0 != "/" }) }
-    private static func payloads(_ data: TrainingData) throws -> [String: Data] {
-        let encoder = encoder(); var result: [String: Data] = [:]
-        func add<T: Encodable & Identifiable>(_ items: [T], kind: String) throws where T.ID == UUID {
-            for item in items { result["\(kind)/\(item.id.uuidString)"] = try encoder.encode(item) }
-        }
-        try add(data.exercises, kind: "exercise"); try add(data.variants, kind: "variant")
-        try add(data.routines, kind: "routine"); try add(data.programs, kind: "program"); try add(data.withoutHealthData.sessions, kind: "session")
-        try add(data.warmupPresets, kind: "warmup"); try add(data.customSetTypes, kind: "settype"); try add(data.bodyWeights, kind: "bodyweight")
-        for link in data.historyImports { result["import/\(link.sourceVariantID.uuidString)"] = try encoder.encode(link) }
-        return result
-    }
     public mutating func capture(_ data: TrainingData) throws {
         _ = try data.validated()
-        let payloads = try Self.payloads(data)
+        let encoder = Self.encoder()
+        var payloads: [String: Data] = [:], values: [String: any Sendable] = [:]
+        func add<T: Encodable & Equatable & Sendable>(_ items: [T], kind: String, id: (T) -> UUID) throws {
+            for item in items {
+                let key = "\(kind)/\(id(item).uuidString)"
+                // A value equal to the one last captured keeps the payload already recorded for it.
+                if let old = captured[key] as? T, old == item, let payload = records[key]?.payload { payloads[key] = payload }
+                else { payloads[key] = try encoder.encode(item) }
+                values[key] = item
+            }
+        }
+        try add(data.exercises, kind: "exercise", id: \.id); try add(data.variants, kind: "variant", id: \.id)
+        try add(data.routines, kind: "routine", id: \.id); try add(data.programs, kind: "program", id: \.id); try add(data.withoutHealthData.sessions, kind: "session", id: \.id)
+        try add(data.warmupPresets, kind: "warmup", id: \.id); try add(data.customSetTypes, kind: "settype", id: \.id); try add(data.bodyWeights, kind: "bodyweight", id: \.id)
+        try add(data.historyImports, kind: "import", id: \.sourceVariantID)
         // A kind this build does not write has no payload here; comparing it would turn it into a deletion.
         let changed = Set(payloads.keys).union(records.keys.filter { Self.kinds.contains(Self.kind(of: $0)) }).filter { records[$0]?.payload != payloads[$0] }
-        guard !changed.isEmpty else { return }
+        guard !changed.isEmpty else { captured = values; return }
         guard clock < Int64.max - 1 else { throw TrainingError.invalid("Sync revision limit reached.") }
         clock += 1
         for key in changed { records[key] = SyncRecord(revision: SyncRevision(counter: clock, device: deviceID), payload: payloads[key]) }
+        captured = values
     }
     public mutating func merge(_ incoming: [DeviceSyncState], into local: TrainingData) throws -> TrainingData {
         var next = self
@@ -57,14 +66,16 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
                 guard record.revision.counter >= 0, record.revision.counter <= remote.clock else { throw TrainingError.invalid("Invalid sync revision.") }
                 if let current = next.records[key] {
                     if current.revision == record.revision, current.payload != record.payload { throw TrainingError.invalid("Conflicting sync revisions. Local data was preserved.") }
-                    if current.revision < record.revision { next.records[key] = record }
-                } else { next.records[key] = record }
+                    if current.revision < record.revision { next.records[key] = record; next.captured[key] = nil }
+                } else { next.records[key] = record; next.captured[key] = nil }
             }
         }
         let decoder = Self.decoder(); var result = local
         func values<T: Decodable & Identifiable>(_ kind: String, as type: T.Type) throws -> [T] where T.ID == UUID {
             try next.records.keys.sorted().filter { $0.hasPrefix(kind + "/") }.compactMap { key in
                 guard let payload = next.records[key]?.payload else { return nil }
+                // A record no other device changed still holds the value this device captured.
+                if let known = next.captured[key] as? T { return known }
                 let value = try decoder.decode(type, from: payload)
                 guard key == "\(kind)/\(value.id.uuidString)" else { throw TrainingError.invalid("Sync record identity mismatch.") }
                 return value

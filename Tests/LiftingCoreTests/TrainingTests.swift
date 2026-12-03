@@ -3074,4 +3074,58 @@ extension TrainingTests {
         let planID = merged.routine(day.id)?.slots[0].variantID
         XCTAssertEqual(planID.flatMap(merged.variant)?.exerciseID, dumbbell.id)
     }
+
+    func testSaveKeepsOnlyAValidFileAsPrevious() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("data.json"))
+        var data = TrainingData.starter()
+        func previousNotes() throws -> String { try LocalRepository.decode(Data(contentsOf: repo.backupURL)).routines[0].notes }
+        try repo.save(data)
+        data.routines[0].notes = "second"
+        try repo.save(data)
+        XCTAssertEqual(try previousNotes(), "")
+        // A damaged file written by something else is not kept, even right after this process saved.
+        try Data("broken".utf8).write(to: repo.url)
+        data.routines[0].notes = "third"
+        try repo.save(data)
+        XCTAssertEqual(try previousNotes(), "")
+        // A copy of the repository that loaded the file knows it is valid.
+        let reader = LocalRepository(url: repo.url)
+        _ = try reader.load()
+        data.routines[0].notes = "fourth"
+        try reader.save(data)
+        XCTAssertEqual(try previousNotes(), "third")
+    }
+
+    func testSyncReadsAnotherDevicesChangeToARecordThisDeviceCaptured() throws {
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        var a = TrainingData.starter()
+        try a.start(routineID: a.dayTemplates[0].id, now: start)
+        let item = a.activeSession!.exercises[1]
+        try a.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(60))
+        try a.finish(now: start.addingTimeInterval(600))
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(a)
+        var b = try right.merge([left], into: TrainingData())
+        try right.capture(b)
+        let dayID = a.dayTemplates[0].id, sessionID = a.sessions[0].id
+        // The other device edits records this one captured and has not changed since.
+        b.routines[b.routines.firstIndex { $0.id == dayID }!].notes = "from the other device"
+        b.sessions[0].notes = "felt strong"
+        try right.capture(b)
+        let fromFile = try DeviceSyncState.decode(left.encoded())
+        a = try left.merge([right], into: a)
+        XCTAssertEqual(a.routine(dayID)?.notes, "from the other device")
+        XCTAssertEqual(a.sessions.first { $0.id == sessionID }?.notes, "felt strong")
+        // The same merge from a replica read back from its file, with nothing remembered, gives the same library.
+        var reread = fromFile
+        XCTAssertEqual(try reread.merge([right], into: TrainingData.starter()).sessions, a.sessions)
+        // This device's next edit to that record goes out, not the value it had before the merge.
+        a.routines[a.routines.firstIndex { $0.id == dayID }!].notes = "edited here"
+        try left.capture(a)
+        b = try right.merge([left], into: b)
+        XCTAssertEqual(b.routine(dayID)?.notes, "edited here")
+        XCTAssertEqual(left.records, right.records)
+    }
 }
