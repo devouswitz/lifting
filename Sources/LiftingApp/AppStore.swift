@@ -430,14 +430,19 @@ func prescribedWork(_ plans: [SetPlan]) -> [SetPlan] {
     return main.isEmpty ? plans.filter { $0.kind != .warmup } : main
 }
 
+/// The sets × target part of a prescription: "3 × 8–12", "3 × 5+", "3 × AMRAP", "3 × 1:00", or "3 sets".
+func workTarget(_ work: [SetPlan]) -> String? {
+    guard let first = work.first else { return nil }
+    if let target = first.repTarget { return "\(work.count) × \(displayTarget(target))" }
+    if let seconds = first.seconds { return work.count > 1 ? "\(work.count) × \(clockText(seconds))" : clockText(seconds) }
+    return counted(work.count, "set")
+}
+
 /// One-line prescription in the app's standard form, for example "3 × 5 · 95 lb · RPE 8".
 func planSummary(_ variant: Variant, unit: WeightUnit) -> String {
     let work = prescribedWork(variant.sets)
-    guard let first = work.first else { return counted(variant.sets.count, "warm-up") }
-    var parts: [String] = []
-    if let target = first.repTarget { parts.append("\(work.count) × \(displayTarget(target))") }
-    else if let seconds = first.seconds { parts.append(work.count > 1 ? "\(work.count) × \(clockText(seconds))" : clockText(seconds)) }
-    else { parts.append(counted(work.count, "set")) }
+    guard let first = work.first, let target = workTarget(work) else { return counted(variant.sets.count, "warm-up") }
+    var parts = [target]
     // An unset working weight resolves to zero; that is unknown, so it is left out.
     let weights = zip(variant.sets, variant.resolvedWeights).compactMap { $0.kind == .warmup ? nil : $1 }.filter { $0 > 0 }
     if !weights.isEmpty { parts.append(weightSummary(weights, unit: unit)) }
