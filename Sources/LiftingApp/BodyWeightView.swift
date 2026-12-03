@@ -175,7 +175,7 @@ struct BodyWeightScreen: View {
     @AppStorage("progress.range") private var range = ProgressRange.quarter
     var body: some View {
         ScrollView {
-            BodyWeightView(range: $range).card().padding(16).readableWidth()
+            BodyWeightView(range: $range).card().padding(16).padding(.bottom, tabBarRoom).readableWidth()
         }
         .background(palette.background)
         .navigationTitle("Body Weight").inlineTitle()
