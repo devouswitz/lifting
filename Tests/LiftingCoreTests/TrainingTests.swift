@@ -137,6 +137,19 @@ final class TrainingTests: XCTestCase {
         XCTAssertNoThrow(try data.validated())
     }
 
+    func testEditingAFinishedWorkoutsDurationMovesItsEndAndKeepsEarlierPauses() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var session = Session(name: "Test", startedAt: start, endedAt: start.addingTimeInterval(3600), exercises: [])
+        session.pauses = [DateInterval(start: start.addingTimeInterval(600), duration: 300), DateInterval(start: start.addingTimeInterval(3000), duration: 120)]
+        XCTAssertEqual(session.duration(), 3180)
+        session.changeDuration(to: 1800)
+        XCTAssertEqual(session.duration(), 1800)
+        XCTAssertEqual(session.endedAt, start.addingTimeInterval(2100))
+        XCTAssertEqual(session.pauses?.count, 1)
+        session.changeDuration(to: 4200)
+        XCTAssertEqual(session.duration(), 4200)
+    }
+
     func testEveryQuickActionAssignmentSurvivesBackup() throws {
         var data = TrainingData.starter()
         for raw in ["drop", "myo", "warmup", "failure", "working", "myoActivation", "myoMini"] {

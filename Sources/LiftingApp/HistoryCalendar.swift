@@ -25,15 +25,12 @@ struct CalendarDay: View {
     }
 }
 
+/// The month grid: trained days filled, skipped days as a dashed ring, and a tap selecting a day.
 struct HistoryCalendar: View {
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     @Binding var month: Date
     @Binding var selectedDay: Date?
     let index: HistoryIndex
-    let unit: WeightUnit
-    /// Keeps the change column lined up as text grows.
-    @ScaledMetric(relativeTo: .caption) private var changeWidth = 44.0
     private var calendar: Calendar { index.calendar }
 
     private var monthStart: Date { calendar.dateInterval(of: .month, for: month)?.start ?? month }
@@ -48,11 +45,8 @@ struct HistoryCalendar: View {
         let offset = calendar.firstWeekday - 1
         return Array(symbols[offset...] + symbols[..<offset])
     }
-    @State private var period = ComparisonPeriod.month
 
     var body: some View {
-        let comparison = index.comparison(period, month: monthStart)
-        let ranges = comparison.ranges, stats = comparison.current, previousStats = comparison.previous
         let workoutDays = index.workoutDays, skippedDays = index.skippedDays
         return VStack(spacing: 20) {
             HStack {
@@ -74,44 +68,85 @@ struct HistoryCalendar: View {
                     else { Color.clear.frame(height: 36).accessibilityHidden(true) }
                 }
             }
-            VStack(alignment: .leading, spacing: 12) {
-                Divider()
-                Menu {
-                    Picker("Period", selection: $period) { ForEach(ComparisonPeriod.allCases) { Text($0.title).tag($0) } }
-                } label: {
-                    // The chevron follows the text, as on Train's This week menu.
-                    HStack(spacing: 5) {
-                        Text(period.title)
-                        Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
-                    }
-                }.compactMenu().font(.subheadline.weight(.semibold)).accessibilityIdentifier("history.period")
-                Text("\(rangeLabel(ranges.current)) compared with \(rangeLabel(ranges.previous))")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if stats.workouts == 0 && previousStats.workouts == 0 {
-                    Text("No workouts in either period.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8)
-                } else {
-                    Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 14) {
-                        GridRow {
-                            statistic("Workouts", value: "\(stats.workouts)", delta: delta(Double(stats.workouts - previousStats.workouts)))
-                            statistic("Rest days", value: stats.restDays.map(String.init) ?? "No data", delta: restDelta(stats, previousStats))
-                        }
-                        GridRow {
-                            statistic("Sets", value: "\(stats.sets)", delta: delta(Double(stats.sets - previousStats.sets)))
-                            statistic("Reps", value: "\(stats.reps)", delta: delta(Double(stats.reps - previousStats.reps)))
-                        }
-                        GridRow {
-                            statistic("Duration", value: durationText(stats.duration), delta: durationChange(stats.duration - previousStats.duration))
-                            statistic("Average duration", value: durationText(stats.averageDuration), delta: durationChange(stats.averageDuration - previousStats.averageDuration))
-                        }
-                        GridRow {
-                            statistic("Volume (\(unit.rawValue))", value: grouped(unit.display(stats.volume)), delta: delta(unit.display(stats.volume - previousStats.volume)))
-                            statistic("Average volume", value: grouped(unit.display(stats.averageVolume)), delta: delta(unit.display(stats.averageVolume - previousStats.averageVolume)))
-                        }
-                    }
-                    muscleAverages(current: comparison.muscles, previous: comparison.previousMuscles)
+        }
+        .card(padding: 16)
+    }
+
+    private func moveMonth(_ amount: Int) {
+        guard let next = calendar.date(byAdding: .month, value: amount, to: monthStart) else { return }
+        month = next
+        selectedDay = nil
+    }
+
+    private func dayButton(_ date: Date, workoutDays: [Date: Int], skippedDays: Set<Date>) -> some View {
+        let hasWorkout = workoutDays[date] != nil
+        let skipped = !hasWorkout && skippedDays.contains(date)
+        let selected = selectedDay.map { calendar.isDate($0, inSameDayAs: date) } ?? false
+        return Button { selectedDay = selected ? nil : date } label: {
+            CalendarDay(date: date, trained: hasWorkout, skipped: skipped, selected: selected)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!hasWorkout && !skipped)
+        .accessibilityLabel("\(date.formatted(.dateTime.weekday(.wide).month(.wide).day().year())), \(skipped ? "skipped" : counted(workoutDays[date] ?? 0, "workout"))")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("history.day.\(calendar.component(.year, from: date))-\(calendar.component(.month, from: date))-\(calendar.component(.day, from: date))")
+    }
+}
+
+/// The shown month's comparison: a period ending in it against the period before, with average volume by
+/// muscle. The period chosen is kept on the device.
+struct HistoryComparisonCard: View {
+    @Environment(\.palette) private var palette
+    let month: Date
+    let index: HistoryIndex
+    let unit: WeightUnit
+    @AppStorage("history.period") private var period = ComparisonPeriod.month
+    /// Keeps the change column lined up as text grows.
+    @ScaledMetric(relativeTo: .caption) private var changeWidth = 44.0
+    private var calendar: Calendar { index.calendar }
+    private var monthStart: Date { calendar.dateInterval(of: .month, for: month)?.start ?? month }
+
+    var body: some View {
+        let comparison = index.comparison(period, month: monthStart)
+        let ranges = comparison.ranges, stats = comparison.current, previousStats = comparison.previous
+        VStack(alignment: .leading, spacing: 12) {
+            Menu {
+                Picker("Period", selection: $period) { ForEach(ComparisonPeriod.allCases) { Text($0.title).tag($0) } }
+            } label: {
+                // The chevron follows the text, as on Train's This week menu.
+                HStack(spacing: 5) {
+                    Text(period.title)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
                 }
+            }.compactMenu().font(.subheadline.weight(.semibold)).accessibilityIdentifier("history.period")
+            Text("\(rangeLabel(ranges.current)) compared with \(rangeLabel(ranges.previous))")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if stats.workouts == 0 && previousStats.workouts == 0 {
+                Text("No workouts in either period.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8)
+            } else {
+                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 14) {
+                    GridRow {
+                        statistic("Workouts", value: "\(stats.workouts)", delta: delta(Double(stats.workouts - previousStats.workouts)))
+                        statistic("Rest days", value: stats.restDays.map(String.init) ?? "No data", delta: restDelta(stats, previousStats))
+                    }
+                    GridRow {
+                        statistic("Sets", value: "\(stats.sets)", delta: delta(Double(stats.sets - previousStats.sets)))
+                        statistic("Reps", value: "\(stats.reps)", delta: delta(Double(stats.reps - previousStats.reps)))
+                    }
+                    GridRow {
+                        statistic("Duration", value: durationText(stats.duration), delta: durationChange(stats.duration - previousStats.duration))
+                        statistic("Average duration", value: durationText(stats.averageDuration), delta: durationChange(stats.averageDuration - previousStats.averageDuration))
+                    }
+                    GridRow {
+                        statistic("Volume (\(unit.rawValue))", value: grouped(unit.display(stats.volume)), delta: delta(unit.display(stats.volume - previousStats.volume)))
+                        statistic("Average volume", value: grouped(unit.display(stats.averageVolume)), delta: delta(unit.display(stats.averageVolume - previousStats.averageVolume)))
+                    }
+                }
+                muscleAverages(current: comparison.muscles, previous: comparison.previousMuscles)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .card(padding: 16)
     }
 
@@ -142,27 +177,6 @@ struct HistoryCalendar: View {
                 }
             }.accessibilityIdentifier("history.muscles")
         }
-    }
-
-    private func moveMonth(_ amount: Int) {
-        guard let next = calendar.date(byAdding: .month, value: amount, to: monthStart) else { return }
-        month = next
-        selectedDay = nil
-    }
-
-    private func dayButton(_ date: Date, workoutDays: [Date: Int], skippedDays: Set<Date>) -> some View {
-        let hasWorkout = workoutDays[date] != nil
-        let skipped = !hasWorkout && skippedDays.contains(date)
-        let selected = selectedDay.map { calendar.isDate($0, inSameDayAs: date) } ?? false
-        return Button { selectedDay = selected ? nil : date } label: {
-            CalendarDay(date: date, trained: hasWorkout, skipped: skipped, selected: selected)
-                .frame(maxWidth: .infinity, minHeight: 36)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).disabled(!hasWorkout && !skipped)
-        .accessibilityLabel("\(date.formatted(.dateTime.weekday(.wide).month(.wide).day().year())), \(skipped ? "skipped" : counted(workoutDays[date] ?? 0, "workout"))")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("history.day.\(calendar.component(.year, from: date))-\(calendar.component(.month, from: date))-\(calendar.component(.day, from: date))")
     }
 
     private func statistic(_ title: String, value: String, delta: String) -> some View {

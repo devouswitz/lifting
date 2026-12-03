@@ -6,51 +6,86 @@ struct HistoryView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     @State private var search = ""
-    @State private var mode = HistoryMode.calendar
+    @AppStorage("history.mode") private var mode = HistoryMode.calendar
     @State private var month = Calendar.current.dateInterval(of: .month, for: .now)?.start ?? .now
     @State private var selectedDay: Date?
+    /// Where each view was scrolled to, so switching between them returns to the same place in each.
+    @State private var logPosition: String?
+    @State private var calendarPosition: String?
 
     var body: some View {
         let index = HistoryIndex.current(store.data)
-        VStack(spacing: 0) {
-            Picker("History view", selection: $mode) {
-                ForEach(HistoryMode.allCases) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 14).readableWidth()
-                .accessibilityIdentifier("history.mode")
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
-                    if mode == .calendar {
-                        HistoryCalendar(month: $month, selectedDay: $selectedDay, index: index, unit: store.data.settings.unit)
-                        if let selectedDay, let sessions = index.sessions(on: selectedDay) { daySessions(selectedDay, sessions) }
-                    } else {
-                        let months = index.months(matching: search)
-                        if months.isEmpty {
-                            EmptyState(symbol: "clock", text: store.data.sessions.isEmpty ? "No workouts logged." : "No matching workouts.")
-                        } else {
-                            ForEach(months) { month in
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack(alignment: .firstTextBaseline) {
-                                        Text(month.month, format: .dateTime.month(.wide).year()).font(.headline)
-                                        Spacer()
-                                        Text(counted(month.sessions.filter { $0.skipped != true }.count, "workout")).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    sessionList(month.sessions, index: index)
-                                }
-                            }
-                        }
-                    }
-                }.padding(.horizontal, 16).padding(.bottom, 24).readableWidth()
-            }
+        // Each view has its own scroll view, so neither opens partway down because of the other; the picker
+        // scrolls with the page, so only the title stays pinned.
+        Group {
+            if mode == .calendar { calendarPage(index) } else { logPage(index) }
         }
         .background(palette.background)
         .navigationTitle("History")
         .searchable(text: $search, prompt: "Search workouts")
         // Search results are a list, so searching shows the log.
         .onChange(of: search) { _, value in if !value.isEmpty { mode = .log } }
+        .onAppear { selectToday(index) }
+        .onChange(of: mode) { _, _ in selectToday(index) }
         // A day left without workouts, because its last one was deleted or moved to another date, is no longer selected.
         .onChange(of: index.generation) {
             if let day = selectedDay, index.sessions(on: day) == nil { selectedDay = nil }
         }
+    }
+
+    private var modePicker: some View {
+        Picker("History view", selection: $mode) {
+            ForEach(HistoryMode.allCases) { Text($0.rawValue).tag($0) }
+        }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("history.mode").id("picker")
+    }
+
+    private func calendarPage(_ index: HistoryIndex) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 20) {
+                modePicker
+                HistoryCalendar(month: $month, selectedDay: $selectedDay, index: index).id("calendar")
+                // The tapped day's workouts sit right under the grid, above the comparison.
+                if let selectedDay, let sessions = index.sessions(on: selectedDay) { daySessions(selectedDay, sessions).id("day") }
+                HistoryComparisonCard(month: month, index: index, unit: store.data.settings.unit).id("comparison")
+            }
+            .scrollTargetLayout()
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24 + tabBarRoom).readableWidth()
+        }
+        .scrollPosition(id: $calendarPosition, anchor: .top)
+    }
+
+    private func logPage(_ index: HistoryIndex) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 20) {
+                modePicker
+                let months = index.months(matching: search)
+                if months.isEmpty {
+                    EmptyState(symbol: "clock", text: store.data.sessions.isEmpty ? "No workouts logged." : "No matching workouts.").id("empty")
+                } else {
+                    ForEach(months) { month in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(month.month, format: .dateTime.month(.wide).year()).font(.headline)
+                                Spacer()
+                                Text(counted(month.sessions.filter { $0.skipped != true }.count, "workout")).font(.caption).foregroundStyle(.secondary)
+                            }
+                            sessionList(month.sessions, index: index)
+                        }.id("month \(month.month.timeIntervalSince1970)")
+                    }
+                }
+            }
+            .scrollTargetLayout()
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24 + tabBarRoom).readableWidth()
+        }
+        .scrollPosition(id: $logPosition, anchor: .top)
+    }
+
+    /// Opening the calendar on this month selects today when it has a workout, so its workouts show at once.
+    private func selectToday(_ index: HistoryIndex) {
+        let calendar = Calendar.current
+        guard mode == .calendar, selectedDay == nil, calendar.isDate(month, equalTo: .now, toGranularity: .month),
+              index.sessions(on: .now) != nil else { return }
+        selectedDay = calendar.startOfDay(for: .now)
     }
 
     /// The workouts on the day tapped in the calendar.
@@ -191,7 +226,7 @@ struct HistoryComparison {
     let previousMuscles: [String: Double]
 }
 
-private enum HistoryMode: String, CaseIterable, Identifiable {
+enum HistoryMode: String, CaseIterable, Identifiable {
     case log = "Log", calendar = "Calendar"
     var id: String { rawValue }
 }
@@ -255,6 +290,8 @@ struct SessionDetail: View {
             } else { EmptyState(symbol: "clock", text: "Workout unavailable.") }
         }
         .navigationTitle(session.map { store.data.title(for: $0) } ?? "Workout").inlineTitle()
+        // While editing, Done is the way out; a Back beside it would do the same thing.
+        .navigationBarBackButtonHidden(editing)
         .toolbar { if session != nil { Button(editing ? "Done" : "Edit") { editing.toggle() }.fontWeight(editing ? .semibold : .regular).accessibilityIdentifier("history.edit") } }
         .alert("Delete this workout?", isPresented: $deleting) {
             Button("Delete Workout", role: .destructive) {
@@ -330,7 +367,7 @@ struct SessionDetail: View {
                             HStack(alignment: .firstTextBaseline) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(exercise.name).font(.headline)
-                                    if !exercise.label.isEmpty && exercise.label != session.name && exercise.label != store.data.title(for: session).replacingOccurrences(of: " - ", with: " · ") && !exercise.label.hasSuffix(" · \(session.name)") { Text(exercise.label).font(.caption).foregroundStyle(.secondary) }
+                                    if let label = trackLabel(exercise, in: session) { Text(label).font(.caption).foregroundStyle(.secondary) }
                                 }
                                 Spacer()
                                 if records.contains(where: { $0.exerciseID == exercise.exerciseID }) {
@@ -340,16 +377,21 @@ struct SessionDetail: View {
                                 Image(systemName: "chart.xyaxis.line").font(.subheadline).foregroundStyle(palette.action)
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
-                        if let earlier, exercise.mode != .cardio { LastTimeLine(item: exercise, earlier: earlier, unit: store.data.settings.unit) }
-                        if let from = exercise.substitutedFrom { Label("Instead of \(from)", systemImage: "arrow.triangle.2.circlepath").font(.caption).foregroundStyle(.secondary) }
-                        else if exercise.slotID == nil, session.routineID != nil { Label("Added to this workout", systemImage: "plus").font(.caption).foregroundStyle(.secondary) }
-                        HistorySetTable(sets: exercise.sets, mode: exercise.mode, unit: store.data.settings.unit, records: recordKinds)
+                        // An exercise with nothing done is one line, not a table of empty sets.
+                        if !exercise.sets.contains(where: { $0.completedAt != nil }) {
+                            Text("Skipped").font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("history.skippedExercise")
+                        } else {
+                            if let earlier, exercise.mode != .cardio { LastTimeLine(item: exercise, earlier: earlier, unit: store.data.settings.unit) }
+                            if let from = exercise.substitutedFrom { Label("Instead of \(from)", systemImage: "arrow.triangle.2.circlepath").font(.caption).foregroundStyle(.secondary) }
+                            else if exercise.slotID == nil, session.routineID != nil { Label("Added to this workout", systemImage: "plus").font(.caption).foregroundStyle(.secondary) }
+                            HistorySetTable(sets: exercise.sets, mode: exercise.mode, unit: store.data.settings.unit, records: recordKinds)
+                        }
                         if !exercise.recurringNotes.isEmpty { Label(exercise.recurringNotes, systemImage: "pin.fill").font(.caption).foregroundStyle(.secondary) }
                         if !exercise.notes.isEmpty { Text(exercise.notes).font(.subheadline).textSelection(.enabled) }
                     }.card(padding: 16)
                 }
                 Button("Delete Workout", role: .destructive) { deleting = true }.font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
-            }.padding(16).readableWidth()
+            }.padding(16).padding(.bottom, tabBarRoom).readableWidth()
         }.background(palette.background)
     }
 
@@ -407,6 +449,9 @@ struct SessionDetail: View {
                 DatePicker("Date", selection: Binding(get: { self.session?.startedAt ?? .now }, set: { date in
                     update { $0.changeStart(to: date) }
                 }))
+                DurationRow(title: "Duration", seconds: Binding(get: { self.session?.duration() }, set: { value in
+                    if let value { update { $0.changeDuration(to: value) } }
+                }))
                 DeferredTextField(title: "Name", value: session.name, accepts: isValidName) { value in update { $0.name = value } }
                 DeferredTextField(title: "Workout note", value: session.notes, axis: .vertical) { value in update { $0.notes = value } }
             }
@@ -423,10 +468,13 @@ struct SessionDetail: View {
                                 }
                             }), mode: exercise.mode, unit: unit, completedAt: session.endedAt ?? session.startedAt)
                         } label: { setRow(set, index: index, in: exercise) }
-                    }.onDelete { offsets in
-                        // Deleting an exercise's last set takes the exercise out of the workout.
-                        let ids = Set(offsets.map { exercise.sets[$0].id })
-                        update { $0.removeSets(ids, from: exercise.id) }
+                        // The trash symbol in red, as set rows swipe elsewhere. Deleting an exercise's last set takes
+                        // the exercise out of the workout.
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) { update { $0.removeSets([set.id], from: exercise.id) } } label: {
+                                Label("Delete Set", systemImage: "trash.fill").labelStyle(.iconOnly)
+                            }
+                        }
                     }
                     AddRow(title: "Add Set") { update { _ = $0.addSet(to: exercise.id) } }
                     DeferredTextField(title: "Note for this exercise", value: exercise.notes, axis: .vertical) { value in
@@ -436,7 +484,7 @@ struct SessionDetail: View {
                     }
                     Button("Remove Exercise", role: .destructive) { removing = exercise }
                 } header: {
-                    HStack { Text(exercise.name); Spacer(); Text(exercise.label).textCase(nil) }
+                    Text([exercise.name, trackLabel(exercise, in: session)].compactMap { $0 }.joined(separator: " · ")).textCase(nil)
                 } footer: {
                     if !exercise.recurringNotes.isEmpty { Text(exercise.recurringNotes) }
                 }
@@ -451,7 +499,15 @@ struct SessionDetail: View {
                 } footer: { if health.hasData, health.unlinked != true { Text(healthSummary(health)) } }
             }
             Section { Button("Delete Workout", role: .destructive) { deleting = true } }
-        }.formStyle(.grouped)
+        }.formStyle(.grouped).tabBarClearance()
+    }
+
+    /// The plan an exercise was logged under, when it says more than the workout's own name does.
+    private func trackLabel(_ exercise: SessionExercise, in session: Session) -> String? {
+        let label = exercise.label
+        guard !label.isEmpty, label != session.name, label != store.data.title(for: session).replacingOccurrences(of: " - ", with: " · "),
+              !label.hasSuffix(" · \(session.name)") else { return nil }
+        return label
     }
 
     /// A set as the read-only table shows it: done or not, its badge, and what was logged.
@@ -562,7 +618,7 @@ struct LoggedSetEditor: View {
                 ForEach(SetKind.allCases) { Text($0.title).tag(SetTypeChoice.kind($0)) }
                 ForEach(palette.setTypes) { Text($0.name).tag(SetTypeChoice.custom($0.id)) }
             }
-            Toggle("Completed", isOn: Binding(get: { set.completedAt != nil }, set: { set.completedAt = $0 ? completedAt : nil }))
+            Toggle("Completed", isOn: Binding(get: { set.completedAt != nil }, set: { set.completedAt = $0 ? completedAt : nil })).tint(palette.completed)
             if !cardio || set.weight != nil {
                 NumberRow(mode == .bodyweight ? "Added Weight (+\(unit.rawValue))" : "Weight (\(unit.rawValue))", value: $set.weight, factor: unit.kilograms(1))
             }

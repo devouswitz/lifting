@@ -83,6 +83,19 @@ public extension Session {
         if exercises[index].sets.isEmpty { removeExercise(exerciseID) }
     }
 
+    /// Sets how long a finished workout took by moving its end. Pauses that began before the new end still count
+    /// as paused, so the time shown is the time trained; later pauses are dropped.
+    mutating func changeDuration(to seconds: TimeInterval) {
+        var end = startedAt.addingTimeInterval(max(0, seconds))
+        var kept: [DateInterval] = []
+        for pause in (pauses ?? []).sorted(by: { $0.start < $1.start }) where pause.start < end {
+            kept.append(pause)
+            end = end.addingTimeInterval(pause.duration)
+        }
+        pauses = kept.isEmpty ? nil : kept
+        endedAt = end
+    }
+
     /// Adds a set that was done but not logged: a completed copy of the last completed working set, placed
     /// after it and timed at the end of the workout. A skipped set is never the copy, since it would read as
     /// done with nothing in it. With nothing completed to copy, the set is added unchecked, after the last
