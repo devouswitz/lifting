@@ -22,7 +22,7 @@ struct WorkoutView: View {
         NavigationStack {
             ScrollViewReader { reader in
             ScrollView {
-                if let session = store.data.activeSession {
+                if let session = store.workoutSession {
                     LazyVStack(spacing: 12) {
                         WorkoutSummaryHeader(session: session)
                         if session.pausedAt != nil {
@@ -42,7 +42,7 @@ struct WorkoutView: View {
                 else { withAnimation(.smooth(duration: 0.35)) { reader.scrollTo(id, anchor: .top) } }
             }
             }
-            .navigationTitle(store.data.activeSession?.name ?? "Workout").inlineTitle()
+            .navigationTitle(store.workoutSession?.name ?? "Workout").inlineTitle()
             .toolbar {
                 #if os(iOS)
                 ToolbarItem(placement: .cancellationAction) { minimizeButton }
@@ -53,7 +53,7 @@ struct WorkoutView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    RestBar().animation(.snappy, value: store.data.restDeadline)
+                    RestBar().animation(.snappy, value: store.data.restDeadline).dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     #if os(macOS)
                     HStack { minimizeButton; workoutMenu; Spacer(); finishButton }.padding(12).background(.bar)
                     #endif
@@ -77,8 +77,8 @@ struct WorkoutView: View {
             .sheet(isPresented: $sessionNotes) {
                 NavigationStack {
                     ThemedForm {
-                        Section("Name") { SavedNameField(name: store.data.activeSession?.name ?? "") { value in store.editActive { $0.name = value } } }
-                        Section("Note") { TextField("Workout note", text: Binding(get: { store.data.activeSession?.notes ?? "" }, set: { value in store.editActive { $0.notes = value } }), axis: .vertical).lineLimit(5...12) }
+                        Section("Name") { WorkoutNameField(name: store.data.activeSession?.name ?? "") }
+                        Section("Note") { WorkoutTextField("Workout note", text: store.data.activeSession?.notes ?? "", axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(5...12) }
                     }.formStyle(.grouped).navigationTitle("Workout").inlineTitle()
                 }.sheetSize()
             }
@@ -128,7 +128,7 @@ struct WorkoutView: View {
     var finishSheet: some View {
         NavigationStack {
             ThemedForm {
-                if let session = store.data.activeSession {
+                if let session = store.workoutSession {
                     Section {
                         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout())
                         layout {
@@ -141,8 +141,8 @@ struct WorkoutView: View {
                         if session.completedSets == 0 { Text("Log at least one set to save this workout.") }
                         else if session.completedSets < session.totalSets { Text("\(counted(session.totalSets - session.completedSets, "unchecked set")) will be saved as skipped.") }
                     }
-                    Section("Name") { SavedNameField(name: session.name) { value in store.editActive { $0.name = value } }.accessibilityIdentifier("finish.name") }
-                    Section("Workout note") { TextField("Note", text: Binding(get: { store.data.activeSession?.notes ?? "" }, set: { value in store.editActive { $0.notes = value } }), axis: .vertical).lineLimit(3...6) }
+                    Section("Name") { WorkoutNameField(name: session.name).accessibilityIdentifier("finish.name") }
+                    Section("Workout note") { WorkoutTextField("Note", text: session.notes, axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(3...6) }
                     Section {
                         Button { store.finish(); finishing = false } label: { Text("Save Workout").frame(maxWidth: .infinity, minHeight: 26) }.buttonStyle(AccentButtonStyle()).disabled(session.completedSets == 0).accessibilityIdentifier("workout.save")
                             .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
@@ -165,6 +165,7 @@ struct WorkoutView: View {
 struct WorkoutSummaryHeader: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var valueSize: CGFloat = 17
     let session: Session
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -181,7 +182,7 @@ struct WorkoutSummaryHeader: View {
     func stat(_ title: String, _ value: String, note: String? = nil) -> some View {
         VStack(spacing: 1) {
             Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.figure(17)).lineLimit(1).minimumScaleFactor(0.8).contentTransition(.numericText())
+            Text(value).font(.system(size: min(valueSize, 28), weight: .semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8).contentTransition(.numericText())
             if let note { Text(note).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8) }
         }.frame(maxWidth: .infinity).multilineTextAlignment(.center).accessibilityElement(children: .combine)
     }
@@ -200,6 +201,9 @@ struct RestBar: View {
     @State private var total: Double = 1
     /// The rest that last ran out. Each rest has its own end, so each one vibrates.
     @State private var ended: Date?
+    /// The time and the buttons follow Dynamic Type; WorkoutView stops them at the first accessibility size.
+    @ScaledMetric(relativeTo: .title2) private var timeSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .subheadline) private var buttonHeight: CGFloat = 36
     var body: some View {
         if let deadline = store.data.restDeadline {
             TimelineView(.periodic(from: .now, by: 0.25)) { context in
@@ -211,31 +215,45 @@ struct RestBar: View {
                         Circle().stroke(ink.opacity(0.25), lineWidth: 4)
                         Circle().trim(from: 0, to: over ? 1 : total > 0 ? remaining / total : 0).stroke(ink, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
                     }.frame(width: 30, height: 30).accessibilityHidden(true)
-                    Text(over ? "Rest done" : clockText(remaining)).font(.figure(22, weight: .bold)).foregroundStyle(over ? palette.on(.rest) : Color.primary)
+                    Text(over ? "Rest done" : clockText(remaining)).font(.system(size: timeSize, weight: .bold).monospacedDigit()).foregroundStyle(over ? palette.on(.rest) : Color.primary)
+                        .lineLimit(1).minimumScaleFactor(0.7)
                         .frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel(over ? "Rest complete" : "Rest, \(clockText(remaining)) left")
                     let step = store.data.settings.restAdjustment
                     Group {
-                        Button("−\(stepText(step))") { store.adjustRest(-Double(step)) }.accessibilityLabel("Subtract \(step) seconds")
-                        Button("+\(stepText(step))") { store.adjustRest(Double(step)) }.accessibilityLabel("Add \(step) seconds")
-                    }.font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.7)
-                    .frame(width: 48, height: 36).background(ink.opacity(palette.dark || over ? 0.2 : 0.12), in: Capsule()).buttonStyle(.plain)
-                    .contextMenu { RestStepPicker() }
-                    Button(over ? "Done" : "Skip", action: store.skipRest).font(.subheadline.weight(.semibold)).foregroundStyle(over ? palette.rest : palette.on(.rest))
-                        .frame(width: 56, height: 36).background(over ? palette.on(.rest) : palette.rest, in: Capsule()).buttonStyle(.plain).accessibilityIdentifier("rest.skip")
+                        capsuleButton("−\(stepText(step))", ink: ink, fill: ink.opacity(palette.dark || over ? 0.2 : 0.12), width: 48) { store.adjustRest(-Double(step)) }.accessibilityLabel("Subtract \(step) seconds")
+                        capsuleButton("+\(stepText(step))", ink: ink, fill: ink.opacity(palette.dark || over ? 0.2 : 0.12), width: 48) { store.adjustRest(Double(step)) }.accessibilityLabel("Add \(step) seconds")
+                    }.contextMenu { RestStepPicker() }
+                    capsuleButton(over ? "Done" : "Skip", ink: over ? palette.rest : palette.on(.rest), fill: over ? palette.on(.rest) : palette.rest, width: 56, action: store.skipRest)
+                        .accessibilityIdentifier("rest.skip")
                 }
                 .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8)
                 .background(over ? palette.rest : palette.card, in: Capsule())
                 .shadow(color: .black.opacity(palette.dark ? 0.5 : 0.12), radius: 16, y: 4)
                 .padding(.horizontal, 12).padding(.bottom, 8)
                 .animation(.snappy, value: over)
-                .onChange(of: over) { _, value in if value { ended = deadline } }
+                // Only a rest running out now vibrates, not one that ran out while the app was away; the alert covered that.
+                .onChange(of: over) { _, value in if value, Date().timeIntervalSince(deadline) < 2 { ended = deadline } }
             }
             .sensoryFeedback(.warning, trigger: ended) { _, new in new != nil && store.data.settings.haptics }
-            .task(id: deadline) { total = max(1, deadline.timeIntervalSince(store.restStartedAt ?? Date())) }
+            .task(id: deadline) {
+                // After a relaunch the rest's start is the set that began it, as on the Lock Screen.
+                let start = store.restStartedAt ?? store.data.activeSession?.exercises.flatMap(\.sets).compactMap(\.completedAt).max()
+                total = max(1, deadline.timeIntervalSince(start ?? Date()))
+            }
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
     private func stepText(_ seconds: Int) -> String { seconds % 60 == 0 ? "\(seconds / 60)m" : "\(seconds)" }
+    /// A capsule drawn as before, with a hit area at least 44 points tall that takes no extra room.
+    private func capsuleButton(_ title: String, ink: Color, fill: Color, width: CGFloat, action: @escaping () -> Void) -> some View {
+        let margin = max(0, (44 - buttonHeight) / 2)
+        return Button(action: action) {
+            Text(title).font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(ink).lineLimit(1)
+                .padding(.horizontal, 8).frame(minWidth: width, minHeight: buttonHeight)
+                .background(fill, in: Capsule())
+                .padding(.vertical, margin).contentShape(Rectangle())
+        }.buttonStyle(.plain).padding(.vertical, -margin)
+    }
 }
 
 /// How much the rest timer's − and + buttons change it. Held on those buttons, and in Settings.
@@ -278,14 +296,16 @@ struct WorkoutExerciseCard: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) private var palette
     @Environment(\.dynamicTypeSize) var typeSize
+    @ScaledMetric(relativeTo: .footnote) private var statusSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .title2) private var doneSize: CGFloat = 22
     let exerciseID: UUID
     let reordering: Reordering
     @State private var sheet: ExerciseSheet?
-    @FocusState private var noteFocused: Bool
-    var item: SessionExercise? { store.data.activeSession?.exercises.first { $0.id == exerciseID } }
+    @State private var noteFocused = false
+    var item: SessionExercise? { store.workoutSession?.exercises.first { $0.id == exerciseID } }
     var body: some View {
         if let item {
-            let exercises = store.data.activeSession?.exercises ?? []
+            let exercises = store.workoutSession?.exercises ?? []
             let done = item.sets.filter { $0.completedAt != nil }.count
             ExerciseCard(name: item.name, link: linkText, summary: compactSummary(item), expanded: item.collapsed != true,
                          toggle: { withAnimation(.snappy) { _ = store.perform { $0.setExerciseExpanded(exerciseID, expanded: item.collapsed == true, focus: item.collapsed == true) } } },
@@ -295,8 +315,8 @@ struct WorkoutExerciseCard: View {
                          accessibilityValue: "\(item.collapsed == true ? "Collapsed" : "Expanded"), \(done) of \(item.sets.count) sets",
                          remove: { store.removeExercise(exerciseID) }, swap: completed ? nil : { sheet = .substitute },
                          identifier: "workout.\(exerciseID)") {
-                if completed { Image(systemName: "checkmark.circle.fill").font(.system(size: 22)).foregroundStyle(palette.completed).transition(.scale.combined(with: .opacity)) }
-                else { Text("\(done) of \(item.sets.count)").font(.figure(13, weight: .medium)).foregroundStyle(.secondary).contentTransition(.numericText()) }
+                if completed { Image(systemName: "checkmark.circle.fill").font(.system(size: min(doneSize, 30))).foregroundStyle(palette.completed).transition(.scale.combined(with: .opacity)) }
+                else { Text("\(done) of \(item.sets.count)").font(.system(size: min(statusSize, 20), weight: .medium).monospacedDigit()).foregroundStyle(.secondary).contentTransition(.numericText()) }
             } menu: { menuItems(item) } content: {
                 ExerciseInfoRow(exerciseID: item.exerciseID, swap: { id in store.perform { try $0.substitute(sessionExerciseID: exerciseID, with: id, future: false) } }, swapDisabled: completed,
                                 load: loadSummary(item.sets.filter { $0.plan.kind != .warmup }.map(\.weight), mode: item.mode, unit: store.data.settings.unit), rest: item.restSeconds,
@@ -305,8 +325,8 @@ struct WorkoutExerciseCard: View {
                                 editWarmupRest: {
                                     sheet = .keypad(.rest(item.warmupRestSeconds ?? store.data.settings.warmupRestDefault, title: "Rest After Warm-ups", context: item.name) { seconds in editItem { $0.warmupRestSeconds = seconds } })
                                 }, restSettings: { sheet = .rest })
-                TextField("Add a note", text: Binding(get: { self.item?.notes ?? "" }, set: { value in store.editExercise(exerciseID) { $0.notes = value } }), axis: .vertical)
-                    .font(.subheadline).lineLimit(1...5).foregroundStyle(.primary).focused($noteFocused).padding(.bottom, 4).accessibilityIdentifier("workout.\(exerciseID).noteField")
+                WorkoutTextField("Add a note", text: item.notes, axis: .vertical, focusChanged: { noteFocused = $0 }) { [store, exerciseID] value in store.editExercise(exerciseID) { $0.notes = value } }
+                    .font(.subheadline).lineLimit(1...5).foregroundStyle(.primary).padding(.bottom, 4).accessibilityIdentifier("workout.\(exerciseID).noteField")
                 if let from = item.substitutedFrom { Label("Instead of \(from)", systemImage: "arrow.triangle.2.circlepath").font(.footnote).foregroundStyle(.secondary) }
                 if !item.recurringNotes.isEmpty { Label(item.recurringNotes, systemImage: "pin.fill").font(.footnote).foregroundStyle(.secondary) }
                 if item.mode == .cardio || item.sets.contains(where: { $0.seconds != nil }) { CardioTimer(exerciseID: exerciseID) }
@@ -354,7 +374,7 @@ struct WorkoutExerciseCard: View {
                  typed: { kind, id in store.perform { try $0.addTypedSet(to: exerciseID, kind: kind, customTypeID: id) } },
                  technique: { technique in
                      let plans = store.data.techniqueDefaults(for: item.exerciseID).plans(technique)
-                     if store.perform({ try $0.applyTechnique(to: exerciseID, plans: plans, isDrop: technique == .drop, replaceRemaining: false, saveFuture: false) }), technique == .drop { store.cancelRestAlert() }
+                     store.perform { try $0.applyTechnique(to: exerciseID, plans: plans, isDrop: technique == .drop, replaceRemaining: false, saveFuture: false) }
                  })
     }
     @ViewBuilder private func sheetContent(_ sheet: ExerciseSheet, item: SessionExercise) -> some View {
@@ -367,9 +387,7 @@ struct WorkoutExerciseCard: View {
             }).sheetSize()
         case .technique(let technique):
             TechniqueEditor(technique: technique, exerciseID: item.exerciseID, live: true) { plans, replace, future in
-                let success = store.perform { try $0.applyTechnique(to: exerciseID, plans: plans, isDrop: technique == .drop, replaceRemaining: replace, saveFuture: future) }
-                if success && technique == .drop { store.cancelRestAlert() }
-                return success
+                store.perform { try $0.applyTechnique(to: exerciseID, plans: plans, isDrop: technique == .drop, replaceRemaining: replace, saveFuture: future) }
             }.sheetSize()
         case .savedPlan(let id): SavedExerciseEditor(variantID: id).sheetSize()
         case .plates: PlateView(initialWeight: unit.display(item.sets.last?.weight ?? 0)).sheetSize()
@@ -453,7 +471,7 @@ struct WorkoutExerciseCard: View {
 struct CardioTimer: View {
     @EnvironmentObject var store: AppStore
     let exerciseID: UUID
-    var item: SessionExercise? { store.data.activeSession?.exercises.first { $0.id == exerciseID } }
+    var item: SessionExercise? { store.workoutSession?.exercises.first { $0.id == exerciseID } }
     var body: some View {
         if let item {
             HStack {
@@ -473,6 +491,62 @@ struct CardioTimer: View {
                     }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.\(exerciseID).timerLog")
                 }
             }
+        }
+    }
+}
+
+/// A text field in the workout that saves after a short pause in typing, when it loses focus, and when it goes
+/// away, not on every keystroke, since each save validates and writes the whole library. Text not saved yet is
+/// held by the store, which saves it before the workout ends or the app leaves the foreground.
+struct WorkoutTextField: View {
+    @EnvironmentObject private var store: AppStore
+    let title: String
+    /// The saved text.
+    let text: String
+    let axis: Axis
+    /// Text that is not accepted, such as an empty name, is not saved and goes back to the saved text when editing ends.
+    let accepts: (String) -> Bool
+    let focusChanged: (Bool) -> Void
+    let save: (String) -> Void
+    @State private var draft: String
+    @State private var key = UUID().uuidString
+    @FocusState private var focused: Bool
+    init(_ title: String, text: String, axis: Axis = .horizontal, accepts: @escaping (String) -> Bool = { _ in true },
+         focusChanged: @escaping (Bool) -> Void = { _ in }, save: @escaping (String) -> Void) {
+        self.title = title; self.text = text; self.axis = axis; self.accepts = accepts; self.focusChanged = focusChanged; self.save = save
+        _draft = State(initialValue: text)
+    }
+    var body: some View {
+        TextField(title, text: $draft, axis: axis).focused($focused)
+            .onChange(of: draft) { _, value in
+                if value != text, accepts(value) { store.holdText(key) { [save] in save(value) } } else { store.releaseText(key) }
+            }
+            .task(id: draft) {
+                guard draft != text else { return }
+                do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+                commit()
+            }
+            .onChange(of: focused) { _, active in
+                focusChanged(active)
+                if !active { commit(); if !accepts(draft) { draft = text } }
+            }
+            .onChange(of: text) { _, value in if !focused { draft = value } }
+            .onSubmit { focused = false }
+            .onDisappear { commit() }
+    }
+    private func commit() {
+        store.releaseText(key)
+        if draft != text, accepts(draft) { save(draft) }
+    }
+}
+
+/// The workout's name: never saved empty or longer than 200 characters, like other names.
+struct WorkoutNameField: View {
+    @EnvironmentObject private var store: AppStore
+    let name: String
+    var body: some View {
+        WorkoutTextField("Name", text: name, accepts: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 200 }) { [store] value in
+            store.editActive { $0.name = value }
         }
     }
 }

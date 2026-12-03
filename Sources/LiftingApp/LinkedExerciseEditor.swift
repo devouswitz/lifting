@@ -57,7 +57,7 @@ struct LinkedExerciseEditor: View {
                         if store.perform({ d in
                             if let routineID { d.unlinkRoutineGroup(routineID: routineID, group: originalGroup) }
                             else { d.unlinkSessionGroup(originalGroup, saveFuture: future) }
-                    }) { unlinked = true; store.cancelRestAlert(); dismiss() }
+                    }) { unlinked = true; dismiss() }
                     }
                 }
             }.formStyle(.grouped).navigationTitle(selection.count > 2 ? "Circuit" : "Superset").inlineTitle()
