@@ -2372,6 +2372,26 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(left.records, right.records)
     }
 
+    func testACatalogExerciseDeletedAndPickedAgainReturnsOnOtherDevices() throws {
+        var phone = TrainingData.starter(), tablet = phone
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        let hack = ExerciseCatalog.id(named: "Hack squat")
+        phone.addCatalogExercises([hack]); try left.capture(phone)
+        tablet = try right.merge([left], into: tablet)
+        XCTAssertNotNil(tablet.exercise(hack))
+        // Deleted on the phone: the tablet drops it too, and it is offered again on both.
+        phone.exercises.removeAll { $0.id == hack }; try left.capture(phone)
+        tablet = try right.merge([left], into: tablet)
+        XCTAssertNil(tablet.exercise(hack))
+        XCTAssertTrue(tablet.catalogExercisesNotInLibrary().contains { $0.id == hack })
+        // Picked again on the tablet, under the same id: the newer record wins over the deletion everywhere.
+        tablet.addCatalogExercises([hack]); try right.capture(tablet)
+        phone = try left.merge([right], into: phone)
+        XCTAssertEqual(phone.exercise(hack), ExerciseCatalog.exercise(hack))
+        tablet = try right.merge([left], into: tablet)
+        XCTAssertNotNil(tablet.exercise(hack))
+    }
+
     func testCatalogLeavesAnEditedStarterExerciseAlone() throws {
         var data = TrainingData.starter()
         let bench = try XCTUnwrap(data.exercises.firstIndex { $0.name == "Bench press" })
