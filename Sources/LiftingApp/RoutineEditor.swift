@@ -6,7 +6,6 @@ struct RoutineEditor: View {
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     let routineID: UUID
-    var showsStart = false
     @State private var picker = false
     @State private var lifted: LiftedRow?
     @State private var rows = RowFrames()
@@ -24,8 +23,9 @@ struct RoutineEditor: View {
         ScrollView {
             if let routine {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    if showsStart && !routine.slots.isEmpty { StartDayButton(day: routine) }
-                    TextField("Day note", text: Binding(get: { self.routine?.notes ?? "" }, set: { value in update { $0.notes = value } }), axis: .vertical)
+                    // Every day can be started from its own screen, however it was opened.
+                    if !routine.slots.isEmpty { StartDayButton(day: routine) }
+                    DeferredTextField(title: "Day note", value: routine.notes, axis: .vertical) { value in update { $0.notes = value } }
                         .lineLimit(1...6).padding(16).card(padding: 0)
                     if !routine.slots.isEmpty {
                         let lifts = routine.slots.contains { store.data.variant($0.variantID).flatMap { store.data.exercise($0.exerciseID) }?.mode != .cardio }

@@ -39,7 +39,7 @@ struct TrainView: View {
         }
         .background(palette.background)
         .navigationTitle("Train")
-        .navigationDestination(for: DayRoute.self) { RoutineEditor(routineID: $0.id, showsStart: true) }
+        .navigationDestination(for: DayRoute.self) { RoutineEditor(routineID: $0.id) }
         .navigationDestination(for: SessionRoute.self) { SessionDetail(sessionID: $0.id) }
     }
 
