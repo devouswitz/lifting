@@ -6,12 +6,16 @@ struct NumericEdit: Identifiable {
     let id = UUID()
     let title: String
     var context: String? = nil
+    /// One quiet line under the context, such as the set's target and last time's set.
+    var note: String? = nil
     let value: Double?
+    /// Shown in grey while the value is empty, such as a target RPE.
+    var placeholder: String? = nil
     let step: Double
     let maximum: Double
     var integer = false
     var format = Format.number
-    /// Durations offered as one-tap choices, in seconds.
+    /// One-tap choices: durations in seconds, or counts.
     var presets: [Double] = []
     var previous: (() -> NumericEdit?)? = nil
     var next: (() -> NumericEdit?)? = nil
@@ -86,6 +90,7 @@ struct NumberEditor: View {
             ScrollView {
                 VStack(spacing: 12) {
                     if let context = edit.context { Text(context).font(.subheadline).foregroundStyle(.secondary) }
+                    if let note = edit.note { Text(note).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(2).multilineTextAlignment(.center).padding(.top, -6) }
                     if edit.previous != nil || edit.next != nil {
                         HStack {
                             Button("Previous Set", systemImage: "chevron.left") { advance(edit.previous, confirming: false) }.disabled(edit.previous == nil)
@@ -93,7 +98,7 @@ struct NumberEditor: View {
                             Button("Next Set", systemImage: "chevron.right") { advance(edit.next, confirming: true) }.disabled(edit.next == nil)
                         }.font(.subheadline).buttonStyle(.plain).frame(minHeight: 44).disabled(!entry.isValid)
                     }
-                    NumericDisplay(entry: $entry, title: edit.title)
+                    NumericDisplay(entry: $entry, title: edit.title, placeholder: edit.placeholder)
                     NumericKeys(entry: $entry, step: edit.step, presets: edit.presets)
                     StoreErrorRow()
                 }.padding(20)
@@ -112,7 +117,7 @@ struct NumberEditor: View {
             let changed = entry.changed
             if commit(), changed { edit.confirm?() }
         }
-        .modifier(KeypadPresentation(height: edit.presets.isEmpty ? 540 : 590))
+        .modifier(KeypadPresentation(height: (edit.presets.isEmpty ? 540 : 590) + (edit.note == nil ? 0 : 20)))
     }
     private func commit() -> Bool {
         guard entry.isValid else { return false }
@@ -301,7 +306,7 @@ struct LoadRuleEditor: View {
                     case .fixed: NumericDisplay(entry: $entry, title: "Weight (\(unit.rawValue))")
                     case .none: EmptyView()
                     }
-                    if plan.load != .none { NumericKeys(entry: $entry, step: plan.load == .percent ? 5 : 2.5) }
+                    if plan.load != .none { NumericKeys(entry: $entry, step: plan.load == .percent || unit == .lb ? 5 : 2.5) }
                     StoreErrorRow()
                 }.padding(20)
             }.navigationTitle("Weight Settings").inlineTitle()
@@ -350,12 +355,15 @@ private struct NumericKeys: View {
     var body: some View {
         VStack(spacing: 10) {
             if !presets.isEmpty {
+                // Durations in the Rest color; counts in the Action color, like the step keys.
+                let role: ColorRole = duration ? .rest : .action
                 HStack(spacing: 6) {
                     ForEach(presets, id: \.self) { value in
-                        Button(clockText(value)) { entry.press(.set(value)) }
-                            .font(.subheadline.weight(.semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(maxWidth: .infinity, minHeight: 40).background(palette.wash(.rest), in: Capsule())
-                            .buttonStyle(.plain).foregroundStyle(palette.rest)
+                        Button { entry.press(.set(value)) } label: {
+                            Text(duration ? clockText(value) : number(value))
+                                .font(.subheadline.weight(.semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+                                .frame(maxWidth: .infinity, minHeight: 40).background(palette.wash(role), in: Capsule()).contentShape(Capsule())
+                        }.buttonStyle(.plain).foregroundStyle(palette.color(role))
                     }
                 }
             }
