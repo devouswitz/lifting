@@ -56,7 +56,7 @@ final class WorkoutActivity {
         restEndTimer = Task { [weak self] in
             let time = BackgroundTime("Rest end")
             defer { time.end() }
-            do { try await Task.sleep(for: .seconds(end.timeIntervalSinceNow + 0.05)) } catch { return }
+            do { try await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow) + 0.05)) } catch { return }
             self?.restEnded?()
             await self?.settled()
         }
