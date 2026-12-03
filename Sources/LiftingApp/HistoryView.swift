@@ -56,7 +56,8 @@ struct HistoryView: View {
     /// The workouts on the day tapped in the calendar.
     private func daySessions(_ day: Date, _ sessions: [Session]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(day, format: .dateTime.weekday(.wide).month(.abbreviated).day()).font(.headline)
+            let thisYear = Calendar.current.isDate(day, equalTo: .now, toGranularity: .year)
+            Text(day, format: thisYear ? .dateTime.weekday(.wide).month(.abbreviated).day() : .dateTime.weekday(.wide).month(.abbreviated).day().year()).font(.headline)
             sessionList(sessions, index: HistoryIndex.current(store.data))
         }
     }

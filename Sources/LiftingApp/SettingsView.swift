@@ -132,7 +132,10 @@ struct SettingsView: View {
                 importPreview = nil
             }
             Button("Cancel", role: .cancel) { importPreview = nil }
-        } message: { Text("\(importPreview?.sessions.count ?? 0) workouts, \(importPreview?.programs.count ?? 0) programs, \(importPreview?.routines.count ?? 0) days, \(importPreview?.variants.count ?? 0) variants. A copy of your current data is preserved locally.") }
+        } message: {
+            let preview = importPreview ?? TrainingData()
+            Text("\([counted(preview.sessions.count, "workout"), counted(preview.programs.count, "program"), counted(preview.routines.count, "day"), counted(preview.exercises.count, "exercise")].joined(separator: ", ")). A copy of your current data is preserved locally.")
+        }
         .modifier(CSVImportModifier(isPresented: $importingCSV))
         .background {
             Color.clear.frame(width: 1, height: 1).fileImporter(isPresented: $choosingSyncFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
@@ -224,14 +227,14 @@ struct PlateInventoryView: View {
                     #endif
                     Button("Add") { if let value = Double(newSize.replacingOccurrences(of: ",", with: ".")), value.isFinite, value > 0, !sizes.contains(value) { save(sizes + [value]); newSize = "" } }.disabled(Double(newSize.replacingOccurrences(of: ",", with: ".")) == nil) }
             }
-        }.formStyle(.grouped).navigationTitle("Plate sizes").inlineTitle()
+        }.formStyle(.grouped).navigationTitle("Plate Sizes").inlineTitle()
     }
 }
 
 /// Plate calculator as a sheet, opened from a workout.
 struct PlateView: View {
     @Environment(\.dismiss) var dismiss
-    var initialWeight = 135.0
+    var initialWeight: Double? = nil
     var body: some View {
         NavigationStack { PlateCalculatorView(initialWeight: initialWeight).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
     }
@@ -241,7 +244,8 @@ struct PlateView: View {
 struct PlateCalculatorView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
-    var initialWeight = 135.0
+    /// The weight to start from, in the display unit. Without one it starts from a loaded bar: 135 lb or 60 kg.
+    var initialWeight: Double? = nil
     @State private var target = 135.0
     var unit: WeightUnit { store.data.settings.unit }
     var result: (plates: [Double], remainder: Double) { PlateCalculator.plates(total: target, bar: unit.display(store.data.settings.barWeight), available: unit == .lb ? store.data.settings.platesLB : store.data.settings.platesKG) }
@@ -263,6 +267,6 @@ struct PlateCalculatorView: View {
                 else if result.remainder > 0.01 { Text("Unloaded: \(number(result.remainder)) \(unit.rawValue)").foregroundStyle(palette.warmup) }
             }
         }.formStyle(.grouped).navigationTitle("Plate Calculator").inlineTitle()
-        .onAppear { target = initialWeight }
+        .onAppear { target = initialWeight ?? (unit == .kg ? 60 : 135) }
     }
 }
