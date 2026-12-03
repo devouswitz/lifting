@@ -177,6 +177,7 @@ public enum ExternalHistoryCSV {
             }
             let plan = SetPlan(kind: kind, load: weight == nil ? .none : .fixed, fixedWeight: weight ?? 0, reps: reps, repCeiling: ceiling.map(Int.init), seconds: seconds, meters: meters, rpe: rpe)
             var set = LoggedSet(plan: plan, variant: data.variant(variantID)!)
+            set.rpe = rpe
             let key = "\(sessionID)|\(variantID)|\(text(.setIndex))|\(text(.group))"
             let ordinal = occurrences[key, default: 0]; occurrences[key] = ordinal + 1
             set.id = stableID("\(namespace)|set|\(key)|\(ordinal)"); set.completedAt = started; set.sourceFields = raw

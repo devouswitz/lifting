@@ -34,13 +34,14 @@ for file in sorted((root/'Tests'/'SetformUITests').glob('*.swift')):
     f=add(str(relative),'PBXFileReference',lastKnownFileType='sourcecode.swift',path=q(relative),sourceTree=q('<group>'))
     uirefs.append(f); uibuilds.append(add('build:'+str(relative),'PBXBuildFile',fileRef=f))
 groups.append(add('group:SetformUITests','PBXGroup',children=arr(uirefs),name=q('SetformUITests'),sourceTree=q('<group>')))
-# The Live Activity extension: its own sources plus the state type it shares with the app.
+# The Live Activity extension: its own sources plus the state type and button intents it shares with the app.
 liverefs=[]; livebuilds=[]
 for file in sorted((root/'Sources'/'SetformLive').glob('*.swift')):
     relative=file.relative_to(root)
     f=add(str(relative),'PBXFileReference',lastKnownFileType='sourcecode.swift',path=q(relative),sourceTree=q('<group>'))
     liverefs.append(f); livebuilds.append(add('build:'+str(relative),'PBXBuildFile',fileRef=f))
 livebuilds.append(add('livebuild:attributes','PBXBuildFile',fileRef=ref('Sources/LiftingApp/WorkoutActivityAttributes.swift')))
+livebuilds.append(add('livebuild:intents','PBXBuildFile',fileRef=ref('Sources/LiftingApp/WorkoutActivityIntents.swift')))
 groups.append(add('group:SetformLive','PBXGroup',children=arr(liverefs),name=q('SetformLive'),sourceTree=q('<group>')))
 privacy=add('privacy','PBXFileReference',lastKnownFileType='text.xml',path=q('Resources/PrivacyInfo.xcprivacy'),sourceTree=q('<group>'))
 assets=add('assets','PBXFileReference',lastKnownFileType='folder.assetcatalog',path=q('Resources/Assets.xcassets'),sourceTree=q('<group>'))

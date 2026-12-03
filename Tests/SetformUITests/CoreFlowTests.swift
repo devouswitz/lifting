@@ -204,6 +204,34 @@ final class CoreFlowTests: XCTestCase {
         app.activate()
     }
 
+    func testLockScreenButtonsMoveTheRestAndLogTheNextSet() {
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        func button(_ prefix: String) -> XCUIElement { board.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch }
+        func logged(_ count: Int) -> XCUIElement { board.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "\(count) of ")).firstMatch }
+        launch()
+        startWorkout()
+        tap("Expand Bench press")
+        tap(".complete")
+        expect("rest.skip")
+        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+        XCUIDevice.shared.press(.home)
+
+        // During the rest: − and + by the rest step, and Skip.
+        XCTAssertTrue(button("Add ").waitForExistence(timeout: 10), "Expected the rest buttons on the Lock Screen")
+        XCTAssertTrue(button("Subtract ").exists)
+        button("Add ").tap()
+        button("Skip rest").tap()
+        // Between rests, Complete Set logs the set the activity names, and its rest starts.
+        XCTAssertTrue(button("Complete Set").waitForExistence(timeout: 10), "Expected Complete Set once the rest is skipped")
+        XCTAssertTrue(logged(1).exists, "Expected one set logged")
+        button("Complete Set").tap()
+        XCTAssertTrue(button("Skip rest").waitForExistence(timeout: 10), "Expected a rest after Complete Set")
+        button("Skip rest").tap()
+        XCTAssertTrue(logged(2).waitForExistence(timeout: 10), "Expected two sets logged")
+        app.activate()
+        expect("workout.finish")
+    }
+
     func testProgramEditorEndsReorderingAndAsksBeforeDeletingADay() {
         launch()
         tap("train.program")

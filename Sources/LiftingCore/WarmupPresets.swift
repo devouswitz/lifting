@@ -52,7 +52,6 @@ public extension TrainingData {
             activeSession!.exercises[e].keepExpanded = nil
             if saveFuture { try applyWarmups(plans, toVariants: [variant.id], replacing: replacing) }
         }
-        restDeadline = nil
     }
     mutating func removeWarmups(fromVariants ids: Set<UUID>) {
         for v in variants.indices where ids.contains(variants[v].id) { variants[v].sets.removeAll { $0.kind == .warmup } }

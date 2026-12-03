@@ -53,7 +53,9 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
                 .accessibilityLabel("\(expanded ? "Collapse" : "Expand") \(name)").accessibilityValue(accessibilityValue)
                 .accessibilityIdentifier(identifier.map { "\($0).collapse" } ?? "")
             Menu(content: menu) {
+                // Drawn where it always was, at the trailing edge; the hit area is 44 points wide.
                 Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).frame(width: 32, height: 44)
+                    .frame(width: 44, alignment: .trailing).contentShape(Rectangle())
             }.compactMenu().foregroundStyle(.secondary)
                 .accessibilityLabel("Options for \(name)").accessibilityIdentifier(identifier.map { "\($0).options" } ?? "")
         }.background(palette.card)
@@ -110,8 +112,8 @@ private extension ExerciseInfoRow {
             HStack(spacing: 4) {
                 Text(title).foregroundStyle(.secondary)
                 Text(clockText(Double(seconds))).foregroundStyle(palette.rest).fontWeight(.semibold).monospacedDigit()
-            }.font(.subheadline).frame(minHeight: 30).contentShape(Rectangle())
-        }
+            }.font(.subheadline).frame(minHeight: 30).padding(.vertical, 7).contentShape(Rectangle())
+        }.padding(.vertical, -7) // A 44-point hit area that takes the row's 30 points.
     }
 }
 
@@ -159,18 +161,24 @@ struct SetGroupLabel: View {
 /// One tappable value in a set row.
 struct SetValueCell: View {
     @Environment(\.palette) private var palette
+    /// Follows Dynamic Type up to the largest standard size; accessibility sizes use the labeled layout.
+    @ScaledMetric(relativeTo: .body) private var valueSize: CGFloat = 17
     let title: String
     let value: String
     /// Shows the title above the value, for accessibility text sizes.
     var labeled = false
     var filled = true
     var dimmed = false
+    /// A small line under the value, such as a range target under the count it will log.
+    var caption: String? = nil
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 3) {
+            VStack(spacing: caption == nil ? 3 : 0) {
                 if labeled { Text(title).font(.caption2).foregroundStyle(.secondary) }
-                Text(value).font(labeled ? .title3.monospacedDigit() : .figure(17)).foregroundStyle(dimmed ? .secondary : .primary).lineLimit(1).minimumScaleFactor(0.7)
+                Text(value).font(labeled ? .title3.monospacedDigit() : .system(size: min(valueSize, 24), weight: .semibold).monospacedDigit())
+                    .foregroundStyle(dimmed ? .secondary : .primary).lineLimit(1).minimumScaleFactor(0.7)
+                if let caption { Text(caption).font(.caption2).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7) }
             }.frame(maxWidth: .infinity, minHeight: 44)
                 .background(filled ? palette.field : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }.buttonStyle(.plain)

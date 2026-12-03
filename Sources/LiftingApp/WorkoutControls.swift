@@ -1,0 +1,40 @@
+#if os(iOS)
+import Foundation
+import LiftingCore
+import UserNotifications
+
+extension WorkoutControl {
+    /// Carries out a Live Activity button in the app's process, then waits for the activity to redraw and the
+    /// change to be written, since the app can be suspended as soon as the intent returns.
+    @MainActor func run() async {
+        let store = AppStore.shared
+        switch self {
+        case .skipRest: store.skipRest()
+        case .adjustRest(let seconds): store.adjustRest(Double(seconds))
+        case .completeSet(let exerciseID, let setID):
+            let shown = store.notice?.id
+            store.completeNamedSet(exerciseID: exerciseID, setID: setID)
+            // The record notice is drawn inside the app, so from the Lock Screen it arrives as a notification.
+            if let notice = store.notice, notice.id != shown, notice.role == .best {
+                let content = UNMutableNotificationContent()
+                content.title = notice.text
+                try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "record.\(setID)", content: content, trigger: nil))
+            }
+        }
+        // Redrawn even when nothing changed, so a button drawn from an older state brings the activity up to date.
+        store.refreshLiveActivity()
+        await store.liveActivitySettled()
+        store.saver?.flush()
+    }
+}
+
+extension AppStore {
+    /// Logs the set a Live Activity named, as tapping its check does, then closes the exercise if that was its
+    /// last set, as the workout screen does a moment after the check. Nothing happens once the set is logged or gone.
+    func completeNamedSet(exerciseID: UUID, setID: UUID) {
+        guard data.activeSession?.pendingSet(exerciseID: exerciseID, setID: setID) != nil else { return }
+        toggle(exerciseID, setID)
+        collapseCompleted(exerciseID)
+    }
+}
+#endif

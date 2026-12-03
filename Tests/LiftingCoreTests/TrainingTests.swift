@@ -93,6 +93,37 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(stats.duration, 120)
     }
 
+    func testEditingAFinishedWorkoutAddsSetsAndRemovesEmptiedExercises() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        try data.start(routineID: data.dayTemplates[0].id, now: start)
+        let first = data.activeSession!.exercises[0], second = data.activeSession!.exercises[1]
+        try data.toggleSet(exerciseID: first.id, setID: first.sets[0].id, now: start.addingTimeInterval(60))
+        try data.finish(now: start.addingTimeInterval(600))
+        var session = data.sessions[0]
+        let sets = session.exercises[0].sets.count
+
+        // A missed set is a completed copy of the last working set, placed right after it.
+        let lastWorking = session.exercises[0].sets.lastIndex { $0.plan.kind == .working }!
+        let added = try XCTUnwrap(session.addSet(to: first.id))
+        XCTAssertEqual(session.exercises[0].sets.count, sets + 1)
+        XCTAssertEqual(session.exercises[0].sets[lastWorking + 1].id, added)
+        XCTAssertEqual(session.exercises[0].sets[lastWorking + 1].weight, session.exercises[0].sets[lastWorking].weight)
+        XCTAssertEqual(session.exercises[0].sets[lastWorking + 1].completedAt, session.endedAt)
+        XCTAssertNotEqual(session.exercises[0].sets[lastWorking + 1].plan.id, session.exercises[0].sets[lastWorking].plan.id)
+
+        // Deleting every set of an exercise takes it out, and a planned exercise is listed as left out.
+        session.removeSets(Set(session.exercises[1].sets.map(\.id)), from: second.id)
+        XCTAssertFalse(session.exercises.contains { $0.id == second.id })
+        XCTAssertEqual(session.planChanges.removed, [second.name])
+        session.removeExercise(first.id)
+        XCTAssertTrue(session.exercises.allSatisfy { $0.id != first.id })
+        XCTAssertEqual(session.planChanges.removed, [second.name, first.name])
+
+        data.sessions[0] = session
+        XCTAssertNoThrow(try data.validated())
+    }
+
     func testEveryQuickActionAssignmentSurvivesBackup() throws {
         var data = TrainingData.starter()
         for raw in ["drop", "myo", "warmup", "failure", "working", "myoActivation", "myoMini"] {
@@ -451,6 +482,8 @@ final class TrainingTests: XCTestCase {
     func testRepRangesCanBeCompletedWithoutInventingAnActualCount() throws {
         for rule in [LoadRule.none, .working] {
             var data = TrainingData.starter()
+            // With Fill Reps When a Set Is Checked off.
+            data.settings.fillsRepsOnCheck = false
             let day = data.dayTemplates[0]
             let id = day.slots[0].variantID
             let v = data.variants.firstIndex { $0.id == id }!
@@ -513,9 +546,12 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(replacement.sets[0].plan.repTarget, "12-15")
         XCTAssertNil(replacement.sets[0].reps)
         try data.replaceSetPlan(exerciseID: replacement.id, setID: replacement.sets[0].id, plan: SetPlan(load: .none, reps: nil, repCeiling: nil, rpe: 7))
+        // The target RPE is not logged as the actual one; an RPE-only set still checks off.
+        XCTAssertNil(data.activeSession!.exercises[0].sets[0].rpe)
+        data.activeSession!.exercises[0].sets[0].rpe = 7.5
         try data.toggleSet(exerciseID: replacement.id, setID: replacement.sets[0].id)
         try data.finish()
-        XCTAssertEqual(data.points(exerciseID: replacement.exerciseID, metric: .rpe).first?.value, 7)
+        XCTAssertEqual(data.points(exerciseID: replacement.exerciseID, metric: .rpe).first?.value, 7.5)
         XCTAssertTrue(data.points(exerciseID: replacement.exerciseID, metric: .reps).isEmpty)
         XCTAssertNoThrow(try HistoryCSV.decode(HistoryCSV.export(data)))
     }
@@ -961,7 +997,8 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(changed.weightIsEdited, true)
         XCTAssertEqual(changed.reps, 2)
         XCTAssertEqual(changed.plan.repRange, 8...12)
-        XCTAssertEqual(changed.rpe, 9)
+        XCTAssertEqual(changed.plan.rpe, 9)
+        XCTAssertNil(changed.rpe)
     }
 
     func testIndependentWeightChainsMatchTemplatesAndWorkouts() throws {
@@ -1184,7 +1221,7 @@ final class TrainingTests: XCTestCase {
         try data.replaceSetPlan(exerciseID: item.id, setID: added.id, plan: plan)
         let updated = data.activeSession!.exercises[0].sets.first { $0.id == addedID }!
         XCTAssertEqual(updated.weight!, floor(75 / increment) * increment, accuracy: 0.00001)
-        XCTAssertNil(updated.reps); XCTAssertEqual(updated.rpe, 5)
+        XCTAssertNil(updated.reps); XCTAssertEqual(updated.plan.rpe, 5); XCTAssertNil(updated.rpe)
     }
 
     func testLegacyBackupLoadsWithoutNewProgramAndSessionFields() throws {
@@ -1355,7 +1392,7 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(plan.resolvedWeight(working: 95, increment: 2.5), 60)
         let v = Variant(exerciseID: UUID(), label: "Test", workingWeight: 100, rounding: 2.5, sets: [plan])
         let set = LoggedSet(plan: plan, variant: v)
-        XCTAssertEqual(set.rpe, 4); XCTAssertEqual(set.seconds, 30); XCTAssertEqual(set.reps, 5)
+        XCTAssertNil(set.rpe); XCTAssertEqual(set.seconds, 30); XCTAssertEqual(set.reps, 5)
     }
 
     func testSubstitutionPreservesLoggedSetsAndDayScope() throws {
@@ -1528,6 +1565,106 @@ final class TrainingTests: XCTestCase {
         try data.toggleSet(exerciseID: next.id, setID: next.sets[0].id)
         try data.finish()
         XCTAssertEqual(data.variants[i].workingWeight, after)
+    }
+
+    func testEditingAnotherExerciseKeepsTheRunningRest() throws {
+        var data = TrainingData.starter()
+        let now = Date(timeIntervalSince1970: 1000)
+        try data.start(routineID: data.routines[0].id, now: now)
+        let first = data.activeSession!.exercises[0], second = data.activeSession!.exercises[1]
+        try data.toggleSet(exerciseID: first.id, setID: first.sets[0].id, now: now)
+        let rest = try XCTUnwrap(data.restDeadline)
+        // Swap, warm-ups, link, and unlink on the next exercise leave the rest of the set just logged running.
+        let other = data.exercises.first { $0.id != second.exerciseID && $0.mode == second.mode }!
+        try data.substitute(sessionExerciseID: second.id, with: other.id, future: false)
+        XCTAssertEqual(data.restDeadline, rest)
+        let swapped = data.activeSession!.exercises[1]
+        try data.applyWarmups([SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 8, repCeiling: nil)], toSessionExercises: [swapped.id])
+        XCTAssertEqual(data.restDeadline, rest)
+        try data.linkSessionExercises([first.id, swapped.id], rest: 90)
+        XCTAssertEqual(data.restDeadline, rest)
+        data.unlinkSessionGroup(data.activeSession!.exercises[0].group!)
+        XCTAssertEqual(data.restDeadline, rest)
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testUncheckingAnEarlierSetKeepsTheRestOfTheLatestOne() throws {
+        var data = TrainingData.starter()
+        let now = Date(timeIntervalSince1970: 1000)
+        try data.start(routineID: data.routines[0].id, now: now)
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: now.addingTimeInterval(60))
+        let rest = try XCTUnwrap(data.restDeadline)
+        // The first set was not the latest, so the rest after the second keeps running.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now.addingTimeInterval(70))
+        XCTAssertEqual(data.restDeadline, rest)
+        XCTAssertNil(data.activeSession!.exercises[0].sets[0].completedAt)
+        // Unchecking the latest set ends its rest.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: now.addingTimeInterval(80))
+        XCTAssertNil(data.restDeadline)
+    }
+
+    func testRangeAndAMRAPSetsTakeACountWhenChecked() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
+        data.variants[v].workingWeight = 100
+        data.variants[v].sets = [SetPlan(reps: 6, repCeiling: 8), SetPlan(reps: 6, repCeiling: 8), SetPlan(reps: 5, repCeiling: nil, amrap: true),
+                                 SetPlan(reps: nil, repCeiling: nil, amrap: true), SetPlan(reps: 5, repCeiling: nil)]
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        var last = item.sets[0]; last.weight = 100; last.reps = 7; last.completedAt = Date()
+        var heavier = last; heavier.weight = 90
+        func reps(_ index: Int) -> Int? { data.activeSession!.exercises[0].sets[index].reps }
+        // Last time's count at the same weight; the bottom of the range when today is heavier than last time.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, previous: last)
+        XCTAssertEqual(reps(0), 7)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, previous: heavier)
+        XCTAssertEqual(reps(1), 6)
+        // An AMRAP set takes its goal with nothing to go on, and stays empty without a goal.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[2].id)
+        XCTAssertEqual(reps(2), 5)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[3].id)
+        XCTAssertNil(reps(3))
+        // A lighter day takes last time's count, even above the range.
+        var lighter = item.sets[0]; lighter.weight = 100; lighter.reps = 9
+        XCTAssertEqual(item.sets[1].filledReps(previous: lighter), 9)
+        // Exact targets and typed counts are left alone.
+        XCTAssertNil(item.sets[4].filledReps(previous: last))
+        var typed = item.sets[0]; typed.reps = 8
+        XCTAssertNil(typed.filledReps(previous: last))
+        // Off, a range set is logged without a count, as before.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id)
+        data.settings.fillsRepsOnCheck = false
+        data.activeSession!.exercises[0].sets[1].reps = nil
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, previous: last)
+        XCTAssertNil(reps(1))
+        XCTAssertEqual(try LocalRepository.decode(LocalRepository.encode(data)).settings.fillsRepsOnCheck, false)
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testTargetRPEIsNotLoggedAsTheActualRPE() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
+        data.variants[v].sets = [SetPlan(reps: 8, repCeiling: nil, rpe: 8), SetPlan(reps: 8, repCeiling: nil, rpe: 8)]
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        XCTAssertEqual(item.sets.map(\.rpe), [nil, nil])
+        XCTAssertEqual(item.sets.map(\.plan.rpe), [8, 8])
+        data.activeSession!.exercises[0].sets[1].rpe = 9
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id)
+        // A new target leaves the entered RPE alone and does not fill an empty one.
+        var plan = item.sets[0].plan; plan.rpe = 7
+        try data.replaceSetPlan(exerciseID: item.id, setID: item.sets[0].id, plan: plan)
+        XCTAssertNil(data.activeSession!.exercises[0].sets[0].rpe)
+        try data.finish()
+        XCTAssertEqual(data.points(exerciseID: item.exerciseID, metric: .rpe).map(\.value), [9])
+        // Logged-set CSV keeps the entered RPE and leaves the other empty.
+        let restored = try HistoryCSV.decode(HistoryCSV.export(data))
+        XCTAssertEqual(restored.content.sessions.last!.exercises.first { $0.name == item.name }!.sets.map(\.rpe), [nil, 9])
     }
 
     func testRestDeadlineAndUndo() throws {
@@ -2584,6 +2721,62 @@ final class TrainingTests: XCTestCase {
             for s in data.activeSession!.exercises[e].sets.indices { data.activeSession!.exercises[e].sets[s].completedAt = Date() }
         }
         XCTAssertNil(data.activeSession?.nextSet)
+    }
+
+    func testCompleteSetLogsOnlyTheSetTheLockScreenNamed() throws {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let named = try XCTUnwrap(data.activeSession?.nextSet)
+        XCTAssertEqual(data.activeSession?.pendingSet(exerciseID: named.exercise.id, setID: named.set.id)?.id, named.set.id)
+        try data.toggleSet(exerciseID: named.exercise.id, setID: named.set.id)
+        XCTAssertNotNil(data.activeSession?.exercises[0].sets[0].completedAt)
+        // A second tap from an activity not yet redrawn finds nothing to log, so it cannot uncheck the set.
+        XCTAssertNil(data.activeSession?.pendingSet(exerciseID: named.exercise.id, setID: named.set.id))
+        let next = try XCTUnwrap(data.activeSession?.nextSet)
+        XCTAssertEqual(next.set.id, data.activeSession!.exercises[0].sets[1].id)
+        XCTAssertEqual(data.activeSession?.pendingSet(exerciseID: next.exercise.id, setID: next.set.id)?.id, next.set.id)
+        // A set removed in the app is not logged either.
+        data.removeSessionExercise(next.exercise.id)
+        XCTAssertNil(data.activeSession?.pendingSet(exerciseID: next.exercise.id, setID: next.set.id))
+        // A range set logged from the Lock Screen fills its count as the check does.
+        let row = data.activeSession!.exercises[0]
+        var range = row.sets[0]
+        range.plan.reps = 8; range.plan.repCeiling = 12; range.reps = nil
+        data.activeSession!.exercises[0].sets[0] = range
+        XCTAssertEqual(data.activeSession?.pendingSet(exerciseID: row.id, setID: range.id)?.filledReps(previous: nil), 8)
+        try data.toggleSet(exerciseID: row.id, setID: range.id)
+        XCTAssertEqual(data.activeSession?.exercises[0].sets[0].reps, 8)
+    }
+
+    func testStartNextWorkoutStartsTheLoadedProgramsNextDayOrOpensTheRunningOne() throws {
+        var data = TrainingData.starter()
+        let program = try XCTUnwrap(data.activeProgram)
+        let day = try XCTUnwrap(program.nextDayID)
+        XCTAssertEqual(data.nextWorkout, .start(day))
+        try data.start(routineID: day)
+        XCTAssertEqual(data.nextWorkout, .resume)
+        data.activeSession = Session(name: Session.unplannedName)
+        XCTAssertEqual(data.nextWorkout, .resume)
+        data.activeSession = nil
+        let routine = try XCTUnwrap(data.routines.firstIndex { $0.id == day })
+        data.routines[routine].slots = []
+        XCTAssertEqual(data.nextWorkout, .unavailable("Add an exercise to \(data.routines[routine].name) first."))
+        data.activeProgramID = nil
+        XCTAssertEqual(data.nextWorkout, .unavailable("Load a program in Setform first."))
+    }
+
+    func testLogBodyWeightReadsTheAppsUnit() throws {
+        var data = TrainingData.starter()
+        data.settings.unit = .lb
+        let date = Date(timeIntervalSince1970: 1_792_000_000)
+        let entry = try data.logBodyWeight(180, at: date)
+        XCTAssertEqual(entry.kilograms, 81.6466, accuracy: 0.0001)
+        XCTAssertEqual(data.bodyWeight(at: date) ?? 0, 81.6466, accuracy: 0.0001)
+        data.settings.unit = .kg
+        try data.logBodyWeight(80, at: date.addingTimeInterval(60))
+        XCTAssertEqual(data.bodyWeights.map(\.kilograms).last, 80)
+        XCTAssertThrowsError(try data.logBodyWeight(0))
+        XCTAssertEqual(data.bodyWeights.count, 2)
     }
 
     func testChangingSetTypeAcrossWarmupsDropsTheSetsOwnRest() {

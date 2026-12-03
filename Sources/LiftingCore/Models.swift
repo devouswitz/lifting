@@ -190,10 +190,19 @@ public struct LoggedSet: Identifiable, Codable, Equatable, Sendable {
     }
     /// Explicit entries survive later changes to the exercise's suggested load.
     public var weightIsEdited: Bool?
+    /// RPE starts empty: the plan's RPE is a target, and only an entered RPE is logged.
     public init(plan: SetPlan, variant: Variant) {
         id = UUID(); self.plan = plan; weightIsEdited = plan.load == .working && plan.weightOverride != nil
         weight = plan.resolvedWeight(working: variant.workingWeight, increment: variant.rounding)
-        reps = plan.initialReps; seconds = plan.seconds; meters = plan.meters; rpe = plan.rpe
+        reps = plan.initialReps; seconds = plan.seconds; meters = plan.meters
+    }
+    /// The count a range or AMRAP set is logged with when it is checked without one: last time's reps for
+    /// this set when today's weight is the same or lighter, otherwise the bottom of the range or the AMRAP goal.
+    /// Nil when the set has a count or another target, and for an AMRAP set with no goal and nothing to go on.
+    public func filledReps(previous: LoggedSet?) -> Int? {
+        guard reps == nil, plan.repRange != nil || plan.amrap else { return nil }
+        if let previous, let count = previous.reps, (weight ?? 0) <= (previous.weight ?? 0) + 0.0001 { return count }
+        return plan.reps
     }
 }
 
@@ -352,6 +361,9 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Confirming a rep count on the keypad also completes the set. Nil is on.
     public var completeOnReps: Bool?
     public var completesSetOnReps: Bool { get { completeOnReps ?? true } set { completeOnReps = newValue } }
+    /// A range or AMRAP set checked without a count takes one (`LoggedSet.filledReps`). Nil is on.
+    public var fillReps: Bool?
+    public var fillsRepsOnCheck: Bool { get { fillReps ?? true } set { fillReps = newValue } }
     /// What the card at the top of Train shows. Nil is this week's training days.
     public var trainSummary: TrainSummary?
     /// Gestures the lifter has used, or whose hint they closed. A hint shows only until its gesture is here.

@@ -59,12 +59,20 @@ struct TemplateExerciseCard: View {
                                     var edited = variant; edited.warmupRestSeconds = seconds; return store.saveVariant(edited)
                                 })
                             }, restSettings: { sheet = .rest })
-            TextField("Add a note", text: $variant.notes, axis: .vertical).font(.subheadline).lineLimit(1...5).padding(.bottom, 4)
+            DeferredTextField(title: "Add a note", value: variant.notes, axis: .vertical) { value in
+                var edited = variant; edited.notes = value; _ = store.saveVariant(edited)
+            }.font(.subheadline).lineLimit(1...5).padding(.bottom, 4)
             if !typeSize.isAccessibilitySize {
                 HStack(spacing: 8) {
                     Text("Set").frame(width: 44)
-                    Text(mode == .cardio ? "Time" : mode == .bodyweight ? "+\(unit.rawValue)" : unit.rawValue).frame(maxWidth: .infinity)
-                    Text("Reps").frame(maxWidth: .infinity)
+                    // Cardio reads as it does in the workout: time and distance.
+                    if mode == .cardio {
+                        Text("Time").frame(maxWidth: .infinity)
+                        Text(DistanceDisplay.unit.rawValue).frame(maxWidth: .infinity)
+                    } else {
+                        Text(mode == .bodyweight ? "+\(unit.rawValue)" : unit.rawValue).frame(maxWidth: .infinity)
+                        Text("Reps").frame(maxWidth: .infinity)
+                    }
                     Text("RPE").frame(width: 50)
                 }.font(.caption.weight(.medium)).foregroundStyle(.secondary).accessibilityHidden(true)
             }
@@ -120,8 +128,7 @@ struct TemplateExerciseCard: View {
     private func row(_ plan: SetPlan, index: Int, weight: Double?) -> some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
         let labeled = typeSize.isAccessibilitySize
-        let load = mode == .cardio ? plan.seconds.map(clockText) ?? "Time"
-            : loadText(weight.flatMap { $0 == 0 && plan.load != .fixed && mode != .bodyweight ? nil : $0 }, mode: mode, unit: unit) ?? "–"
+        let load = loadText(weight.flatMap { $0 == 0 && plan.load != .fixed && mode != .bodyweight ? nil : $0 }, mode: mode, unit: unit) ?? "–"
         return layout {
             VStack(spacing: 0) {
                 // Hold the badge and drag to move the set; hold without moving for Set Details.
@@ -138,11 +145,19 @@ struct TemplateExerciseCard: View {
                         .longPress("Weight settings", teaches: .weight) { sheet = .load(plan) }
                 }
             }
-            SetValueCell(title: mode == .cardio ? "Time" : "Weight", value: load, labeled: labeled) { open(plan.id, mode == .cardio ? .time : .weight) }
-                .longPress("Weight settings", teaches: .weight) { sheet = .load(plan) }
-                .accessibilityLabel("Set \(index + 1), \(mode == .cardio ? "time" : "weight"), \(load)")
-            SetValueCell(title: "Reps", value: plan.repTarget.map(displayTarget) ?? "–", labeled: labeled) { sheet = .reps(plan) }
-                .accessibilityLabel("Set \(index + 1), rep target, \(plan.repTarget ?? "none")")
+            if mode == .cardio {
+                let time = plan.seconds.map(clockText), distance = plan.meters.map { number(DistanceDisplay.value($0), decimals: 2) }
+                SetValueCell(title: "Time", value: time ?? "–", labeled: labeled) { open(plan.id, .time) }
+                    .accessibilityLabel("Set \(index + 1), time, \(time ?? "none")")
+                SetValueCell(title: "Distance", value: distance ?? "–", labeled: labeled) { open(plan.id, .distance) }
+                    .accessibilityLabel("Set \(index + 1), distance, \(distance.map { "\($0) \(DistanceDisplay.unit.rawValue)" } ?? "none")")
+            } else {
+                SetValueCell(title: "Weight", value: load, labeled: labeled) { open(plan.id, .weight) }
+                    .longPress("Weight settings", teaches: .weight) { sheet = .load(plan) }
+                    .accessibilityLabel("Set \(index + 1), weight, \(load)")
+                SetValueCell(title: "Reps", value: plan.repTarget.map(displayTarget) ?? "–", labeled: labeled) { sheet = .reps(plan) }
+                    .accessibilityLabel("Set \(index + 1), rep target, \(plan.repTarget ?? "none")")
+            }
             SetValueCell(title: "RPE", value: plan.rpe.map { number($0) } ?? "–", labeled: labeled) { open(plan.id, .rpe) }
                 .frame(maxWidth: labeled ? .infinity : 50)
                 .accessibilityLabel("Set \(index + 1), RPE, \(plan.rpe.map { number($0) } ?? "none")")
@@ -166,6 +181,7 @@ struct TemplateExerciseCard: View {
         switch field {
         case .weight: value = variant.weight(for: plan).map(unit.display)
         case .time: value = plan.seconds
+        case .distance: value = plan.meters.map(DistanceDisplay.value)
         case .rpe: value = plan.rpe
         case .percent: value = plan.percent
         default: return nil
@@ -182,6 +198,7 @@ struct TemplateExerciseCard: View {
                 switch field {
                 case .weight: plan.load = plan.kind == .warmup || mode == .bodyweight ? .none : .working; plan.weightOverride = nil
                 case .time: plan.seconds = value
+                case .distance: plan.meters = value.map(DistanceDisplay.meters)
                 case .rpe: plan.rpe = value
                 case .percent: plan.percent = value ?? 0
                 default: break
