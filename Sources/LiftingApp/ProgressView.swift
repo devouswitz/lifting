@@ -16,14 +16,20 @@ struct ProgressView: View {
     @AppStorage("progress.layout") private var layout = ProgressLayout.lifts
     @AppStorage("progress.range") private var range = ProgressRange.quarter
     @AppStorage("progress.metric") private var metric = Metric.estimatedMax
-    @State private var selectedProgramID: UUID?
+    /// The program filter, kept across launches; a program no longer in history reads as All programs.
+    @AppStorage("progress.program") private var savedProgramID = ""
     /// Up to six charted lifts. Each keeps its slot, and so its color, until it is removed.
     @AppStorage("progress.chartLifts") private var liftSlots = ""
     /// Charted lifts switched off from the legend.
     @AppStorage("progress.hiddenLifts") private var hiddenLifts = ""
-    @State private var view = ProgressMode.exercises
+    @AppStorage("progress.view") private var view = ProgressMode.exercises
     @AppStorage("progress.scale") private var scale = ChartScale.change
     @State private var choosingLifts = false
+
+    private var selectedProgramID: UUID? {
+        guard let id = UUID(uuidString: savedProgramID), store.data.recordedPrograms.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
 
     var body: some View {
         let history = ProgressHistory.current(store.data, programID: selectedProgramID, includeHidden: false)
@@ -50,7 +56,7 @@ struct ProgressView: View {
             if view != .body {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Picker("Program", selection: $selectedProgramID) {
+                        Picker("Program", selection: Binding(get: { selectedProgramID }, set: { savedProgramID = $0?.uuidString ?? "" })) {
                             Text("All programs").tag(UUID?.none)
                             ForEach(store.data.recordedPrograms) { program in Text(program.name).tag(Optional(program.id)) }
                         }

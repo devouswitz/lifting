@@ -9,8 +9,13 @@ struct CardioProgressView: View {
     @Environment(\.colorScheme) var scheme
     let programID: UUID?
     @Binding var range: ProgressRange
-    @State private var distance = false
-    @State private var exerciseID: UUID?
+    @AppStorage("cardio.distance") private var distance = false
+    /// The cardio exercise shown alone, kept across launches; empty means all cardio.
+    @AppStorage("cardio.exercise") private var savedExercise = ""
+    private var exerciseID: UUID? {
+        get { UUID(uuidString: savedExercise) }
+        nonmutating set { savedExercise = newValue?.uuidString ?? "" }
+    }
     @State private var selectedDate: Date?
 
     private struct Summary: Identifiable {

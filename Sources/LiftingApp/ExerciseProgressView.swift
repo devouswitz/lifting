@@ -10,7 +10,7 @@ struct ExerciseProgress: View {
     let programID: UUID?
     @State private var selectedVariant: UUID?
     @State private var metric = Metric.estimatedMax
-    @State private var range = ProgressRange.all
+    @AppStorage("progress.detailRange") private var range = ProgressRange.all
     @State private var variantEditor: Variant?
     @State private var editingExercise = false
     @State private var initialized = false
@@ -20,6 +20,16 @@ struct ExerciseProgress: View {
     init(exerciseID: UUID, initialVariantID: UUID? = nil, programID: UUID? = nil) {
         self.exerciseID = exerciseID; self.programID = programID
         _selectedVariant = State(initialValue: initialVariantID)
+    }
+
+    /// The metric and track last picked for this lift, so its screen opens the way it was left.
+    private var metricKey: String { "progress.detail.metric.\(exerciseID.uuidString)" }
+    private var trackKey: String { "progress.detail.track.\(exerciseID.uuidString)" }
+    private var chosenMetric: Binding<Metric> {
+        Binding(get: { metric }, set: { metric = $0; UserDefaults.standard.set($0.rawValue, forKey: metricKey) })
+    }
+    private var chosenTrack: Binding<UUID?> {
+        Binding(get: { selectedVariant }, set: { selectedVariant = $0; UserDefaults.standard.set($0?.uuidString, forKey: trackKey) })
     }
 
     private var exercise: Exercise? { store.data.exercise(exerciseID) }
@@ -45,7 +55,7 @@ struct ExerciseProgress: View {
                         trackPicker(availableTracks)
                     }
                     HStack {
-                        ProgressMetricPicker(metric: $metric, metrics: ProgressHistory.metrics(for: mode))
+                        ProgressMetricPicker(metric: chosenMetric, metrics: ProgressHistory.metrics(for: mode))
                         Spacer()
                         Text(progressUnit(metric, weightUnit: unit)).font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -99,7 +109,12 @@ struct ExerciseProgress: View {
         .onAppear {
             guard !initialized else { return }
             initialized = true
-            if let exercise {
+            // A track opened from History wins; otherwise the one last picked for this lift.
+            if selectedVariant == nil { selectedVariant = UserDefaults.standard.string(forKey: trackKey).flatMap(UUID.init(uuidString:)) }
+            if let exercise, let saved = UserDefaults.standard.string(forKey: metricKey).flatMap(Metric.init(rawValue:)),
+               ProgressHistory.metrics(for: exercise.mode).contains(saved) {
+                metric = saved
+            } else if let exercise {
                 // The trend's own measure: estimated 1RM, or most reps for a lift with no known load.
                 if exercise.mode == .cardio { metric = history.preferredMetric(for: exercise, variantID: selectedVariant, preferred: .distance) }
                 else if series.basis == .highRep { metric = .estimatedMax }
@@ -214,14 +229,14 @@ struct ExerciseProgress: View {
 
     @ViewBuilder private func trackPicker(_ tracks: [ProgressTrack]) -> some View {
         if tracks.count <= 2 {
-            Picker("Track", selection: $selectedVariant) {
+            Picker("Track", selection: chosenTrack) {
                 Text("All").tag(UUID?.none)
                 ForEach(tracks) { track in Text(track.shortLabel).tag(Optional(track.id)) }
             }
             .pickerStyle(.segmented).labelsHidden()
             .accessibilityIdentifier("progress.track")
         } else {
-            Picker("Track", selection: $selectedVariant) {
+            Picker("Track", selection: chosenTrack) {
                 Text("All tracks").tag(UUID?.none)
                 ForEach(tracks) { track in Text(track.shortLabel).tag(Optional(track.id)) }
             }

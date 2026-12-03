@@ -24,8 +24,13 @@ struct MuscleAnalyticsView: View {
     @Environment(\.colorScheme) var scheme
     let programID: UUID?
     @AppStorage("muscles.range") private var window = MuscleWindow.month
-    @State private var volume = false
-    @State private var muscle: String?
+    @AppStorage("muscles.volume") private var volume = false
+    /// The muscle the volume chart shows, kept across launches; empty means all muscles.
+    @AppStorage("muscles.muscle") private var savedMuscle = ""
+    private var muscle: String? {
+        get { savedMuscle.isEmpty ? nil : savedMuscle }
+        nonmutating set { savedMuscle = newValue ?? "" }
+    }
     @State private var selectedDate: Date?
 
     private var unit: WeightUnit { store.data.settings.unit }
