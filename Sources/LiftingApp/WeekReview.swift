@@ -55,7 +55,7 @@ struct WeekReview: View {
                         statistic("Sets", value: "\(stats.sets)", change: delta(Double(stats.sets - previous.sets)))
                     }
                     GridRow {
-                        statistic("Duration", value: clockText(stats.duration), change: timeDelta(stats.duration - previous.duration))
+                        statistic("Duration", value: durationText(stats.duration), change: durationChange(stats.duration - previous.duration))
                         statistic("Volume (\(unit.rawValue))", value: grouped(unit.display(stats.volume)), change: delta(unit.display(stats.volume - previous.volume)))
                     }
                 }
@@ -109,7 +109,7 @@ struct WeekReview: View {
             Text(current ? "Sets so far this week" : "Sets this week").font(.caption).foregroundStyle(.secondary)
             VStack(spacing: 4) {
                 ForEach(rows.rows) { row in
-                    NavigationLink { MuscleScreen(muscle: row.name, programID: programID, window: .month) } label: {
+                    NavigationLink { MuscleScreen(muscle: row.name, programID: programID) } label: {
                         MuscleBarRow(row: row, scale: rows.scale, spokenUnit: current ? "sets so far this week" : "sets this week", spokenPrevious: "the week before")
                     }.buttonStyle(.plain)
                 }
@@ -163,7 +163,7 @@ struct WeekReview: View {
             let text: String
             if let item, let earlier, let before = TrainingData.sameLift(as: item, in: earlier) {
                 text = TrainingData.difference(item, from: before).map { WorkoutSummaryText.difference($0, unit: unit) } ?? "–"
-            } else { text = index == 0 ? "First time" : "–" }
+            } else { text = index == 0 ? "First session" : "–" }
             return WeekLift(series: series, latest: latest, difference: text)
         }
     }

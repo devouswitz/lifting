@@ -32,7 +32,8 @@ struct SettingsView: View {
                 } label: { TileLabel(title: "Weight Unit", symbol: "scalemass.fill", color: .gray) }
                 LabeledContent {
                     Picker("Distance unit", selection: Binding(get: { store.data.settings.distance }, set: { value in store.perform { $0.settings.distanceUnit = value } })) {
-                        ForEach(DistanceUnit.allCases) { Text($0.rawValue).tag($0) }
+                        // Imperial first, as in the weight unit above.
+                        ForEach([DistanceUnit.mi, .km]) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented).labelsHidden().frame(width: 110)
                 } label: { TileLabel(title: "Distance Unit", symbol: "figure.run", role: .rest) }
                 Picker(selection: setting(\.theme)) { Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark") } label: { TileLabel(title: "Appearance", symbol: "circle.lefthalf.filled", color: .indigo) }
@@ -53,8 +54,15 @@ struct SettingsView: View {
                     Text("Off").tag(Int?.none)
                     ForEach([120, 180, 240, 300, 420], id: \.self) { Text(clockText(Double($0))).tag(Int?.some($0)) }
                 } label: { TileLabel(title: "Rest After a Missed Target", symbol: "arrow.uturn.down", role: .failure) }
+            } header: { Text("Workout") }
+            // Its own group, so the note on Fill Reps sits under the switch it explains.
+            Section {
                 Toggle(isOn: setting(\.completesSetOnReps)) { TileLabel(title: "Complete Set When Reps Are Entered", symbol: "checkmark.square.fill", role: .completed) }
                 Toggle(isOn: setting(\.fillsRepsOnCheck)) { TileLabel(title: "Fill Reps When a Set Is Checked", symbol: "number.square.fill", role: .completed) }.accessibilityIdentifier("settings.fillReps")
+            } footer: {
+                Text("Fill Reps: a range or AMRAP set checked without a count takes last time's reps at the same or a lighter weight, otherwise the bottom of its range or its AMRAP goal. Off leaves it without a count; it then adds nothing to volume, estimated 1RM, records, or progression.")
+            }
+            Section {
                 Toggle(isOn: setting(\.ordersExercisesAsLogged)) { TileLabel(title: "Order Exercises as You Go", symbol: "arrow.up.arrow.down", role: .action) }
                 Toggle(isOn: Binding(get: { store.data.settings.showsWarmupVolume == true }, set: { value in store.perform { $0.settings.showsWarmupVolume = value ? true : nil } })) {
                     TileLabel(title: "Show Warm-up Volume", symbol: "scalemass", role: .warmup)
@@ -81,8 +89,6 @@ struct SettingsView: View {
                 Toggle(isOn: setting(\.haptics)) { TileLabel(title: "Haptics", symbol: "hand.tap.fill", color: .pink) }
                 Toggle(isOn: setting(\.showsGestureHints)) { TileLabel(title: "Gesture Hints", symbol: "hand.draw.fill", role: .action) }.accessibilityIdentifier("settings.hints")
                 Toggle(isOn: setting(\.keepAwake)) { TileLabel(title: "Keep Screen On During Workouts", symbol: "sun.max.fill", color: .orange) }
-            } header: { Text("Workout") } footer: {
-                Text("Fill Reps: a range or AMRAP set checked without a count takes last time's reps at the same or a lighter weight, otherwise the bottom of its range or its AMRAP goal. Off leaves it without a count; it then adds nothing to volume, estimated 1RM, records, or progression.")
             }
             ProgressSettingsSection()
             Section("Plates") {
@@ -111,7 +117,7 @@ struct SettingsView: View {
                 }.accessibilityIdentifier("settings.kofi")
                 LabeledContent("Version", value: appVersion)
             }
-        }.formStyle(.grouped).navigationTitle("Settings")
+        }.formStyle(.grouped).tabBarClearance().navigationTitle("Settings")
         .fileExporter(isPresented: $exporting, document: document, contentType: contentType, defaultFilename: exportName) { result in
             switch result { case .success: if contentType == .json { store.perform { $0.settings.lastBackupAt = Date() } }; case .failure(let error): store.error = error.localizedDescription }
         }

@@ -120,9 +120,7 @@ struct ForgottenWorkoutPrompt: ViewModifier {
             Button("Discard Workout", role: .destructive) { store.discard() }
         } message: { Text("No activity for \(spanText(now.timeIntervalSince(since ?? now))). That time is left out, so the workout stands at \(kept).") }
     }
-    private func spanText(_ seconds: TimeInterval) -> String {
-        Duration.seconds(max(60, seconds)).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 2))
-    }
+    private func spanText(_ seconds: TimeInterval) -> String { durationText(max(60, seconds)) }
 }
 
 /// The active workout, shown above the tab bar while the workout screen is minimized. A running rest counts

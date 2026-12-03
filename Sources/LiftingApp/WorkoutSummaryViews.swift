@@ -40,29 +40,11 @@ enum WorkoutSummaryText {
             .map { "\($0.element) \(number(sets[$0.element]!, decimals: 1))" }.joined(separator: " · ")
     }
 
-    /// A record as the summary lists it: "Bench press 190 lb × 7 · heaviest, up from 185".
+    /// A record as the summary lists it: "Bench press 195 lb × 8" and "Heaviest, up 5 lb", worded as Progress
+    /// words it.
     static func record(_ record: RecordSet, unit: WeightUnit) -> (set: String, kind: String) {
-        let set = "\(record.name) \(recordWeightText(record.weight, mode: record.mode, unit: unit)) × \(record.reps)"
-        switch record.kind {
-        case .weight: return (set, "heaviest, up from \(number(unit.display(record.previous)))")
-        case .estimatedMax: return (set, "est. 1RM \(number(unit.display(record.value), decimals: 0)), up from \(number(unit.display(record.previous), decimals: 0))")
-        case .reps: return (set, "most reps at \(recordWeightText(record.weight, mode: record.mode, unit: unit)), up from \(Int(record.previous))")
-        }
-    }
-
-    /// Working sets with repeated weights folded: "190 × 7, 7, 6, 6", "185 × 8, 190 × 6", "BW × 12, 10".
-    static func folded(_ sets: [LoggedSet], mode: ExerciseMode, unit: WeightUnit) -> String {
-        var groups: [(weight: Double?, reps: [Int])] = []
-        for set in sets {
-            if let last = groups.last, sameWeight(last.weight ?? 0, set.weight ?? 0) { groups[groups.count - 1].reps.append(set.reps ?? 0) }
-            else { groups.append((set.weight, [set.reps ?? 0])) }
-        }
-        return groups.map { group in
-            let reps = group.reps.map(String.init).joined(separator: ", ")
-            if mode == .bodyweight { return "\(loadText(group.weight, mode: .bodyweight, unit: unit) ?? "BW") × \(reps)" }
-            guard let weight = group.weight, weight > 0 else { return reps }
-            return "\(number(unit.display(weight))) × \(reps)"
-        }.joined(separator: ", ")
+        ("\(record.name) \(setText(weight: record.weight, reps: record.reps, mode: record.mode, unit: unit))",
+         recordText(record.kind, value: record.value, previous: record.previous, weight: record.weight, mode: record.mode, unit: unit))
     }
 
     /// "+5 lb", "−2 reps", "Same".
@@ -83,7 +65,7 @@ struct LastTimeLine: View {
     var body: some View {
         if let before = TrainingData.sameLift(as: item, in: earlier), !before.comparableSets.isEmpty {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Last time, \(shortDate(earlier.startedAt)) · \(WorkoutSummaryText.folded(before.comparableSets, mode: item.mode, unit: unit))")
+                Text("Last time, \(shortDate(earlier.startedAt)) · \(setsText(before.comparableSets, mode: item.mode, unit: unit, rpe: false))")
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 if let difference = TrainingData.difference(item, from: before) {

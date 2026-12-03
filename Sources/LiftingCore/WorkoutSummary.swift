@@ -21,7 +21,7 @@ public struct RecordSet: Equatable, Identifiable, Sendable {
 public enum LiftDifference: Equatable, Sendable {
     /// A different top load, in kilograms.
     case load(Double)
-    /// The same top load, and this many more (or fewer) reps over the working sets.
+    /// The same top load, and this many more (or fewer) reps in the top set.
     case reps(Int)
     case same
 }
@@ -142,13 +142,14 @@ public extension TrainingData {
     }
 
     /// The difference between two workouts' top sets. A different load is the change in load; the same load
-    /// is the change in reps over the working sets. Nil when either has no working set with reps.
+    /// is the change in the top set's reps, so a workout cut short reads as the best set it did, not as fewer
+    /// total reps. A lift with no load compares its set with the most reps. Nil when either has no working set
+    /// with reps.
     static func difference(_ item: SessionExercise, from earlier: SessionExercise) -> LiftDifference? {
-        let now = item.comparableSets, before = earlier.comparableSets
-        guard let top = topSet(now), let previous = topSet(before) else { return nil }
+        guard let top = topSet(item.comparableSets), let previous = topSet(earlier.comparableSets) else { return nil }
         let load = (top.weight ?? 0) - (previous.weight ?? 0)
         if !sameWeight(top.weight ?? 0, previous.weight ?? 0) { return .load(load) }
-        let reps = now.compactMap(\.reps).reduce(0, +) - before.compactMap(\.reps).reduce(0, +)
+        let reps = (top.reps ?? 0) - (previous.reps ?? 0)
         return reps == 0 ? .same : .reps(reps)
     }
 

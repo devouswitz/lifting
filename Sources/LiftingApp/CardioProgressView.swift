@@ -29,13 +29,12 @@ struct CardioProgressView: View {
         var meters: Double { efforts.reduce(0) { $0 + $1.meters } }
     }
 
-    /// Cardio exercises logged in the range, most recent first. Colors go to the cardio exercises logged in
-    /// this program, A to Z, so an exercise added to the library never repaints the others.
+    /// Cardio exercises logged in the range, most recent first, each in its own color (`cardioColor`).
     private func summaries(_ history: ProgressHistory, since: Date) -> [Summary] {
-        let logged = history.exercises.filter { $0.mode == .cardio && !history.cardioEfforts($0.id).isEmpty }
-        return logged.enumerated().compactMap { index, exercise in
+        history.exercises.compactMap { exercise in
+            guard let color = history.cardioColor(exercise.id) else { return nil }
             let efforts = history.cardioEfforts(exercise.id).filter { $0.date >= since }
-            return efforts.isEmpty ? nil : Summary(exercise: exercise, efforts: efforts, colorIndex: index)
+            return efforts.isEmpty ? nil : Summary(exercise: exercise, efforts: efforts, colorIndex: color)
         }.sorted { $0.latest.date > $1.latest.date }
     }
 
@@ -119,7 +118,7 @@ struct CardioProgressView: View {
             ForEach(segments) { segment in
                 BarMark(x: .value(monthly ? "Month" : "Week", segment.start, unit: monthly ? .month : .weekOfYear), y: .value(distance ? "Distance" : "Minutes", segment.value))
                     .foregroundStyle(by: .value("Exercise", segment.name))
-                    .opacity(selectedDate == nil || segment.index == selected ? 1 : 0.45).cornerRadius(3)
+                    .opacity((selectedDate == nil || segment.index == selected ? 1 : 0.45) * (buckets.count > 1 && segment.index == buckets.count - 1 ? PartialBar.opacity : 1)).cornerRadius(3)
             }
             if complete.count > 1 { RuleMark(y: .value("Average", average)).foregroundStyle(Color.secondary).lineStyle(StrokeStyle(lineWidth: 1)) }
         }
@@ -137,13 +136,14 @@ struct CardioProgressView: View {
         .frame(height: 200)
         .accessibilityLabel("\(monthly ? "Monthly" : "Weekly") cardio \(distance ? "distance" : "time")")
         .accessibilityValue("Average \(amount(average)) a \(monthly ? "month" : "week")")
+        if buckets.count > 1 { PartialBarLegend(monthly: monthly) }
     }
 
     private func summaryRow(_ row: Summary, dot: Bool) -> some View {
         let latest = row.latest
         let measured = [latest.meters > 0 ? distanceText(latest.meters) : nil, latest.seconds > 0 ? clockText(latest.seconds) : nil].compactMap { $0 }
         let date = shortDate(latest.date)
-        let totals = [counted(row.efforts.count, "session"), row.meters > 0 ? distanceText(row.meters) : nil, row.seconds > 0 ? hours(row.seconds) : nil].compactMap { $0 }
+        let totals = [counted(row.efforts.count, "session"), row.meters > 0 ? distanceText(row.meters) : nil, row.seconds > 0 ? durationText(row.seconds) : nil].compactMap { $0 }
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 7) {
@@ -163,11 +163,7 @@ struct CardioProgressView: View {
 
     /// "18.4 km" or "2 h 15 min".
     private func amount(_ value: Double) -> String {
-        distance ? "\(number(value, decimals: 1)) \(DistanceDisplay.unit.rawValue)" : hours(value * 60)
-    }
-    private func hours(_ seconds: Double) -> String {
-        let minutes = Int((seconds / 60).rounded())
-        return minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
+        distance ? "\(number(value, decimals: 1)) \(DistanceDisplay.unit.rawValue)" : durationText(value * 60)
     }
 
     private func caption(_ buckets: [VolumeBucket], values: [Double], index: Int, monthly: Bool) -> String {

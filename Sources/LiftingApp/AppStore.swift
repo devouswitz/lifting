@@ -176,7 +176,7 @@ final class AppStore: ObservableObject {
         let notice = Notice(text: text, symbol: symbol, role: role, undo: undo)
         self.notice = notice
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(undo == nil ? 2.5 : 5))
+            try? await Task.sleep(for: .seconds(undo == nil ? 2.5 : 8))
             if self?.notice?.id == notice.id { self?.notice = nil }
         }
     }
@@ -537,7 +537,6 @@ func delta(_ value: Double) -> String {
     let rounded = value.rounded()
     return rounded == 0 ? "same" : "\(rounded > 0 ? "+" : "−")\(grouped(abs(rounded)))"
 }
-func timeDelta(_ value: Double) -> String { abs(value) < 1 ? "same" : "\(value > 0 ? "+" : "−")\(clockText(abs(value)))" }
 func clockText(_ seconds: Double) -> String {
     let value = max(0, Int(seconds.rounded(.up)))
     return value >= 3600 ? String(format: "%d:%02d:%02d", value / 3600, (value % 3600) / 60, value % 60) : String(format: "%d:%02d", value / 60, value % 60)
@@ -568,42 +567,6 @@ func planSummary(_ variant: Variant, unit: WeightUnit) -> String {
     if first.repTarget != nil, let seconds = first.seconds { parts.append(clockText(seconds)) }
     if let rpe = first.rpe { parts.append("RPE \(number(rpe))") }
     return parts.joined(separator: " · ")
-}
-
-func loggedExerciseSummary(_ exercise: SessionExercise, unit: WeightUnit) -> String {
-    let completed = exercise.sets.filter { $0.completedAt != nil }
-    let working = completed.filter { $0.plan.kind != .warmup }
-    let sets = working.isEmpty ? completed : working
-    guard !sets.isEmpty else { return "0 sets" }
-    var groups: [[LoggedSet]] = []
-    for set in sets {
-        if let last = groups.last?.last,
-           last.weight == set.weight, last.reps == set.reps, last.seconds == set.seconds,
-           last.meters == set.meters, last.rpe == set.rpe, last.plan.kind == set.plan.kind,
-           (set.reps != nil || last.plan.repTarget == set.plan.repTarget) {
-            groups[groups.count - 1].append(set)
-        } else { groups.append([set]) }
-    }
-    return groups.map { group in
-        guard let set = group.first else { return "" }
-        var parts: [String] = []
-        if let reps = set.reps { parts.append("\(group.count) × \(reps)") }
-        else if let target = untypedTarget(set.plan) { parts.append("\(group.count) × \(target)") }
-        else if group.count > 1 || (set.seconds == nil && set.meters == nil && set.weight == nil) { parts.append(counted(group.count, "set")) }
-        if let weight = set.weight, let load = loadText(weight, mode: exercise.mode, unit: unit), load != "BW" { parts.append("\(load) \(unit.rawValue)") }
-        if let seconds = set.seconds { parts.append(clockText(seconds)) }
-        if let meters = set.meters { parts.append(distanceText(meters)) }
-        if let rpe = set.rpe { parts.append("RPE \(number(rpe))") }
-        switch set.plan.kind {
-        case .working: break
-        case .warmup: parts.append("Warm-up")
-        case .drop: parts.append("Drop")
-        case .myoActivation: parts.append("Activation")
-        case .myoMini: parts.append("Mini-set")
-        case .failure: parts.append("Failure")
-        }
-        return parts.joined(separator: " · ")
-    }.joined(separator: "\n")
 }
 
 /// A workout's headline amount: its volume, or its distance when nothing was lifted, as in a run.
