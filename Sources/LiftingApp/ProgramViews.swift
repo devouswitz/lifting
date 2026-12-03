@@ -21,7 +21,6 @@ struct ProgramsView: View {
     @State private var deleting: TrainingProgram?
     var body: some View {
         ThemedForm {
-            StoreErrorRow()
             Section {
                 ForEach(store.data.programs) { program in
                     HStack(spacing: 12) {
@@ -89,7 +88,6 @@ struct ExerciseLibraryView: View {
     }
     var body: some View {
         ThemedForm {
-            StoreErrorRow()
             Section { AddRow(title: "New Exercise") { creating = true }.accessibilityIdentifier("exercises.new") }
             Section {
                 if matches.isEmpty { Text("No matching exercises").foregroundStyle(.secondary) }
@@ -136,7 +134,6 @@ struct NewProgramView: View {
             }
         }) {
             ThemedForm {
-                StoreErrorRow()
                 Section { TextField("Program name", text: $name).accessibilityIdentifier("program.name") }
                 if !store.data.dayTemplates.isEmpty {
                     Section {
@@ -175,13 +172,12 @@ struct ProgramEditor: View {
     func update(_ change: @escaping (inout TrainingProgram) -> Void) { store.perform { d in if let i = d.programs.firstIndex(where: { $0.id == programID }) { change(&d.programs[i]) } } }
     var body: some View {
         ThemedForm {
-            StoreErrorRow()
             if let program {
                 EditableTitle(name: program.name) { value in update { $0.name = value } }
                 Section {
                     ForEach(Array(program.dayIDs.enumerated()), id: \.element) { index, id in
                         if let day = store.data.routine(id) {
-                            NavigationLink { RoutineEditor(routineID: id, showsStart: true) } label: {
+                            NavigationLink { RoutineEditor(routineID: id) } label: {
                                 HStack(spacing: 12) {
                                     Text("\(index + 1)").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).frame(width: 20)
                                     VStack(alignment: .leading, spacing: 2) {
@@ -206,7 +202,7 @@ struct ProgramEditor: View {
                     AddRow(title: "Import Day", symbol: "square.and.arrow.down") { importingDay = true }.accessibilityIdentifier("program.importDay")
                 } header: { Text("Days") }
                 Section("Notes") {
-                    TextField("Notes", text: Binding(get: { self.program?.notes ?? "" }, set: { value in update { $0.notes = value } }), axis: .vertical)
+                    DeferredTextField(title: "Notes", value: program.notes, axis: .vertical) { value in update { $0.notes = value } }
                 }
                 Section {
                     if store.data.activeProgramID == programID { Label("Current program", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary) }
@@ -229,10 +225,11 @@ struct ProgramEditor: View {
         .sheet(isPresented: $importingDay) { DayImportPicker(programID: programID).sheetSize() }
         .alert("New Day", isPresented: $addingBlank) {
             TextField("Name", text: $dayName)
-            Button("Add") { let clean = dayName.trimmingCharacters(in: .whitespacesAndNewlines); if !clean.isEmpty { store.perform { newDay = try $0.addDay(to: programID, name: clean) } } }
+            Button("Create") { store.perform { newDay = try $0.addDay(to: programID, name: dayName.trimmingCharacters(in: .whitespacesAndNewlines)) } }
+                .disabled(!isValidName(dayName))
             Button("Cancel", role: .cancel) {}
         }
-        .alert("Delete program and its days?", isPresented: $deleting) { Button("Cancel", role: .cancel) {} ; Button("Delete Program", role: .destructive) { if store.perform({ $0.removeProgram(programID) }) { dismiss() } } } message: { Text("Templates and workout history are kept.") }
+        .alert("Delete program and its days?", isPresented: $deleting) { Button("Cancel", role: .cancel) {} ; Button("Delete Program", role: .destructive) { if store.perform({ $0.removeProgram(programID) }) { dismiss() } } } message: { Text("Its days will be removed. Saved days and workout history are kept.") }
         .alert("Delete \(deletingDay?.name ?? "day")?", isPresented: Binding(get: { deletingDay != nil }, set: { if !$0 { deletingDay = nil } })) {
             Button("Delete", role: .destructive) { if let deletingDay { store.perform { $0.removeDay(deletingDay.id) } }; deletingDay = nil }
             Button("Cancel", role: .cancel) { deletingDay = nil }

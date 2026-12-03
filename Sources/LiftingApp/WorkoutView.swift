@@ -85,7 +85,7 @@ struct WorkoutView: View {
         }.tint(palette.action)
         .modifier(NoticeBanner())
         .modifier(ForgottenWorkoutPrompt())
-        .alert("Could not complete action", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) { Button("OK") { store.error = nil } } message: { Text(store.error ?? "") }
+        .storeErrorAlert()
         .onAppear {
             store.requestWorkoutAlerts()
             #if os(iOS)

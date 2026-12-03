@@ -35,7 +35,6 @@ struct LinkedExerciseEditor: View {
             }
         }) {
             ThemedForm {
-                StoreErrorRow()
                 Section {
                     ForEach(members) { member in
                         Button { if selection.contains(member.id) { selection.remove(member.id) } else { selection.insert(member.id) } } label: {

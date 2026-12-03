@@ -93,6 +93,37 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(stats.duration, 120)
     }
 
+    func testEditingAFinishedWorkoutAddsSetsAndRemovesEmptiedExercises() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        try data.start(routineID: data.dayTemplates[0].id, now: start)
+        let first = data.activeSession!.exercises[0], second = data.activeSession!.exercises[1]
+        try data.toggleSet(exerciseID: first.id, setID: first.sets[0].id, now: start.addingTimeInterval(60))
+        try data.finish(now: start.addingTimeInterval(600))
+        var session = data.sessions[0]
+        let sets = session.exercises[0].sets.count
+
+        // A missed set is a completed copy of the last working set, placed right after it.
+        let lastWorking = session.exercises[0].sets.lastIndex { $0.plan.kind == .working }!
+        let added = try XCTUnwrap(session.addSet(to: first.id))
+        XCTAssertEqual(session.exercises[0].sets.count, sets + 1)
+        XCTAssertEqual(session.exercises[0].sets[lastWorking + 1].id, added)
+        XCTAssertEqual(session.exercises[0].sets[lastWorking + 1].weight, session.exercises[0].sets[lastWorking].weight)
+        XCTAssertEqual(session.exercises[0].sets[lastWorking + 1].completedAt, session.endedAt)
+        XCTAssertNotEqual(session.exercises[0].sets[lastWorking + 1].plan.id, session.exercises[0].sets[lastWorking].plan.id)
+
+        // Deleting every set of an exercise takes it out, and a planned exercise is listed as left out.
+        session.removeSets(Set(session.exercises[1].sets.map(\.id)), from: second.id)
+        XCTAssertFalse(session.exercises.contains { $0.id == second.id })
+        XCTAssertEqual(session.planChanges.removed, [second.name])
+        session.removeExercise(first.id)
+        XCTAssertTrue(session.exercises.allSatisfy { $0.id != first.id })
+        XCTAssertEqual(session.planChanges.removed, [second.name, first.name])
+
+        data.sessions[0] = session
+        XCTAssertNoThrow(try data.validated())
+    }
+
     func testEveryQuickActionAssignmentSurvivesBackup() throws {
         var data = TrainingData.starter()
         for raw in ["drop", "myo", "warmup", "failure", "working", "myoActivation", "myoMini"] {
