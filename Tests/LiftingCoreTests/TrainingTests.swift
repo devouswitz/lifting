@@ -2332,6 +2332,201 @@ final class TrainingTests: XCTestCase {
         _ = try data.validated()
     }
 
+    func testCatalogIdsAreStableAndStartWithTheStarterLibrary() {
+        let catalog = ExerciseCatalog.exercises, starter = TrainingData.starter().exercises
+        XCTAssertTrue((150...200).contains(catalog.count))
+        XCTAssertEqual(catalog.map(\.id), catalog.map { ExternalHistoryCSV.stableID("starter|exercise|\($0.name)") })
+        // The starter exercises lead, exactly as a fresh install holds them, so one added back matches other devices' copies.
+        XCTAssertEqual(Array(catalog.prefix(starter.count)), starter)
+        XCTAssertEqual(catalog.map(\.id), ExerciseCatalog.exercises.map(\.id))
+    }
+
+    func testCatalogHasNoDuplicatesAndOneVersionOfAMovementPerEquipment() {
+        let catalog = ExerciseCatalog.exercises
+        let names = catalog.map { ExternalHistoryCSV.normalized($0.name) }
+        XCTAssertEqual(names.count - Set(names).count, 0)
+        let versions = catalog.filter { $0.mode != .cardio }.map { "\(EquipmentFamily.movement($0))|\(ExerciseCategory.key(EquipmentFamily.equipment($0)))" }
+        XCTAssertEqual(Dictionary(grouping: versions, by: { $0 }).filter { $0.value.count > 1 }.keys.sorted(), [])
+        // No catalog exercise stands for another, or the picker would hide one of them.
+        let keys = catalog.map(ExerciseCatalog.Key.init)
+        let hidden = keys.indices.flatMap { i in keys.indices.filter { $0 != i && keys[i].covers(keys[$0]) }.map { "\(catalog[i].name) hides \(catalog[$0].name)" } }
+        XCTAssertEqual(hidden, [])
+        XCTAssertEqual(TrainingData().catalogExercisesNotInLibrary().count, catalog.count)
+    }
+
+    func testEveryCatalogExerciseHasAKnownSpecificMuscle() {
+        let muscles = Set(ExerciseCategory.muscle.defaults).subtracting(["Legs", "Arms", "Other"])
+        let equipment = Set(ExerciseCategory.equipment.defaults)
+        let catalog = ExerciseCatalog.exercises
+        XCTAssertEqual(catalog.filter { !muscles.contains($0.muscle) }.map(\.name), [])
+        XCTAssertEqual(catalog.filter { exercise in (exercise.secondaryMuscles ?? []).contains { !muscles.contains($0) || $0 == exercise.muscle || $0 == "Cardio" } }.map(\.name), [])
+        XCTAssertEqual(catalog.filter { $0.secondaryMuscles?.isEmpty == true }.map(\.name), [])
+        XCTAssertEqual(catalog.filter { $0.equipment.isEmpty ? $0.mode != .cardio : !equipment.contains($0.equipment) }.map(\.name), [])
+        XCTAssertEqual(catalog.filter { ($0.mode == .cardio) != ($0.muscle == "Cardio") }.map(\.name), [])
+        XCTAssertEqual(catalog.filter { $0.mode != .cardio && EquipmentFamily.equipment($0).isEmpty }.map(\.name), [])
+    }
+
+    func testCatalogExercisesJoinALibraryOnceAndTwoInstallsShareThem() throws {
+        let starter = TrainingData.starter()
+        XCTAssertEqual(starter.catalogExercisesNotInLibrary().count, ExerciseCatalog.exercises.count - starter.exercises.count)
+        let shrug = ExerciseCatalog.id(named: "Dumbbell shrug"), hack = ExerciseCatalog.id(named: "Hack squat"), crunch = ExerciseCatalog.id(named: "Cable crunch")
+        var phone = starter, tablet = starter
+        phone.addCatalogExercises([shrug, hack])
+        XCTAssertEqual(phone.exercises.count, starter.exercises.count + 2)
+        XCTAssertFalse(phone.catalogExercisesNotInLibrary().contains { $0.id == shrug })
+        let once = phone
+        phone.addCatalogExercises([shrug, hack, UUID()])
+        XCTAssertEqual(phone, once)
+        // The whole catalog, added twice, is one copy of each.
+        var full = starter
+        full.addCatalogExercises(ExerciseCatalog.exercises.map(\.id))
+        let all = full
+        full.addCatalogExercises(ExerciseCatalog.exercises.map(\.id))
+        XCTAssertEqual(full, all)
+        XCTAssertEqual(full.exercises.count, ExerciseCatalog.exercises.count)
+        XCTAssertTrue(full.catalogExercisesNotInLibrary().isEmpty)
+        _ = try full.validated()
+        // Both devices add Hack squat on their own; syncing leaves one of it.
+        tablet.addCatalogExercises([hack, crunch])
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(phone); try right.capture(tablet)
+        let onTablet = try right.merge([left], into: tablet), onPhone = try left.merge([right], into: phone)
+        XCTAssertEqual(onTablet.exercises.count, starter.exercises.count + 3)
+        XCTAssertEqual(onTablet.exercises.filter { $0.id == hack }.count, 1)
+        XCTAssertEqual(Set(onPhone.exercises.map(\.id)), Set(onTablet.exercises.map(\.id)))
+        XCTAssertEqual(onPhone.exercise(hack), ExerciseCatalog.exercise(hack))
+        XCTAssertEqual(left.records, right.records)
+    }
+
+    func testACatalogExerciseDeletedAndPickedAgainReturnsOnOtherDevices() throws {
+        var phone = TrainingData.starter(), tablet = phone
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        let hack = ExerciseCatalog.id(named: "Hack squat")
+        phone.addCatalogExercises([hack]); try left.capture(phone)
+        tablet = try right.merge([left], into: tablet)
+        XCTAssertNotNil(tablet.exercise(hack))
+        // Deleted on the phone: the tablet drops it too, and it is offered again on both.
+        phone.exercises.removeAll { $0.id == hack }; try left.capture(phone)
+        tablet = try right.merge([left], into: tablet)
+        XCTAssertNil(tablet.exercise(hack))
+        XCTAssertTrue(tablet.catalogExercisesNotInLibrary().contains { $0.id == hack })
+        // Picked again on the tablet, under the same id: the newer record wins over the deletion everywhere.
+        tablet.addCatalogExercises([hack]); try right.capture(tablet)
+        phone = try left.merge([right], into: phone)
+        XCTAssertEqual(phone.exercise(hack), ExerciseCatalog.exercise(hack))
+        tablet = try right.merge([left], into: tablet)
+        XCTAssertNotNil(tablet.exercise(hack))
+    }
+
+    func testCatalogLeavesAnEditedStarterExerciseAlone() throws {
+        var data = TrainingData.starter()
+        let bench = try XCTUnwrap(data.exercises.firstIndex { $0.name == "Bench press" })
+        data.exercises[bench].name = "Paused bench"; data.exercises[bench].muscle = "Triceps"; data.exercises[bench].secondaryMuscles = ["Chest"]
+        let edited = data.exercises[bench], sprint = ExerciseCatalog.id(named: "Sprint")
+        data.exercises.removeAll { $0.id == sprint }
+        let offered = data.catalogExercisesNotInLibrary()
+        XCTAssertFalse(offered.contains { $0.id == edited.id })
+        // A starter exercise the lifter deleted is offered again, under its old id.
+        XCTAssertTrue(offered.contains { $0.id == sprint })
+        data.addCatalogExercises(ExerciseCatalog.exercises.map(\.id))
+        XCTAssertEqual(data.exercises[bench], edited)
+        XCTAssertEqual(data.exercises.filter { $0.id == edited.id }.count, 1)
+        XCTAssertEqual(data.exercise(sprint), ExerciseCatalog.exercise(sprint))
+        // A lifter's own exercise of a catalog name stands for it.
+        var own = TrainingData.starter()
+        own.exercises.append(Exercise(name: "Bench Press (Dumbbell)", muscle: "Chest"))
+        own.exercises.append(Exercise(name: "hack squat", muscle: "Legs", mode: .strength))
+        XCTAssertFalse(own.catalogExercisesNotInLibrary().contains { $0.name == "Dumbbell bench press" || $0.name == "Hack squat" })
+        XCTAssertTrue(own.catalogExercisesNotInLibrary().contains { $0.name == "Smith machine bench press" })
+    }
+
+    func testImportsMatchCatalogExercisesOnceWithTheirIds() throws {
+        func bundle(_ rows: [[String]]) throws -> HistoryBundle {
+            let bytes = CSVCodec.render([["Date", "Workout Name", "Exercise Name", "Weight", "Reps"]] + rows)
+            return try ExternalHistoryCSV.decode(bytes, options: ExternalHistoryCSV.detect(try CSVCodec.parse(bytes)[0]))
+        }
+        let rows = [["2026-10-18", "Upper", "Bench Press (Dumbbell)", "30", "8"], ["2026-10-18", "Upper", "Lateral Raise (Dumbbell)", "10", "12"],
+                    ["2026-10-18", "Upper", "Hack Squat", "100", "8"], ["2026-10-18", "Upper", "Shrug (Barbell)", "100", "10"],
+                    ["2026-10-18", "Upper", "Incline Bench Press (Dumbbell)", "25", "10"], ["2026-10-18", "Upper", "Pull Up", "", "8"],
+                    ["2026-10-18", "Upper", "Mystery Press", "20", "10"]]
+        let first = try bundle(rows)
+        XCTAssertEqual(first.content.sessions[0].exercises[5].mode, .bodyweight)
+        var data = TrainingData.starter()
+        let before = data.exercises.count
+        try data.importHistory(first)
+        func id(_ name: String) -> UUID { ExerciseCatalog.id(named: name) }
+        XCTAssertEqual(data.sessions[0].exercises.prefix(6).map(\.exerciseID),
+                       [id("Dumbbell bench press"), id("Dumbbell lateral raise"), id("Hack squat"), id("Barbell shrug"), id("Incline dumbbell press"), id("Pull-up")])
+        XCTAssertEqual(data.exercises.count, before + 4)
+        XCTAssertEqual(data.exercise(id("Barbell shrug")), ExerciseCatalog.exercise(id("Barbell shrug")))
+        XCTAssertEqual(data.muscleSummary().first { $0.name == "Traps" }?.directSets, 1)
+        // A later export adds its new workout and no exercise twice.
+        try data.importHistory(try bundle(rows + [["2026-10-25", "Upper", "Shrug (Barbell)", "110", "10"], ["2026-10-25", "Upper", "Hack Squat", "110", "8"]]))
+        XCTAssertEqual(data.sessions.count, 2)
+        XCTAssertEqual(data.exercises.count, before + 4)
+        // A day CSV names catalog exercises the same way.
+        let csv = CSVCodec.render([["program", "day", "exercise", "equipment"], ["Block", "Day A", "Seated leg curl", ""], ["Block", "Day A", "Hack squat", "Machine"]])
+        try data.importRoutines(RoutineCSV.decode(csv))
+        XCTAssertEqual(data.exercises.count, before + 5)
+        XCTAssertNotNil(data.exercise(id("Seated leg curl")))
+    }
+
+    func testEquipmentVersionsComeFromTheCatalogAndJoinOneMenu() throws {
+        var data = TrainingData.starter(), other = TrainingData.starter()
+        let press = try XCTUnwrap(data.exercises.first { $0.name == "Overhead press" })
+        XCTAssertEqual(data.equipmentFamily(of: press.id).map(\.name), ["Overhead press", "Seated dumbbell press"])
+        let machine = try data.equipmentVersion(of: press.id, equipment: "Machine")
+        XCTAssertEqual(machine.id, ExerciseCatalog.id(named: "Machine shoulder press"))
+        XCTAssertEqual(try other.equipmentVersion(of: press.id, equipment: "Machine").id, machine.id)
+        let incline = try XCTUnwrap(data.exercises.first { $0.name == "Incline dumbbell press" })
+        XCTAssertEqual(try data.equipmentVersion(of: incline.id, equipment: "Barbell").name, "Incline bench press")
+        let row = try XCTUnwrap(data.exercises.first { $0.name == "Barbell row" })
+        data.addCatalogExercises(["Dumbbell row", "Machine row", "T-bar row"].map(ExerciseCatalog.id(named:)))
+        XCTAssertEqual(data.equipmentFamily(of: row.id).map(\.name), ["Barbell row", "Seated cable row", "Dumbbell row", "Machine row"])
+        // Equipment the catalog has no version on is still made new.
+        let kettlebell = try data.equipmentVersion(of: row.id, equipment: "Kettlebell")
+        XCTAssertEqual(kettlebell.name, "Kettlebell row"); XCTAssertNil(ExerciseCatalog.exercise(kettlebell.id))
+        _ = try data.validated()
+    }
+
+    func testRecentExercisesComeFromTheNewestFinishedWorkouts() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        func train(_ day: Int, at offset: Double) throws {
+            try data.start(routineID: data.routines[day].id, now: start.addingTimeInterval(offset))
+            for item in data.activeSession!.exercises.prefix(2) {
+                try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(offset + 60))
+            }
+            try data.finish(now: start.addingTimeInterval(offset + 600))
+        }
+        try train(0, at: 0); try train(1, at: 86_400)
+        let upper = data.routines[0].slots.prefix(2).compactMap { data.variant($0.variantID)?.exerciseID }
+        let lower = data.routines[1].slots.prefix(2).compactMap { data.variant($0.variantID)?.exerciseID }
+        XCTAssertEqual(data.recentExerciseIDs(), lower + upper)
+        XCTAssertEqual(data.recentExerciseIDs(limit: 3), Array((lower + upper).prefix(3)))
+        // A skipped workout counts for nothing.
+        let program = try XCTUnwrap(data.activeProgramID)
+        try data.skipNextDay(in: program, now: start.addingTimeInterval(172_800))
+        XCTAssertEqual(data.sessions.count, 3)
+        XCTAssertEqual(data.recentExerciseIDs(), lower + upper)
+    }
+
+    func testCatalogExercisesCountTowardTheirMuscles() throws {
+        var data = TrainingData.starter()
+        let shrug = ExerciseCatalog.id(named: "Dumbbell shrug"), abduction = ExerciseCatalog.id(named: "Hip abduction")
+        data.addCatalogExercises([shrug, abduction])
+        let day = data.routines[0].id
+        data.routines[0].slots = []
+        try data.addExercises([shrug, abduction], to: day)
+        try data.start(routineID: day)
+        for item in data.activeSession!.exercises { for set in item.sets { try data.toggleSet(exerciseID: item.id, setID: set.id) } }
+        try data.finish()
+        let summary = data.muscleSummary()
+        XCTAssertEqual(summary.first { $0.name == "Traps" }?.directSets, 3)
+        XCTAssertEqual(summary.first { $0.name == "Abductors" }?.directSets, 3)
+        XCTAssertEqual(summary.first { $0.name == "Glutes" }?.secondarySets, 3)
+    }
+
     func testCompletingASetRearmsAutoCollapseAfterAnOptOut() throws {
         var data = TrainingData.starter()
         try data.start(routineID: data.routines[0].id)

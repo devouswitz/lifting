@@ -3,29 +3,9 @@ import Foundation
 public extension TrainingData {
     static func starter() -> TrainingData {
         var data = TrainingData()
-        let catalog: [(String, String, String, ExerciseMode)] = [
-            ("Bench press", "Chest", "Barbell", .strength), ("Incline dumbbell press", "Chest", "Dumbbell", .strength),
-            ("Cable lateral raise", "Shoulders", "Cable", .strength), ("Dumbbell lateral raise", "Shoulders", "Dumbbell", .strength),
-            ("Overhead press", "Shoulders", "Barbell", .strength), ("Seated dumbbell press", "Shoulders", "Dumbbell", .strength),
-            ("Barbell row", "Back", "Barbell", .strength), ("Chest-supported row", "Back", "Dumbbell", .strength),
-            ("Lat pulldown", "Back", "Cable", .strength), ("Seated cable row", "Back", "Cable", .strength),
-            ("Pull-up", "Back", "Bodyweight", .bodyweight), ("Chin-up", "Back", "Bodyweight", .bodyweight),
-            ("Squat", "Legs", "Barbell", .strength), ("Front squat", "Legs", "Barbell", .strength),
-            ("Deadlift", "Legs", "Barbell", .strength), ("Romanian deadlift", "Legs", "Barbell", .strength),
-            ("Leg press", "Legs", "Machine", .strength), ("Leg extension", "Legs", "Machine", .strength),
-            ("Leg curl", "Legs", "Machine", .strength), ("Bulgarian split squat", "Legs", "Dumbbell", .strength),
-            ("Calf raise", "Legs", "Machine", .strength), ("Hip thrust", "Glutes", "Barbell", .strength),
-            ("Cable curl", "Arms", "Cable", .strength), ("Dumbbell curl", "Arms", "Dumbbell", .strength),
-            ("Hammer curl", "Arms", "Dumbbell", .strength), ("Triceps pressdown", "Arms", "Cable", .strength),
-            ("Overhead triceps extension", "Arms", "Cable", .strength), ("Face pull", "Shoulders", "Cable", .strength),
-            ("Push-up", "Chest", "Bodyweight", .bodyweight), ("Dip", "Chest", "Bodyweight", .bodyweight),
-            ("Plank", "Core", "Bodyweight", .bodyweight), ("Hanging leg raise", "Core", "Bodyweight", .bodyweight),
-            ("Run", "Cardio", "", .cardio), ("Sprint", "Cardio", "", .cardio), ("Bike", "Cardio", "Bike", .cardio),
-            ("Row", "Cardio", "Rower", .cardio), ("Walk", "Cardio", "", .cardio), ("Stair climber", "Cardio", "Machine", .cardio)
-        ]
         // The same ids on every install, so two devices that sync share one of each exercise.
-        data.exercises = catalog.map { Exercise(id: ExternalHistoryCSV.stableID("starter|exercise|\($0.0)"), name: $0.0, muscle: $0.1, equipment: $0.2, mode: $0.3) }
-        // The catalog lists the muscles first shipped; this gives each its specific and secondary muscles.
+        data.exercises = StarterExercises.list.map { Exercise(id: ExerciseCatalog.id(named: $0.0), name: $0.0, muscle: $0.1, equipment: $0.2, mode: $0.3) }
+        // The list holds the muscles first shipped; this gives each its specific and secondary muscles.
         data.refineStarterMuscles()
         func add(_ name: String, day: String, pounds: Double, reps: Int, upper: Int, count: Int, warmup: Bool = false) -> RoutineSlot {
             let exercise = data.exercises.first { $0.name == name }!
@@ -96,4 +76,29 @@ extension TrainingData {
         }
         activeProgramID = programs.first?.id
     }
+}
+
+/// The starter library as first shipped, with its original broad muscles; `refineStarterMuscles` gives each
+/// its specific muscles. The exercise catalog starts with these.
+enum StarterExercises {
+    static let list: [(String, String, String, ExerciseMode)] = [
+        ("Bench press", "Chest", "Barbell", .strength), ("Incline dumbbell press", "Chest", "Dumbbell", .strength),
+        ("Cable lateral raise", "Shoulders", "Cable", .strength), ("Dumbbell lateral raise", "Shoulders", "Dumbbell", .strength),
+        ("Overhead press", "Shoulders", "Barbell", .strength), ("Seated dumbbell press", "Shoulders", "Dumbbell", .strength),
+        ("Barbell row", "Back", "Barbell", .strength), ("Chest-supported row", "Back", "Dumbbell", .strength),
+        ("Lat pulldown", "Back", "Cable", .strength), ("Seated cable row", "Back", "Cable", .strength),
+        ("Pull-up", "Back", "Bodyweight", .bodyweight), ("Chin-up", "Back", "Bodyweight", .bodyweight),
+        ("Squat", "Legs", "Barbell", .strength), ("Front squat", "Legs", "Barbell", .strength),
+        ("Deadlift", "Legs", "Barbell", .strength), ("Romanian deadlift", "Legs", "Barbell", .strength),
+        ("Leg press", "Legs", "Machine", .strength), ("Leg extension", "Legs", "Machine", .strength),
+        ("Leg curl", "Legs", "Machine", .strength), ("Bulgarian split squat", "Legs", "Dumbbell", .strength),
+        ("Calf raise", "Legs", "Machine", .strength), ("Hip thrust", "Glutes", "Barbell", .strength),
+        ("Cable curl", "Arms", "Cable", .strength), ("Dumbbell curl", "Arms", "Dumbbell", .strength),
+        ("Hammer curl", "Arms", "Dumbbell", .strength), ("Triceps pressdown", "Arms", "Cable", .strength),
+        ("Overhead triceps extension", "Arms", "Cable", .strength), ("Face pull", "Shoulders", "Cable", .strength),
+        ("Push-up", "Chest", "Bodyweight", .bodyweight), ("Dip", "Chest", "Bodyweight", .bodyweight),
+        ("Plank", "Core", "Bodyweight", .bodyweight), ("Hanging leg raise", "Core", "Bodyweight", .bodyweight),
+        ("Run", "Cardio", "", .cardio), ("Sprint", "Cardio", "", .cardio), ("Bike", "Cardio", "Bike", .cardio),
+        ("Row", "Cardio", "Rower", .cardio), ("Walk", "Cardio", "", .cardio), ("Stair climber", "Cardio", "Machine", .cardio)
+    ]
 }
