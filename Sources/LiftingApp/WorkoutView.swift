@@ -384,7 +384,9 @@ struct WorkoutExerciseCard: View {
         let set = { (id: UUID) in item.sets.first { $0.id == id } }
         switch sheet {
         case .substitute:
-            ExercisePicker(title: "Swap Exercise", similarMuscle: store.data.exercise(item.exerciseID)?.muscle, substitution: true, onSubstitute: { exercise, future in
+            // The exercise being replaced and the others already in the workout are left out.
+            ExercisePicker(title: "Swap Exercise", similarMuscle: store.data.exercise(item.exerciseID)?.muscle,
+                           excluded: Set(store.data.activeSession?.exercises.map(\.exerciseID) ?? []), substitution: true, onSubstitute: { exercise, future in
                 store.perform { try $0.substitute(sessionExerciseID: exerciseID, with: exercise.id, future: future) }
             }).sheetSize()
         case .technique(let technique):
