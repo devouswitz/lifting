@@ -83,15 +83,26 @@ public extension Session {
         if exercises[index].sets.isEmpty { removeExercise(exerciseID) }
     }
 
-    /// Adds a set that was done but not logged: a completed copy of the last working set, placed after it,
-    /// timed at the end of the workout. Returns the new set's ID.
+    /// Adds a set that was done but not logged: a completed copy of the last completed working set, placed
+    /// after it and timed at the end of the workout. A skipped set is never the copy, since it would read as
+    /// done with nothing in it. With nothing completed to copy, the set is added unchecked, after the last
+    /// working set, with that set's plan and its target. Returns the new set's ID.
     @discardableResult mutating func addSet(to exerciseID: UUID) -> UUID? {
         guard let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return nil }
         let sets = exercises[index].sets
-        guard let source = sets.lastIndex(where: { $0.plan.kind == .working }) ?? sets.lastIndex(where: { $0.plan.kind != .warmup }) ?? sets.indices.last else { return nil }
+        func last(_ test: (LoggedSet) -> Bool) -> Int? { sets.lastIndex(where: test) }
+        if let source = last({ $0.completedAt != nil && $0.plan.kind == .working }) ?? last({ $0.completedAt != nil && $0.plan.kind != .warmup }) {
+            var set = sets[source]
+            set.id = UUID(); set.plan.id = UUID(); set.sourceFields = nil
+            set.completedAt = endedAt ?? startedAt
+            exercises[index].sets.insert(set, at: source + 1)
+            return set.id
+        }
+        guard let source = last({ $0.plan.kind == .working }) ?? last({ $0.plan.kind != .warmup }) ?? sets.indices.last else { return nil }
         var set = sets[source]
         set.id = UUID(); set.plan.id = UUID(); set.sourceFields = nil
-        set.completedAt = endedAt ?? startedAt
+        set.completedAt = nil; set.rpe = nil
+        set.reps = set.plan.initialReps; set.seconds = set.plan.seconds; set.meters = set.plan.meters
         exercises[index].sets.insert(set, at: source + 1)
         return set.id
     }
