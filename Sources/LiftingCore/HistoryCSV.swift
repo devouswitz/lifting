@@ -202,10 +202,18 @@ public extension TrainingData {
         let neededVariants = Set(incoming.flatMap(\.exercises).map(\.variantID))
         let neededExercises = Set(incoming.flatMap(\.exercises).map(\.exerciseID))
         var exerciseMap: [UUID: UUID] = [:], variantMap: [UUID: UUID] = [:]
+        var catalog = next.catalogExercisesNotInLibrary()
         for exercise in source.exercises where neededExercises.contains(exercise.id) {
             let linkedID = next.historyImports.first(where: { $0.sourceExerciseID == exercise.id })?.exerciseID
             if let existing = linkedID.flatMap(next.exercise) ?? next.exercise(exercise.id) ?? ExerciseMatching.match(exercise, among: next.exercises) { exerciseMap[exercise.id] = existing.id }
-            else { var copy = exercise; copy.id = UUID(); next.exercises.append(copy); exerciseMap[exercise.id] = copy.id }
+            // A catalog exercise joins the library with its own id, as it does when picked.
+            else if let entry = ExerciseMatching.match(exercise, among: catalog) {
+                next.exercises.append(entry); exerciseMap[exercise.id] = entry.id; catalog.removeAll { $0.id == entry.id }
+            } else {
+                var copy = exercise; copy.id = UUID(); next.exercises.append(copy); exerciseMap[exercise.id] = copy.id
+                let key = ExerciseCatalog.Key(copy)
+                catalog.removeAll { key.covers(ExerciseCatalog.Key($0)) }
+            }
         }
         for variant in source.variants where neededVariants.contains(variant.id) {
             let link = next.historyImports.first { $0.sourceVariantID == variant.id }

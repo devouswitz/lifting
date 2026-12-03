@@ -148,8 +148,13 @@ public extension TrainingData {
         var next = self
         let existingVariants = Set(next.variants.map(\.id))
         var exerciseMap: [UUID: UUID] = [:], variantMap: [UUID: UUID] = [:], dayMap: [UUID: UUID] = [:], programMap: [UUID: UUID] = [:]
+        var catalog = next.catalogExercisesNotInLibrary()
         for exercise in source.exercises {
             if let existing = next.exercises.first(where: { $0.name.caseInsensitiveCompare(exercise.name) == .orderedSame && $0.mode == exercise.mode && $0.equipment.caseInsensitiveCompare(exercise.equipment) == .orderedSame }) { exerciseMap[exercise.id] = existing.id }
+            // A catalog exercise of the same name joins the library with its own id, as it does when picked.
+            else if let entry = catalog.first(where: { $0.name.caseInsensitiveCompare(exercise.name) == .orderedSame && $0.mode == exercise.mode && (exercise.equipment.isEmpty || $0.equipment.caseInsensitiveCompare(exercise.equipment) == .orderedSame) }) {
+                next.exercises.append(entry); exerciseMap[exercise.id] = entry.id; catalog.removeAll { $0.id == entry.id }
+            }
             else { var copy = exercise; copy.id = UUID(); next.exercises.append(copy); exerciseMap[exercise.id] = copy.id }
         }
         for incoming in source.programs { programMap[incoming.id] = UUID() }
