@@ -35,7 +35,6 @@ struct LinkedExerciseEditor: View {
             }
         }) {
             ThemedForm {
-                StoreErrorRow()
                 Section {
                     ForEach(members) { member in
                         Button { if selection.contains(member.id) { selection.remove(member.id) } else { selection.insert(member.id) } } label: {
@@ -57,7 +56,7 @@ struct LinkedExerciseEditor: View {
                         if store.perform({ d in
                             if let routineID { d.unlinkRoutineGroup(routineID: routineID, group: originalGroup) }
                             else { d.unlinkSessionGroup(originalGroup, saveFuture: future) }
-                    }) { unlinked = true; store.cancelRestAlert(); dismiss() }
+                    }) { unlinked = true; dismiss() }
                     }
                 }
             }.formStyle(.grouped).navigationTitle(selection.count > 2 ? "Circuit" : "Superset").inlineTitle()

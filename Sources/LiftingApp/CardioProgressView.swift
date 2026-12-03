@@ -8,17 +8,20 @@ struct CardioProgressView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) var scheme
     let programID: UUID?
-    let since: Date
-    /// The range in days; 0 is all of history.
-    let days: Int
-    @State private var distance = false
-    @State private var exerciseID: UUID?
+    @Binding var range: ProgressRange
+    @AppStorage("cardio.distance") private var distance = false
+    /// The cardio exercise shown alone, kept across launches; empty means all cardio.
+    @AppStorage("cardio.exercise") private var savedExercise = ""
+    private var exerciseID: UUID? {
+        get { UUID(uuidString: savedExercise) }
+        nonmutating set { savedExercise = newValue?.uuidString ?? "" }
+    }
     @State private var selectedDate: Date?
 
     private struct Summary: Identifiable {
         let exercise: Exercise
         let efforts: [CardioEffort]
-        /// The exercise's place in the cardio palette, fixed so a run keeps its color across ranges.
+        /// The exercise's place among the cardio exercises logged, fixed so a run keeps its color across ranges.
         let colorIndex: Int
         var id: UUID { exercise.id }
         var latest: CardioEffort { efforts[efforts.count - 1] }
@@ -26,12 +29,12 @@ struct CardioProgressView: View {
         var meters: Double { efforts.reduce(0) { $0 + $1.meters } }
     }
 
-    /// Cardio exercises logged in the range, most recent first.
-    private var summaries: [Summary] {
-        let order = store.data.exercises.filter { $0.mode == .cardio }.sorted { $0.name < $1.name }.map(\.id)
-        return order.enumerated().compactMap { index, id in
-            guard let exercise = store.data.exercise(id) else { return nil }
-            let efforts = store.data.cardioEfforts(exerciseID: id, programID: programID, since: since)
+    /// Cardio exercises logged in the range, most recent first. Colors go to the cardio exercises logged in
+    /// this program, A to Z, so an exercise added to the library never repaints the others.
+    private func summaries(_ history: ProgressHistory, since: Date) -> [Summary] {
+        let logged = history.exercises.filter { $0.mode == .cardio && !history.cardioEfforts($0.id).isEmpty }
+        return logged.enumerated().compactMap { index, exercise in
+            let efforts = history.cardioEfforts(exercise.id).filter { $0.date >= since }
             return efforts.isEmpty ? nil : Summary(exercise: exercise, efforts: efforts, colorIndex: index)
         }.sorted { $0.latest.date > $1.latest.date }
     }
@@ -46,49 +49,59 @@ struct CardioProgressView: View {
     }
 
     var body: some View {
-        let monthly = days == 0 || days > 120
-        let all = summaries
+        let history = ProgressHistory.current(store.data, programID: programID)
+        let monthly = range == .all || range == .year
+        let all = summaries(history, since: range.since)
         // An exercise chosen in another range that has nothing here would leave the card empty.
         let exerciseID = all.contains { $0.id == self.exerciseID } ? self.exerciseID : nil
         let shown = all.filter { exerciseID == nil || $0.id == exerciseID }
         // Every exercise's buckets start on the same week or month, so they stack.
-        let first = since == .distantPast ? all.map { $0.efforts[0].date }.min() ?? since : since
+        let first = range == .all ? all.map { $0.efforts[0].date }.min() ?? range.since : range.since
         let series = shown.map { row in
-            (row, store.data.cardioBuckets(programID: programID, since: first, exerciseID: row.id, distance: distance, monthly: monthly)
+            (row, history.cardioBuckets(since: first, exerciseID: row.id, distance: distance, monthly: monthly)
                 .map { distance ? DistanceDisplay.value($0.volume) : $0.volume / 60 })
         }
-        let buckets = store.data.cardioBuckets(programID: programID, since: first, exerciseID: exerciseID, distance: distance, monthly: monthly)
+        let buckets = history.cardioBuckets(since: first, exerciseID: exerciseID, distance: distance, monthly: monthly)
         let values = buckets.indices.map { index in series.reduce(0) { $0 + ($1.1.indices.contains(index) ? $1.1[index] : 0) } }
         let segments = series.flatMap { row, amounts in
             amounts.enumerated().map { Segment(index: $0.offset, start: buckets.indices.contains($0.offset) ? buckets[$0.offset].start : .now, name: row.exercise.name, value: $0.element) }
         }
         VStack(alignment: .leading, spacing: 16) {
-            Picker("Measure", selection: $distance) { Text("Time").tag(false); Text("Distance").tag(true) }
-                .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("cardio.measure")
-            if all.isEmpty {
-                EmptyState(symbol: "figure.run", text: "No cardio logged in this range.", compact: true)
+            // Before any cardio is logged, one line in place of the controls.
+            if !history.exercises.contains(where: { $0.mode == .cardio && !history.cardioEfforts($0.id).isEmpty }) {
+                EmptyState(symbol: "figure.run", text: programID == nil ? "No cardio logged." : "No cardio logged in this program.", compact: true)
             } else {
-                if all.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            Button("All cardio") { self.exerciseID = nil }.buttonStyle(ChipStyle(selected: exerciseID == nil, onCard: true))
-                            ForEach(all) { row in Button(row.exercise.name) { self.exerciseID = row.id }.buttonStyle(ChipStyle(selected: exerciseID == row.id, onCard: true)) }
-                        }.padding(.horizontal, 1)
-                    }
-                }
-                if values.allSatisfy({ $0 == 0 }) {
-                    EmptyState(symbol: "figure.run", text: distance ? "No distance logged in this range." : "No time logged in this range.", compact: true)
+                ProgressRangePicker(range: $range)
+                Picker("Measure", selection: $distance) { Text("Time").tag(false); Text("Distance").tag(true) }
+                    .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("cardio.measure")
+                if all.isEmpty {
+                    EmptyState(symbol: "figure.run", text: "No cardio logged in this range.", compact: true)
                 } else {
-                    chart(buckets, values: values, segments: segments, rows: shown, monthly: monthly)
-                }
-                VStack(spacing: 0) {
-                    ForEach(all) { row in
-                        NavigationLink { ExerciseProgress(exerciseID: row.id, programID: programID) } label: { summaryRow(row, dot: all.count > 1) }.buttonStyle(.plain)
-                        if row.id != all.last?.id { Divider() }
+                    if all.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                Button("All cardio") { self.exerciseID = nil }.buttonStyle(ChipStyle(selected: exerciseID == nil, onCard: true))
+                                ForEach(all) { row in Button(row.exercise.name) { self.exerciseID = row.id }.buttonStyle(ChipStyle(selected: exerciseID == row.id, onCard: true)) }
+                            }.padding(.horizontal, 1)
+                        }
+                    }
+                    if values.allSatisfy({ $0 == 0 }) {
+                        EmptyState(symbol: "figure.run", text: distance ? "No distance logged in this range." : "No time logged in this range.", compact: true)
+                    } else {
+                        chart(buckets, values: values, segments: segments, rows: shown, monthly: monthly)
+                    }
+                    VStack(spacing: 0) {
+                        ForEach(all) { row in
+                            NavigationLink { ExerciseProgress(exerciseID: row.id, programID: programID) } label: { summaryRow(row, dot: all.count > 1) }.buttonStyle(.plain)
+                            if row.id != all.last?.id { Divider() }
+                        }
                     }
                 }
             }
         }
+        .onChange(of: range) { _, _ in selectedDate = nil }
+        .onChange(of: distance) { _, _ in selectedDate = nil }
+        .onChange(of: self.exerciseID) { _, _ in selectedDate = nil }
     }
 
     @ViewBuilder private func chart(_ buckets: [VolumeBucket], values: [Double], segments: [Segment], rows: [Summary], monthly: Bool) -> some View {
@@ -96,18 +109,19 @@ struct CardioProgressView: View {
         let complete = buckets.count > 1 ? Array(values.dropLast()) : values
         let average = complete.reduce(0, +) / Double(max(complete.count, 1))
         let selected = selectedDate.flatMap { date in buckets.lastIndex { $0.start <= date } } ?? (buckets.count > 1 ? buckets.count - 2 : 0)
+        let span = (buckets.last?.start ?? .now).timeIntervalSince(buckets.first?.start ?? .now)
         VStack(alignment: .leading, spacing: 2) {
-            Text(amount(values[selected])).font(.figure(28)).foregroundStyle(.primary)
+            Text(amount(values[selected])).font(.title2.weight(.semibold)).monospacedDigit().foregroundStyle(.primary)
             Text(caption(buckets, values: values, index: selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
             Text("Average \(amount(average)) a \(monthly ? "month" : "week")").font(.caption).foregroundStyle(.secondary)
-        }
+        }.accessibilityElement(children: .combine)
         Chart {
             ForEach(segments) { segment in
                 BarMark(x: .value(monthly ? "Month" : "Week", segment.start, unit: monthly ? .month : .weekOfYear), y: .value(distance ? "Distance" : "Minutes", segment.value))
                     .foregroundStyle(by: .value("Exercise", segment.name))
                     .opacity(selectedDate == nil || segment.index == selected ? 1 : 0.45).cornerRadius(3)
             }
-            RuleMark(y: .value("Average", average)).foregroundStyle(Color.secondary).lineStyle(StrokeStyle(lineWidth: 1))
+            if complete.count > 1 { RuleMark(y: .value("Average", average)).foregroundStyle(Color.secondary).lineStyle(StrokeStyle(lineWidth: 1)) }
         }
         .chartForegroundStyleScale(domain: rows.map(\.exercise.name), range: rows.map { progressColor($0.colorIndex, scheme: scheme) })
         .chartLegend(.hidden)
@@ -119,15 +133,16 @@ struct CardioProgressView: View {
             }
         }
         .chartYAxisLabel(distance ? DistanceDisplay.unit.rawValue : "min", position: .topLeading)
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: monthly ? .dateTime.month(.abbreviated) : .dateTime.month(.abbreviated).day()) } }
+        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: monthly && span <= 366 * 86_400 ? .dateTime.month(.abbreviated) : axisDateFormat(span: span)) } }
         .frame(height: 200)
-        .accessibilityLabel("\(monthly ? "Monthly" : "Weekly") cardio \(distance ? "distance" : "time"), average \(amount(average))")
+        .accessibilityLabel("\(monthly ? "Monthly" : "Weekly") cardio \(distance ? "distance" : "time")")
+        .accessibilityValue("Average \(amount(average)) a \(monthly ? "month" : "week")")
     }
 
     private func summaryRow(_ row: Summary, dot: Bool) -> some View {
         let latest = row.latest
         let measured = [latest.meters > 0 ? distanceText(latest.meters) : nil, latest.seconds > 0 ? clockText(latest.seconds) : nil].compactMap { $0 }
-        let date = latest.date.formatted(.dateTime.month(.abbreviated).day())
+        let date = shortDate(latest.date)
         let totals = [counted(row.efforts.count, "session"), row.meters > 0 ? distanceText(row.meters) : nil, row.seconds > 0 ? hours(row.seconds) : nil].compactMap { $0 }
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
@@ -157,7 +172,7 @@ struct CardioProgressView: View {
 
     private func caption(_ buckets: [VolumeBucket], values: [Double], index: Int, monthly: Bool) -> String {
         if index == buckets.count - 1, buckets.count > 1 { return monthly ? "This month so far" : "This week so far" }
-        let label = monthly ? buckets[index].start.formatted(.dateTime.month(.wide).year()) : "Week of \(buckets[index].start.formatted(.dateTime.month(.abbreviated).day()))"
+        let label = monthly ? buckets[index].start.formatted(.dateTime.month(.wide).year()) : "Week of \(shortDate(buckets[index].start))"
         guard index > 0, values[index - 1] > 0 else { return label }
         let change = (values[index] - values[index - 1]) / values[index - 1] * 100
         return "\(label) · \(change >= 0 ? "up" : "down") \(number(abs(change), decimals: 0))% on the \(monthly ? "month" : "week") before"

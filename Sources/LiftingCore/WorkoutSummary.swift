@@ -1,16 +1,29 @@
 import Foundation
 
-/// A lift's heaviest set in a workout that beat every earlier set of that lift.
+/// A set in a workout that set a record for its lift (`TrainingData.liftRecords`).
 public struct RecordSet: Equatable, Identifiable, Sendable {
     public var exerciseID: UUID
     public var setID: UUID
     public var name: String
-    public var weight: Double
+    public var mode: ExerciseMode
+    /// As entered; the added weight for bodyweight lifts.
+    public var weight: Double?
     public var reps: Int
-    /// The best before this workout.
-    public var previousWeight: Double
-    public var previousReps: Int
+    public var kind: RecordKind
+    /// Weight: the record weight. Estimated 1RM: the estimate. Reps: the rep count.
+    public var value: Double
+    /// The figure it beat, with the same meaning as `value`.
+    public var previous: Double
     public var id: UUID { setID }
+}
+
+/// How a lift's top set moved from an earlier workout.
+public enum LiftDifference: Equatable, Sendable {
+    /// A different top load, in kilograms.
+    case load(Double)
+    /// The same top load, and this many more (or fewer) reps over the working sets.
+    case reps(Int)
+    case same
 }
 
 /// The set to do next in a workout, and where it falls among the exercise's sets of its kind.
@@ -70,34 +83,70 @@ public extension TrainingData {
         }.max { $0.startedAt < $1.startedAt }
     }
 
-    /// Lifts whose heaviest set in this workout beat every earlier set of that lift, more reps breaking a tie,
-    /// in workout order. A lift done for the first time has nothing to beat.
+    /// The workout's records, in workout order: per lift, weight, then estimated 1RM, then reps. Each is judged
+    /// against earlier workouts only, so a later best does not unmake one.
     func records(in session: Session) -> [RecordSet] {
         guard session.skipped != true else { return [] }
-        var tops: [(item: SessionExercise, set: LoggedSet)] = []
-        for item in session.exercises where item.mode == .strength {
-            for set in item.sets {
-                guard let lift = set.lifted else { continue }
-                if let held = tops.firstIndex(where: { $0.item.exerciseID == item.exerciseID }) {
-                    if let top = tops[held].set.lifted, outlifts(lift, top) { tops[held] = (item, set) }
-                } else { tops.append((item, set)) }
-            }
+        var records: [LiftRecord] = []
+        for id in Self.liftOrder(session) {
+            guard let mode = exercise(id)?.mode ?? session.exercises.first(where: { $0.exerciseID == id })?.mode else { continue }
+            let lift = liftSessions(exerciseID: id)
+            guard let index = lift.firstIndex(where: { $0.id == session.id }) else { continue }
+            records += Self.liftRecords(Array(lift[...index]), exerciseID: id, mode: mode).filter { $0.sessionID == session.id }
         }
-        var earlier: [UUID: (weight: Double, reps: Int)] = [:]
-        let wanted = Set(tops.map(\.item.exerciseID))
-        for other in sessions where other.id != session.id && other.skipped != true && other.startedAt < session.startedAt {
-            for item in other.exercises where item.mode == .strength && wanted.contains(item.exerciseID) {
-                for set in item.sets {
-                    guard let lift = set.lifted else { continue }
-                    if let held = earlier[item.exerciseID], !outlifts(lift, held) { continue }
-                    earlier[item.exerciseID] = lift
-                }
-            }
+        return Self.recordSets(records, in: session)
+    }
+
+    /// Strength and bodyweight lifts in the order the workout first has them.
+    static func liftOrder(_ session: Session) -> [UUID] {
+        var seen: Set<UUID> = []
+        return session.exercises.filter { $0.mode != .cardio && seen.insert($0.exerciseID).inserted }.map(\.exerciseID)
+    }
+
+    /// A workout's records as its summary lists them, in workout order.
+    static func recordSets(_ records: [LiftRecord], in session: Session) -> [RecordSet] {
+        let order = liftOrder(session), kinds: [RecordKind] = [.weight, .estimatedMax, .reps]
+        return records.filter { $0.sessionID == session.id }.sorted {
+            let left = order.firstIndex(of: $0.exerciseID) ?? 0, right = order.firstIndex(of: $1.exerciseID) ?? 0
+            return left != right ? left < right : (kinds.firstIndex(of: $0.kind) ?? 0) < (kinds.firstIndex(of: $1.kind) ?? 0)
+        }.compactMap { record in
+            guard let item = session.exercises.first(where: { $0.exerciseID == record.exerciseID }) else { return nil }
+            return RecordSet(exerciseID: record.exerciseID, setID: record.id, name: item.name, mode: item.mode, weight: record.set.weight, reps: record.set.reps,
+                             kind: record.kind, value: record.value, previous: record.previous)
         }
-        return tops.compactMap { top in
-            guard let lift = top.set.lifted, let before = earlier[top.item.exerciseID], outlifts(lift, before) else { return nil }
-            return RecordSet(exerciseID: top.item.exerciseID, setID: top.set.id, name: top.item.name, weight: lift.weight, reps: lift.reps,
-                             previousWeight: before.weight, previousReps: before.reps)
+    }
+
+    /// The same lift in an earlier workout: the same track, else the same exercise.
+    static func sameLift(as item: SessionExercise, in session: Session) -> SessionExercise? {
+        let logged = session.exercises.filter { $0.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup } }
+        return logged.first { $0.variantID == item.variantID } ?? logged.first { $0.exerciseID == item.exerciseID }
+    }
+
+    /// The difference between two workouts' top sets. A different load is the change in load; the same load
+    /// is the change in reps over the working sets. Nil when either has no working set with reps.
+    static func difference(_ item: SessionExercise, from earlier: SessionExercise) -> LiftDifference? {
+        let now = item.comparableSets, before = earlier.comparableSets
+        guard let top = topSet(now), let previous = topSet(before) else { return nil }
+        let load = (top.weight ?? 0) - (previous.weight ?? 0)
+        if !sameWeight(top.weight ?? 0, previous.weight ?? 0) { return .load(load) }
+        let reps = now.compactMap(\.reps).reduce(0, +) - before.compactMap(\.reps).reduce(0, +)
+        return reps == 0 ? .same : .reps(reps)
+    }
+
+    private static func topSet(_ sets: [LoggedSet]) -> LoggedSet? {
+        var top: LoggedSet?
+        for set in sets {
+            guard let held = top else { top = set; continue }
+            let weight = set.weight ?? 0, heldWeight = held.weight ?? 0
+            if weight > heldWeight + 0.001 || (sameWeight(weight, heldWeight) && (set.reps ?? 0) > (held.reps ?? 0)) { top = set }
         }
+        return top
+    }
+}
+
+public extension SessionExercise {
+    /// Completed working sets with a rep count. Drops and MYO mini-sets are done fatigued and left out.
+    var comparableSets: [LoggedSet] {
+        sets.filter { $0.completedAt != nil && ![.warmup, .drop, .myoMini].contains($0.plan.kind) && ($0.reps ?? 0) > 0 }
     }
 }

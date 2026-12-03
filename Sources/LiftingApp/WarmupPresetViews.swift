@@ -69,7 +69,6 @@ struct WarmupsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    StoreErrorRow()
                     if case .preset = scope {
                         TextField("Preset name", text: $presetName).padding(16).card(padding: 0).accessibilityIdentifier("warmups.name")
                     } else { chips }
@@ -96,6 +95,7 @@ struct WarmupsSheet: View {
             }
         }
         .onAppear(perform: load)
+        .storeErrorAlert()
     }
 
     // MARK: Sections
@@ -309,7 +309,6 @@ struct WarmupsSheet: View {
             else { try data.applyWarmups(plans, toVariants: ids, replacing: replacing) }
         }) else { return }
         if live {
-            store.cancelRestAlert()
             if let first = store.data.activeSession?.exercises.first(where: { ids.contains($0.id) }) {
                 store.perform { $0.setExerciseExpanded(first.id, expanded: true, focus: true) }
                 store.autoFocusedExerciseID = first.id; store.autoFocusRevision += 1

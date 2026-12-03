@@ -76,16 +76,9 @@ public extension TrainingData {
         }
     }
 
-    /// Deloads and light days: sessions whose top set is under `threshold` of the heaviest of the three
-    /// regular sessions before them. They stay on the chart but off its trend line and out of its statistics.
+    /// Light days by top-set weight, by the rule in `lightSessions(values:)`.
     static func lightSessions(_ tops: [TopSet], threshold: Double = 0.85) -> Set<UUID> {
-        var light: Set<UUID> = []
-        var recent: [Double] = []
-        for top in tops {
-            if let reference = recent.suffix(3).max(), top.weight < reference * threshold { light.insert(top.sessionID); continue }
-            recent.append(top.weight)
-        }
-        return light
+        lightSessions(values: tops.map { ($0.sessionID, $0.date, $0.weight) }, threshold: threshold)
     }
 
     /// For each rep count up to the most reps logged, the heaviest weight lifted for at least that many reps.
@@ -102,28 +95,12 @@ public extension TrainingData {
                 .max { sameWeight($0.weight, $1.weight) ? $0.date > $1.date : $0.weight < $1.weight }
                 .map { RepRecord(reps: count, weight: $0.weight, date: $0.date) }
         }
-        return records.enumerated().filter { index, record in index + 1 == records.count || records[index + 1].weight < record.weight }.map(\.element)
-    }
-
-    /// Working-set volume per week (or month), credited to primary muscles like `muscleSummary`. Empty
-    /// weeks are kept so gaps show. `muscle` limits it to one primary muscle.
-    func volumeBuckets(programID: UUID? = nil, since: Date, until: Date = .now, muscle: String? = nil, monthly: Bool, calendar: Calendar = .current) -> [VolumeBucket] {
-        let first = since == .distantPast ? sessions(inProgram: programID).map(\.startedAt).min() ?? until : since
-        let unit: Calendar.Component = monthly ? .month : .weekOfYear
-        guard var start = calendar.dateInterval(of: unit, for: first)?.start else { return [] }
-        var buckets: [VolumeBucket] = []
-        while start < until, buckets.count < 520 {
-            guard let end = calendar.date(byAdding: unit, value: 1, to: start) else { break }
-            let summary = muscleSummary(programID: programID, since: max(start, since), until: min(end, until))
-            let volume = muscle.map { name in summary.first { $0.name == name }?.volume ?? 0 } ?? summary.reduce(0) { $0 + $1.volume }
-            buckets.append(VolumeBucket(start: start, volume: volume))
-            start = end
-        }
-        return buckets
+        return records.enumerated().filter { index, record in index + 1 == records.count || records[index + 1].weight < record.weight - 0.001 }.map(\.element)
     }
 
     /// Cardio time in seconds, or distance in meters, per week (or month), from completed sets of cardio
-    /// exercises. Empty periods are kept so gaps show. `exerciseID` limits it to one exercise.
+    /// exercises. Each period counts its whole length, so the first bar is never a partial week. Empty
+    /// periods are kept so gaps show. `exerciseID` limits it to one exercise.
     func cardioBuckets(programID: UUID? = nil, since: Date, until: Date = .now, exerciseID: UUID? = nil, distance: Bool, monthly: Bool, calendar: Calendar = .current) -> [VolumeBucket] {
         let cardio = sessions(inProgram: programID).filter { $0.skipped != true }.map { session in
             (date: session.startedAt, amount: session.exercises.filter { $0.mode == .cardio && (exerciseID == nil || $0.exerciseID == exerciseID) }
@@ -136,7 +113,7 @@ public extension TrainingData {
         var buckets: [VolumeBucket] = []
         while start < until, buckets.count < 520 {
             guard let end = calendar.date(byAdding: unit, value: 1, to: start) else { break }
-            let amount = cardio.filter { $0.date >= max(start, since) && $0.date < min(end, until) }.reduce(0) { $0 + $1.amount }
+            let amount = cardio.filter { $0.date >= start && $0.date < end }.reduce(0) { $0 + $1.amount }
             buckets.append(VolumeBucket(start: start, volume: amount))
             start = end
         }
@@ -146,9 +123,12 @@ public extension TrainingData {
     /// The seven-day average at each weigh-in from `since`, so one heavy morning doesn't swing the trend.
     func bodyWeightTrend(since: Date = .distantPast) -> [BodyWeightTrend] {
         let entries = bodyWeights.sorted { $0.date < $1.date }
-        return entries.filter { $0.date >= since }.map { entry in
-            let window = entries.filter { $0.date <= entry.date && $0.date > entry.date.addingTimeInterval(-7 * 86_400) }
-            return BodyWeightTrend(date: entry.date, average: window.map(\.kilograms).reduce(0, +) / Double(window.count))
+        var trend: [BodyWeightTrend] = [], start = 0, sum = 0.0
+        for (index, entry) in entries.enumerated() {
+            sum += entry.kilograms
+            while entries[start].date <= entry.date.addingTimeInterval(-7 * 86_400) { sum -= entries[start].kilograms; start += 1 }
+            if entry.date >= since { trend.append(BodyWeightTrend(date: entry.date, average: sum / Double(index - start + 1))) }
         }
+        return trend
     }
 }

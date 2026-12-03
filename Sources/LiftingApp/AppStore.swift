@@ -8,11 +8,16 @@ import UserNotifications
 
 @MainActor
 final class AppStore: ObservableObject {
+    /// The one store. The app's scene and its App Intents share it, so a Lock Screen button or a shortcut changes
+    /// the workout the app shows; an intent that launches the app in the background creates it here.
+    static let shared = AppStore()
     @Published var data: TrainingData {
         didSet {
             if oldValue.sessions != data.sessions { previous = nil; bests = nil }
             DistanceDisplay.unit = data.settings.distance
             if oldValue.activeSession != data.activeSession || oldValue.restDeadline != data.restDeadline || oldValue.settings != data.settings { refreshLiveActivity() }
+            // One place schedules the rest-end alert, so no path that starts, moves, or ends a rest can leave a stale one.
+            if oldValue.restDeadline != data.restDeadline { restAlerts.schedule(data.restDeadline) }
         }
     }
     /// The latest logged sets of each day track and of each exercise, and every exercise's best set, built on first use.
@@ -21,8 +26,14 @@ final class AppStore: ObservableObject {
     /// A short confirmation shown at the top of the screen, then cleared.
     @Published var notice: Notice?
     @Published var error: String?
+    /// Screens able to show `error`, in the order they appeared; the last one shows it (StoreErrorAlert).
+    private(set) var errorPresenters: [UUID] = []
     @Published var storageBlocked = false
     @Published var workoutPresented = false
+    /// The workout just finished or discarded, kept so the workout screen still shows it while it slides away.
+    @Published private(set) var closingSession: Session?
+    /// The workout the workout screen shows: the active one, or the one it is closing on.
+    var workoutSession: Session? { data.activeSession ?? closingSession }
     /// True while asking what to do with a running workout that has gone untouched.
     @Published var forgottenWorkoutPrompt = false
     private var forgottenCheck: Task<Void, Never>?
@@ -34,6 +45,8 @@ final class AppStore: ObservableObject {
     @Published var trainRevision = 0
     /// Screens pushed on Train. Cleared when a workout ends.
     @Published var trainPath = NavigationPath()
+    /// Bumped when a backup is restored, so Train drops screens for days and workouts the backup may not have.
+    @Published var restoreRevision = 0
     @Published var syncConfiguration = FolderSyncConfiguration()
     @Published var syncStatus = "Off"
     @Published var syncing = false
@@ -107,6 +120,14 @@ final class AppStore: ObservableObject {
         } catch { self.error = error.localizedDescription; return false }
     }
 
+    /// Last time's set in the same place as `set`: the same kind of set, counted from the top.
+    func previousSet(_ set: LoggedSet, in item: SessionExercise) -> LoggedSet? {
+        guard let index = item.sets.firstIndex(where: { $0.id == set.id }) else { return nil }
+        let sets = previousSets(for: item).filter { $0.plan.kind == set.plan.kind }
+        let ordinal = item.sets.prefix(index).filter { $0.plan.kind == set.plan.kind }.count
+        return sets.indices.contains(ordinal) && sets[ordinal].completedAt != nil ? sets[ordinal] : nil
+    }
+
     /// What was logged last time: on this day's own track, or, when that track has no history yet
     /// (a swapped or added exercise, a copied day), the last time the exercise was done anywhere.
     func previousSets(for item: SessionExercise) -> [LoggedSet] {
@@ -134,6 +155,12 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /// Adds or removes a screen that can show `error`. A pending error is shown again by whichever is now in front.
+    func presentsErrors(_ token: UUID, _ present: Bool) {
+        if present { errorPresenters.append(token) } else { errorPresenters.removeAll { $0 == token } }
+        if error != nil { objectWillChange.send() }
+    }
+
     /// Shows a short confirmation, with an Undo when one is given, and clears it after a few seconds.
     func announce(_ text: String, symbol: String = "checkmark.circle.fill", role: ColorRole = .completed, undo: (() -> Void)? = nil) {
         let notice = Notice(text: text, symbol: symbol, role: role, undo: undo)
@@ -153,13 +180,16 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func start(_ routine: Routine) { perform { try $0.start(routineID: routine.id) }; if data.activeSession != nil { workoutPresented = true } }
-    func emptyWorkout() { perform { d in guard d.activeSession == nil else { return }; d.activeSession = Session(name: Session.unplannedName) }; workoutPresented = true }
+    func start(_ routine: Routine) { perform { try $0.start(routineID: routine.id) }; if data.activeSession != nil { closingSession = nil; workoutPresented = true } }
+    func emptyWorkout() { perform { d in guard d.activeSession == nil else { return }; d.activeSession = Session(name: Session.unplannedName) }; closingSession = nil; workoutPresented = true }
     /// Saves the workout and opens it on Train, where Back returns to the first screen.
     /// A forgotten workout ends when it was last touched instead of now.
     func finish(forgotten: Bool = false) {
+        commitPendingText()
+        let ending = workoutPresented ? data.activeSession : nil
         guard let id = data.activeSession?.id, perform({ try forgotten ? $0.finishForgotten() : $0.finish() }) else { return }
-        workoutPresented = false; cancelRestAlert(); trainPath = NavigationPath([SessionRoute(id: id)]); trainRevision += 1; scheduleHealthCheck()
+        closingSession = ending
+        workoutPresented = false; trainPath = NavigationPath([SessionRoute(id: id)]); trainRevision += 1; scheduleHealthCheck()
         #if os(iOS)
         if data.settings.haptics { UINotificationFeedbackGenerator().notificationOccurred(.success) }
         #endif
@@ -169,7 +199,15 @@ final class AppStore: ObservableObject {
         let copies = data.sessions.first { $0.id == id }?.health?.savedWorkoutIDs ?? []
         if perform({ $0.sessions.removeAll { $0.id == id } }) { deleteHealthCopies(copies) }
     }
-    func discard() { perform { $0.activeSession = nil; $0.restDeadline = nil }; workoutPresented = false; cancelRestAlert(); trainPath = NavigationPath(); trainRevision += 1 }
+    func discard() {
+        let ending = workoutPresented ? data.activeSession : nil
+        guard perform({ $0.activeSession = nil; $0.restDeadline = nil }) else { return }
+        pendingText = [:]
+        closingSession = ending
+        workoutPresented = false; trainPath = NavigationPath(); trainRevision += 1
+    }
+    /// The workout screen has gone, so the workout it was closing on can go too.
+    func workoutDismissed() { closingSession = nil }
     func setHiddenFromProgress(_ exerciseID: UUID, _ hidden: Bool) {
         perform { d in if let i = d.exercises.firstIndex(where: { $0.id == exerciseID }) { d.exercises[i].hiddenFromProgress = hidden ? true : nil } }
     }
@@ -182,20 +220,50 @@ final class AppStore: ObservableObject {
     func editSet(_ exerciseID: UUID, _ setID: UUID, _ change: (inout LoggedSet) -> Void) {
         editExercise(exerciseID) { e in if let i = e.sets.firstIndex(where: { $0.id == setID }) { change(&e.sets[i]) } }
     }
-    /// Completes a pending set once it has a rep count, as confirming reps on the keypad does.
+    /// Completes a pending set once it has a rep count, or will take one when checked, as confirming reps on the keypad does.
     func completeIfLogged(_ exerciseID: UUID, _ setID: UUID) {
-        guard let set = data.activeSession?.exercises.first(where: { $0.id == exerciseID })?.sets.first(where: { $0.id == setID }),
-              set.completedAt == nil, set.reps != nil else { return }
+        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let set = item.sets.first(where: { $0.id == setID }),
+              set.completedAt == nil, set.reps != nil || fillCount(set, in: item) != nil else { return }
         toggle(exerciseID, setID)
     }
+    /// The count a pending range or AMRAP set will be logged with when checked, when Settings fills one.
+    func fillCount(_ set: LoggedSet, in item: SessionExercise) -> Int? {
+        guard data.settings.fillsRepsOnCheck, set.completedAt == nil else { return nil }
+        return set.filledReps(previous: previousSet(set, in: item))
+    }
+    /// The set logged last, the rest that was running before it, and the count the check filled in, so undoing
+    /// an accidental check brings that rest back and leaves the set as it was.
+    private var lastCheck: (setID: UUID, deadline: Date?, startedAt: Date?, filled: Int?)?
     func toggle(_ exerciseID: UUID, _ setID: UUID) {
         let before = data.activeSession?.completedSets ?? 0
         let place = data.activeSession?.exercises.firstIndex { $0.id == exerciseID }
-        let previousDeadline = data.restDeadline
-        perform { try $0.toggleSet(exerciseID: exerciseID, setID: setID) }
-        if data.restDeadline != previousDeadline { restStartedAt = data.restDeadline == nil ? nil : Date() }
-        if (data.activeSession?.completedSets ?? 0) > before {
-            haptic(); scheduleRestAlert()
+        let previousDeadline = data.restDeadline, previousStart = restStartedAt
+        let item = data.activeSession?.exercises.first { $0.id == exerciseID }
+        let set = item?.sets.first { $0.id == setID }
+        let previous = item.flatMap { item in set.flatMap { previousSet($0, in: item) } }
+        let undo = lastCheck?.setID == setID ? lastCheck : nil
+        let now = Date()
+        perform { d in
+            try d.toggleSet(exerciseID: exerciseID, setID: setID, now: now, previous: previous)
+            guard let e = d.activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
+                  let s = d.activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }),
+                  d.activeSession!.exercises[e].sets[s].completedAt == nil, let undo else { return }
+            // Undoing the set just logged brings back the rest that was running before it, if it has time left,
+            // and takes back a count the check filled in.
+            if d.restDeadline == nil, let deadline = undo.deadline, deadline > now { d.restDeadline = deadline }
+            if let filled = undo.filled, d.activeSession!.exercises[e].sets[s].reps == filled { d.activeSession!.exercises[e].sets[s].reps = nil }
+        }
+        let logged = (data.activeSession?.completedSets ?? 0) > before
+        if logged {
+            let filled = set?.reps == nil ? data.activeSession?.exercises.first { $0.id == exerciseID }?.sets.first { $0.id == setID }?.reps : nil
+            lastCheck = (setID, previousDeadline, previousStart, filled)
+            if data.restDeadline != previousDeadline { restStartedAt = data.restDeadline == nil ? nil : now }
+        } else if undo != nil {
+            lastCheck = nil
+            if data.restDeadline != previousDeadline { restStartedAt = data.restDeadline == nil ? nil : undo?.startedAt }
+        } else if data.restDeadline != previousDeadline { restStartedAt = nil }
+        if logged {
+            haptic()
             if let item = data.activeSession?.exercises.first(where: { $0.sets.contains { $0.id == setID } }), let set = item.sets.first(where: { $0.id == setID }), isRecord(set, in: item) {
                 announce("Record: \(item.name) \(number(data.settings.unit.display(set.weight ?? 0))) \(data.settings.unit.rawValue) × \(set.reps ?? 0)", symbol: "star.fill", role: .best)
             }
@@ -207,13 +275,15 @@ final class AppStore: ObservableObject {
                 autoFocusedExerciseID = exerciseID; autoFocusRevision += 1
             }
         }
-        else { cancelRestAlert() }
     }
     func adjustRest(_ seconds: Double) {
-        perform { d in if let deadline = d.restDeadline { d.restDeadline = max(Date(), deadline).addingTimeInterval(seconds) } }
-        scheduleRestAlert()
+        let now = Date()
+        // Adding time to a rest that has run out starts a new one, so the ring and Lock Screen bar measure it alone.
+        let expired = data.restDeadline.map { $0 <= now } ?? false
+        perform { d in if let deadline = d.restDeadline { d.restDeadline = max(now, deadline).addingTimeInterval(seconds) } }
+        if expired, data.restDeadline != nil { restStartedAt = now }
     }
-    func skipRest() { perform { $0.restDeadline = nil }; cancelRestAlert() }
+    func skipRest() { perform { $0.restDeadline = nil } }
     @discardableResult func saveVariant(_ variant: Variant) -> Bool {
         var variant = variant
         if let first = variant.sets.first(where: { $0.kind != .warmup && $0.load == .working }), let weight = first.weightOverride { variant.workingWeight = weight }
@@ -231,6 +301,8 @@ final class AppStore: ObservableObject {
             guard let self, self.data.activeSession?.id == id else { return }
             self.workoutPresented = true
         }
+        // The workout screen's rest bar shows and vibrates at the end of a rest; anywhere else in the app, the alert does.
+        notifications.restBarShowing = { [weak self] in self?.workoutPresented == true }
         refreshWorkoutReminders()
         refreshLiveActivity()
         watchForForgottenWorkout()
@@ -242,7 +314,14 @@ final class AppStore: ObservableObject {
     /// Brings the Lock Screen and Dynamic Island up to date with the workout, or clears them when there is none.
     func refreshLiveActivity() {
         #if os(iOS)
-        liveActivity.show(data, restStartedAt: restStartedAt)
+        let next = data.activeSession?.nextSet
+        liveActivity.show(data, restStartedAt: restStartedAt, fill: next.flatMap { fillCount($0.set, in: $0.exercise) })
+        #endif
+    }
+    /// Waits until the Lock Screen and Dynamic Island show the newest state.
+    func liveActivitySettled() async {
+        #if os(iOS)
+        await liveActivity.settled()
         #endif
     }
     func refreshWorkoutReminders() {
@@ -262,14 +341,13 @@ final class AppStore: ObservableObject {
         }
     }
     func resumeForgotten() { perform { $0.resumeForgotten() }; workoutPresented = true }
+    /// Asks for notification permission on the first workout. Rest alerts need it whether or not
+    /// unfinished-workout reminders are on.
     func requestWorkoutAlerts() {
-        guard !demo, data.settings.remindsAboutUnfinishedWorkouts else { return }
-        Task { if await notifications.requestPermission() { refreshWorkoutReminders() } }
+        guard !demo else { return }
+        Task { if await notifications.requestPermission() { refreshWorkoutReminders(); restAlerts.schedule(data.restDeadline) } }
     }
-    func pauseWorkout(_ paused: Bool) {
-        perform { $0.setWorkoutPaused(paused) }
-        if paused { cancelRestAlert() }
-    }
+    func pauseWorkout(_ paused: Bool) { perform { $0.setWorkoutPaused(paused) } }
     func importBackup(_ next: TrainingData) {
         do {
             _ = try next.validated()
@@ -281,7 +359,8 @@ final class AppStore: ObservableObject {
                 try raw.write(to: repository.url.appendingPathExtension("before-import"), options: .atomic)
             }
             try saver?.write(next)
-            data = next; storageBlocked = false; error = nil; workoutPresented = false; cancelRestAlert(); refreshWorkoutReminders(); watchForForgottenWorkout()
+            data = next; storageBlocked = false; error = nil; workoutPresented = false; refreshWorkoutReminders(); watchForForgottenWorkout()
+            trainPath = NavigationPath(); restoreRevision += 1
             scheduleFolderSync()
         } catch { self.error = "Import failed. \(error.localizedDescription)" }
     }
@@ -297,8 +376,17 @@ final class AppStore: ObservableObject {
     /// Rest alerts talk to the notification service off the main thread, in order, so logging a set never waits on it.
     /// Each schedule or cancel starts a new generation; a slow settings check from an older one never adds an alert.
     private let restAlerts = RestAlerts()
-    func scheduleRestAlert() { restAlerts.schedule(data.restDeadline) }
-    func cancelRestAlert() { restAlerts.schedule(nil) }
+
+    /// Text typed in the workout's name and note fields that has not been saved yet, by field. Each field saves
+    /// after a pause in typing; this saves whatever is left before the workout ends or the app leaves the foreground.
+    private var pendingText: [String: () -> Void] = [:]
+    func holdText(_ key: String, save: @escaping () -> Void) { pendingText[key] = save }
+    func releaseText(_ key: String) { pendingText[key] = nil }
+    func commitPendingText() {
+        let saves = pendingText.values
+        pendingText = [:]
+        saves.forEach { $0() }
+    }
 }
 
 /// Saves the library off the main thread, so an edit never waits while years of history are encoded.
@@ -356,7 +444,7 @@ final class RestAlerts: @unchecked Sendable {
             center.removePendingNotificationRequests(withIdentifiers: ["rest"])
             guard let deadline, deadline.timeIntervalSinceNow > 0 else { return }
             center.getNotificationSettings { settings in
-                guard settings.authorizationStatus == .authorized else { return }
+                guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else { return }
                 self.queue.async {
                     guard current == self.generation, deadline.timeIntervalSinceNow > 0 else { return }
                     let content = UNMutableNotificationContent(); content.title = "Rest complete"; content.sound = .default
@@ -419,14 +507,19 @@ func prescribedWork(_ plans: [SetPlan]) -> [SetPlan] {
     return main.isEmpty ? plans.filter { $0.kind != .warmup } : main
 }
 
+/// The sets × target part of a prescription: "3 × 8–12", "3 × 5+", "3 × AMRAP", "3 × 1:00", or "3 sets".
+func workTarget(_ work: [SetPlan]) -> String? {
+    guard let first = work.first else { return nil }
+    if let target = first.repTarget { return "\(work.count) × \(displayTarget(target))" }
+    if let seconds = first.seconds { return work.count > 1 ? "\(work.count) × \(clockText(seconds))" : clockText(seconds) }
+    return counted(work.count, "set")
+}
+
 /// One-line prescription in the app's standard form, for example "3 × 5 · 95 lb · RPE 8".
 func planSummary(_ variant: Variant, unit: WeightUnit) -> String {
     let work = prescribedWork(variant.sets)
-    guard let first = work.first else { return counted(variant.sets.count, "warm-up") }
-    var parts: [String] = []
-    if let target = first.repTarget { parts.append("\(work.count) × \(displayTarget(target))") }
-    else if let seconds = first.seconds { parts.append(work.count > 1 ? "\(work.count) × \(clockText(seconds))" : clockText(seconds)) }
-    else { parts.append(counted(work.count, "set")) }
+    guard let first = work.first, let target = workTarget(work) else { return counted(variant.sets.count, "warm-up") }
+    var parts = [target]
     // An unset working weight resolves to zero; that is unknown, so it is left out.
     let weights = zip(variant.sets, variant.resolvedWeights).compactMap { $0.kind == .warmup ? nil : $1 }.filter { $0 > 0 }
     if !weights.isEmpty { parts.append(weightSummary(weights, unit: unit)) }

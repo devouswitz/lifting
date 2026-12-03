@@ -6,6 +6,8 @@ import Foundation
 /// app and its Live Activity extension, so it depends on nothing else.
 struct WorkoutActivityAttributes: ActivityAttributes, Equatable {
     struct ContentState: Codable, Hashable {
+        /// The workout's name. Part of the state, not the attributes, so renaming updates the activity instead of replacing it.
+        var name: String
         /// The exercise to do next and its next set, "Set 3 of 4 · 185 lb × 8". Nil once every set is logged.
         var exercise: String?
         var detail: String?
@@ -18,10 +20,17 @@ struct WorkoutActivityAttributes: ActivityAttributes, Equatable {
         var clockStart: Date
         /// The time trained, while the workout is paused.
         var pausedAfter: TimeInterval?
+        /// The workout's exercise and set that `exercise` and `detail` name, which Complete Set logs.
+        var exerciseID: UUID?
+        var setID: UUID?
+        /// How far the rest buttons move the rest, in seconds (Settings > Workout).
+        var restStep: Int?
     }
-    var name: String
     /// The app's rest color for each appearance, as 0xRRGGBB.
     var restLight: UInt32
     var restDark: UInt32
+    /// The app's Completed color, for Complete Set. Optional so an activity started by an earlier build still decodes.
+    var completedLight: UInt32?
+    var completedDark: UInt32?
 }
 #endif

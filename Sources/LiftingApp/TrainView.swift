@@ -39,7 +39,7 @@ struct TrainView: View {
         }
         .background(palette.background)
         .navigationTitle("Train")
-        .navigationDestination(for: DayRoute.self) { RoutineEditor(routineID: $0.id, showsStart: true) }
+        .navigationDestination(for: DayRoute.self) { RoutineEditor(routineID: $0.id) }
         .navigationDestination(for: SessionRoute.self) { SessionDetail(sessionID: $0.id) }
     }
 
@@ -85,10 +85,14 @@ struct WeekSummary: View {
         if mode != .off {
             let calendar = Calendar.current
             let unit = store.data.settings.unit
+            let history = HistoryIndex.current(store.data)
             let start = calendar.dateInterval(of: .weekOfYear, for: .now)?.start ?? .now
             let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
-            let sessions = store.data.sessions.filter { $0.skipped != true && $0.startedAt >= start }.sorted { $0.startedAt < $1.startedAt }
-            let volumes = days.map { day in sessions.filter { calendar.isDate($0.startedAt, inSameDayAs: day) }.reduce(0) { $0 + $1.volume } }
+            // Each day's workouts, newest first.
+            let daySessions = days.map { history.sessions(on: $0) ?? [] }
+            let trained = daySessions.map { $0.filter { $0.skipped != true } }
+            let volumes = trained.map { $0.reduce(0) { $0 + $1.volume } }
+            let workouts = trained.reduce(0) { $0 + $1.count }
             let total = volumes.reduce(0, +), top = max(volumes.max() ?? 0, 1)
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
@@ -103,12 +107,14 @@ struct WeekSummary: View {
                         }
                     }.compactMenu().accessibilityLabel("This week, showing \(mode.title)").accessibilityIdentifier("train.summary")
                     Spacer()
-                    let trailing = mode == .volume ? (total > 0 ? "\(grouped(unit.display(total))) \(unit.rawValue)" : "") : (sessions.isEmpty ? "" : counted(sessions.count, "workout"))
+                    let trailing = mode == .volume ? (total > 0 ? "\(grouped(unit.display(total))) \(unit.rawValue)" : "") : (workouts == 0 ? "" : counted(workouts, "workout"))
                     Text(trailing).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                 }.padding(.horizontal, 4).padding(.top, 8)
                 HStack(alignment: .bottom, spacing: 0) {
                     ForEach(Array(days.enumerated()), id: \.element) { index, day in
-                        let session = sessions.last { calendar.isDate($0.startedAt, inSameDayAs: day) }
+                        // The day's latest workout, or a skipped day's record of the skip.
+                        let session = trained[index].first
+                        let skip = session == nil ? daySessions[index].first : nil
                         let today = calendar.isDateInToday(day)
                         let cell = VStack(spacing: 6) {
                             Text(day, format: .dateTime.weekday(.narrow)).font(.caption.weight(mode == .volume && today ? .bold : .regular))
@@ -118,14 +124,14 @@ struct WeekSummary: View {
                                 RoundedRectangle(cornerRadius: 4, style: .continuous).fill(session == nil ? palette.field : palette.completed)
                                     .frame(width: 20, height: session == nil ? 4 : max(4, 34 * volumes[index] / top))
                                     .frame(height: 34, alignment: .bottom)
-                            } else { CalendarDay(date: day, trained: session != nil) }
+                            } else { CalendarDay(date: day, trained: session != nil, skipped: skip != nil) }
                         }.frame(maxWidth: .infinity).contentShape(Rectangle())
                         Group {
-                            if let session { NavigationLink(value: SessionRoute(id: session.id)) { cell }.buttonStyle(.plain) } else { cell }
+                            if let opened = session ?? skip { NavigationLink(value: SessionRoute(id: opened.id)) { cell }.buttonStyle(.plain) } else { cell }
                         }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-                        .accessibilityValue(session == nil ? "No workout" : mode == .volume ? "\(grouped(unit.display(volumes[index]))) \(unit.rawValue)" : "Workout logged")
+                        .accessibilityValue(skip != nil ? "Skipped" : session == nil ? "No workout" : mode == .volume ? "\(grouped(unit.display(volumes[index]))) \(unit.rawValue)" : "Workout logged")
                     }
                 }.card(padding: 12)
             }
@@ -163,16 +169,19 @@ struct NextDayCard: View {
             if !day.slots.isEmpty { ExerciseTargets(day: day) }
         }.card(padding: 16)
     }
-    /// When this day was last trained: "Last done today", "3 days ago", or its date once it is two weeks back.
+    /// When this day was last trained: "Last done today", "3 days ago", or its date once it is two weeks back,
+    /// with the year when it was another year.
     private var lastDone: String? {
-        guard let date = store.data.sessions.filter({ $0.routineID == day.id && $0.skipped != true }).map(\.startedAt).max() else { return nil }
+        guard let date = HistoryIndex.current(store.data).lastTrained[day.id] else { return nil }
         let calendar = Calendar.current
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: .now)).day ?? 0
         switch days {
         case ...0: return "Last done today"
         case 1: return "Last done yesterday"
         case 2..<14: return "Last done \(days) days ago"
-        default: return "Last done \(date.formatted(.dateTime.month(.abbreviated).day()))"
+        default:
+            let thisYear = calendar.isDate(date, equalTo: .now, toGranularity: .year)
+            return "Last done \(date.formatted(thisYear ? .dateTime.month(.abbreviated).day() : .dateTime.month(.abbreviated).day().year()))"
         }
     }
 }
@@ -181,21 +190,31 @@ struct NextDayCard: View {
 struct ExerciseTargets: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
     let day: Routine
     /// Adds a line naming warm-ups and techniques under each exercise.
     var detailed = false
+    /// Lines up the weights in a column, and grows with the text.
+    @ScaledMetric(relativeTo: .subheadline) private var weightWidth = 64.0
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(day.slots.enumerated()), id: \.element.id) { index, slot in
                 if let variant = store.data.variant(slot.variantID), let exercise = store.data.exercise(variant.exerciseID) {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    let target = workTarget(prescribedWork(variant.sets)) ?? ""
+                    let load = loadSummary(zip(variant.sets, variant.resolvedWeights).compactMap { $0.kind == .warmup ? nil : $1 }, mode: exercise.mode, unit: store.data.settings.unit) ?? ""
+                    // At the largest text sizes the figures go under the name, so neither is cut off.
+                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+                    layout {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(exercise.name).font(.body).lineLimit(1)
+                            Text(exercise.name).font(.body).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                             details(variant: variant, slot: slot)
                         }.frame(maxWidth: .infinity, alignment: .leading)
-                        Text(target(variant)).font(.figure(15, weight: .regular)).foregroundStyle(.secondary)
-                        Text(loadSummary(zip(variant.sets, variant.resolvedWeights).compactMap { $0.kind == .warmup ? nil : $1 }, mode: exercise.mode, unit: store.data.settings.unit) ?? "")
-                            .font(.figure(15)).frame(minWidth: 64, alignment: .trailing)
+                        if typeSize.isAccessibilitySize {
+                            Text([target, load].filter { !$0.isEmpty }.joined(separator: " · ")).font(.figure(15, weight: .regular)).foregroundStyle(.secondary)
+                        } else {
+                            Text(target).font(.figure(15, weight: .regular)).foregroundStyle(.secondary)
+                            Text(load).font(.figure(15)).frame(minWidth: weightWidth, alignment: .trailing)
+                        }
                     }.padding(.vertical, 9)
                     if index < day.slots.count - 1 { Divider() }
                 }
@@ -213,13 +232,6 @@ struct ExerciseTargets: View {
                 if group > 1 { Label(group > 2 ? "Circuit" : "Superset", systemImage: "link").foregroundStyle(palette.technique) }
             }.font(.caption.weight(.medium))
         }
-    }
-    func target(_ variant: Variant) -> String {
-        let work = prescribedWork(variant.sets)
-        guard let plan = work.first else { return "" }
-        if let seconds = plan.seconds { return clockText(seconds) }
-        if let reps = plan.reps { return "\(work.count) × \(reps)\(plan.repCeiling.map { $0 != reps ? "–\($0)" : "" } ?? "")" }
-        return counted(work.count, "set")
     }
 }
 
@@ -293,7 +305,10 @@ struct DayMenu: View {
                 if isNext {
                     Button("Skip Workout", systemImage: "forward") { skipping = true }.disabled(store.data.activeSession?.routineID == day.id)
                 } else {
-                    Button("Make Next Workout", systemImage: "arrow.right.circle") { store.perform { try $0.selectNextDay(day.id, in: program.id); if $0.activeProgramID != program.id { try $0.loadProgram(program.id) } } }
+                    // Only the day's place in its program changes, as with Make Next in the program editor;
+                    // Train keeps the program it shows.
+                    Button("Make Next Workout", systemImage: "arrow.right.circle") { store.perform { try $0.selectNextDay(day.id, in: program.id) } }
+                        .disabled(place == 0)
                 }
                 Divider()
                 Button("Duplicate Day", systemImage: "plus.square.on.square") { store.perform { _ = try $0.addDay(to: program.id, templateID: day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.routines.map(\.name))) } }

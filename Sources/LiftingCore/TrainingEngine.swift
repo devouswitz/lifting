@@ -21,11 +21,16 @@ public extension TrainingData {
         restDeadline = nil
     }
 
-    mutating func toggleSet(exerciseID: UUID, setID: UUID, now: Date = Date()) throws {
+    /// Logs or unlogs a set. `previous` is last time's set in the same place, which a range or AMRAP set
+    /// checked without a count takes its count from.
+    mutating func toggleSet(exerciseID: UUID, setID: UUID, now: Date = Date(), previous: LoggedSet? = nil) throws {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
               let s = activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { return }
         if activeSession!.exercises[e].sets[s].completedAt == nil {
             if activeSession?.pausedAt != nil { setWorkoutPaused(false, now: now) }
+            if settings.fillsRepsOnCheck, let count = activeSession!.exercises[e].sets[s].filledReps(previous: previous) {
+                activeSession!.exercises[e].sets[s].reps = count
+            }
             try Self.validateLoggedSet(activeSession!.exercises[e].sets[s])
             activeSession!.exercises[e].sets[s].completedAt = now
             activeSession!.exercises[e].keepExpanded = nil
@@ -35,8 +40,10 @@ public extension TrainingData {
             advanceLinkedFlow(after: exerciseID, setID: setID, now: now)
             if settings.ordersExercisesAsLogged { orderAsLogged(exercise: e) }
         } else {
+            // The rest belongs to the latest logged set; unchecking an earlier set leaves it running.
+            let latest = activeSession!.exercises.flatMap(\.sets).compactMap(\.completedAt).max()
+            if activeSession!.exercises[e].sets[s].completedAt == latest { restDeadline = nil }
             activeSession!.exercises[e].sets[s].completedAt = nil
-            restDeadline = nil
             resumeMyoCluster(exercise: e, set: s)
         }
     }
@@ -157,10 +164,10 @@ public extension TrainingData {
             // Preserve today's structure, including edited targets, drop sets, and MYO mini-sets.
             item.sets = pending.map { logged in
                 var plan = logged.plan; plan.id = UUID(); plan.weightOverride = nil
-                plan.seconds = logged.seconds; plan.meters = logged.meters; plan.rpe = logged.rpe
+                plan.seconds = logged.seconds; plan.meters = logged.meters
                 if plan.load == .fixed { plan.fixedWeight = 0 }
                 var replacementSet = LoggedSet(plan: plan, variant: replacement)
-                replacementSet.reps = logged.reps
+                replacementSet.reps = logged.reps; replacementSet.rpe = logged.rpe
                 // A substitute with no working weight yet has an unknown load, not an empty bar.
                 if replacementSet.weight == 0 { replacementSet.weight = nil }
                 return replacementSet
@@ -178,7 +185,6 @@ public extension TrainingData {
            let s = routines[r].slots.firstIndex(where: { $0.id == old.slotID }) {
             routines[r].slots[s].variantID = replacement.id
         }
-        restDeadline = nil
     }
 
     /// The track an exercise uses when it stands in for another. Returning to an exercise resumes
@@ -209,7 +215,8 @@ public extension TrainingData {
         routines[r].slots[s].variantID = substitutionVariant(from: source, to: exercise).id
     }
 
-    func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date = .distantPast) -> [ProgressPoint] {
+    /// One value per session for a metric. `repCap` is the most reps an estimated 1RM is drawn from.
+    func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date = .distantPast, repCap: Int = 12) -> [ProgressPoint] {
         sessions.filter { $0.startedAt >= since }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
             let items = session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }
             let completed = items.flatMap { item in item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.map { (set: $0, load: item.load(of: $0, bodyWeight: session.bodyWeight)) } }
@@ -219,7 +226,9 @@ public extension TrainingData {
             switch metric {
             case .weight: values = sets.compactMap(\.weight)
             case .volume: values = completed.compactMap { s in guard let w = s.load, let reps = s.set.reps else { return nil }; return w * Double(reps) }
-            case .estimatedMax: values = completed.compactMap { s in guard let w = s.load, let reps = s.set.reps, reps > 0, reps <= 12 else { return nil }; return reps == 1 ? w : w * (1 + Double(reps) / 30) }
+            // Estimates and most reps leave out drop and MYO mini-sets, which are done fatigued.
+            case .estimatedMax: values = completed.filter { ![.drop, .myoMini].contains($0.set.plan.kind) }.compactMap { s in s.load.flatMap { load in s.set.reps.flatMap { estimatedMax(load: load, reps: $0, cap: repCap) } } }
+            case .topReps: values = sets.filter { ![.drop, .myoMini].contains($0.plan.kind) }.compactMap { $0.reps.map(Double.init) }
             case .reps: values = sets.compactMap { $0.reps.map(Double.init) }
             case .duration: values = sets.compactMap { $0.seconds.map { $0 / 60 } }
             case .distance: values = sets.compactMap { $0.meters.map { $0 / 1000 } }
@@ -240,7 +249,7 @@ public extension TrainingData {
     /// A set about to be logged: its values are in range and something was entered or targeted.
     static func validateLoggedSet(_ set: LoggedSet) throws {
         try validateSetValues(set)
-        guard set.reps != nil || set.seconds != nil || set.meters != nil || set.rpe != nil || set.weight != nil || set.plan.reps != nil || set.plan.amrap else { throw TrainingError.invalid("Enter reps, time, distance, weight, or RPE.") }
+        guard set.reps != nil || set.seconds != nil || set.meters != nil || set.rpe != nil || set.weight != nil || set.plan.reps != nil || set.plan.amrap || set.plan.rpe != nil else { throw TrainingError.invalid("Enter reps, time, distance, weight, or RPE.") }
     }
 
     /// Range checks for any stored set. A pending set may be empty: a day can plan a set whose values are
@@ -281,7 +290,7 @@ public extension TrainingData {
               (settings.quickAdd ?? []).count <= 4, (settings.quickAdd ?? []).allSatisfy({ ["drop", "myo", "warmup", "failure", "working", "myoActivation", "myoMini"].contains($0) || ($0.hasPrefix("type:") && UUID(uuidString: String($0.dropFirst(5))) != nil) }) else { throw TrainingError.invalid("Invalid set types.") }
         guard unique(bodyWeights), bodyWeights.count <= 100_000, bodyWeights.allSatisfy(\.isValid), (healthCopiesToDelete ?? []).count <= 100_000,
               settings.techniques?.isValid ?? true, exercises.allSatisfy({ $0.techniques?.isValid ?? true }),
-              settings.restStep.map({ (1...600).contains($0) }) ?? true,
+              settings.restStep.map({ (1...600).contains($0) }) ?? true, settings.muscleTargetsAreValid,
               [settings.warmupRest, settings.failRest].allSatisfy({ $0.map { (0...86400).contains($0) } ?? true }),
               variants.allSatisfy({ [$0.warmupRestSeconds, $0.failRestSeconds].allSatisfy { $0.map { (0...86400).contains($0) } ?? true } }) else { throw TrainingError.invalid("Invalid body weight or workout settings.") }
         guard unique(warmupPresets), warmupPresets.count <= 10000, warmupPresets.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.name.count <= 200 && (1...1000).contains($0.sets.count) && unique($0.sets) && $0.sets.allSatisfy { $0.kind == .warmup && $0.isValid } }) else { throw TrainingError.invalid("Invalid warm-up preset.") }

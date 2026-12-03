@@ -18,7 +18,7 @@ struct RootView: View {
                     case 3: SettingsView()
                     default: TrainView()
                     }
-                }.id([selected, store.trainRevision])
+                }.id([selected, store.trainRevision, store.restoreRevision])
                 ResumeBar(accessory: false)
                 Divider()
                 HStack(spacing: 0) {
@@ -36,11 +36,9 @@ struct RootView: View {
         .preferredColorScheme(store.data.settings.theme == "system" ? nil : store.data.settings.theme == "dark" ? .dark : .light)
         .modifier(WorkoutPresentation())
         .modifier(CSVImportModifier(isPresented: .constant(false), opensLaunchFile: true))
-        .modifier(NoticeBanner())
+        .modifier(NoticeBanner(enabled: !store.workoutPresented))
         .modifier(ForgottenWorkoutPrompt(enabled: !store.workoutPresented))
-        .alert("Could not complete action", isPresented: Binding(get: { store.error != nil && !store.workoutPresented }, set: { if !$0 { store.error = nil } })) {
-            Button("OK") { store.error = nil }
-        } message: { Text(store.error ?? "") }
+        .storeErrorAlert()
         .onChange(of: store.trainRevision) { selected = 0 }
         .environment(\.palette, resolved)
     }
@@ -48,7 +46,7 @@ struct RootView: View {
     var showResume: Bool { store.data.activeSession != nil && !store.workoutPresented }
     @ViewBuilder var tabs: some View {
         let view = TabView(selection: $selected) {
-            tab(0, "Train", "dumbbell", id: store.trainRevision, path: $store.trainPath) { TrainView() }
+            tab(0, "Train", "dumbbell", id: [store.trainRevision, store.restoreRevision], path: $store.trainPath) { TrainView() }
             tab(1, "History", "calendar") { HistoryView() }
             tab(2, "Progress", "chart.xyaxis.line") { ProgressView() }
             tab(3, "Settings", "gearshape") { SettingsView() }
@@ -58,7 +56,7 @@ struct RootView: View {
             view.tabViewBottomAccessory(isEnabled: showResume) { ResumeBar(accessory: true) }.tabBarMinimizeBehavior(.onScrollDown)
         } else { view }
     }
-    @ViewBuilder func tab<Content: View>(_ tag: Int, _ title: String, _ symbol: String, id: Int = 0, path: Binding<NavigationPath> = .constant(NavigationPath()), @ViewBuilder content: () -> Content) -> some View {
+    @ViewBuilder func tab<Content: View>(_ tag: Int, _ title: String, _ symbol: String, id: [Int] = [], path: Binding<NavigationPath> = .constant(NavigationPath()), @ViewBuilder content: () -> Content) -> some View {
         let stack = NavigationStack(path: path) { content() }.id(id)
         if #available(iOS 26.1, *) { stack.tabItem { Label(title, systemImage: symbol) }.tag(tag) }
         else { stack.safeAreaInset(edge: .bottom, spacing: 0) { ResumeBar(accessory: false) }.tabItem { Label(title, systemImage: symbol) }.tag(tag) }
@@ -77,9 +75,11 @@ struct RootView: View {
 struct NoticeBanner: ViewModifier {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
+    /// False on a screen the workout covers, so a notice is shown, felt, and announced once.
+    var enabled = true
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
-            if let notice = store.notice {
+            if enabled, let notice = store.notice {
                 HStack(spacing: 10) {
                     Image(systemName: notice.symbol).foregroundStyle(palette.color(notice.role))
                     Text(notice.text).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(2).accessibilityIdentifier("notice")
@@ -98,8 +98,8 @@ struct NoticeBanner: ViewModifier {
             }
         }
         .animation(.snappy, value: store.notice)
-        .sensoryFeedback(.success, trigger: store.notice) { _, new in new != nil && store.data.settings.haptics }
-        .onChange(of: store.notice) { _, value in if let value { AccessibilityNotification.Announcement(value.text).post() } }
+        .sensoryFeedback(.success, trigger: store.notice) { _, new in enabled && new != nil && store.data.settings.haptics }
+        .onChange(of: store.notice) { _, value in if enabled, let value { AccessibilityNotification.Announcement(value.text).post() } }
     }
 }
 
@@ -125,7 +125,8 @@ struct ForgottenWorkoutPrompt: ViewModifier {
     }
 }
 
-/// The active workout, shown above the tab bar while the workout screen is minimized.
+/// The active workout, shown above the tab bar while the workout screen is minimized. A running rest counts
+/// down at its trailing edge in the Rest color, and reads "Rest done" once it runs out.
 struct ResumeBar: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
@@ -133,22 +134,30 @@ struct ResumeBar: View {
     var accessory: Bool
     var body: some View {
         if let session = store.data.activeSession, !store.workoutPresented {
-            Button { store.workoutPresented = true } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "figure.strengthtraining.traditional").font(.body.weight(.semibold)).foregroundStyle(palette.action)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(store.data.title(for: session)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            Text("\(session.pausedAt != nil ? "Paused · " : WorkoutReminder.isOverdue(session, at: context.date) ? "Still running · " : "")\(clockText(session.duration(at: context.date)))  \(session.completedSets) of \(session.totalSets) sets").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let remaining = store.data.restDeadline.map { $0.timeIntervalSince(context.date) }
+                Button { store.workoutPresented = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "figure.strengthtraining.traditional").font(.body.weight(.semibold)).foregroundStyle(palette.action)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(store.data.title(for: session)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                            Text("\(session.pausedAt != nil ? "Paused · " : WorkoutReminder.isOverdue(session, at: context.date) ? "Still running · " : "")\(clockText(session.duration(at: context.date)))  \(session.completedSets) of \(session.totalSets) sets").font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                         }
+                        Spacer(minLength: 8)
+                        if let remaining {
+                            Label(remaining > 0 ? clockText(remaining) : "Rest done", systemImage: "timer")
+                                .labelStyle(TightLabelStyle()).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1)
+                                .foregroundStyle(palette.rest).contentTransition(.numericText(countsDown: true))
+                        }
+                        Image(systemName: "chevron.up").font(.footnote.weight(.bold)).foregroundStyle(.secondary)
                     }
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.up").font(.footnote.weight(.bold)).foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, accessory ? 16 : 18).padding(.vertical, accessory ? 0 : 10)
-                .frame(maxWidth: .infinity).contentShape(Rectangle())
-                .modifier(LegacyResumeBackground(enabled: !accessory))
-            }.dynamicTypeSize(...DynamicTypeSize.xxxLarge).buttonStyle(.plain).accessibilityLabel("Resume \(session.name)").accessibilityIdentifier("workout.resume")
+                    .padding(.horizontal, accessory ? 16 : 18).padding(.vertical, accessory ? 0 : 10)
+                    .frame(maxWidth: .infinity).contentShape(Rectangle())
+                    .modifier(LegacyResumeBackground(enabled: !accessory))
+                }.dynamicTypeSize(...DynamicTypeSize.xxxLarge).buttonStyle(.plain).accessibilityLabel("Resume \(session.name)")
+                .accessibilityValue(remaining.map { $0 > 0 ? "Rest, \(clockText($0)) left" : "Rest done" } ?? "")
+                .accessibilityIdentifier("workout.resume")
+            }
         }
     }
 }
@@ -164,9 +173,9 @@ struct WorkoutPresentation: ViewModifier {
     @EnvironmentObject var store: AppStore
     func body(content: Content) -> some View {
         #if os(iOS)
-        content.fullScreenCover(isPresented: $store.workoutPresented) { WorkoutView().environmentObject(store) }
+        content.fullScreenCover(isPresented: $store.workoutPresented, onDismiss: store.workoutDismissed) { WorkoutView().environmentObject(store) }
         #else
-        content.sheet(isPresented: $store.workoutPresented) { WorkoutView().environmentObject(store).frame(minWidth: 420, minHeight: 720) }
+        content.sheet(isPresented: $store.workoutPresented, onDismiss: store.workoutDismissed) { WorkoutView().environmentObject(store).frame(minWidth: 420, minHeight: 720) }
         #endif
     }
 }

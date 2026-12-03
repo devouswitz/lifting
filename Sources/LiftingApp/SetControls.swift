@@ -63,6 +63,10 @@ struct SetTypeButton<Label: View>: View {
     let convert: (Technique) -> Void
     let details: () -> Void
     var duplicate: (() -> Void)? = nil
+    /// Offered at the end of the list, for a set in a workout; swiping the row does the same.
+    var delete: (() -> Void)? = nil
+    /// The set as VoiceOver names it, "Working, set 2"; the type alone when not given.
+    var spokenName: String? = nil
     var reorder: (id: UUID, reordering: Reordering, enabled: Bool)? = nil
     @ViewBuilder let label: () -> Label
     @State private var choosing = false
@@ -78,9 +82,10 @@ struct SetTypeButton<Label: View>: View {
                 ForEach(store.data.customSetTypes) { type in Button(type.name) { select(type.countsAs, customID: type.id) } }
                 Button("Set Details", action: details)
                 if let duplicate { Button("Duplicate Set", action: duplicate) }
+                if let delete { Button("Delete Set", role: .destructive, action: delete) }
                 Button("Cancel", role: .cancel) {}
             }
-            .accessibilityLabel("\(plan.kind.title), change set type")
+            .accessibilityLabel("\(spokenName ?? plan.kind.title), change set type")
             .accessibilityValue(plan.load == .percent ? "\(number(plan.percent))% of working weight" : "")
     }
     @ViewBuilder private var badge: some View {
@@ -180,8 +185,8 @@ struct EquipmentMenu: View {
                 HStack(spacing: 3) {
                     Text(title(exercise)).fontWeight(.semibold)
                     Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
-                }.font(.subheadline).foregroundStyle(palette.action).frame(minHeight: 30).contentShape(Rectangle())
-            }.compactMenu().accessibilityLabel("Equipment, \(title(exercise))")
+                }.font(.subheadline).foregroundStyle(palette.action).frame(minHeight: 30).padding(.vertical, 7).contentShape(Rectangle())
+            }.compactMenu().padding(.vertical, -7).accessibilityLabel("Equipment, \(title(exercise))") // A 44-point hit area that takes the row's 30 points.
         }
     }
     private func title(_ exercise: Exercise) -> String {

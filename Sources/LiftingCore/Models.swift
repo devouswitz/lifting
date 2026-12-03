@@ -194,10 +194,19 @@ public struct LoggedSet: Identifiable, Codable, Equatable, Sendable {
     }
     /// Explicit entries survive later changes to the exercise's suggested load.
     public var weightIsEdited: Bool?
+    /// RPE starts empty: the plan's RPE is a target, and only an entered RPE is logged.
     public init(plan: SetPlan, variant: Variant) {
         id = UUID(); self.plan = plan; weightIsEdited = plan.load == .working && plan.weightOverride != nil
         weight = plan.resolvedWeight(working: variant.workingWeight, increment: variant.rounding)
-        reps = plan.initialReps; seconds = plan.seconds; meters = plan.meters; rpe = plan.rpe
+        reps = plan.initialReps; seconds = plan.seconds; meters = plan.meters
+    }
+    /// The count a range or AMRAP set is logged with when it is checked without one: last time's reps for
+    /// this set when today's weight is the same or lighter, otherwise the bottom of the range or the AMRAP goal.
+    /// Nil when the set has a count or another target, and for an AMRAP set with no goal and nothing to go on.
+    public func filledReps(previous: LoggedSet?) -> Int? {
+        guard reps == nil, plan.repRange != nil || plan.amrap else { return nil }
+        if let previous, let count = previous.reps, (weight ?? 0) <= (previous.weight ?? 0) + 0.0001 { return count }
+        return plan.reps
     }
 }
 
@@ -365,6 +374,9 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Confirming a rep count on the keypad also completes the set. Nil is on.
     public var completeOnReps: Bool?
     public var completesSetOnReps: Bool { get { completeOnReps ?? true } set { completeOnReps = newValue } }
+    /// A range or AMRAP set checked without a count takes one (`LoggedSet.filledReps`). Nil is on.
+    public var fillReps: Bool?
+    public var fillsRepsOnCheck: Bool { get { fillReps ?? true } set { fillReps = newValue } }
     /// What the card at the top of Train shows. Nil is this week's training days.
     public var trainSummary: TrainSummary?
     /// Gestures the lifter has used, or whose hint they closed. A hint shows only until its gesture is here.
@@ -375,6 +387,14 @@ public struct Settings: Codable, Equatable, Sendable {
         get { gestureHints ?? true }
         set { gestureHints = newValue ? nil : false; if newValue { learnedGestures = nil } }
     }
+    /// Weekly set targets by muscle, keyed by `ExerciseCategory.key`. A target of 0 to 0 is none.
+    public var muscleTargets: [String: MuscleTarget]?
+    /// The targeted muscles' target. Nil is 10 to 20 sets a week.
+    public var muscleTargetDefault: MuscleTarget?
+    /// Secondary muscles count as half a set. Nil is on.
+    public var countsSecondary: Bool?
+    /// 1 once the starter exercises have their specific muscles.
+    public var muscleRevision: Int?
     public init() {}
 }
 
@@ -444,10 +464,10 @@ public enum TrainingError: LocalizedError, Equatable {
 }
 
 public enum Metric: String, CaseIterable, Identifiable, Sendable {
-    case weight, volume, estimatedMax, reps, duration, distance, pace, rpe
+    case weight, volume, estimatedMax, topReps, reps, duration, distance, pace, rpe
     public var id: String { rawValue }
     public var title: String {
-        switch self { case .weight: return "Top weight"; case .volume: return "Volume"; case .estimatedMax: return "Estimated 1RM"; case .reps: return "Reps"; case .duration: return "Time"; case .distance: return "Distance"; case .pace: return "Pace"; case .rpe: return "RPE" }
+        switch self { case .weight: return "Top weight"; case .volume: return "Volume"; case .estimatedMax: return "Estimated 1RM"; case .topReps: return "Most reps"; case .reps: return "Total reps"; case .duration: return "Time"; case .distance: return "Distance"; case .pace: return "Pace"; case .rpe: return "RPE" }
     }
     /// Pace improves as it falls.
     public var lowerIsBetter: Bool { self == .pace }

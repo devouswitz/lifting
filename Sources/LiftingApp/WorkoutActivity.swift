@@ -15,14 +15,16 @@ final class WorkoutActivity {
     private var wanted: Target?
     private var applied: Target?
     private var running = false
+    private var applying: Task<Void, Never>?
 
     /// Shows the workout as it stands now, or ends the activity when there is none. Only the newest state
-    /// is sent; a call made while another is being applied replaces it.
-    func show(_ data: TrainingData, restStartedAt: Date?) {
-        wanted = data.activeSession.map { Target(attributes: Self.attributes($0, data.settings), state: Self.state($0, data, restStartedAt)) }
+    /// is sent; a call made while another is being applied replaces it. `fill` is the count checking the
+    /// next set will log, when Settings fills one.
+    func show(_ data: TrainingData, restStartedAt: Date?, fill: Int? = nil) {
+        wanted = data.activeSession.map { Target(attributes: Self.attributes(data.settings), state: Self.state($0, data, restStartedAt, fill)) }
         guard !running else { return }
         running = true
-        Task {
+        applying = Task {
             while true {
                 let target = wanted
                 await apply(target)
@@ -31,6 +33,10 @@ final class WorkoutActivity {
             running = false
         }
     }
+
+    /// Waits until the activity shows the newest state. A Lock Screen button runs in the background, and the
+    /// app can be suspended as soon as it returns.
+    func settled() async { await applying?.value }
 
     private func apply(_ target: Target?) async {
         // Activities outlive the app, so one may be left from an earlier launch.
@@ -52,29 +58,32 @@ final class WorkoutActivity {
         }
     }
 
-    private static func attributes(_ session: Session, _ settings: LiftingCore.Settings) -> WorkoutActivityAttributes {
+    private static func attributes(_ settings: LiftingCore.Settings) -> WorkoutActivityAttributes {
         let colors = settings.colors ?? ColorTheme()
-        return WorkoutActivityAttributes(name: session.name, restLight: colors.hex(.rest, dark: false), restDark: colors.hex(.rest, dark: true))
+        return WorkoutActivityAttributes(restLight: colors.hex(.rest, dark: false), restDark: colors.hex(.rest, dark: true),
+                                         completedLight: colors.hex(.completed, dark: false), completedDark: colors.hex(.completed, dark: true))
     }
 
-    private static func state(_ session: Session, _ data: TrainingData, _ restStartedAt: Date?) -> WorkoutActivityAttributes.ContentState {
+    private static func state(_ session: Session, _ data: TrainingData, _ restStartedAt: Date?, _ fill: Int?) -> WorkoutActivityAttributes.ContentState {
         let next = session.nextSet
         let paused = (session.pauses ?? []).reduce(0) { $0 + $1.duration }
         // After a relaunch the rest's start is the set that began it.
         let restStart = restStartedAt ?? session.exercises.flatMap(\.sets).compactMap(\.completedAt).max()
-        return .init(exercise: next?.exercise.name, detail: next.map { nextSetText($0, unit: data.settings.unit) },
+        return .init(name: session.name, exercise: next?.exercise.name, detail: next.map { nextSetText($0, unit: data.settings.unit, fill: fill) },
                      completed: session.completedSets, total: session.totalSets,
                      restStart: data.restDeadline.flatMap { _ in restStart }, restEnd: data.restDeadline,
                      clockStart: session.startedAt.addingTimeInterval(paused),
-                     pausedAfter: session.pausedAt.map { _ in session.duration() })
+                     pausedAfter: session.pausedAt.map { _ in session.duration() },
+                     exerciseID: next?.exercise.id, setID: next?.set.id, restStep: data.settings.restAdjustment)
     }
 }
 
-/// "Set 3 of 4 · 185 lb × 8", "Warm-up 1 of 2 · 95 lb × 10", "Set 1 of 1 · 20:00".
-func nextSetText(_ next: NextSet, unit: WeightUnit) -> String {
+/// "Set 3 of 4 · 185 lb × 8", "Warm-up 1 of 2 · 95 lb × 10", "Set 1 of 1 · 20:00". A range or AMRAP set shows
+/// `fill`, the count Complete Set will log, as its reps box does in grey; without one, its target.
+func nextSetText(_ next: NextSet, unit: WeightUnit, fill: Int? = nil) -> String {
     let set = next.set
     var parts = ["\(set.plan.kind == .warmup ? "Warm-up" : "Set") \(next.number) of \(next.count)"]
-    let reps = set.reps.map(String.init) ?? set.plan.repTarget.map(displayTarget)
+    let reps = set.reps.map(String.init) ?? fill.map(String.init) ?? set.plan.repTarget.map(displayTarget)
     let load = loadText(set.weight, mode: next.exercise.mode, unit: unit).map { $0 == "BW" ? $0 : "\($0) \(unit.rawValue)" }
     if next.exercise.mode == .cardio {
         parts += [set.seconds.map(clockText), set.meters.map(distanceText)].compactMap { $0 }

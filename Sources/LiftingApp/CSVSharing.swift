@@ -86,7 +86,6 @@ struct CSVImportPreview: View {
     var body: some View {
         NavigationStack {
             ThemedForm {
-                StoreErrorRow()
                 if let bundle = routines {
                     Section {
                         if !bundle.content.programs.isEmpty { LabeledContent("Programs", value: "\(bundle.content.programs.count)") }

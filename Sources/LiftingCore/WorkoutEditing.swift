@@ -95,7 +95,6 @@ public extension TrainingData {
             if previous.reps == previous.plan.initialReps { activeSession!.exercises[e].sets[s].reps = plan.initialReps }
             if previous.seconds == previous.plan.seconds { activeSession!.exercises[e].sets[s].seconds = plan.seconds }
             if previous.meters == previous.plan.meters { activeSession!.exercises[e].sets[s].meters = plan.meters }
-            if previous.rpe == previous.plan.rpe { activeSession!.exercises[e].sets[s].rpe = plan.rpe }
         }
     }
 
