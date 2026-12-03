@@ -166,7 +166,7 @@ final class AppStore: ObservableObject {
         let notice = Notice(text: text, symbol: symbol, role: role, undo: undo)
         self.notice = notice
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(undo == nil ? 2.5 : 5))
+            try? await Task.sleep(for: .seconds(undo == nil ? 2.5 : 8))
             if self?.notice?.id == notice.id { self?.notice = nil }
         }
     }
