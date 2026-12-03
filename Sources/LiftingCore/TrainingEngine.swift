@@ -21,11 +21,16 @@ public extension TrainingData {
         restDeadline = nil
     }
 
-    mutating func toggleSet(exerciseID: UUID, setID: UUID, now: Date = Date()) throws {
+    /// Logs or unlogs a set. `previous` is last time's set in the same place, which a range or AMRAP set
+    /// checked without a count takes its count from.
+    mutating func toggleSet(exerciseID: UUID, setID: UUID, now: Date = Date(), previous: LoggedSet? = nil) throws {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
               let s = activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { return }
         if activeSession!.exercises[e].sets[s].completedAt == nil {
             if activeSession?.pausedAt != nil { setWorkoutPaused(false, now: now) }
+            if settings.fillsRepsOnCheck, let count = activeSession!.exercises[e].sets[s].filledReps(previous: previous) {
+                activeSession!.exercises[e].sets[s].reps = count
+            }
             try Self.validateLoggedSet(activeSession!.exercises[e].sets[s])
             activeSession!.exercises[e].sets[s].completedAt = now
             activeSession!.exercises[e].keepExpanded = nil
@@ -155,10 +160,10 @@ public extension TrainingData {
             // Preserve today's structure, including edited targets, drop sets, and MYO mini-sets.
             item.sets = pending.map { logged in
                 var plan = logged.plan; plan.id = UUID(); plan.weightOverride = nil
-                plan.seconds = logged.seconds; plan.meters = logged.meters; plan.rpe = logged.rpe
+                plan.seconds = logged.seconds; plan.meters = logged.meters
                 if plan.load == .fixed { plan.fixedWeight = 0 }
                 var replacementSet = LoggedSet(plan: plan, variant: replacement)
-                replacementSet.reps = logged.reps
+                replacementSet.reps = logged.reps; replacementSet.rpe = logged.rpe
                 // A substitute with no working weight yet has an unknown load, not an empty bar.
                 if replacementSet.weight == 0 { replacementSet.weight = nil }
                 return replacementSet
@@ -241,7 +246,7 @@ public extension TrainingData {
         }
         if let reps = set.reps, !(0...10000).contains(reps) { throw TrainingError.invalid("Reps must be between 0 and 10,000.") }
         if let rpe = set.rpe, !rpe.isFinite || !(0...10).contains(rpe) { throw TrainingError.invalid("RPE must be between 0 and 10.") }
-        guard set.reps != nil || set.seconds != nil || set.meters != nil || set.rpe != nil || set.weight != nil || set.plan.reps != nil || set.plan.amrap else { throw TrainingError.invalid("Enter reps, time, distance, weight, or RPE.") }
+        guard set.reps != nil || set.seconds != nil || set.meters != nil || set.rpe != nil || set.weight != nil || set.plan.reps != nil || set.plan.amrap || set.plan.rpe != nil else { throw TrainingError.invalid("Enter reps, time, distance, weight, or RPE.") }
     }
 
     func validated() throws -> TrainingData {

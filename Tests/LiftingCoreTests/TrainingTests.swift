@@ -451,6 +451,8 @@ final class TrainingTests: XCTestCase {
     func testRepRangesCanBeCompletedWithoutInventingAnActualCount() throws {
         for rule in [LoadRule.none, .working] {
             var data = TrainingData.starter()
+            // With Fill Reps When a Set Is Checked off.
+            data.settings.fillsRepsOnCheck = false
             let day = data.dayTemplates[0]
             let id = day.slots[0].variantID
             let v = data.variants.firstIndex { $0.id == id }!
@@ -513,9 +515,12 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(replacement.sets[0].plan.repTarget, "12-15")
         XCTAssertNil(replacement.sets[0].reps)
         try data.replaceSetPlan(exerciseID: replacement.id, setID: replacement.sets[0].id, plan: SetPlan(load: .none, reps: nil, repCeiling: nil, rpe: 7))
+        // The target RPE is not logged as the actual one; an RPE-only set still checks off.
+        XCTAssertNil(data.activeSession!.exercises[0].sets[0].rpe)
+        data.activeSession!.exercises[0].sets[0].rpe = 7.5
         try data.toggleSet(exerciseID: replacement.id, setID: replacement.sets[0].id)
         try data.finish()
-        XCTAssertEqual(data.points(exerciseID: replacement.exerciseID, metric: .rpe).first?.value, 7)
+        XCTAssertEqual(data.points(exerciseID: replacement.exerciseID, metric: .rpe).first?.value, 7.5)
         XCTAssertTrue(data.points(exerciseID: replacement.exerciseID, metric: .reps).isEmpty)
         XCTAssertNoThrow(try HistoryCSV.decode(HistoryCSV.export(data)))
     }
@@ -961,7 +966,8 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(changed.weightIsEdited, true)
         XCTAssertEqual(changed.reps, 2)
         XCTAssertEqual(changed.plan.repRange, 8...12)
-        XCTAssertEqual(changed.rpe, 9)
+        XCTAssertEqual(changed.plan.rpe, 9)
+        XCTAssertNil(changed.rpe)
     }
 
     func testIndependentWeightChainsMatchTemplatesAndWorkouts() throws {
@@ -1184,7 +1190,7 @@ final class TrainingTests: XCTestCase {
         try data.replaceSetPlan(exerciseID: item.id, setID: added.id, plan: plan)
         let updated = data.activeSession!.exercises[0].sets.first { $0.id == addedID }!
         XCTAssertEqual(updated.weight!, floor(75 / increment) * increment, accuracy: 0.00001)
-        XCTAssertNil(updated.reps); XCTAssertEqual(updated.rpe, 5)
+        XCTAssertNil(updated.reps); XCTAssertEqual(updated.plan.rpe, 5); XCTAssertNil(updated.rpe)
     }
 
     func testLegacyBackupLoadsWithoutNewProgramAndSessionFields() throws {
@@ -1355,7 +1361,7 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(plan.resolvedWeight(working: 95, increment: 2.5), 60)
         let v = Variant(exerciseID: UUID(), label: "Test", workingWeight: 100, rounding: 2.5, sets: [plan])
         let set = LoggedSet(plan: plan, variant: v)
-        XCTAssertEqual(set.rpe, 4); XCTAssertEqual(set.seconds, 30); XCTAssertEqual(set.reps, 5)
+        XCTAssertNil(set.rpe); XCTAssertEqual(set.seconds, 30); XCTAssertEqual(set.reps, 5)
     }
 
     func testSubstitutionPreservesLoggedSetsAndDayScope() throws {
@@ -1566,6 +1572,68 @@ final class TrainingTests: XCTestCase {
         // Unchecking the latest set ends its rest.
         try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: now.addingTimeInterval(80))
         XCTAssertNil(data.restDeadline)
+    }
+
+    func testRangeAndAMRAPSetsTakeACountWhenChecked() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
+        data.variants[v].workingWeight = 100
+        data.variants[v].sets = [SetPlan(reps: 6, repCeiling: 8), SetPlan(reps: 6, repCeiling: 8), SetPlan(reps: 5, repCeiling: nil, amrap: true),
+                                 SetPlan(reps: nil, repCeiling: nil, amrap: true), SetPlan(reps: 5, repCeiling: nil)]
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        var last = item.sets[0]; last.weight = 100; last.reps = 7; last.completedAt = Date()
+        var heavier = last; heavier.weight = 90
+        func reps(_ index: Int) -> Int? { data.activeSession!.exercises[0].sets[index].reps }
+        // Last time's count at the same weight; the bottom of the range when today is heavier than last time.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, previous: last)
+        XCTAssertEqual(reps(0), 7)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, previous: heavier)
+        XCTAssertEqual(reps(1), 6)
+        // An AMRAP set takes its goal with nothing to go on, and stays empty without a goal.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[2].id)
+        XCTAssertEqual(reps(2), 5)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[3].id)
+        XCTAssertNil(reps(3))
+        // A lighter day takes last time's count, even above the range.
+        var lighter = item.sets[0]; lighter.weight = 100; lighter.reps = 9
+        XCTAssertEqual(item.sets[1].filledReps(previous: lighter), 9)
+        // Exact targets and typed counts are left alone.
+        XCTAssertNil(item.sets[4].filledReps(previous: last))
+        var typed = item.sets[0]; typed.reps = 8
+        XCTAssertNil(typed.filledReps(previous: last))
+        // Off, a range set is logged without a count, as before.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id)
+        data.settings.fillsRepsOnCheck = false
+        data.activeSession!.exercises[0].sets[1].reps = nil
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, previous: last)
+        XCTAssertNil(reps(1))
+        XCTAssertEqual(try LocalRepository.decode(LocalRepository.encode(data)).settings.fillsRepsOnCheck, false)
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testTargetRPEIsNotLoggedAsTheActualRPE() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
+        data.variants[v].sets = [SetPlan(reps: 8, repCeiling: nil, rpe: 8), SetPlan(reps: 8, repCeiling: nil, rpe: 8)]
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        XCTAssertEqual(item.sets.map(\.rpe), [nil, nil])
+        XCTAssertEqual(item.sets.map(\.plan.rpe), [8, 8])
+        data.activeSession!.exercises[0].sets[1].rpe = 9
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id)
+        // A new target leaves the entered RPE alone and does not fill an empty one.
+        var plan = item.sets[0].plan; plan.rpe = 7
+        try data.replaceSetPlan(exerciseID: item.id, setID: item.sets[0].id, plan: plan)
+        XCTAssertNil(data.activeSession!.exercises[0].sets[0].rpe)
+        try data.finish()
+        XCTAssertEqual(data.points(exerciseID: item.exerciseID, metric: .rpe).map(\.value), [9])
+        // Logged-set CSV keeps the entered RPE and leaves the other empty.
+        let restored = try HistoryCSV.decode(HistoryCSV.export(data))
+        XCTAssertEqual(restored.content.sessions.last!.exercises.first { $0.name == item.name }!.sets.map(\.rpe), [nil, 9])
     }
 
     func testRestDeadlineAndUndo() throws {
