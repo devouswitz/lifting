@@ -32,6 +32,8 @@ public enum RoutineCSV {
                 values["fail_rest_seconds"] = variant.failRestSeconds.map(String.init) ?? ""
                 values["transition_seconds"] = slot.transitionSeconds.map(String.init) ?? ""
                 values["secondary_muscles"] = exercise.secondaryMuscles?.joined(separator: "|") ?? ""
+                // An exercise with no sets still needs its row, or it would leave the day.
+                if variant.sets.isEmpty { values["record_type"] = "exercise"; rows.append(row(values)) }
                 for (setOrder, plan) in variant.sets.enumerated() {
                     var set = values
                     set["set_order"] = String(setOrder + 1); set["set_id"] = plan.id.uuidString
@@ -65,7 +67,7 @@ public enum RoutineCSV {
             let r = CSVRow(values: Dictionary(uniqueKeysWithValues: zip(header, fields)), number: offset + 2)
             guard ["", "lifting-1"].contains(r.text("format")) else { throw TrainingError.invalid("Unsupported CSV format on row \(r.number).") }
             let record = r.text("record_type", default: "set")
-            guard ["program", "day", "set"].contains(record) else { throw TrainingError.invalid("Invalid record_type on row \(r.number).") }
+            guard ["program", "day", "exercise", "set"].contains(record) else { throw TrainingError.invalid("Invalid record_type on row \(r.number).") }
             var programID: UUID?
             let programName = r.text("program")
             if !programName.isEmpty {
@@ -121,6 +123,7 @@ public enum RoutineCSV {
             slot.groupRestSeconds = try r.int("group_rest_seconds"); slot.transitionSeconds = try r.int("transition_seconds")
             if let existing = slotOrder[dayID]?[exerciseOrder], existing != slot { throw TrainingError.invalid("Conflicting linked exercise settings on row \(r.number).") }
             slotOrder[dayID, default: [:]][exerciseOrder] = slot
+            if record == "exercise" { continue }
             guard let kind = SetKind(rawValue: r.text("set_type", default: "working")), let load = LoadRule(rawValue: r.text("load_rule", default: mode == .strength ? "working" : "none")) else { throw TrainingError.invalid("Invalid set_type or load_rule on row \(r.number).") }
             var plan = SetPlan(id: try r.uuid("set_id") ?? UUID(), kind: kind, load: load, fixedWeight: try r.double("fixed_weight_kg", default: 0, minimum: -10_000_000)!, percent: try r.double("percent", default: 50, maximum: 1000)!, reps: try r.int("reps_min"), repCeiling: try r.int("reps_max"), seconds: try r.double("seconds"), meters: try r.double("meters"), rpe: try r.double("rpe", maximum: 10), amrap: try r.bool("amrap"), restSeconds: try r.int("set_rest_seconds"))
             plan.weightOverride = try r.double("weight_override_kg", minimum: -10_000_000)

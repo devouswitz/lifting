@@ -3163,4 +3163,43 @@ extension TrainingTests {
         XCTAssertEqual(merged.routines.count, phone.routines.count)
         XCTAssertEqual(merged.variants.count, phone.variants.count)
     }
+
+    func testHistoryCSVKeepsAMRAPAndFailureTargets() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        try data.start(routineID: data.dayTemplates[0].id, now: start)
+        var item = data.activeSession!.exercises[1]
+        item.sets[0].plan.amrap = true; item.sets[0].plan.reps = 5; item.sets[0].plan.repCeiling = nil; item.sets[0].reps = 9
+        item.sets[1].plan.changeType(to: .failure); item.sets[1].reps = 11
+        data.activeSession!.exercises[1] = item
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(60))
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: start.addingTimeInterval(120))
+        try data.finish(now: start.addingTimeInterval(1800))
+        let before = data.sessions[0].exercises.first { $0.id == item.id }!.sets.filter { $0.completedAt != nil }
+        XCTAssertEqual(before.compactMap(\.plan.repTarget), ["5+", "8+"])
+        let after = try HistoryCSV.decode(HistoryCSV.export(data)).content.sessions[0].exercises.first { $0.id == item.id }!.sets
+        XCTAssertEqual(after.compactMap(\.plan.repTarget), ["5+", "8+"])
+        // A file from an earlier build, without the column, reads as plain targets.
+        var table = try CSVCodec.parse(HistoryCSV.export(data))
+        let column = try XCTUnwrap(table[0].firstIndex(of: "target_amrap"))
+        table = table.map { row in var copy = row; copy.remove(at: column); return copy }
+        let legacy = try HistoryCSV.decode(CSVCodec.render(table)).content.sessions[0].exercises.first { $0.id == item.id }!.sets
+        XCTAssertEqual(legacy.compactMap(\.plan.repTarget), ["5", "8-10"])
+    }
+
+    func testDayCSVKeepsAnExerciseThatHasNoSets() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = data.variants.firstIndex { $0.id == day.slots[1].variantID }!
+        data.variants[v].sets = []
+        let bundle = try RoutineCSV.decode(RoutineCSV.export(data, dayID: day.id))
+        XCTAssertEqual(bundle.content.routines.first?.slots.count, day.slots.count)
+        XCTAssertEqual(bundle.content.routines.first?.slots.map { bundle.content.variant($0.variantID)?.sets.count }, [5, 0, 3])
+        // A day whose only exercise has no sets exports and imports too.
+        data.routines[data.routines.firstIndex { $0.id == day.id }!].slots = [day.slots[1]]
+        var target = TrainingData.starter()
+        let imported = try target.importRoutines(RoutineCSV.decode(RoutineCSV.export(data, dayID: day.id)))
+        XCTAssertTrue(imported.isEmpty)
+        XCTAssertEqual(target.dayTemplates.last?.slots.count, 1)
+    }
 }
