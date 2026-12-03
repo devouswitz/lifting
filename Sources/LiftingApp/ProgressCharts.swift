@@ -13,7 +13,25 @@ struct ProgressMetricPicker: View {
     }
 }
 
+/// How lifts share the Chart layout's y-axis: each as its change from its first session in the range, or as
+/// recorded.
+enum ChartScale: String, CaseIterable, Identifiable {
+    case change, actual
+    var id: String { rawValue }
+    var title: String { self == .change ? "Change %" : "Actual" }
+}
 
+/// A metric's unit read aloud.
+private func spokenUnit(_ metric: Metric, unit: WeightUnit) -> String {
+    switch metric {
+    case .weight, .volume, .estimatedMax: return unit == .lb ? "pounds" : "kilograms"
+    case .reps, .topReps: return "reps"
+    case .duration: return "minutes"
+    case .distance: return DistanceDisplay.unit == .km ? "kilometers" : "miles"
+    case .pace: return "per \(DistanceDisplay.unit == .km ? "kilometer" : "mile")"
+    case .rpe: return "RPE"
+    }
+}
 
 struct ProgressLineChart: View {
     @Environment(\.colorScheme) private var scheme
@@ -25,21 +43,38 @@ struct ProgressLineChart: View {
     var showsLegend = true
     /// Labels each line's latest value at its end, for up to four lines.
     var labelsLineEnds = false
-    /// Metrics drawn as bars: amounts per session (volume, time, distance) rather than levels that carry over.
+    /// Metrics drawn as bars: amounts per session (volume, total reps, time, distance) rather than levels that
+    /// carry over.
     var barMetrics: Set<Metric> = []
+    var scale = ChartScale.actual
+    /// The best value in all history, drawn as a rule the y-axis always includes.
+    var best: Double? = nil
+    /// The sets behind a selected session, shown under its values.
+    var sets: ((UUID) -> String?)? = nil
+    /// What the chart is called aloud, such as "Estimated 1RM for Bench press".
+    var title: String? = nil
     var emptyText = "No logged values in this range."
     @State private var selectedDate: Date?
     private var bars: Bool { barMetrics.contains(metric) }
     private var endLabels: Bool { labelsLineEnds && !bars && tracks.count <= 4 }
+    private var percent: Bool { scale == .change && !bars }
 
-    private var data: [ProgressChartDatum] { tracks.flatMap(\.data) }
-    private var selectedPoints: [ProgressChartDatum] {
+    /// Points as drawn. In Change % each track is measured against its first regular point in the range, light
+    /// days against the same base.
+    private var data: [ProgressChartDatum] {
+        guard percent else { return tracks.flatMap(\.data) }
+        return tracks.flatMap { track -> [ProgressChartDatum] in
+            guard let base = track.regularPoints.first?.value, base != 0 else { return [] }
+            return track.data.map { var shown = $0; shown.value = ($0.raw - base) / abs(base) * 100; return shown }
+        }
+    }
+    private func selection(_ data: [ProgressChartDatum]) -> [ProgressChartDatum] {
         guard let selectedDate, let nearest = data.min(by: {
             abs($0.date.timeIntervalSince(selectedDate)) < abs($1.date.timeIntervalSince(selectedDate))
         }) else { return [] }
         return data.filter { $0.sessionID == nearest.sessionID }
     }
-    private var dateDomain: ClosedRange<Date> {
+    private func dateDomain(_ data: [ProgressChartDatum]) -> ClosedRange<Date> {
         let dates = data.map(\.date)
         let first = dates.min() ?? .now
         let last = dates.max() ?? first
@@ -48,44 +83,27 @@ struct ProgressLineChart: View {
         let trailing = endLabels ? max(last.timeIntervalSince(first) * 0.14, 86_400 * 2) : padding
         return first.addingTimeInterval(-padding)...last.addingTimeInterval(trailing)
     }
-    private var valueDomain: ClosedRange<Double> {
+    private func valueDomain(_ data: [ProgressChartDatum]) -> ClosedRange<Double> {
         if metric == .rpe { return 0...10 }
-        let values = data.map(\.value)
+        var values = data.map(\.value)
+        if let best, !percent { values.append(best) }
+        if percent { values.append(0) }
         if bars { return 0...max((values.max() ?? 1) * 1.1, 1) }
         let low = values.min() ?? 0
         let high = values.max() ?? 1
-        let padding = max((high - low) * 0.15, max(high * 0.05, 1))
-        return max(0, low - padding)...max(high + padding, 1)
+        let padding = max((high - low) * 0.15, max(abs(high) * 0.05, 1))
+        // Assisted bodyweight loads, and falls in Change %, go below zero.
+        return (low < 0 ? low - padding : max(0, low - padding))...max(high + padding, 1)
     }
-    private var domainLength: TimeInterval { dateDomain.upperBound.timeIntervalSince(dateDomain.lowerBound) }
-    /// Times of day only when every point falls within one day; otherwise days, or months once past a year.
-    private var sameDay: Bool {
-        let dates = data.map(\.date)
-        guard let first = dates.min(), let last = dates.max(), last > first else { return false }
-        return last.timeIntervalSince(first) < 86_400
-    }
-    private var dateFormat: Date.FormatStyle {
-        if sameDay { return .dateTime.hour().minute() }
-        return domainLength > 366 * 86_400 ? .dateTime.month(.abbreviated).year(.twoDigits) : .dateTime.month(.abbreviated).day()
-    }
-    /// A chart only a few days wide gets one mark a day, so no date is labelled twice.
-    private var dateMarks: AxisMarkValues { !sameDay && domainLength < 6 * 86_400 ? .stride(by: .day) : .automatic(desiredCount: 4) }
 
     var body: some View {
         let plotted = data
-        let selection = selectedPoints
+        let selected = selection(plotted)
         if plotted.isEmpty {
-            VStack(spacing: 12) {
-                Image(systemName: "chart.xyaxis.line").font(.largeTitle)
-                Text(emptyText).font(.subheadline).multilineTextAlignment(.center)
-            }
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
+            EmptyState(symbol: "chart.xyaxis.line", text: emptyText, compact: true).frame(minHeight: height * 0.6)
         } else {
             VStack(alignment: .leading, spacing: 14) {
-                plot(plotted, selection: selection)
-
+                plot(plotted, selection: selected)
                 if showsLegend {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], alignment: .leading, spacing: 8) {
                         ForEach(tracks) { track in
@@ -103,38 +121,63 @@ struct ProgressLineChart: View {
                         }
                     }
                 }
-                if let first = selection.first {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(first.date, format: .dateTime.month(.abbreviated).day().year().hour().minute())
-                            .font(.caption).foregroundStyle(.secondary)
-                        ForEach(selection) { point in
-                            if let track = tracks.first(where: { $0.id == point.trackID }) {
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Circle().fill(progressColor(track.colorIndex, scheme: scheme)).frame(width: 7, height: 7)
-                                    Text(point.light ? "\(track.label), light day" : track.label).font(.subheadline)
-                                    Spacer()
-                                    Text(progressValue(point.value, metric: metric, unit: unit)).font(.subheadline.weight(.semibold)).monospacedDigit()
-                                }
-                            }
-                        }
+                if let first = selected.first { selectionPanel(first, selected) }
+            }
+            // A selection belongs to the lines it was made on.
+            .onChange(of: tracks.map(\.id)) { _, _ in selectedDate = nil }
+            .onChange(of: metric) { _, _ in selectedDate = nil }
+            .onChange(of: scale) { _, _ in selectedDate = nil }
+            .onChange(of: plotted.first?.date) { _, _ in selectedDate = nil }
+        }
+    }
+
+    private func selectionPanel(_ first: ProgressChartDatum, _ selected: [ProgressChartDatum]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(first.date, format: .dateTime.month(.abbreviated).day().year().hour().minute())
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(selected) { point in
+                if let track = tracks.first(where: { $0.id == point.trackID }) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Circle().fill(progressColor(track.colorIndex, scheme: scheme)).frame(width: 7, height: 7)
+                        Text(point.light ? "\(track.label), light day" : track.label).font(.subheadline)
+                        Spacer()
+                        Text(percent ? "\(progressValue(point.raw, metric: metric, unit: unit)) · \(percentText(point.value / 100))" : progressValue(point.raw, metric: metric, unit: unit))
+                            .font(.subheadline.weight(.semibold)).monospacedDigit()
                     }
-                    .padding(12)
-                    .background(palette.field, in: RoundedRectangle(cornerRadius: 8))
-                    .accessibilityIdentifier("progress.selection")
                 }
             }
-            .onChange(of: metric) { _, _ in selectedDate = nil }
+            if let text = sets?(first.sessionID) {
+                Text(text).font(.caption).foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .padding(12)
+        .background(palette.field, in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("progress.selection")
     }
 
     private func plot(_ plotted: [ProgressChartDatum], selection: [ProgressChartDatum]) -> some View {
         let selectedIDs = Set(selection.map(\.id))
         let domain: [String] = tracks.map { $0.id.uuidString }
         let colors: [Color] = tracks.map { progressColor($0.colorIndex, scheme: scheme) }
+        let dates = dateDomain(plotted), values = valueDomain(plotted)
+        let span = dates.upperBound.timeIntervalSince(dates.lowerBound)
+        // Times of day only when every point falls within one day.
+        let times = plotted.map(\.date)
+        let sameDay = (times.max().flatMap { last in times.min().map { last > $0 && last.timeIntervalSince($0) < 86_400 } }) ?? false
+        let format: Date.FormatStyle = sameDay ? .dateTime.hour().minute() : axisDateFormat(span: span)
+        // A chart only a few days wide gets one mark a day, so no date is labelled twice.
+        let marks: AxisMarkValues = !sameDay && span < 6 * 86_400 ? .stride(by: .day) : .automatic(desiredCount: 4)
+        let barWidth: CGFloat = plotted.count > 60 ? 3 : plotted.count > 30 || tracks.count > 1 ? 6 : 10
         return Chart {
+            if percent { RuleMark(y: .value("No change", 0)).foregroundStyle(Color.secondary.opacity(0.35)).lineStyle(StrokeStyle(lineWidth: 1)) }
+            if let best, !percent { bestRule(best) }
             ForEach(plotted) { point in
                 if bars {
-                    barMark(point)
+                    BarMark(x: .value("Date", point.date, unit: .day), y: .value(metric.title, point.value), width: .fixed(barWidth))
+                        .foregroundStyle(by: .value("Track", point.trackID.uuidString))
+                        .opacity(point.light ? 0.35 : 1)
+                        .cornerRadius(3)
                 } else {
                     if !point.light { lineMark(point) }
                     pointMark(point, selected: selectedIDs.contains(point.id))
@@ -144,22 +187,26 @@ struct ProgressLineChart: View {
         }
         .chartForegroundStyleScale(domain: domain, range: colors)
         .chartLegend(.hidden)
-        .chartXScale(domain: dateDomain)
-        .chartYScale(domain: metric.lowerIsBetter ? [valueDomain.upperBound, valueDomain.lowerBound] : [valueDomain.lowerBound, valueDomain.upperBound])
+        .chartXScale(domain: dates)
+        .chartYScale(domain: metric.lowerIsBetter ? [values.upperBound, values.lowerBound] : [values.lowerBound, values.upperBound])
         .chartXAxis {
-            AxisMarks(values: dateMarks) {
+            AxisMarks(values: marks) {
                 AxisGridLine().foregroundStyle(.primary.opacity(0.06))
                 AxisTick().foregroundStyle(.secondary.opacity(0.4))
-                AxisValueLabel(format: dateFormat)
+                AxisValueLabel(format: format)
             }
         }
         .chartYAxis {
             AxisMarks(position: .leading, values: .automatic(desiredCount: 5)) { mark in
                 AxisGridLine().foregroundStyle(.primary.opacity(0.1))
-                AxisValueLabel { if let value = mark.as(Double.self) { Text(metric == .pace ? clockText(value) : number(value)) } }
+                AxisValueLabel {
+                    if let value = mark.as(Double.self) {
+                        Text(percent ? (value > 0 ? "+\(number(value, decimals: 0))" : value < 0 ? "−\(number(abs(value), decimals: 0))" : "0") : progressNumber(value, metric: metric))
+                    }
+                }
             }
         }
-        .chartYAxisLabel(progressUnit(metric, weightUnit: unit), position: .topLeading)
+        .chartYAxisLabel(percent ? "%" : progressUnit(metric, weightUnit: unit), position: .topLeading)
         .chartOverlay { proxy in
             GeometryReader { geometry in
                 ChartScrub(proxy: proxy, geometry: geometry, date: $selectedDate)
@@ -169,8 +216,8 @@ struct ProgressLineChart: View {
                     if let frame = proxy.plotFrame {
                         let origin = geometry[frame].origin
                         ZStack(alignment: .topLeading) {
-                            ForEach(lineEnds(proxy), id: \.id) { end in
-                                Text(number(end.value)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                            ForEach(lineEnds(proxy, plotted), id: \.id) { end in
+                                Text(percent ? percentText(end.value / 100) : progressNumber(end.value, metric: metric)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
                                     .offset(x: origin.x + end.x + 7, y: origin.y + end.y - 7)
                             }
                         }
@@ -179,7 +226,17 @@ struct ProgressLineChart: View {
             }
         }
         .frame(height: height)
-        .accessibilityLabel("\(metric.title) by date")
+        .accessibilityLabel(title ?? "\(metric.title), \(percent ? "change " : "")by date\(tracks.count > 1 ? ", \(counted(tracks.count, "lift"))" : "")")
+        .accessibilityValue(spokenSummary)
+    }
+
+    private func bestRule(_ best: Double) -> some ChartContent {
+        RuleMark(y: .value("Best", best))
+            .foregroundStyle(palette.best)
+            .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 3]))
+            .annotation(position: .top, alignment: .trailing, spacing: 2) {
+                Text("Best \(progressNumber(best, metric: metric))").font(.caption2).foregroundStyle(palette.best).monospacedDigit()
+            }
     }
 
     private func lineMark(_ point: ProgressChartDatum) -> some ChartContent {
@@ -212,17 +269,10 @@ struct ProgressLineChart: View {
             .symbolSize(size)
     }
 
-    private func barMark(_ point: ProgressChartDatum) -> some ChartContent {
-        BarMark(x: .value("Date", point.date, unit: .day), y: .value(metric.title, point.value), width: .fixed(tracks.count > 1 ? 6 : 10))
-            .foregroundStyle(by: .value("Track", point.trackID.uuidString))
-            .opacity(point.light ? 0.35 : 1)
-            .cornerRadius(3)
-    }
-
     /// Each line's latest regular point in plot coordinates, nudged apart so the labels never overlap.
-    private func lineEnds(_ proxy: ChartProxy) -> [(id: String, value: Double, x: CGFloat, y: CGFloat)] {
+    private func lineEnds(_ proxy: ChartProxy, _ plotted: [ProgressChartDatum]) -> [(id: String, value: Double, x: CGFloat, y: CGFloat)] {
         var ends = tracks.compactMap { track -> (id: String, value: Double, x: CGFloat, y: CGFloat)? in
-            guard let last = track.data.last(where: { !$0.light }), let x = proxy.position(forX: last.date), let y = proxy.position(forY: last.value) else { return nil }
+            guard let last = plotted.last(where: { $0.trackID == track.id && !$0.light }), let x = proxy.position(forX: last.date), let y = proxy.position(forY: last.value) else { return nil }
             return (last.id, last.value, x, y)
         }.sorted { $0.y < $1.y }
         for index in ends.indices.dropFirst() where ends[index].y - ends[index - 1].y < 14 { ends[index].y = ends[index - 1].y + 14 }
@@ -235,6 +285,29 @@ struct ProgressLineChart: View {
             .foregroundStyle(Color.secondary.opacity(0.35))
             .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
     }
+
+    /// One line: its latest value, the best, and the change over the range. Several: each line's latest and change.
+    private var spokenSummary: String {
+        let word = spokenUnit(metric, unit: unit)
+        func value(_ amount: Double) -> String { metric == .pace ? "\(clockText(amount)) \(word)" : "\(progressNumber(amount, metric: metric)) \(word)" }
+        func change(_ track: ProgressTrack) -> String? {
+            guard let first = track.regularPoints.first, let last = track.regularPoints.last, last.id != first.id else { return nil }
+            let difference = last.value - first.value
+            guard difference != 0 else { return "no change since \(first.date.formatted(.dateTime.month(.wide).day()))" }
+            let share = first.value != 0 && !metric.lowerIsBetter ? ", \(number(abs(difference / first.value * 100), decimals: 1)) percent" : ""
+            return "\(difference > 0 ? "up" : "down") \(value(abs(difference)))\(share), since \(first.date.formatted(.dateTime.month(.wide).day()))"
+        }
+        if tracks.count == 1, let track = tracks.first, let latest = track.regularPoints.last {
+            var parts = ["Latest \(value(latest.value)) on \(latest.date.formatted(.dateTime.month(.wide).day()))."]
+            if let best { parts.append("Best \(progressNumber(best, metric: metric)).") }
+            if let change = change(track) { parts.append(change.prefix(1).uppercased() + change.dropFirst() + ".") }
+            return parts.joined(separator: " ")
+        }
+        return tracks.compactMap { track in
+            guard let latest = track.regularPoints.last else { return nil }
+            return "\(track.label), \(value(latest.value))\(change(track).map { ", \($0)" } ?? "")."
+        }.joined(separator: " ")
+    }
 }
 
 struct ProgressStatistics: View {
@@ -242,13 +315,16 @@ struct ProgressStatistics: View {
     let tracks: [ProgressTrack]
     let metric: Metric
     let unit: WeightUnit
+    /// The same tracks over all history, for the best and the sessions since it.
+    var allTime: [ProgressTrack] = []
 
     var body: some View {
         if tracks.count == 1, let track = tracks.first {
             HStack(alignment: .top, spacing: 12) {
-                stat("Latest", value: track.regularPoints.last?.value ?? 0)
-                stat(metric == .rpe ? "Peak" : "Best", value: best(track), color: palette.best)
-                stat("Change", value: change(track), signed: true)
+                stat("Latest", value: format(track.regularPoints.last?.value ?? 0))
+                stat(metric == .rpe ? "Peak" : "Best", value: format(best(track)), color: palette.best)
+                stat("Change", value: changeText(track))
+                if metric != .rpe, let since = sinceBest(track) { stat("Since best", value: since == 0 ? "Now" : "\(since)") }
             }
         } else {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
@@ -264,7 +340,7 @@ struct ProgressStatistics: View {
                         Text(track.shortLabel).font(.caption.weight(.medium))
                         Text(format(track.regularPoints.last?.value ?? 0))
                         Text(format(best(track))).foregroundStyle(palette.best)
-                        Text(format(change(track), signed: true))
+                        Text(track.regularPoints.count > 1 ? format(change(track), signed: true) : "–")
                     }
                     .font(.subheadline).monospacedDigit()
                 }
@@ -273,25 +349,38 @@ struct ProgressStatistics: View {
         }
     }
 
+    private func full(_ track: ProgressTrack) -> ProgressTrack { allTime.first { $0.id == track.id } ?? track }
     /// Light days are left out, so a deload is never the latest result or the change.
     private func change(_ track: ProgressTrack) -> Double { (track.regularPoints.last?.value ?? 0) - (track.regularPoints.first?.value ?? 0) }
+    /// "+15 · +8.6%" for levels; amounts and pace read as a plain difference.
+    private func changeText(_ track: ProgressTrack) -> String {
+        guard track.regularPoints.count > 1, let first = track.regularPoints.first?.value else { return "–" }
+        let difference = format(change(track), signed: true)
+        guard [.estimatedMax, .weight, .topReps].contains(metric), first > 0 else { return difference }
+        return "\(difference) · \(percentText(change(track) / first))"
+    }
+    /// The best in all history; peak RPE stays within the range.
     private func best(_ track: ProgressTrack) -> Double {
-        let values = track.regularPoints.map(\.value)
+        let values = (metric == .rpe ? track : full(track)).regularPoints.map(\.value)
         return (metric.lowerIsBetter ? values.min() : values.max()) ?? 0
+    }
+    private func sinceBest(_ track: ProgressTrack) -> Int? {
+        let source = full(track)
+        let points = source.points.map { LiftPoint(id: $0.id, date: $0.date, value: $0.value, light: source.light.contains($0.id)) }
+        return TrainingData.sessionsSinceBest(points, lowerIsBetter: metric.lowerIsBetter)
     }
     /// Pace reads as m:ss, a faster change shown with a minus sign.
     private func format(_ value: Double, signed: Bool = false) -> String {
-        guard metric == .pace else {
-            let decimals = metric == .distance ? 2 : 1
-            return signed && value > 0 ? "+\(number(value, decimals: decimals))" : number(value, decimals: decimals)
-        }
-        let text = clockText(abs(value))
-        return signed ? (value > 0 ? "+\(text)" : value < 0 ? "−\(text)" : text) : text
+        guard signed else { return progressNumber(value, metric: metric) }
+        let text = progressNumber(abs(value), metric: metric)
+        // Below the precision shown, a change reads as none.
+        guard text != "0", text != "0:00" else { return text }
+        return value > 0 ? "+\(text)" : value < 0 ? "−\(text)" : text
     }
-    private func stat(_ title: String, value: Double, signed: Bool = false, color: Color = .primary) -> some View {
+    private func stat(_ title: String, value: String, color: Color = .primary) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(format(value, signed: signed)).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(color)
-                .minimumScaleFactor(0.75).lineLimit(1)
+            Text(value).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(color)
+                .minimumScaleFactor(0.6).lineLimit(1)
             Text(title).font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

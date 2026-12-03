@@ -59,6 +59,7 @@ public struct LiftPoint: Identifiable, Equatable, Sendable {
     /// Kilograms for an estimate, a rep count for `.reps`.
     public var value: Double
     public var light: Bool
+    public init(id: UUID, date: Date, value: Double, light: Bool) { self.id = id; self.date = date; self.value = value; self.light = light }
 }
 
 public enum RecordKind: String, Codable, Sendable {

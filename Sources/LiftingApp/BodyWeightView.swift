@@ -104,3 +104,19 @@ struct BodyWeightEditor: View {
         }.presentationDetents([.medium, .large])
     }
 }
+
+/// Body Weight on its own screen, reached from a bodyweight lift that has no load to chart.
+struct BodyWeightScreen: View {
+    @Environment(\.palette) private var palette
+    @AppStorage("progress.range") private var range = ProgressRange.quarter
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ProgressRangePicker(range: $range)
+                BodyWeightView(since: range.since)
+            }.card().padding(16).readableWidth()
+        }
+        .background(palette.background)
+        .navigationTitle("Body Weight").inlineTitle()
+    }
+}

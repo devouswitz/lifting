@@ -343,7 +343,7 @@ struct ProgressTrack: Identifiable {
         return regular.isEmpty ? points : regular
     }
     var data: [ProgressChartDatum] {
-        points.map { ProgressChartDatum(id: "\(id.uuidString)-\($0.id.uuidString)", sessionID: $0.id, trackID: id, date: $0.date, value: $0.value, light: light.contains($0.id)) }
+        points.map { ProgressChartDatum(id: "\(id.uuidString)-\($0.id.uuidString)", sessionID: $0.id, trackID: id, date: $0.date, value: $0.value, light: light.contains($0.id), raw: $0.value) }
     }
 }
 
@@ -352,8 +352,11 @@ struct ProgressChartDatum: Identifiable {
     let sessionID: UUID
     let trackID: UUID
     let date: Date
-    let value: Double
+    /// As drawn: the recorded value, or its change in percent.
+    var value: Double
     let light: Bool
+    /// As recorded.
+    let raw: Double
 }
 
 /// Six chart colors in a fixed order, checked to stay distinct for color-blind readers in light and dark mode.
