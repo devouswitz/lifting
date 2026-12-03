@@ -41,15 +41,15 @@ public extension TrainingData {
         }
     }
 
-    /// Unchecking the mini-set whose miss ended a cluster brings the cluster back to its planned size,
+    /// Unchecking the mini-set whose miss ended a cluster puts back the mini-sets the miss removed,
     /// so a mistyped count can be corrected and logged again. A cluster that ran its course stays as it is.
     private mutating func resumeMyoCluster(exercise e: Int, set s: Int) {
         let sets = activeSession!.exercises[e].sets
-        guard sets[s].plan.kind == .myoMini, let goal = sets[s].plan.reps, let reps = sets[s].reps, reps < goal,
-              !(sets.indices.contains(s + 1) && sets[s + 1].plan.kind == .myoMini),
-              let start = sets.prefix(s).lastIndex(where: { $0.plan.kind != .myoMini }), sets[start].plan.kind == .myoActivation else { return }
-        let missing = techniqueDefaults(for: activeSession!.exercises[e].exerciseID).miniCount - (s - start)
-        guard missing > 0 else { return }
+        let key = sets[s].id.uuidString
+        guard let missing = activeSession!.exercises[e].removedMiniSets?[key] else { return }
+        activeSession!.exercises[e].removedMiniSets![key] = nil
+        if activeSession!.exercises[e].removedMiniSets!.isEmpty { activeSession!.exercises[e].removedMiniSets = nil }
+        guard missing > 0, let start = sets.prefix(s).lastIndex(where: { $0.plan.kind != .myoMini }), sets[start].plan.kind == .myoActivation else { return }
         let rest = sets[start].plan.restSeconds
         activeSession!.exercises[e].sets[s].plan.restSeconds = rest
         let added = (0..<missing).map { index -> LoggedSet in
@@ -87,6 +87,7 @@ public extension TrainingData {
         sets.removeSubrange((s + 1)..<end)
         sets[s].plan.restSeconds = nil
         activeSession!.exercises[e].sets = sets
+        activeSession!.exercises[e].removedMiniSets = (activeSession!.exercises[e].removedMiniSets ?? [:]).merging([set.id.uuidString: end - s - 1]) { $1 }
     }
 
     mutating func finish(now: Date = Date()) throws {
@@ -96,6 +97,7 @@ public extension TrainingData {
             session.pausedAt = nil
         }
         session.endedAt = max(now, session.startedAt)
+        for index in session.exercises.indices { session.exercises[index].removedMiniSets = nil }
         for item in session.exercises where item.progressionEligible {
             guard let v = variants.firstIndex(where: { $0.id == item.variantID }), variants[v].progression.mode != .manual else { continue }
             let reference = variants[v].referenceWeight

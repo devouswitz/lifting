@@ -2926,4 +2926,36 @@ extension TrainingTests {
         try data.toggleSet(exerciseID: push.id, setID: push.sets[0].id, now: now)
         XCTAssertEqual(data.restDeadline, now.addingTimeInterval(180))
     }
+
+    func testUncheckingAMissedMiniSetRestoresThePlannedCluster() throws {
+        let raise = Exercise(name: "Lateral raise", muscle: "Shoulders", equipment: "Dumbbell")
+        // The day plans three mini-sets; the app-wide MYO setup says four.
+        let plan = Variant(exerciseID: raise.id, label: "Day", workingWeight: 8, sets: SetTechniques.myo(activationReps: 15, miniReps: 5, miniSets: 3, rest: 20))
+        var (data, day) = oneDayLibrary([raise], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        let mini = item.sets[2]
+        func minis() -> Int { data.activeSession!.exercises[0].sets.filter { $0.plan.kind == .myoMini }.count }
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id)
+        data.activeSession!.exercises[0].sets[2].reps = 3
+        try data.toggleSet(exerciseID: item.id, setID: mini.id)
+        XCTAssertEqual(minis(), 2)
+        // Unchecking the mistyped mini-set brings back the one mini-set it removed, not two.
+        try data.toggleSet(exerciseID: item.id, setID: mini.id)
+        XCTAssertEqual(minis(), 3)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.restSeconds), [20, 20, 20, nil])
+        // A miss on the last planned mini-set removes nothing, so unchecking it adds nothing.
+        data.activeSession!.exercises[0].sets[2].reps = 5
+        try data.toggleSet(exerciseID: item.id, setID: mini.id)
+        let last = data.activeSession!.exercises[0].sets[3]
+        data.activeSession!.exercises[0].sets[3].reps = 2
+        try data.toggleSet(exerciseID: item.id, setID: last.id)
+        try data.toggleSet(exerciseID: item.id, setID: last.id)
+        XCTAssertEqual(minis(), 3)
+        // Finished history keeps no record of it.
+        try data.toggleSet(exerciseID: item.id, setID: last.id)
+        try data.finish()
+        XCTAssertNil(data.sessions[0].exercises[0].removedMiniSets)
+    }
 }

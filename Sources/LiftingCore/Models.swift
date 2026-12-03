@@ -227,6 +227,9 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     public var roundingIncrement: Double?
     public var collapsed: Bool?
     public var keepExpanded: Bool?
+    /// Mini-sets a missed mini-set took out of its MYO cluster, by that set's id, so unchecking it puts back
+    /// exactly those. Kept only while the workout runs.
+    public var removedMiniSets: [String: Int]?
     public var sets: [LoggedSet]
     public init(variant: Variant, exercise: Exercise, slotID: UUID? = nil) {
         id = UUID(); self.slotID = slotID; variantID = variant.id; exerciseID = exercise.id
