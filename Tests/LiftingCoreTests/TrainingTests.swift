@@ -3289,4 +3289,20 @@ extension TrainingTests {
         XCTAssertThrowsError(try state.encoded(limit: replica - 1))
     }
 
+    func testSupersetWarmupShortOfItsRepsKeepsWarmupRest() throws {
+        let curl = Exercise(name: "Curl", muscle: "Biceps", equipment: "Dumbbell")
+        let pushdown = Exercise(name: "Pushdown", muscle: "Triceps", equipment: "Cable")
+        let curlPlan = Variant(exerciseID: curl.id, label: "Day", workingWeight: 15, sets: [SetPlan(kind: .warmup, load: .percent, reps: 5, repCeiling: nil), SetPlan(reps: 10, repCeiling: nil)])
+        let pushPlan = Variant(exerciseID: pushdown.id, label: "Day", workingWeight: 20, sets: [SetPlan(reps: 10, repCeiling: nil)])
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        for group in ["", "g"] {
+            var (data, day) = oneDayLibrary([curl, pushdown], [curlPlan, pushPlan], group: group)
+            data.settings.failRest = 180
+            try data.start(routineID: day.id)
+            let item = data.activeSession!.exercises[0]
+            data.activeSession!.exercises[0].sets[0].reps = 3
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+            XCTAssertEqual(data.restDeadline, now.addingTimeInterval(60))
+        }
+    }
 }
