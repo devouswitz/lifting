@@ -130,6 +130,7 @@ struct ExercisePicker: View {
     @State private var future = false
     @State private var creating = false
     @State private var committed = false
+    @State private var discarding = false
     var matches: [Exercise] {
         store.data.exercises.filter { (search.isEmpty || "\($0.name) \($0.muscle) \($0.equipment)".localizedCaseInsensitiveContains(search)) && (mode == "All" || $0.mode.title == mode) }.sorted {
             if similarMuscle != nil, ($0.muscle == similarMuscle) != ($1.muscle == similarMuscle) { return $0.muscle == similarMuscle }
@@ -175,7 +176,7 @@ struct ExercisePicker: View {
             }
             .navigationTitle(title).inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { if selected.isEmpty { dismiss() } else { discarding = true } } }
                 if let onAdd {
                     // Exercises are added in the order they were ticked.
                     ToolbarItem(placement: .confirmationAction) {
@@ -194,6 +195,10 @@ struct ExercisePicker: View {
                 }.sheetSize()
             }
         }
+        // Ticked exercises are not swiped away; Cancel asks first.
+        .interactiveDismissDisabled(!selected.isEmpty && !committed)
+        .discardAlert(isPresented: $discarding) { dismiss() }
+        .storeErrorAlert()
     }
 }
 
@@ -234,7 +239,6 @@ struct ExerciseEditor: View {
             return onSave(edited)
         }) {
             ThemedForm {
-                StoreErrorRow()
                 Section {
                     TextField("Name", text: $exercise.name)
                     Picker("Type", selection: $exercise.mode) { ForEach(ExerciseMode.allCases) { Text($0.title).tag($0) } }

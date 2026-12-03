@@ -78,7 +78,6 @@ struct PlanEditor: View {
     @State private var original: SetPlan?
     var body: some View {
         ThemedForm {
-            StoreErrorRow()
             Section("Set") {
                 Picker("Type", selection: setTypeChoice($plan, types: palette.setTypes)) {
                     ForEach(SetKind.allCases) { Text($0.title).tag(SetTypeChoice.kind($0)) }

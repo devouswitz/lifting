@@ -21,7 +21,6 @@ struct ProgramsView: View {
     @State private var deleting: TrainingProgram?
     var body: some View {
         ThemedForm {
-            StoreErrorRow()
             Section {
                 ForEach(store.data.programs) { program in
                     HStack(spacing: 12) {
@@ -89,7 +88,6 @@ struct ExerciseLibraryView: View {
     }
     var body: some View {
         ThemedForm {
-            StoreErrorRow()
             Section { AddRow(title: "New Exercise") { creating = true }.accessibilityIdentifier("exercises.new") }
             Section {
                 if matches.isEmpty { Text("No matching exercises").foregroundStyle(.secondary) }
@@ -136,7 +134,6 @@ struct NewProgramView: View {
             }
         }) {
             ThemedForm {
-                StoreErrorRow()
                 Section { TextField("Program name", text: $name).accessibilityIdentifier("program.name") }
                 if !store.data.dayTemplates.isEmpty {
                     Section {
@@ -175,7 +172,6 @@ struct ProgramEditor: View {
     func update(_ change: @escaping (inout TrainingProgram) -> Void) { store.perform { d in if let i = d.programs.firstIndex(where: { $0.id == programID }) { change(&d.programs[i]) } } }
     var body: some View {
         ThemedForm {
-            StoreErrorRow()
             if let program {
                 EditableTitle(name: program.name) { value in update { $0.name = value } }
                 Section {

@@ -21,6 +21,8 @@ final class AppStore: ObservableObject {
     /// A short confirmation shown at the top of the screen, then cleared.
     @Published var notice: Notice?
     @Published var error: String?
+    /// Screens able to show `error`, in the order they appeared; the last one shows it (StoreErrorAlert).
+    private(set) var errorPresenters: [UUID] = []
     @Published var storageBlocked = false
     @Published var workoutPresented = false
     /// True while asking what to do with a running workout that has gone untouched.
@@ -34,6 +36,8 @@ final class AppStore: ObservableObject {
     @Published var trainRevision = 0
     /// Screens pushed on Train. Cleared when a workout ends.
     @Published var trainPath = NavigationPath()
+    /// Bumped when a backup is restored, so Train drops screens for days and workouts the backup may not have.
+    @Published var restoreRevision = 0
     @Published var syncConfiguration = FolderSyncConfiguration()
     @Published var syncStatus = "Off"
     @Published var syncing = false
@@ -132,6 +136,12 @@ final class AppStore: ObservableObject {
             guard rival.id != set.id, let other = rival.lifted else { return false }
             return outlifts(other, lift) || (!outlifts(lift, other) && (rival.completedAt ?? .distantFuture) < (set.completedAt ?? .distantPast))
         }
+    }
+
+    /// Adds or removes a screen that can show `error`. A pending error is shown again by whichever is now in front.
+    func presentsErrors(_ token: UUID, _ present: Bool) {
+        if present { errorPresenters.append(token) } else { errorPresenters.removeAll { $0 == token } }
+        if error != nil { objectWillChange.send() }
     }
 
     /// Shows a short confirmation, with an Undo when one is given, and clears it after a few seconds.
@@ -282,6 +292,7 @@ final class AppStore: ObservableObject {
             }
             try saver?.write(next)
             data = next; storageBlocked = false; error = nil; workoutPresented = false; cancelRestAlert(); refreshWorkoutReminders(); watchForForgottenWorkout()
+            trainPath = NavigationPath(); restoreRevision += 1
             scheduleFolderSync()
         } catch { self.error = "Import failed. \(error.localizedDescription)" }
     }

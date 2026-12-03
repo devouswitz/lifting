@@ -46,8 +46,21 @@ extension EnvironmentValues {
 extension Color { init(hex: UInt) { self.init(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255) } }
 
 extension Font {
-    /// Tabular figures for weights, reps, and times.
-    static func figure(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font { .system(size: size, weight: weight).monospacedDigit() }
+    /// Tabular figures for weights, reps, and times. `size` is the size at the default text size; larger text
+    /// settings scale it as they scale the text style of that size.
+    static func figure(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
+        #if os(iOS)
+        // A text style follows the screen's Dynamic Type setting directly.
+        let styles: [CGFloat: Font.TextStyle] = [11: .caption2, 12: .caption, 13: .footnote, 15: .subheadline, 16: .callout, 17: .body, 20: .title3, 22: .title2, 28: .title, 34: .largeTitle]
+        if let style = styles[size] { return .system(style, weight: weight).monospacedDigit() }
+        // Sizes between styles scale with the nearest style.
+        let nearest: [(CGFloat, UIFont.TextStyle)] = [(11, .caption2), (12, .caption1), (13, .footnote), (15, .subheadline), (16, .callout), (17, .body), (20, .title3), (22, .title2), (28, .title1), (34, .largeTitle)]
+        let base = nearest.min { abs($0.0 - size) < abs($1.0 - size) }?.1 ?? .body
+        return .system(size: UIFontMetrics(forTextStyle: base).scaledValue(for: size), weight: weight).monospacedDigit()
+        #else
+        return .system(size: size, weight: weight).monospacedDigit()
+        #endif
+    }
 }
 
 /// Corner radius matching the system's inset-grouped lists, so cards and lists read as one family.
@@ -95,21 +108,25 @@ struct ThemedForm<Content: View>: View {
                 #endif
         }
         .scrollContentBackground(.hidden).background(palette.background)
+        .storeErrorAlert()
     }
 }
 
-/// Settings-style row label: a colored icon tile and a title.
+/// Settings-style row label: a colored icon tile and a title. A tile in a color role takes that role's readable
+/// glyph color, since a role can be set to a light color; fixed system colors keep a white glyph.
 struct TileLabel: View {
+    @Environment(\.palette) private var palette
     let title: String
     let symbol: String
-    let color: Color
+    var color: Color = .gray
+    var role: ColorRole? = nil
     var body: some View {
         Label {
             // Color.primary, not .primary: inside a Button the hierarchical style resolves to the tint.
             Text(title).foregroundStyle(Color.primary)
         } icon: {
-            Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 28, height: 28).background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(role.map(palette.on) ?? .white)
+                .frame(width: 28, height: 28).background(role.map(palette.color) ?? color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
     }
 }
@@ -276,6 +293,9 @@ struct AccentButtonStyle: ButtonStyle {
     }
 }
 
+/// A name can't be blank or longer than 200 characters.
+func isValidName(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.count <= 200 }
+
 struct SavedNameField: View {
     var name: String
     var onSave: (String) -> Void
@@ -285,11 +305,64 @@ struct SavedNameField: View {
         TextField("Name", text: $text).focused($focused)
             .onAppear { text = name }
             .onChange(of: text) { _, value in
-                if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, value.count <= 200, value != name { onSave(value) }
+                if isValidName(value), value != name { onSave(value) }
             }
             .onChange(of: name) { _, value in if !focused { text = value } }
             .onChange(of: focused) { _, active in if !active { text = name } }
             .onSubmit { focused = false }
+    }
+}
+
+/// A text field for a saved note or name outside the workout. Typing stays in the field and is saved after a
+/// short pause, when editing ends, when the field leaves the screen, and when the app leaves the foreground,
+/// so a keystroke never revalidates and saves the whole library.
+struct DeferredTextField: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.scenePhase) private var phase
+    let title: String
+    let value: String
+    var axis: Axis = .horizontal
+    /// Text that may be saved. Anything else is kept in the field while typing and replaced by the saved
+    /// value when editing ends.
+    var accepts: (String) -> Bool = { _ in true }
+    let save: (String) -> Void
+    @State private var draft = ""
+    @State private var pending: Task<Void, Never>?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField(title, text: $draft, axis: axis).focused($focused)
+            .onAppear { draft = value }
+            .onChange(of: draft) { _, text in schedule(text) }
+            // A change made elsewhere, such as a sync or an undo, shows unless the field is being typed in.
+            .onChange(of: value) { _, saved in if !focused && pending == nil { draft = saved } }
+            .onChange(of: focused) { _, active in
+                guard !active else { return }
+                commit()
+                if !accepts(draft) { draft = value }
+            }
+            .onChange(of: phase) { _, now in
+                guard now != .active else { return }
+                commit()
+                // The app's own flush may already have run; this save has to finish before suspension too.
+                store.saver?.flush()
+            }
+            .onDisappear { commit() }
+            .onSubmit { focused = false }
+    }
+    private func schedule(_ text: String) {
+        pending?.cancel(); pending = nil
+        guard text != value, accepts(text) else { return }
+        pending = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.5))
+            guard !Task.isCancelled else { return }
+            pending = nil
+            save(text)
+        }
+    }
+    private func commit() {
+        pending?.cancel(); pending = nil
+        if draft != value, accepts(draft) { save(draft) }
     }
 }
 
@@ -299,7 +372,7 @@ struct EditableTitle: View {
     var onSave: (String) -> Void
     var body: some View {
         Section {
-            SavedNameField(name: name, onSave: onSave)
+            DeferredTextField(title: "Name", value: name, accepts: isValidName, save: onSave)
                 .font(.largeTitle.bold()).submitLabel(.done)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
@@ -308,17 +381,28 @@ struct EditableTitle: View {
     }
 }
 
-struct StoreErrorRow: View {
-    @EnvironmentObject var store: AppStore
-    var body: some View {
-        if let error = store.error {
-            HStack(alignment: .top) {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                Button("Dismiss") { store.error = nil }
-            }
-        }
+/// Shows the store's error in one alert, from the screen in front. Every screen that can present one registers
+/// as it appears; only the last to appear presents, so an error shows once and over any open sheet, never
+/// again behind it once the sheet closes.
+struct StoreErrorAlert: ViewModifier {
+    @EnvironmentObject private var store: AppStore
+    @State private var token = UUID()
+    func body(content: Content) -> some View {
+        content
+            .onAppear { store.presentsErrors(token, true) }
+            .onDisappear { store.presentsErrors(token, false) }
+            .alert("Could not complete action", isPresented: Binding(get: { store.error != nil && store.errorPresenters.last == token }, set: { if !$0 { store.error = nil } })) {
+                Button("OK") { store.error = nil }
+            } message: { Text(store.error ?? "") }
     }
+}
+extension View {
+    func storeErrorAlert() -> some View { modifier(StoreErrorAlert()) }
+}
+
+/// Errors now show in StoreErrorAlert. This draws nothing; it remains so screens that still place one compile.
+struct StoreErrorRow: View {
+    var body: some View { EmptyView() }
 }
 
 extension View {
