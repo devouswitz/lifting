@@ -20,7 +20,7 @@ struct BodyWeightView: View {
         let trend = history.trend.filter { $0.date >= since }
         let color = progressColor(0, scheme: scheme)
         VStack(alignment: .leading, spacing: 14) {
-            ProgressRangePicker(range: $range)
+            if !history.entries.isEmpty { ProgressRangePicker(range: $range) }
             if let latest = history.entries.last {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {

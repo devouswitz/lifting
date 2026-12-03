@@ -62,29 +62,34 @@ struct CardioProgressView: View {
             amounts.enumerated().map { Segment(index: $0.offset, start: buckets.indices.contains($0.offset) ? buckets[$0.offset].start : .now, name: row.exercise.name, value: $0.element) }
         }
         VStack(alignment: .leading, spacing: 16) {
-            ProgressRangePicker(range: $range)
-            Picker("Measure", selection: $distance) { Text("Time").tag(false); Text("Distance").tag(true) }
-                .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("cardio.measure")
-            if all.isEmpty {
-                EmptyState(symbol: "figure.run", text: "No cardio logged in this range.", compact: true)
+            // Before any cardio is logged, one line in place of the controls.
+            if !history.exercises.contains(where: { $0.mode == .cardio && !history.cardioEfforts($0.id).isEmpty }) {
+                EmptyState(symbol: "figure.run", text: programID == nil ? "No cardio logged." : "No cardio logged in this program.", compact: true)
             } else {
-                if all.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            Button("All cardio") { self.exerciseID = nil }.buttonStyle(ChipStyle(selected: exerciseID == nil, onCard: true))
-                            ForEach(all) { row in Button(row.exercise.name) { self.exerciseID = row.id }.buttonStyle(ChipStyle(selected: exerciseID == row.id, onCard: true)) }
-                        }.padding(.horizontal, 1)
-                    }
-                }
-                if values.allSatisfy({ $0 == 0 }) {
-                    EmptyState(symbol: "figure.run", text: distance ? "No distance logged in this range." : "No time logged in this range.", compact: true)
+                ProgressRangePicker(range: $range)
+                Picker("Measure", selection: $distance) { Text("Time").tag(false); Text("Distance").tag(true) }
+                    .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("cardio.measure")
+                if all.isEmpty {
+                    EmptyState(symbol: "figure.run", text: "No cardio logged in this range.", compact: true)
                 } else {
-                    chart(buckets, values: values, segments: segments, rows: shown, monthly: monthly)
-                }
-                VStack(spacing: 0) {
-                    ForEach(all) { row in
-                        NavigationLink { ExerciseProgress(exerciseID: row.id, programID: programID) } label: { summaryRow(row, dot: all.count > 1) }.buttonStyle(.plain)
-                        if row.id != all.last?.id { Divider() }
+                    if all.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                Button("All cardio") { self.exerciseID = nil }.buttonStyle(ChipStyle(selected: exerciseID == nil, onCard: true))
+                                ForEach(all) { row in Button(row.exercise.name) { self.exerciseID = row.id }.buttonStyle(ChipStyle(selected: exerciseID == row.id, onCard: true)) }
+                            }.padding(.horizontal, 1)
+                        }
+                    }
+                    if values.allSatisfy({ $0 == 0 }) {
+                        EmptyState(symbol: "figure.run", text: distance ? "No distance logged in this range." : "No time logged in this range.", compact: true)
+                    } else {
+                        chart(buckets, values: values, segments: segments, rows: shown, monthly: monthly)
+                    }
+                    VStack(spacing: 0) {
+                        ForEach(all) { row in
+                            NavigationLink { ExerciseProgress(exerciseID: row.id, programID: programID) } label: { summaryRow(row, dot: all.count > 1) }.buttonStyle(.plain)
+                            if row.id != all.last?.id { Divider() }
+                        }
                     }
                 }
             }

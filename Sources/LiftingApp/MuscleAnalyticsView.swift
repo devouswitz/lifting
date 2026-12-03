@@ -34,11 +34,16 @@ struct MuscleAnalyticsView: View {
     var body: some View {
         let history = ProgressHistory.current(store.data, programID: programID)
         VStack(alignment: .leading, spacing: 16) {
-            Picker("Range", selection: $window) { ForEach(MuscleWindow.allCases) { Text($0.title).tag($0) } }
-                .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("muscles.range")
-            Picker("Measure", selection: $volume) { Text("Sets").tag(false); Text("Volume").tag(true) }
-                .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("muscles.measure")
-            if volume { volumeView(history) } else { setsView(history) }
+            // Before any strength set is logged, one line in place of the controls.
+            if history.credits.isEmpty {
+                EmptyState(symbol: "figure.strengthtraining.traditional", text: programID == nil ? "No strength sets logged." : "No strength sets logged in this program.", compact: true)
+            } else {
+                Picker("Range", selection: $window) { ForEach(MuscleWindow.allCases) { Text($0.title).tag($0) } }
+                    .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("muscles.range")
+                Picker("Measure", selection: $volume) { Text("Sets").tag(false); Text("Volume").tag(true) }
+                    .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("muscles.measure")
+                if volume { volumeView(history) } else { setsView(history) }
+            }
         }
         .onChange(of: window) { _, _ in selectedDate = nil }
         .onChange(of: muscle) { _, _ in selectedDate = nil }
