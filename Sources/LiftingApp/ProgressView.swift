@@ -82,7 +82,7 @@ struct ProgressView: View {
             case .chart:
                 chartCard(history)
                 RecordsCard(history: history, programID: selectedProgramID)
-                LiftsCard(history: history, programID: selectedProgramID, range: $range, showsTrend: false)
+                LiftsCard(history: history, programID: selectedProgramID, range: $range)
             }
         }
     }

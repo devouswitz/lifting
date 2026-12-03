@@ -53,74 +53,6 @@ private func spokenSet(_ set: LiftSet, mode: ExerciseMode, unit: WeightUnit) -> 
     return "\(spokenWeight(set.weight ?? 0, unit: unit)) for \(set.reps)"
 }
 
-// MARK: Trend line
-
-/// A lift's trend on its own scale: small enough for forty rows, drawn as shapes rather than a chart.
-struct TrendLine: View {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.palette) private var palette
-    let points: [LiftPoint]
-    /// The lift's best regular point in all history.
-    let best: LiftPoint?
-    /// The last point is the best ever.
-    let atBest: Bool
-
-    var body: some View {
-        GeometryReader { geometry in
-            let plotted = Self.thinned(points)
-            let color = progressColor(0, scheme: scheme)
-            let size = geometry.size
-            if plotted.count == 1 {
-                dot(atBest ? palette.best : color, size: atBest ? 6 : 5).position(x: size.width - 3, y: size.height / 2)
-            } else if let first = plotted.first, let last = plotted.last {
-                let scale = Scale(points: plotted, size: size, first: first.date, last: last.date)
-                Path { path in
-                    for (index, point) in plotted.enumerated() {
-                        if index == 0 { path.move(to: scale.position(point)) } else { path.addLine(to: scale.position(point)) }
-                    }
-                }.stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                if !atBest, let best, best.date >= first.date, best.date <= last.date {
-                    dot(palette.best, size: 4).position(scale.position(best))
-                }
-                dot(atBest ? palette.best : color, size: atBest ? 6 : 5).position(scale.position(last))
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    private func dot(_ color: Color, size: CGFloat) -> some View { Circle().fill(color).frame(width: size, height: size) }
-
-    private struct Scale {
-        let low: Double, high: Double, start: Date, span: TimeInterval, size: CGSize
-        init(points: [LiftPoint], size: CGSize, first: Date, last: Date) {
-            let values = points.map(\.value)
-            let minimum = values.min() ?? 0, maximum = values.max() ?? 0
-            let padding = (maximum - minimum) * 0.12
-            low = minimum - padding; high = maximum + padding
-            start = first; span = last.timeIntervalSince(first); self.size = size
-        }
-        func position(_ point: LiftPoint) -> CGPoint {
-            // Inset by the largest dot's radius so dots at the edges are not clipped.
-            let inset: CGFloat = 3
-            let x = span > 0 ? inset + (size.width - 2 * inset) * point.date.timeIntervalSince(start) / span : size.width - inset
-            let y = high > low ? inset + (size.height - 2 * inset) * (1 - (point.value - low) / (high - low)) : size.height / 2
-            return CGPoint(x: x, y: y)
-        }
-    }
-
-    /// Past 48 points, each of 48 equal slices of time keeps its highest value.
-    static func thinned(_ points: [LiftPoint]) -> [LiftPoint] {
-        guard points.count > 48, let first = points.first?.date, let last = points.last?.date, last > first else { return points }
-        let span = last.timeIntervalSince(first)
-        var slices: [Int: LiftPoint] = [:]
-        for point in points {
-            let slice = min(47, Int(point.date.timeIntervalSince(first) / span * 48))
-            if slices[slice].map({ point.value > $0.value }) ?? true { slices[slice] = point }
-        }
-        return slices.keys.sorted().compactMap { slices[$0] }
-    }
-}
-
 // MARK: Lift row
 
 /// How the Lifts list is ordered.
@@ -162,27 +94,22 @@ enum LiftSort: String, CaseIterable, Identifiable {
     }
 }
 
-/// One lift: its name and latest set, a small trend, and its change over the range.
+/// One lift: its name and latest set, and its change over the range.
 struct LiftRowView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let row: LiftRow
     let unit: WeightUnit
     let range: ProgressRange
-    var showsTrend = true
     var sort: LiftSort = .recent
-    @ScaledMetric(relativeTo: .caption) private var trendWidth = 64.0
-    @ScaledMetric(relativeTo: .caption) private var trendHeight = 28.0
     @ScaledMetric(relativeTo: .subheadline) private var trailingWidth = 78.0
 
     private var series: LiftSeries { row.series }
-    private var atBest: Bool { series.sinceBest == 0 && row.points.last?.id == series.latestPoint?.id }
 
     var body: some View {
         Group {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 8) {
                     title
-                    if showsTrend { TrendLine(points: row.points, best: series.best, atBest: atBest).frame(height: 36) }
                     HStack(spacing: 8) {
                         Text(changeText).font(.subheadline.weight(.semibold)).monospacedDigit()
                         if let detail = detailText { Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit() }
@@ -193,7 +120,6 @@ struct LiftRowView: View {
             } else {
                 HStack(spacing: 12) {
                     title.frame(maxWidth: .infinity, alignment: .leading)
-                    if showsTrend { TrendLine(points: row.points, best: series.best, atBest: atBest).frame(width: trendWidth, height: trendHeight) }
                     VStack(alignment: .trailing, spacing: 4) {
                         Text(changeText).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(row.change == nil ? .tertiary : .primary)
                         Text(detailText ?? " ").font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -362,14 +288,13 @@ struct RecordsScreen: View {
 
 // MARK: Lifts card
 
-/// Every logged lift with its trend and change over the range, sortable and searchable.
+/// Every logged lift with its change over the range, sortable and searchable.
 struct LiftsCard: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) private var palette
     let history: ProgressHistory
     let programID: UUID?
     @Binding var range: ProgressRange
-    var showsTrend = true
     @AppStorage("progress.liftSort") private var sort = LiftSort.recent
     @State private var search = ""
 
@@ -400,7 +325,7 @@ struct LiftsCard: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(rows) { row in
                         NavigationLink { ExerciseProgress(exerciseID: row.id, programID: programID) } label: {
-                            LiftRowView(row: row, unit: store.data.settings.unit, range: range, showsTrend: showsTrend, sort: sort)
+                            LiftRowView(row: row, unit: store.data.settings.unit, range: range, sort: sort)
                         }
                         .buttonStyle(.plain)
                         .contextMenu { Button("Hide from Progress", systemImage: "eye.slash") { store.setHiddenFromProgress(row.id, true) } }
