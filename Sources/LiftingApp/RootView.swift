@@ -138,7 +138,8 @@ struct ResumeBar: View {
                     HStack(spacing: 12) {
                         Image(systemName: "figure.strengthtraining.traditional").font(.body.weight(.semibold)).foregroundStyle(palette.action)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(store.data.title(for: session)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                            // The day's own name; the program's name before it would be cut off beside a rest.
+                            Text(session.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                             Text("\(session.pausedAt != nil ? "Paused · " : WorkoutReminder.isOverdue(session, at: context.date) ? "Still running · " : "")\(clockText(session.duration(at: context.date)))  \(session.completedSets) of \(session.totalSets) sets").font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                         }
                         Spacer(minLength: 8)

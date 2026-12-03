@@ -193,11 +193,14 @@ final class AppStore: ObservableObject {
     func start(_ routine: Routine) { perform { try $0.start(routineID: routine.id) }; if data.activeSession != nil { closingSession = nil; workoutPresented = true } }
     func emptyWorkout() { perform { d in guard d.activeSession == nil else { return }; d.activeSession = Session(name: Session.unplannedName) }; closingSession = nil; workoutPresented = true }
     /// Saves the workout and opens it on Train, where Back returns to the first screen.
-    /// A forgotten workout ends when it was last touched instead of now.
-    func finish(forgotten: Bool = false) {
+    /// A forgotten workout ends when it was last touched instead of now. `end` is when Finish was tapped, so the
+    /// time spent on the Finish sheet is not counted; a set logged after it moves the end to that set.
+    func finish(forgotten: Bool = false, at end: Date? = nil) {
         commitPendingText()
         let ending = workoutPresented ? data.activeSession : nil
-        guard let id = data.activeSession?.id, perform({ try forgotten ? $0.finishForgotten() : $0.finish() }) else { return }
+        let lastSet = data.activeSession?.exercises.flatMap(\.sets).compactMap(\.completedAt).max() ?? .distantPast
+        let now = max(end ?? Date(), lastSet)
+        guard let id = data.activeSession?.id, perform({ try forgotten ? $0.finishForgotten() : $0.finish(now: now) }) else { return }
         closingSession = ending
         workoutPresented = false; trainPath = NavigationPath([SessionRoute(id: id)]); trainRevision += 1; scheduleHealthCheck()
         #if os(iOS)
@@ -280,8 +283,7 @@ final class AppStore: ObservableObject {
             // Weight and estimated 1RM records are announced; a reps record gets its outline star on the set only.
             if let item = data.activeSession?.exercises.first(where: { $0.sets.contains { $0.id == setID } }), let set = item.sets.first(where: { $0.id == setID }),
                let kind = recordKind(set), kind != .reps {
-                let load = loadText(set.weight, mode: item.mode, unit: data.settings.unit).map { $0 == "BW" ? $0 : "\($0) \(data.settings.unit.rawValue)" } ?? ""
-                announce("Record: \(item.name) \(load) × \(set.reps ?? 0)", symbol: "star.fill", role: .best)
+                announce("Record: \(item.name) \(setText(weight: set.weight, reps: set.reps ?? 0, mode: item.mode, unit: data.settings.unit))", symbol: "star.fill", role: .best)
             }
             // Scroll only when focus moves to another exercise, so rows stay put while logging the same one.
             if data.activeSession?.linkTitle(for: exerciseID) != nil, let target = data.activeSession?.exercises.first(where: { $0.collapsed == false }), target.id != exerciseID {

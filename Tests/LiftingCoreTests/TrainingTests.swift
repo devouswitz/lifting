@@ -4044,4 +4044,26 @@ extension TrainingTests {
         try data.toggleSet(exerciseID: squat.id, setID: squat.sets[2].id)
         XCTAssertTrue(data.records(inRunning: data.activeSession!) { data.liftSessions(exerciseID: $0) }.isEmpty)
     }
+
+    func testSetBeforeADropHasNoRestUnlessItHasItsOwn() throws {
+        let lift = Exercise(name: "Curl", equipment: "Dumbbell")
+        let plan = Variant(exerciseID: lift.id, label: "Day", workingWeight: 20, restSeconds: 90,
+                           sets: [SetPlan(reps: 10, repCeiling: nil), SetPlan(reps: 10, repCeiling: nil)] + SetTechniques.drops(workingWeight: 20, rounding: 1))
+        var (data, day) = oneDayLibrary([lift], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        XCTAssertFalse(item.dropFollows(item.sets[0])); XCTAssertTrue(item.dropFollows(item.sets[1]))
+        let now = Date(timeIntervalSince1970: 3_000_000)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(90))
+        // The planned drop follows the second set straight away.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: now)
+        XCTAssertNil(data.restDeadline)
+        // A rest given to that set is kept.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: now)
+        data.activeSession!.exercises[0].sets[1].plan.restSeconds = 15
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(15))
+        XCTAssertFalse(data.activeSession!.exercises[0].dropFollows(data.activeSession!.exercises[0].sets[1]))
+    }
 }

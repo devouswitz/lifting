@@ -267,12 +267,18 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
         guard mode != .bodyweight else { return workingWeight ?? fallback }
         return sets.first(where: { $0.plan.kind != .warmup && $0.plan.load != .none })?.weight ?? workingWeight ?? fallback
     }
-    /// Rest after a logged set: its own rest, else warm-up rest, else the longer rest after a missed target
-    /// when one is set, else the exercise's rest.
+    /// Rest after a logged set: its own rest, else warm-up rest, else none before a drop, else the longer rest
+    /// after a missed target when one is set, else the exercise's rest.
     public func rest(after set: LoggedSet, settings: Settings) -> Int {
         if let own = set.plan.restSeconds { return own }
         if set.plan.kind == .warmup { return warmupRestSeconds ?? settings.warmupRestDefault }
+        if dropFollows(set) { return 0 }
         return max(restSeconds, failRest(after: set, settings: settings) ?? 0)
+    }
+    /// A drop comes straight after the set before it, so that set has no rest unless it was given its own.
+    public func dropFollows(_ set: LoggedSet) -> Bool {
+        guard set.plan.restSeconds == nil, set.plan.kind != .warmup, let index = sets.firstIndex(where: { $0.id == set.id }) else { return false }
+        return sets.indices.contains(index + 1) && sets[index + 1].plan.kind == .drop
     }
     /// The longer rest after a set logged below its target. A MYO mini-set that falls short ends its cluster
     /// as planned, and drops chain without rest, so neither counts as a miss here.

@@ -1,5 +1,8 @@
 import SwiftUI
 import LiftingCore
+#if os(iOS)
+import UIKit
+#endif
 
 /// Where a card sits among its siblings: hold the header and drag to reorder; Move Up/Down stay available to assistive tech.
 struct CardOrder {
@@ -72,6 +75,24 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
             if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
             status()
         }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+    }
+}
+
+/// A destructive menu row. A menu draws every icon in its tint, so this icon is drawn red to match its title.
+struct DestructiveMenuButton: View {
+    let title: String
+    let systemImage: String
+    let action: () -> Void
+    var body: some View {
+        Button(role: .destructive, action: action) { Label { Text(title) } icon: { icon } }
+    }
+    @ViewBuilder private var icon: some View {
+        #if os(iOS)
+        if let image = UIImage(systemName: systemImage)?.withTintColor(.systemRed, renderingMode: .alwaysOriginal) { Image(uiImage: image) }
+        else { Image(systemName: systemImage) }
+        #else
+        Image(systemName: systemImage)
+        #endif
     }
 }
 

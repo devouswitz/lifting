@@ -120,17 +120,9 @@ final class WorkoutActivity {
 /// "Set 3 of 4 · 185 lb × 8", "Warm-up 1 of 2 · 95 lb × 10", "Set 1 of 1 · 20:00". A range or AMRAP set shows
 /// `fill`, the count Complete Set will log, as its reps box does in grey; without one, its target.
 func nextSetText(_ next: NextSet, unit: WeightUnit, fill: Int? = nil) -> String {
-    let set = next.set
-    var parts = ["\(set.plan.kind == .warmup ? "Warm-up" : "Set") \(next.number) of \(next.count)"]
-    let reps = set.reps.map(String.init) ?? fill.map(String.init) ?? set.plan.repTarget.map(displayTarget)
-    let load = loadText(set.weight, mode: next.exercise.mode, unit: unit).map { $0 == "BW" ? $0 : "\($0) \(unit.rawValue)" }
-    if next.exercise.mode == .cardio {
-        parts += [set.seconds.map(clockText), set.meters.map(distanceText)].compactMap { $0 }
-    } else if let reps {
-        parts.append([load, reps].compactMap { $0 }.joined(separator: " × "))
-    } else {
-        parts += [load, set.seconds.map(clockText)].compactMap { $0 }
-    }
-    return parts.joined(separator: " · ")
+    var set = next.set
+    if set.reps == nil { set.reps = fill }
+    let shown = setText(set, mode: next.exercise.mode, unit: unit, rpe: false)
+    return ["\(set.plan.kind == .warmup ? "Warm-up" : "Set") \(next.number) of \(next.count)", shown].filter { !$0.isEmpty }.joined(separator: " · ")
 }
 #endif

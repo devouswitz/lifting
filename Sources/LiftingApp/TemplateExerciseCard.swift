@@ -104,7 +104,7 @@ struct TemplateExerciseCard: View {
         }
         if let remove {
             Divider()
-            Button("Remove Exercise", systemImage: "trash", role: .destructive, action: remove)
+            DestructiveMenuButton(title: "Remove Exercise", systemImage: "trash", action: remove)
         }
     }
 

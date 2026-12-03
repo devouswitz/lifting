@@ -14,6 +14,8 @@ struct WorkoutView: View {
     @State private var rows = RowFrames()
     @State private var adding = false
     @State private var finishing = false
+    /// When Finish was tapped: the sheet's duration and the saved workout's end, so the two agree.
+    @State private var finishedAt = Date()
     @State private var discard = false
     @State private var cancelling = false
     @State private var sessionNotes = false
@@ -70,7 +72,7 @@ struct WorkoutView: View {
             .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in store.perform { data in for exercise in exercises { try data.addExerciseToSession(exercise.id) } } }).environmentObject(store).sheetSize() }
             .sheet(isPresented: $warmups) { WarmupsSheet().environmentObject(store).sheetSize() }
             .sheet(isPresented: $finishing) { finishSheet }
-            .alert("Cancel this workout?", isPresented: $cancelling) {
+            .alert("Discard this workout?", isPresented: $cancelling) {
                 Button("Discard Workout", role: .destructive) { store.discard() }
                 Button("Keep Workout", role: .cancel) {}
             } message: { Text("Logged sets in this workout will not be saved.") }
@@ -114,16 +116,16 @@ struct WorkoutView: View {
         Menu {
             Button(store.data.activeSession?.pausedAt == nil ? "Pause Workout" : "Resume Workout", systemImage: store.data.activeSession?.pausedAt == nil ? "pause" : "play") { store.pauseWorkout(store.data.activeSession?.pausedAt == nil) }
             Button("Name and Note", systemImage: "note.text") { sessionNotes = true }.accessibilityIdentifier("workout.note")
-            Button("Warm-ups for Workout", systemImage: "flame") { warmups = true }
+            Button("Warm-ups…", systemImage: "flame") { warmups = true }
             Divider()
             Button("Collapse All", systemImage: "chevron.up") { store.perform { $0.setAllExercisesExpanded(false) } }.accessibilityIdentifier("workout.collapseAll")
             Button("Expand All", systemImage: "chevron.down") { store.perform { $0.setAllExercisesExpanded(true) } }.accessibilityIdentifier("workout.expandAll")
             Divider()
-            Button("Cancel Workout", systemImage: "xmark", role: .destructive) { cancelling = true }.accessibilityIdentifier("workout.cancel")
+            DestructiveMenuButton(title: "Discard Workout", systemImage: "trash") { cancelling = true }.accessibilityIdentifier("workout.cancel")
         } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Workout options").accessibilityIdentifier("workout.options")
     }
     private var finishButton: some View {
-        Button("Finish") { finishing = true }.fontWeight(.semibold).primaryButtonStyle().accessibilityIdentifier("workout.finish")
+        Button("Finish") { finishedAt = Date(); finishing = true }.fontWeight(.semibold).primaryButtonStyle().accessibilityIdentifier("workout.finish")
     }
     var finishSheet: some View {
         NavigationStack {
@@ -133,7 +135,7 @@ struct WorkoutView: View {
                         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout())
                         layout {
                             MetricTile(value: "\(session.completedSets)", label: "Sets")
-                            MetricTile(value: clockText(session.duration()), label: "Duration")
+                            MetricTile(value: durationText(session.duration(at: finishedAt)), label: "Duration")
                             let total = WorkTotal(session, settings: store.data.settings)
                             MetricTile(value: total.value, label: total.caption)
                         }.padding(.vertical, 4)
@@ -144,14 +146,14 @@ struct WorkoutView: View {
                     Section("Name") { DeferredTextField(title: "Name", value: session.name, accepts: isValidName) { value in store.editActive { $0.name = value } }.accessibilityIdentifier("finish.name") }
                     Section("Workout note") { DeferredTextField(title: "Note", value: session.notes, axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(3...6) }
                     Section {
-                        Button { store.finish(); finishing = false } label: { Text("Save Workout").frame(maxWidth: .infinity, minHeight: 26) }.buttonStyle(AccentButtonStyle()).disabled(session.completedSets == 0).accessibilityIdentifier("workout.save")
+                        Button { store.finish(at: finishedAt); finishing = false } label: { Text("Save Workout").frame(maxWidth: .infinity, minHeight: 26) }.buttonStyle(AccentButtonStyle()).disabled(session.completedSets == 0).accessibilityIdentifier("workout.save")
                             .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                     }
                     Section { Button("Discard Workout", role: .destructive) { discard = true }.frame(maxWidth: .infinity) }
                 }
             }.formStyle(.grouped).navigationTitle("Finish Workout").inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Back") { finishing = false } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { finishing = false } }
             }
             .alert("Discard this workout?", isPresented: $discard) {
                 Button("Discard Workout", role: .destructive) { finishing = false; store.discard() }
@@ -361,13 +363,13 @@ struct WorkoutExerciseCard: View {
             RepeatWarmupsButton(last: last) { store.perform { try $0.applyWarmups(last.sets, toSessionExercises: [exerciseID]) } }
         }
         Button("Warm-ups…", systemImage: "flame") { sheet = .warmups }.disabled(item.mode == .cardio)
-        Button("Edit Saved Prescription", systemImage: "slider.horizontal.3") { sheet = .savedPlan(item.variantID) }
-        Button("Save Changes to Plan", systemImage: "square.and.arrow.down") {
+        Button("Edit Saved Plan", systemImage: "slider.horizontal.3") { sheet = .savedPlan(item.variantID) }
+        Button("Save to Plan", systemImage: "square.and.arrow.down") {
             if store.perform({ try $0.saveSessionPlan(exerciseID) }) { store.announce("Saved \(item.name) to the plan") }
         }
         Button("Plate Calculator", systemImage: "circle.grid.2x1") { sheet = .plates }.disabled(item.mode != .strength)
         Divider()
-        Button("Remove from Workout", systemImage: "trash", role: .destructive) { store.removeExercise(exerciseID) }
+        DestructiveMenuButton(title: "Remove Exercise", systemImage: "trash") { store.removeExercise(exerciseID) }
     }
     private func adder(_ item: SessionExercise) -> SetAdder {
         SetAdder(set: { store.perform { try $0.addSessionSet(to: exerciseID) } }, warmup: addWarmup,

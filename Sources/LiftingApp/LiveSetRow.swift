@@ -42,10 +42,10 @@ struct LiveSetRow: View {
                     let measurements = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
                     measurements {
                         if let previous {
-                            let summary = loggedSetSummary(previous, mode: item.mode, unit: unit)
+                            let summary = setText(previous, mode: item.mode, unit: unit, rpe: false)
                             if stacked { Button("Copy previous: \(summary)") { copy(previous) }.font(.footnote).buttonStyle(.plain) }
                             else {
-                                Button { copy(previous) } label: { Text(previousValue(previous, mode: item.mode)).font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8).frame(width: 64, height: 44) }
+                                Button { copy(previous) } label: { Text(summary).font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(width: 64, height: 44) }
                                     .buttonStyle(.plain).accessibilityLabel("Copy previous: \(summary)")
                             }
                         } else if !stacked { Text("–").foregroundStyle(.tertiary).frame(width: 64, height: 44) }
@@ -92,7 +92,8 @@ struct LiveSetRow: View {
                         }.buttonStyle(.plain).accessibilityLabel("\(set.completedAt == nil ? "Complete" : "Undo") \(palette.title(set.plan).lowercased()) set \(setLabel(item))").accessibilityValue(record == nil ? "" : record == .reps ? "Reps record" : "Record").accessibilityIdentifier("workout.\(exerciseID).\(setID).complete")
                     }
                 }
-                if let rest = set.plan.restSeconds {
+                // A set's own rest, or none before a drop, which follows straight on.
+                if let rest = set.plan.restSeconds ?? (item.dropFollows(set) ? 0 : nil) {
                     // The hit area runs to the row's edge and 6 points above and below the label, behind the values so they keep their taps.
                     Button { open(.rest) } label: {
                         Label(rest == 0 ? "No rest" : "\(clockText(Double(rest))) rest", systemImage: "timer")
@@ -118,7 +119,6 @@ struct LiveSetRow: View {
                             dimmed: value == nil || (field == .weight && set?.weightIsEdited != true && set?.completedAt == nil), caption: caption) { open(field) }
             .accessibilityLabel("\(name), \(field.spokenTitle(mode: item?.mode)), \(value ?? "not set")\(spoken.map { ", \($0)" } ?? "")").accessibilityIdentifier("workout.\(exerciseID).\(setID).\(field.rawValue)")
     }
-    func previousValue(_ set: LoggedSet, mode: ExerciseMode) -> String { lastTimeText(set, mode: mode, unit: store.data.settings.unit) }
     func copy(_ previous: LoggedSet) {
         store.perform { data in
             try data.setLoggedWeight(previous.weight, exerciseID: exerciseID, setID: setID)
@@ -159,7 +159,7 @@ extension AppStore {
         let previous = previousSet(set, in: item)
         // What the lifter needs while entering reps or weight: the target and last time's set.
         let note = field == .reps || field == .weight
-            ? [set.plan.repTarget.map { "Target \(displayTarget($0))" }, previous.map { "Last \(lastTimeText($0, mode: item.mode, unit: unit))" }].compactMap { $0 }.joined(separator: " · ")
+            ? [set.plan.repTarget.map { "Target \(displayTarget($0))" }, previous.map { "Last \(setText($0, mode: item.mode, unit: unit, rpe: false))" }].compactMap { $0 }.joined(separator: " · ")
             : ""
         return field.edit(value: value, context: "\(item.name), set \(setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes))", unit: unit, mode: item.mode,
             previous: adjacentSetID(id, in: item, offset: -1, field: field).map { other in { self.liveEdit(exerciseID: exerciseID, setID: other, field: field) } },
@@ -243,16 +243,6 @@ func repChoices(_ plan: SetPlan, last: Int?) -> [Int] {
     }
     guard plan.amrap, let base = plan.reps ?? last else { return [] }
     return Array(base...(base + 3))
-}
-
-/// Last time's set as the Previous column shows it: "190 × 7", "BW × 12", "8 reps", "20:00".
-func lastTimeText(_ set: LoggedSet, mode: ExerciseMode, unit: WeightUnit) -> String {
-    let load = loadText(set.weight, mode: mode, unit: unit)
-    if let reps = set.reps { return load.map { "\($0) × \(reps)" } ?? "\(reps) reps" }
-    if let target = untypedTarget(set.plan) { return load.map { "\($0) × \(target)" } ?? target }
-    if let seconds = set.seconds { return clockText(seconds) }
-    if let rpe = set.rpe { return "RPE \(number(rpe))" }
-    return load ?? "·"
 }
 
 /// A value in a set row. Workouts and saved days share each field's keypad.
