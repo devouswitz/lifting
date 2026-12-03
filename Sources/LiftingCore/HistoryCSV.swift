@@ -210,6 +210,8 @@ public extension TrainingData {
             else {
                 var copy = variant; copy.id = UUID(); copy.exerciseID = exerciseMap[variant.exerciseID]!
                 copy.substitutionSourceID = nil
+                // Logged history carries no rounding or progression step; start from the library's unit.
+                copy.rounding = settings.unit.defaultRounding; copy.progression.increment = settings.unit.defaultIncrement
                 copy.label = Self.uniqueName(copy.label, among: next.variants.filter { $0.exerciseID == copy.exerciseID }.map(\.label))
                 copy.sets = copy.sets.map { value in var plan = value; plan.id = UUID(); return plan }
                 next.variants.append(copy); variantMap[variant.id] = copy.id

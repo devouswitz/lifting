@@ -2805,4 +2805,39 @@ extension TrainingTests {
         XCTAssertEqual(weights[0], 145, accuracy: 0.01)
         XCTAssertEqual(weights[2], 145, accuracy: 0.01)
     }
+
+    func testKilogramLifterGetsKilogramRoundingIncrementsAndBar() throws {
+        var data = TrainingData.starter()
+        let saved = data.variants
+        data.settings.unit = .kg
+        XCTAssertEqual(data.settings.barWeight, 20, accuracy: 0.01)
+        // Plans already saved keep their own rounding and increments.
+        XCTAssertEqual(data.variants, saved)
+        let bench = Exercise(name: "Floor press", muscle: "Chest", equipment: "Barbell")
+        data.exercises.append(bench)
+        let dayID = data.routines[0].id
+        try data.addExercises([bench.id], to: dayID)
+        let v = data.variants.firstIndex { $0.exerciseID == bench.id }!
+        data.variants[v].setWeight(100, for: data.variants[v].sets[0].id)
+        try data.applyWarmups(WarmupPreset.standard.sets, toVariants: [data.variants[v].id])
+        // 50%, 70% and 85% of 100 kg, on 2.5 kg steps.
+        let warmups = data.variants[v].resolvedWeights.prefix(3).map { $0 ?? 0 }
+        XCTAssertEqual(warmups[0], 50, accuracy: 0.01)
+        XCTAssertEqual(warmups[1], 70, accuracy: 0.01)
+        XCTAssertEqual(warmups[2], 85, accuracy: 0.01)
+        XCTAssertEqual(data.variants[v].progression.increment, 2.5, accuracy: 0.001)
+        // A swap to a new exercise starts in kilograms too.
+        let floor = Exercise(name: "Dumbbell floor press", muscle: "Chest", equipment: "Dumbbell")
+        data.exercises.append(floor)
+        let slot = data.routines[0].slots.last!
+        try data.swapSlotExercise(routineID: dayID, slotID: slot.id, to: floor.id)
+        let swapped = try XCTUnwrap(data.routines[0].slots.last.flatMap { data.variant($0.variantID) })
+        XCTAssertEqual(swapped.rounding, 2.5, accuracy: 0.001)
+        // A bar someone set stays; a bar at the kilogram standard follows a switch back to pounds.
+        data.settings.unit = .lb
+        XCTAssertEqual(WeightUnit.lb.display(data.settings.barWeight), 45, accuracy: 0.01)
+        data.settings.barWeight = WeightUnit.lb.kilograms(35)
+        data.settings.unit = .kg
+        XCTAssertEqual(WeightUnit.lb.display(data.settings.barWeight), 35, accuracy: 0.01)
+    }
 }

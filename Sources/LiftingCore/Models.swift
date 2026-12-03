@@ -5,6 +5,11 @@ public enum WeightUnit: String, Codable, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
     public func kilograms(_ value: Double) -> Double { self == .kg ? value : value * 0.45359237 }
     public func display(_ kilograms: Double) -> Double { self == .kg ? kilograms : kilograms / 0.45359237 }
+    /// Starting values for new plans and the bar: 2.5 lb rounding, 5 lb steps and a 45 lb bar,
+    /// or 2.5 kg rounding, 2.5 kg steps and a 20 kg bar.
+    public var defaultRounding: Double { self == .kg ? 2.5 : kilograms(2.5) }
+    public var defaultIncrement: Double { self == .kg ? 2.5 : kilograms(5) }
+    public var defaultBar: Double { self == .kg ? 20 : kilograms(45) }
 }
 
 public enum ExerciseMode: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -315,14 +320,17 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
 }
 
 public struct Settings: Codable, Equatable, Sendable {
-    public var unit: WeightUnit = .lb
+    public var unit: WeightUnit = .lb {
+        // A bar still at the other unit's standard follows the switch; a bar someone set stays.
+        didSet { if unit != oldValue, sameWeight(barWeight, oldValue.defaultBar) { barWeight = unit.defaultBar } }
+    }
     /// Nil follows the region: miles in the US, kilometers elsewhere.
     public var distanceUnit: DistanceUnit?
     public var theme: String = "system"
     public var autoRest: Bool = true
     public var haptics: Bool = true
     public var keepAwake: Bool = true
-    public var barWeight: Double = WeightUnit.lb.kilograms(45)
+    public var barWeight: Double = WeightUnit.lb.defaultBar
     public var platesLB: [Double] = [45, 35, 25, 10, 5, 2.5]
     public var platesKG: [Double] = [25, 20, 15, 10, 5, 2.5, 1.25]
     public var lastBackupAt: Date?
