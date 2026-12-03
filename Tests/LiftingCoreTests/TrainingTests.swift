@@ -1271,7 +1271,8 @@ final class TrainingTests: XCTestCase {
         try data.applyTechnique(to: item.id, plans: plans, isDrop: false, replaceRemaining: true, saveFuture: true)
         XCTAssertEqual(data.activeSession!.exercises[e].sets.count, 5)
         XCTAssertNotNil(data.activeSession!.exercises[e].sets[0].completedAt)
-        XCTAssertEqual(data.variant(item.variantID)!.sets.count, 4)
+        // The day keeps the working set logged before the cluster, as today does.
+        XCTAssertEqual(data.variant(item.variantID)!.sets.count, 5)
         XCTAssertEqual(data.variant(otherID), other)
         try data.addSessionSet(to: item.id)
         XCTAssertEqual(data.activeSession!.exercises[e].sets.count, 6)
@@ -2746,5 +2747,19 @@ extension TrainingTests {
         XCTAssertEqual(rebuilt.workingWeight, 0)
         try target.start(routineID: target.activeProgram!.dayIDs[0])
         XCTAssertEqual(target.activeSession!.exercises[0].sets.map(\.weight), [-20, -20, -20])
+    }
+
+    func testMyoReplacingRemainingWorkSavedToDayKeepsLoggedWork() throws {
+        let raise = Exercise(name: "Lateral raise", muscle: "Shoulders", equipment: "Dumbbell")
+        let plan = Variant(exerciseID: raise.id, label: "Day", workingWeight: 8, sets: (0..<3).map { _ in SetPlan(reps: 12, repCeiling: nil) })
+        var (data, day) = oneDayLibrary([raise], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        // One working set done; the remaining two become a MYO cluster, today and in the day.
+        try data.applyTechnique(to: item.id, plans: TechniqueDefaults().plans(.myo), isDrop: false, replaceRemaining: true, saveFuture: true)
+        let today = data.activeSession!.exercises[0].sets.map(\.plan.kind)
+        XCTAssertEqual(today, [.working, .myoActivation, .myoMini, .myoMini, .myoMini, .myoMini])
+        XCTAssertEqual(data.variants[0].sets.map(\.kind), today)
     }
 }

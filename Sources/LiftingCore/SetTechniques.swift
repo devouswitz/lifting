@@ -128,6 +128,8 @@ public extension TrainingData {
         let old = activeSession!.exercises[e]
         let currentLoad = old.workingLoad(fallback: variants[v].workingWeight)
         let base = isDrop ? (old.sets.last(where: { $0.completedAt != nil && $0.plan.kind != .warmup })?.weight ?? old.sets.last(where: { $0.plan.kind != .warmup })?.weight ?? currentLoad) : currentLoad
+        // Only the work still to do is replaced; sets already logged today stay, here and in the day.
+        let replaced = Set(old.sets.filter { $0.completedAt == nil && $0.plan.kind != .warmup }.map(\.plan.id))
         if replaceRemaining { activeSession!.exercises[e].sets.removeAll { $0.completedAt == nil && $0.plan.kind != .warmup } }
         if isDrop, let last = activeSession!.exercises[e].sets.indices.last { activeSession!.exercises[e].sets[last].plan.restSeconds = 0; restDeadline = nil }
         var liveVariant = variants[v]; liveVariant.workingWeight = base; liveVariant.rounding = old.roundingIncrement ?? variants[v].rounding
@@ -135,7 +137,7 @@ public extension TrainingData {
         if old.mode == .bodyweight { for p in adjusted.indices { adjusted[p].load = .none } }
         activeSession!.exercises[e].sets.append(contentsOf: adjusted.map { LoggedSet(plan: $0, variant: liveVariant) })
         if saveFuture {
-            if replaceRemaining { variants[v].sets.removeAll { $0.kind != .warmup } }
+            if replaceRemaining { variants[v].sets.removeAll { replaced.contains($0.id) } }
             if isDrop, let last = variants[v].sets.indices.last { variants[v].sets[last].restSeconds = 0 }
             variants[v].sets.append(contentsOf: adjusted)
         }
