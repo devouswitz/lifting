@@ -40,10 +40,11 @@ public extension Variant {
         }
     }
 
-    /// Progression changes matching anchors as well as the legacy base.
+    /// Progression changes matching anchors as well as the legacy base. A typed weight matches when it is the
+    /// same load, as `finish` judges it, even if it differs from the progressed one in the last bit.
     mutating func progressWeight(to weight: Double) {
         let previous = referenceWeight
-        for index in sets.indices where sets[index].load == .working && sets[index].weightOverride == previous {
+        for index in sets.indices where sets[index].load == .working && sets[index].weightOverride.map({ sameWeight($0, previous) }) == true {
             sets[index].weightOverride = weight
         }
         workingWeight = weight

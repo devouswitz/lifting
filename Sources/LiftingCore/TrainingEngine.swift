@@ -102,7 +102,7 @@ public extension TrainingData {
             let sets = item.sets.filter { $0.plan.kind == .working || $0.plan.kind == .failure }
             guard !sets.isEmpty, item.sets.filter({ $0.plan.kind != .warmup }).allSatisfy({ $0.completedAt != nil }),
                   sets.allSatisfy({ ($0.reps != nil || $0.plan.amrap) && $0.weight != nil && $0.plan.load == .working }),
-                  sets.allSatisfy({ abs(($0.weight ?? 0) - reference) < 0.001 }) else { continue }
+                  sets.allSatisfy({ sameWeight($0.weight ?? 0, reference) }) else { continue }
             let mode = variants[v].progression.mode
             func target(_ plan: SetPlan) -> Int { mode == .double ? (plan.repCeiling ?? plan.reps ?? 1) : (plan.reps ?? 1) }
             // AMRAP sets count as done when completed; a logged count only has to reach the goal.
@@ -118,9 +118,7 @@ public extension TrainingData {
                 else { variants[v].progression.failures = 0 }
                 let limit = variants[v].progression.deloadAfter
                 if limit > 0 && variants[v].progression.failures >= limit {
-                    let target = reference * (1 - variants[v].progression.deloadPercent / 100)
-                    let step = variants[v].rounding
-                    variants[v].progressWeight(to: step > 0 ? floor(target / step) * step : target)
+                    variants[v].progressWeight(to: roundDown(reference * (1 - variants[v].progression.deloadPercent / 100), to: variants[v].rounding))
                     variants[v].progression.failures = 0
                 }
             }

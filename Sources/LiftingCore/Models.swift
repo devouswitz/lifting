@@ -113,8 +113,7 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         case .working: return weightOverride ?? working
         case .fixed: return fixedWeight
         case .percent:
-            let result = working * percent / 100
-            return increment > 0 ? floor((result + 0.000001) / increment) * increment : result
+            return roundDown(working * percent / 100, to: increment)
         }
     }
 }

@@ -2762,4 +2762,47 @@ extension TrainingTests {
         XCTAssertEqual(today, [.working, .myoActivation, .myoMini, .myoMini, .myoMini, .myoMini])
         XCTAssertEqual(data.variants[0].sets.map(\.kind), today)
     }
+
+    func testDeloadKeepsWholePoundIncrements() throws {
+        let lb = WeightUnit.lb
+        let squat = Exercise(name: "Squat", muscle: "Legs", equipment: "Barbell")
+        var plan = Variant(exerciseID: squat.id, label: "Day", workingWeight: lb.kilograms(150), sets: (0..<3).map { _ in SetPlan(reps: 5, repCeiling: nil) })
+        plan.progression.mode = .linear; plan.progression.deloadAfter = 1; plan.progression.deloadPercent = 10
+        var (data, day) = oneDayLibrary([squat], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        for index in item.sets.indices {
+            data.activeSession!.exercises[0].sets[index].reps = 3
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[index].id)
+        }
+        try data.finish()
+        // 10% off 150 lb is 135 lb, already a multiple of the 2.5 lb increment.
+        XCTAssertEqual(lb.display(data.variants[0].workingWeight), 135, accuracy: 0.01)
+    }
+
+    func testProgressionMovesATypedSetThatMatchesTheWorkingWeight() throws {
+        let lb = WeightUnit.lb
+        let press = Exercise(name: "Press", muscle: "Shoulders", equipment: "Barbell")
+        var plan = Variant(exerciseID: press.id, label: "Day", workingWeight: lb.kilograms(135), sets: (0..<3).map { _ in SetPlan(reps: 5, repCeiling: nil) })
+        plan.progression.mode = .linear
+        var (data, day) = oneDayLibrary([press], [plan])
+        func workout(retypeLastSet: Bool) throws {
+            try data.start(routineID: day.id)
+            let item = data.activeSession!.exercises[0]
+            if retypeLastSet {
+                // The keypad shows 140 for the last set; the lifter types 140 and saves the day.
+                let shown = (lb.display(item.sets[2].weight!) * 100).rounded() / 100
+                try data.setLoggedWeight(lb.kilograms(shown), exerciseID: item.id, setID: item.sets[2].id)
+                try data.saveSessionPlan(item.id)
+            }
+            for set in data.activeSession!.exercises[0].sets { try data.toggleSet(exerciseID: item.id, setID: set.id) }
+            try data.finish()
+        }
+        try workout(retypeLastSet: false)
+        XCTAssertEqual(lb.display(data.variants[0].workingWeight), 140, accuracy: 0.001)
+        try workout(retypeLastSet: true)
+        let weights = data.variants[0].resolvedWeights.map { lb.display($0 ?? 0) }
+        XCTAssertEqual(weights[0], 145, accuracy: 0.01)
+        XCTAssertEqual(weights[2], 145, accuracy: 0.01)
+    }
 }
