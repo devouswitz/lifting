@@ -123,7 +123,7 @@ struct CSVImportPreview: View {
                                 ForEach(session.exercises) { exercise in
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text(exercise.name).font(.headline)
-                                        Text(loggedExerciseSummary(exercise, unit: store.data.settings.unit)).font(.subheadline).monospacedDigit()
+                                        Text(setsText(exercise, unit: store.data.settings.unit)).font(.subheadline).monospacedDigit()
                                         if !exercise.notes.isEmpty { Text(exercise.notes).font(.caption).foregroundStyle(.secondary) }
                                     }
                                 }

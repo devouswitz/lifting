@@ -35,7 +35,7 @@ struct TrainView: View {
                 Button { store.emptyWorkout() } label: { Label("Start Empty Workout", systemImage: "plus") }
                     .buttonStyle(FieldButtonStyle()).disabled(store.data.activeSession != nil).accessibilityIdentifier("train.empty")
             }
-            .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24).readableWidth()
+            .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24 + tabBarRoom).readableWidth()
         }
         .background(palette.background)
         .navigationTitle("Train")

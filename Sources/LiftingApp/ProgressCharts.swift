@@ -54,6 +54,8 @@ struct ProgressLineChart: View {
     /// What the chart is called aloud, such as "Estimated 1RM for Bench press".
     var title: String? = nil
     var emptyText = "No logged values in this range."
+    /// Shown under the chart while no session is selected; a selection's readout takes its place.
+    var footer: AnyView? = nil
     @State private var selectedDate: Date?
     private var bars: Bool { barMetrics.contains(metric) }
     private var endLabels: Bool { labelsLineEnds && !bars && tracks.count <= 4 }
@@ -121,7 +123,12 @@ struct ProgressLineChart: View {
                         }
                     }
                 }
-                if let first = selected.first { selectionPanel(first, selected) }
+                if let footer {
+                    ZStack(alignment: .topLeading) {
+                        footer.opacity(selected.isEmpty ? 1 : 0).accessibilityHidden(!selected.isEmpty).allowsHitTesting(selected.isEmpty)
+                        if let first = selected.first { selectionPanel(first, selected) }
+                    }
+                } else if let first = selected.first { selectionPanel(first, selected) }
             }
             // A selection belongs to the lines it was made on.
             .onChange(of: tracks.map(\.id)) { _, _ in selectedDate = nil }
@@ -133,7 +140,7 @@ struct ProgressLineChart: View {
 
     private func selectionPanel(_ first: ProgressChartDatum, _ selected: [ProgressChartDatum]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(first.date, format: .dateTime.month(.abbreviated).day().year().hour().minute())
+            Text(first.date, format: .dateTime.month(.abbreviated).day().year())
                 .font(.caption).foregroundStyle(.secondary)
             ForEach(selected) { point in
                 if let track = tracks.first(where: { $0.id == point.trackID }) {
@@ -294,7 +301,7 @@ struct ProgressLineChart: View {
             guard let first = track.regularPoints.first, let last = track.regularPoints.last, last.id != first.id else { return nil }
             let difference = last.value - first.value
             guard difference != 0 else { return "no change since \(first.date.formatted(.dateTime.month(.wide).day()))" }
-            let share = first.value != 0 && !metric.lowerIsBetter ? ", \(number(abs(difference / first.value * 100), decimals: 1)) percent" : ""
+            let share = first.value != 0 && !metric.lowerIsBetter ? ", \(number(abs(difference / first.value * 100), decimals: 0)) percent" : ""
             return "\(difference > 0 ? "up" : "down") \(value(abs(difference)))\(share), since \(first.date.formatted(.dateTime.month(.wide).day()))"
         }
         if tracks.count == 1, let track = tracks.first, let latest = track.regularPoints.last {
@@ -323,7 +330,7 @@ struct ProgressStatistics: View {
             HStack(alignment: .top, spacing: 12) {
                 stat("Latest", value: format(track.regularPoints.last?.value ?? 0))
                 stat(metric == .rpe ? "Peak" : "Best", value: format(best(track)), color: palette.best)
-                stat("Change", value: changeText(track))
+                stat(percentChange(track).map { "Change, \($0)" } ?? "Change", value: track.regularPoints.count > 1 ? format(change(track), signed: true) : "–")
                 if metric != .rpe, let since = sinceBest(track) { stat("Since best", value: since == 0 ? "Now" : "\(since)") }
             }
         } else {
@@ -340,9 +347,9 @@ struct ProgressStatistics: View {
                         Text(track.shortLabel).font(.caption.weight(.medium))
                         Text(format(track.regularPoints.last?.value ?? 0))
                         Text(format(best(track))).foregroundStyle(palette.best)
-                        Text(track.regularPoints.count > 1 ? format(change(track), signed: true) : "–")
+                        Text(changeText(track))
                     }
-                    .font(.subheadline).monospacedDigit()
+                    .font(.subheadline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -352,12 +359,16 @@ struct ProgressStatistics: View {
     private func full(_ track: ProgressTrack) -> ProgressTrack { allTime.first { $0.id == track.id } ?? track }
     /// Light days are left out, so a deload is never the latest result or the change.
     private func change(_ track: ProgressTrack) -> Double { (track.regularPoints.last?.value ?? 0) - (track.regularPoints.first?.value ?? 0) }
-    /// "+15 · +8.6%" for levels; amounts and pace read as a plain difference.
+    /// The change as a percentage, for levels (estimate, weight, most reps); amounts and pace have none.
+    private func percentChange(_ track: ProgressTrack) -> String? {
+        guard track.regularPoints.count > 1, [.estimatedMax, .weight, .topReps].contains(metric), let first = track.regularPoints.first?.value, first > 0 else { return nil }
+        return percentText(change(track) / first)
+    }
+    /// "+15 lb · +8%" for levels; amounts and pace read as a plain difference with their unit.
     private func changeText(_ track: ProgressTrack) -> String {
-        guard track.regularPoints.count > 1, let first = track.regularPoints.first?.value else { return "–" }
+        guard track.regularPoints.count > 1 else { return "–" }
         let difference = format(change(track), signed: true)
-        guard [.estimatedMax, .weight, .topReps].contains(metric), first > 0 else { return difference }
-        return "\(difference) · \(percentText(change(track) / first))"
+        return percentChange(track).map { "\(difference) · \($0)" } ?? difference
     }
     /// The best in all history; peak RPE stays within the range.
     private func best(_ track: ProgressTrack) -> Double {
@@ -369,19 +380,23 @@ struct ProgressStatistics: View {
         let points = source.points.map { LiftPoint(id: $0.id, date: $0.date, value: $0.value, light: source.light.contains($0.id)) }
         return TrainingData.sessionsSinceBest(points, lowerIsBetter: metric.lowerIsBetter)
     }
-    /// Pace reads as m:ss, a faster change shown with a minus sign.
+    /// A value with its unit ("216 lb", "12 reps", "5:24 /km"; RPE alone). Pace reads as m:ss, a faster change
+    /// shown with a minus sign.
     private func format(_ value: Double, signed: Bool = false) -> String {
-        guard signed else { return progressNumber(value, metric: metric) }
         let text = progressNumber(abs(value), metric: metric)
         // Below the precision shown, a change reads as none.
-        guard text != "0", text != "0:00" else { return text }
-        return value > 0 ? "+\(text)" : value < 0 ? "−\(text)" : text
+        let shown = text == "0" || text == "0:00" ? text : value < 0 ? "−" + text : signed ? "+" + text : text
+        switch metric {
+        case .rpe: return shown
+        case .pace: return "\(shown) /\(DistanceDisplay.unit.rawValue)"
+        default: return "\(shown) \(progressUnit(metric, weightUnit: unit))"
+        }
     }
     private func stat(_ title: String, value: String, color: Color = .primary) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(value).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(color)
                 .minimumScaleFactor(0.6).lineLimit(1)
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
