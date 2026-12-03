@@ -3225,4 +3225,27 @@ extension TrainingTests {
         older.sessions[0].id = earlier
         XCTAssertEqual(try older.importHistory(ExternalHistoryCSV.decode(bytes, options: options)), 0)
     }
+
+    func testHealthRemovesItsOwnCopyWhenSyncDeletesTheSession() throws {
+        var (data, id, start) = try healthLibrary()
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start.addingTimeInterval(-86_400))
+        let copy = HealthWorkout(start: start, end: start.addingTimeInterval(70 * 60), sourceName: "Setform", isOwn: true, sessionID: id, activityName: "Strength training")
+        data.recordSavedHealthWorkout(copy.id, for: id)
+        XCTAssertEqual(data.reconcileHealth([copy], now: start.addingTimeInterval(3 * 3600)).deletions, [])
+        // Another device deleted the workout; the merge removes it here without going through deleteSession.
+        var here = DeviceSyncState(), there = DeviceSyncState()
+        try here.capture(data)
+        var other = try there.merge([here], into: TrainingData())
+        other.sessions.removeAll { $0.id == id }
+        try there.capture(other)
+        data = try here.merge([there], into: data)
+        XCTAssertNil(data.sessions.first { $0.id == id })
+        XCTAssertEqual(data.reconcileHealth([copy], now: start.addingTimeInterval(4 * 3600)).deletions, [copy.id])
+        // It is asked for once, and never reaches the shared folder.
+        XCTAssertEqual(data.reconcileHealth([], now: start.addingTimeInterval(5 * 3600)).deletions, [])
+        // A copy this app saved on another device, for a workout this device never had, is left alone:
+        // its workout may simply not have synced here yet.
+        let elsewhere = HealthWorkout(start: start.addingTimeInterval(86_400), end: start.addingTimeInterval(90_000), sourceName: "Setform", isOwn: true, sessionID: UUID(), activityName: "Strength training")
+        XCTAssertEqual(data.reconcileHealth([elsewhere], now: start.addingTimeInterval(2 * 86_400)).deletions, [])
+    }
 }

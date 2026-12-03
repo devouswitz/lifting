@@ -300,8 +300,12 @@ public extension TrainingData {
             link.savedWorkoutIDs = kept.isEmpty ? nil : kept
             sessions[index].health = link == HealthLink() ? nil : link
         }
-        // Copies whose session is gone or too old to save again are removed only where they repeat another recording.
+        // Copies whose session is gone or too old to save again are removed only where they repeat another recording,
+        // or where this device saved them for a session another device deleted. A copy for a session this device
+        // never had may be another device's, for a workout that has not synced here yet, so it stays.
         for copy in own where !handled.contains(copy.id) && repeats(copy) { plan.deletions.append(copy.id) }
+        for id in healthCopiesToDelete ?? [] where !plan.deletions.contains(id) { plan.deletions.append(id) }
+        healthCopiesToDelete = nil
         return plan
     }
 
@@ -341,6 +345,7 @@ public extension TrainingData {
     var withoutHealthData: TrainingData {
         var copy = self
         for index in copy.sessions.indices { copy.sessions[index].health = nil }
+        copy.healthCopiesToDelete = nil
         return copy
     }
 }

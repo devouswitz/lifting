@@ -91,6 +91,10 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         // Apple Health values never travel through the shared folder; keep this device's own.
         let health = Dictionary(local.sessions.compactMap { session in session.health.map { (session.id, $0) } }, uniquingKeysWith: { first, _ in first })
         result.sessions = try values("session", as: Session.self).map { session in var value = session; value.health = health[session.id]; return value }.sorted { $0.startedAt < $1.startedAt }
+        // Workouts this device saved to Apple Health for sessions another device deleted go too.
+        let remaining = Set(result.sessions.map(\.id))
+        let orphaned = local.sessions.filter { !remaining.contains($0.id) }.flatMap { $0.health?.savedWorkoutIDs ?? [] }
+        if !orphaned.isEmpty { result.healthCopiesToDelete = (local.healthCopiesToDelete ?? []) + orphaned }
         result.historyImports = try next.records.keys.sorted().filter { $0.hasPrefix("import/") }.compactMap { key in
             guard let payload = next.records[key]?.payload else { return nil }
             let value = try decoder.decode(HistoryImportLink.self, from: payload)
