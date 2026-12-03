@@ -84,6 +84,7 @@ struct SettingsView: View {
             } header: { Text("Workout") } footer: {
                 Text("Fill Reps: a range or AMRAP set checked without a count takes last time's reps at the same or a lighter weight, otherwise the bottom of its range or its AMRAP goal. Off leaves it without a count; it then adds nothing to volume, estimated 1RM, records, or progression.")
             }
+            ProgressSettingsSection()
             Section("Plates") {
                 NumberRow("Bar Weight (\(store.data.settings.unit.rawValue))", value: Binding(get: { store.data.settings.barWeight }, set: { value in store.perform { $0.settings.barWeight = value } }), factor: store.data.settings.unit.kilograms(1))
                 NavigationLink { PlateInventoryView() } label: { TileLabel(title: "Plate Sizes", symbol: "circle.circle.fill", color: .gray) }
