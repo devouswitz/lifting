@@ -10,13 +10,14 @@ func setText(weight: Double?, reps: Int, mode: ExerciseMode, unit: WeightUnit) -
     "\(recordWeightText(weight, mode: mode, unit: unit)) × \(reps)"
 }
 
-/// A logged set as one set reads, with what it aimed for when it has no count: "195 lb × 8", "195 lb × 6–8",
-/// "BW × 12", "20:00 · 3.2 km", with "· RPE 8" when one was entered.
+/// A logged set as one set reads: "195 lb × 8", "BW × 12", "20:00 · 3.2 km", with "· RPE 8" when one was
+/// entered. A set still to do shows the range it aims for ("195 lb × 6–8").
 func setText(_ set: LoggedSet, mode: ExerciseMode, unit: WeightUnit, rpe: Bool = true) -> String {
     let load = loadText(set.weight, mode: mode, unit: unit).map { mode == .bodyweight && $0 == "BW" ? $0 : "\($0) \(unit.rawValue)" }
-    let count = set.reps.map(String.init) ?? untypedTarget(set.plan) ?? set.plan.repTarget.map(displayTarget)
+    // A count, else for a set still to do the range it aims for; a set done without a count shows a dash.
+    let count = set.reps.map(String.init) ?? (set.completedAt == nil ? untypedTarget(set.plan) : set.plan.repTarget.map { _ in "–" })
     var parts: [String] = []
-    if let count { parts.append(load.map { "\($0) × \(count)" } ?? "\(count) reps") } else if let load { parts.append(load) }
+    if let count { parts.append(load.map { "\($0) × \(count)" } ?? (count == "–" ? count : "\(count) reps")) } else if let load { parts.append(load) }
     if let seconds = set.seconds { parts.append(clockText(seconds)) }
     if let meters = set.meters { parts.append(distanceText(meters)) }
     if rpe, let value = set.rpe { parts.append("RPE \(number(value))") }
