@@ -3202,4 +3202,27 @@ extension TrainingTests {
         XCTAssertTrue(imported.isEmpty)
         XCTAssertEqual(target.dayTemplates.last?.slots.count, 1)
     }
+
+    func testStrongReimportInAnotherTimeZoneSkipsKnownWorkouts() throws {
+        let saved = NSTimeZone.default
+        defer { NSTimeZone.default = saved }
+        let bytes = CSVCodec.render([
+            ["Date", "Workout Name", "Duration", "Exercise Name", "Set Order", "Weight", "Reps", "Distance", "Seconds", "Notes", "Workout Notes", "RPE"],
+            ["2026-10-18 09:30:00", "Upper", "1h", "Bench press", "1", "135", "5", "", "", "", "", ""]])
+        var options = ExternalHistoryCSV.detect(try CSVCodec.parse(bytes)[0]); options.weightUnit = .lb
+        NSTimeZone.default = TimeZone(identifier: "America/New_York")!
+        var local = TrainingData()
+        XCTAssertEqual(try local.importHistory(ExternalHistoryCSV.decode(bytes, options: options)), 1)
+        // The same file, imported again after travelling.
+        NSTimeZone.default = TimeZone(identifier: "Europe/Berlin")!
+        XCTAssertEqual(try local.importHistory(ExternalHistoryCSV.decode(bytes, options: options)), 0)
+        // A workout an earlier build imported, under the id it gave, is still recognised in the same time zone.
+        NSTimeZone.default = TimeZone(identifier: "America/New_York")!
+        let bundle = try ExternalHistoryCSV.decode(bytes, options: options)
+        let earlier = try XCTUnwrap(bundle.previousSessionIDs[bundle.content.sessions[0].id])
+        var older = TrainingData()
+        XCTAssertEqual(try older.importHistory(bundle), 1)
+        older.sessions[0].id = earlier
+        XCTAssertEqual(try older.importHistory(ExternalHistoryCSV.decode(bytes, options: options)), 0)
+    }
 }

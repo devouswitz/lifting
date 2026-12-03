@@ -4,7 +4,11 @@ import CryptoKit
 public struct HistoryBundle: Sendable {
     public var content: TrainingData
     public var warnings: [String]
-    public init(content: TrainingData, warnings: [String] = []) { self.content = content; self.warnings = warnings }
+    /// Ids earlier builds gave these workouts, by their id now, so a re-import after an update still skips them.
+    public var previousSessionIDs: [UUID: UUID]
+    public init(content: TrainingData, warnings: [String] = [], previousSessionIDs: [UUID: UUID] = [:]) {
+        self.content = content; self.warnings = warnings; self.previousSessionIDs = previousSessionIDs
+    }
 }
 
 public enum HistoryCSV {
@@ -181,7 +185,7 @@ public extension TrainingData {
     @discardableResult mutating func importHistory(_ bundle: HistoryBundle) throws -> Int {
         let source = try bundle.content.validated()
         let known = Set(sessions.map(\.id))
-        let incoming = source.sessions.filter { !known.contains($0.id) }
+        let incoming = source.sessions.filter { !known.contains($0.id) && !(bundle.previousSessionIDs[$0.id].map(known.contains) ?? false) }
         guard !incoming.isEmpty else { return 0 }
         var next = self
         let priorVariants = Set(next.variants.map(\.id)), priorSessions = Set(next.sessions.map(\.id))
