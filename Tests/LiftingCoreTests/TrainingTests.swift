@@ -3000,4 +3000,78 @@ extension TrainingTests {
         _ = try newer.merge([older], into: original)
         XCTAssertNotNil(newer.records[key]?.payload)
     }
+
+    func testSyncSurvivesADayDeletedWhileAnotherDeviceTrains() throws {
+        let original = TrainingData.starter()
+        // Fixed device ids so the training device's program edit wins the revision tie.
+        let tablet = DeviceSyncState(deviceID: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!)
+        let phone = DeviceSyncState(deviceID: UUID(uuidString: "FFFFFFFF-0000-0000-0000-000000000001")!)
+        var tabletState = tablet, phoneState = phone
+        try tabletState.capture(original)
+        var phoneData = try phoneState.merge([tabletState], into: original)
+        var tabletData = original
+        let program = try XCTUnwrap(original.activeProgram)
+        // Phone: the program's next workout, which advances the program.
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        try phoneData.start(routineID: program.dayIDs[0], now: start)
+        let item = phoneData.activeSession!.exercises[1]
+        try phoneData.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(300))
+        try phoneData.finish(now: start.addingTimeInterval(3600))
+        // Tablet, before it sees that: deletes the program's third day.
+        tabletData.removeDay(program.dayIDs[2])
+        try tabletState.capture(tabletData); try phoneState.capture(phoneData)
+        // Each device merges the other's replica. Neither should be stuck.
+        let phoneMerged = try phoneState.merge([tabletState], into: phoneData)
+        let tabletMerged = try tabletState.merge([phoneState], into: tabletData)
+        XCTAssertEqual(phoneMerged.sessions.count, 1); XCTAssertEqual(tabletMerged.sessions.count, 1)
+        XCTAssertNil(phoneMerged.routine(program.dayIDs[2]))
+        // The program keeps its other days and moves on to the second, as the workout did.
+        XCTAssertEqual(phoneMerged.program(program.id)?.dayIDs, Array(program.dayIDs.prefix(2)))
+        XCTAssertEqual(phoneMerged.program(program.id)?.nextDayID, program.dayIDs[1])
+        XCTAssertEqual(phoneMerged.programs, tabletMerged.programs)
+    }
+
+    func testSyncSurvivesTheSameCustomSetTypeCreatedOnTwoDevices() throws {
+        let original = TrainingData.starter()
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(original); _ = try right.merge([left], into: original)
+        var a = original, b = original
+        try a.saveSetType(CustomSetType(name: "Paused", badge: "P"))
+        try b.saveSetType(CustomSetType(name: "Paused", badge: "P"))
+        // Each device uses its own copy in a saved day and a quick-add button.
+        a.variants[0].sets[0].customTypeID = a.customSetTypes[0].id
+        b.variants[1].sets[0].customTypeID = b.customSetTypes[0].id
+        b.settings.quickAdd = ["drop", "type:\(b.customSetTypes[0].id.uuidString)"]
+        try left.capture(a); try right.capture(b)
+        let merged = try right.merge([left], into: b)
+        XCTAssertEqual(merged.customSetTypes.filter { $0.name == "Paused" }.count, 1)
+        let kept = merged.customSetTypes[0].id
+        XCTAssertEqual(merged.variants.first { $0.id == a.variants[0].id }?.sets[0].customTypeID, kept)
+        XCTAssertEqual(merged.variants.first { $0.id == b.variants[1].id }?.sets[0].customTypeID, kept)
+        XCTAssertEqual(merged.settings.quickAdd, ["drop", "type:\(kept.uuidString)"])
+        // The other device ends up with the same one.
+        var aState = left
+        try aState.capture(a)
+        var bState = right
+        try bState.capture(merged)
+        let other = try aState.merge([bState], into: a)
+        XCTAssertEqual(other.customSetTypes, merged.customSetTypes)
+    }
+
+    func testSyncSurvivesTheSameSwapMadeOnTwoDevices() throws {
+        let original = TrainingData.starter()
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(original); _ = try right.merge([left], into: original)
+        var a = original, b = original
+        let day = original.dayTemplates[0], slot = day.slots[0]
+        let dumbbell = try XCTUnwrap(original.exercises.first { $0.name == "Incline dumbbell press" })
+        // Both devices swap the same exercise in the same day before they sync.
+        try a.swapSlotExercise(routineID: day.id, slotID: slot.id, to: dumbbell.id)
+        try b.swapSlotExercise(routineID: day.id, slotID: slot.id, to: dumbbell.id)
+        try left.capture(a); try right.capture(b)
+        let merged = try right.merge([left], into: b)
+        XCTAssertNoThrow(try merged.validated())
+        let planID = merged.routine(day.id)?.slots[0].variantID
+        XCTAssertEqual(planID.flatMap(merged.variant)?.exerciseID, dumbbell.id)
+    }
 }

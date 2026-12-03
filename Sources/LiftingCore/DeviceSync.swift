@@ -88,7 +88,8 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         if result.activeProgramID.flatMap(result.program) == nil { result.activeProgramID = result.programs.first?.id }
         result.refreshSessionBodyWeights()
         result.separateSharedPlans()
-        // A mixed concurrent delete/edit can break a reference. Reject that merge
+        result.settleConcurrentEdits()
+        // Anything still broken is a damaged replica, not two ordinary edits. Reject that merge
         // atomically instead of discarding a workout or silently repairing history.
         do { result = try result.validated() }
         catch { throw TrainingError.invalid("Sync needs review because devices edited related records. All device copies and local data were preserved.") }
@@ -102,5 +103,38 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         guard state.version == 1, state.clock >= 0, state.clock < Int64.max - 1, state.records.count <= 500_000,
               state.records.values.allSatisfy({ $0.revision.counter >= 0 && $0.revision.counter <= state.clock }) else { throw TrainingError.invalid("Unsupported or invalid sync file.") }
         return state
+    }
+}
+
+extension TrainingData {
+    /// Two devices can each make a valid edit that the other's contradicts: one deletes a program's day while the
+    /// other finishes that program's workout, or both create a set type with the same name. A merge settles these
+    /// the same way on every device, so sync never stops over them.
+    mutating func settleConcurrentEdits() {
+        // A program keeps the days that still exist; its next day stays the same day, or the one after it.
+        let dayIDs = Set(routines.map(\.id))
+        for p in programs.indices {
+            let program = programs[p]
+            let kept = program.dayIDs.enumerated().filter { dayIDs.contains($0.element) }
+            guard kept.count != program.dayIDs.count || !(program.dayIDs.isEmpty || program.dayIDs.indices.contains(program.nextDayIndex)) else { continue }
+            programs[p].dayIDs = kept.map(\.element)
+            programs[p].nextDayIndex = kept.firstIndex { $0.offset >= program.nextDayIndex } ?? 0
+        }
+        // Custom set types with one name become the one with the lowest id, wherever they are used.
+        var replaced: [UUID: UUID] = [:]
+        for same in Dictionary(grouping: customSetTypes, by: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }).values where same.count > 1 {
+            let keeper = same.min { $0.id.uuidString < $1.id.uuidString }!
+            for type in same where type.id != keeper.id { replaced[type.id] = keeper.id }
+        }
+        guard !replaced.isEmpty else { return }
+        customSetTypes.removeAll { replaced[$0.id] != nil }
+        func remap(_ plan: inout SetPlan) { if let id = plan.customTypeID, let keeper = replaced[id] { plan.customTypeID = keeper } }
+        for v in variants.indices { for s in variants[v].sets.indices { remap(&variants[v].sets[s]) } }
+        for i in sessions.indices { for e in sessions[i].exercises.indices { for s in sessions[i].exercises[e].sets.indices { remap(&sessions[i].exercises[e].sets[s].plan) } } }
+        if activeSession != nil { for e in activeSession!.exercises.indices { for s in activeSession!.exercises[e].sets.indices { remap(&activeSession!.exercises[e].sets[s].plan) } } }
+        settings.quickAdd = settings.quickAdd?.map { slot in
+            guard slot.hasPrefix("type:"), let id = UUID(uuidString: String(slot.dropFirst(5))), let keeper = replaced[id] else { return slot }
+            return "type:\(keeper.uuidString)"
+        }
     }
 }

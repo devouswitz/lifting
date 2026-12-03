@@ -254,26 +254,30 @@ public extension TrainingData {
         if let rpe = set.rpe, !rpe.isFinite || !(0...10).contains(rpe) { throw TrainingError.invalid("RPE must be between 0 and 10.") }
     }
 
+    /// The rules every stored library meets, whether it comes from an edit, a load, an import, or a sync merge:
+    /// ids are unique, references resolve, and values are in range. Uniqueness of names and tracks (one custom set
+    /// type per name, one substitute track per planned exercise, one exercise per imported source) is kept by the
+    /// edits that create them (`saveSetType`, `substitutionVariant`, `importHistory`), not here, so two devices
+    /// that each made a valid edit can always merge; `settleConcurrentEdits` tidies what it can after a merge.
     func validated() throws -> TrainingData {
         guard schemaVersion == 1 else { throw TrainingError.invalid("This backup uses an unsupported version.") }
         func unique<T: Identifiable>(_ values: [T]) -> Bool where T.ID == UUID { Set(values.map(\.id)).count == values.count }
         guard unique(exercises), unique(variants), unique(routines), unique(sessions), sessions.count <= 100_000 else { throw TrainingError.invalid("The backup contains duplicate or excessive records.") }
+        // Looked up once, so checking every workout stays linear in the size of the library.
+        let exerciseIDs = Set(exercises.map(\.id)), routineIDs = Set(routines.map(\.id)), programIDs = Set(programs.map(\.id))
+        let variantByID = Dictionary(variants.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         guard historyImports.count <= 100_000, Set(historyImports.map(\.sourceVariantID)).count == historyImports.count,
-              historyImports.allSatisfy({ link in exercise(link.exerciseID) != nil && variant(link.variantID)?.exerciseID == link.exerciseID }),
-              Dictionary(grouping: historyImports, by: \.sourceExerciseID).values.allSatisfy({ Set($0.map(\.exerciseID)).count == 1 }) else { throw TrainingError.invalid("The backup contains invalid history import references.") }
-        let substitutionKeys = variants.map { "\($0.substitutionSourceID ?? $0.id)|\($0.exerciseID)" }
-        guard Set(substitutionKeys).count == substitutionKeys.count,
-              variants.allSatisfy({ value in value.substitutionSourceID.map { origin in variant(origin).map { $0.substitutionSourceID == nil } ?? false } ?? true }) else { throw TrainingError.invalid("The backup contains invalid substitution references.") }
+              historyImports.allSatisfy({ link in exerciseIDs.contains(link.exerciseID) && variantByID[link.variantID]?.exerciseID == link.exerciseID }) else { throw TrainingError.invalid("The backup contains invalid history import references.") }
+        guard variants.allSatisfy({ value in value.substitutionSourceID.map { origin in variantByID[origin].map { $0.substitutionSourceID == nil } ?? false } ?? true }) else { throw TrainingError.invalid("The backup contains invalid substitution references.") }
         let ownedDays = programs.flatMap(\.dayIDs)
         guard unique(programs), Set(ownedDays).count == ownedDays.count,
-              programs.allSatisfy({ p in !p.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && p.name.count <= 200 && p.dayIDs.allSatisfy { routine($0) != nil } && (p.dayIDs.isEmpty ? p.nextDayIndex == 0 : p.dayIDs.indices.contains(p.nextDayIndex)) }),
-              activeProgramID.map({ program($0) != nil }) ?? true else { throw TrainingError.invalid("The backup contains invalid programs or days.") }
+              programs.allSatisfy({ p in !p.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && p.name.count <= 200 && p.dayIDs.allSatisfy { routineIDs.contains($0) } && (p.dayIDs.isEmpty ? p.nextDayIndex == 0 : p.dayIDs.indices.contains(p.nextDayIndex)) }),
+              activeProgramID.map({ programIDs.contains($0) }) ?? true else { throw TrainingError.invalid("The backup contains invalid programs or days.") }
         func number(_ n: Double, max: Double = 10_000_000) -> Bool { n.isFinite && n >= 0 && n <= max }
         func group(_ key: String?, rest: Int?, transition: Int?) -> Bool { (key?.count ?? 0) <= 200 && (rest.map { (0...86400).contains($0) } ?? true) && (transition.map { (0...86400).contains($0) } ?? true) }
         guard exercises.allSatisfy({ $0.muscle.count <= 200 && ($0.secondaryMuscles ?? []).count <= 50 && ($0.secondaryMuscles ?? []).allSatisfy { $0.count <= 200 } }),
               routines.flatMap(\.slots).allSatisfy({ group($0.group, rest: $0.groupRestSeconds, transition: $0.transitionSeconds) }) else { throw TrainingError.invalid("Invalid muscle groups or linked exercise settings.") }
         guard unique(customSetTypes), customSetTypes.count <= 100, customSetTypes.allSatisfy(\.isValid),
-              Set(customSetTypes.map { $0.name.lowercased() }).count == customSetTypes.count,
               (settings.quickAdd ?? []).count <= 4, (settings.quickAdd ?? []).allSatisfy({ ["drop", "myo", "warmup", "failure", "working", "myoActivation", "myoMini"].contains($0) || ($0.hasPrefix("type:") && UUID(uuidString: String($0.dropFirst(5))) != nil) }) else { throw TrainingError.invalid("Invalid set types.") }
         guard unique(bodyWeights), bodyWeights.count <= 100_000, bodyWeights.allSatisfy(\.isValid),
               settings.techniques?.isValid ?? true, exercises.allSatisfy({ $0.techniques?.isValid ?? true }),
@@ -282,8 +286,8 @@ public extension TrainingData {
               variants.allSatisfy({ [$0.warmupRestSeconds, $0.failRestSeconds].allSatisfy { $0.map { (0...86400).contains($0) } ?? true } }) else { throw TrainingError.invalid("Invalid body weight or workout settings.") }
         guard unique(warmupPresets), warmupPresets.count <= 10000, warmupPresets.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.name.count <= 200 && (1...1000).contains($0.sets.count) && unique($0.sets) && $0.sets.allSatisfy { $0.kind == .warmup && $0.isValid } }) else { throw TrainingError.invalid("Invalid warm-up preset.") }
         guard exercises.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.name.count <= 200 }),
-              variants.allSatisfy({ v in exercise(v.exerciseID) != nil && !v.label.isEmpty && v.label.count <= 200 && number(v.workingWeight) && number(v.rounding) && (0...86400).contains(v.restSeconds) && (0...1000).contains(v.sets.count) && unique(v.sets) && v.sets.allSatisfy(\.isValid) && number(v.progression.increment) && number(v.progression.deloadPercent, max: 100) && (0...100).contains(v.progression.deloadAfter) && (0...1000).contains(v.progression.failures) }),
-              routines.allSatisfy({ r in !r.name.isEmpty && r.name.count <= 200 && unique(r.slots) && r.slots.allSatisfy { variant($0.variantID) != nil } }),
+              variants.allSatisfy({ v in exerciseIDs.contains(v.exerciseID) && !v.label.isEmpty && v.label.count <= 200 && number(v.workingWeight) && number(v.rounding) && (0...86400).contains(v.restSeconds) && (0...1000).contains(v.sets.count) && unique(v.sets) && v.sets.allSatisfy(\.isValid) && number(v.progression.increment) && number(v.progression.deloadPercent, max: 100) && (0...100).contains(v.progression.deloadAfter) && (0...1000).contains(v.progression.failures) }),
+              routines.allSatisfy({ r in !r.name.isEmpty && r.name.count <= 200 && unique(r.slots) && r.slots.allSatisfy { variantByID[$0.variantID] != nil } }),
               number(settings.barWeight), (settings.platesLB + settings.platesKG).allSatisfy({ number($0) && $0 > 0 }), ["system", "light", "dark"].contains(settings.theme), settings.colors?.isValid ?? true else { throw TrainingError.invalid("The backup contains invalid exercises or prescriptions.") }
         for session in sessions + [activeSession].compactMap({ $0 }) {
             let pauses = session.pauses ?? []
@@ -304,12 +308,12 @@ public extension TrainingData {
             }
             for item in session.exercises {
                 guard group(item.group, rest: item.groupRestSeconds, transition: item.transitionSeconds), (item.muscle?.count ?? 0) <= 200, (item.secondaryMuscles ?? []).count <= 50, (item.secondaryMuscles ?? []).allSatisfy({ $0.count <= 200 }) else { throw TrainingError.invalid("Invalid workout muscle or group settings.") }
-                guard variant(item.variantID)?.exerciseID == item.exerciseID, exercise(item.exerciseID) != nil, unique(item.sets), (0...86400).contains(item.restSeconds), number(item.timerElapsed), item.workingWeight.map({ number($0) }) ?? true, item.roundingIncrement.map({ number($0) }) ?? true, item.sets.allSatisfy({ $0.plan.isValid }) else { throw TrainingError.invalid("A session references a missing exercise or variant.") }
+                guard variantByID[item.variantID]?.exerciseID == item.exerciseID, exerciseIDs.contains(item.exerciseID), unique(item.sets), (0...86400).contains(item.restSeconds), number(item.timerElapsed), item.workingWeight.map({ number($0) }) ?? true, item.roundingIncrement.map({ number($0) }) ?? true, item.sets.allSatisfy({ $0.plan.isValid }) else { throw TrainingError.invalid("A session references a missing exercise or variant.") }
                 for set in item.sets { try set.completedAt == nil ? Self.validateSetValues(set) : Self.validateLoggedSet(set) }
             }
         }
         guard sessions.allSatisfy({ $0.endedAt != nil }), activeSession?.endedAt == nil,
-              activeSession.map({ !sessions.map(\.id).contains($0.id) }) ?? true else { throw TrainingError.invalid("Invalid active workout.") }
+              activeSession.map({ active in !sessions.contains { $0.id == active.id } }) ?? true else { throw TrainingError.invalid("Invalid active workout.") }
         return self
     }
 }
