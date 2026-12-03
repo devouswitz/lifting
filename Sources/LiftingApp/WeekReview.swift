@@ -55,7 +55,7 @@ struct WeekReview: View {
                         statistic("Sets", value: "\(stats.sets)", change: delta(Double(stats.sets - previous.sets)))
                     }
                     GridRow {
-                        statistic("Duration", value: clockText(stats.duration), change: timeDelta(stats.duration - previous.duration))
+                        statistic("Duration", value: durationText(stats.duration), change: durationChange(stats.duration - previous.duration))
                         statistic("Volume (\(unit.rawValue))", value: grouped(unit.display(stats.volume)), change: delta(unit.display(stats.volume - previous.volume)))
                     }
                 }

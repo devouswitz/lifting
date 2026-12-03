@@ -100,8 +100,8 @@ struct HistoryCalendar: View {
                             statistic("Reps", value: "\(stats.reps)", delta: delta(Double(stats.reps - previousStats.reps)))
                         }
                         GridRow {
-                            statistic("Duration", value: hoursText(stats.duration), delta: hoursDelta(stats.duration - previousStats.duration))
-                            statistic("Average duration", value: hoursText(stats.averageDuration), delta: hoursDelta(stats.averageDuration - previousStats.averageDuration))
+                            statistic("Duration", value: durationText(stats.duration), delta: durationChange(stats.duration - previousStats.duration))
+                            statistic("Average duration", value: durationText(stats.averageDuration), delta: durationChange(stats.averageDuration - previousStats.averageDuration))
                         }
                         GridRow {
                             statistic("Volume (\(unit.rawValue))", value: grouped(unit.display(stats.volume)), delta: delta(unit.display(stats.volume - previousStats.volume)))
@@ -176,14 +176,6 @@ struct HistoryCalendar: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// "38 h 13 min" or "52 min": totals over days read better in hours than as a clock.
-    private func hoursText(_ seconds: Double) -> String {
-        let minutes = Int((max(0, seconds) / 60).rounded())
-        return minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
-    }
-    private func hoursDelta(_ seconds: Double) -> String {
-        Int((abs(seconds) / 60).rounded()) == 0 ? "same" : "\(seconds > 0 ? "+" : "−")\(hoursText(abs(seconds)))"
-    }
     private func restDelta(_ stats: HistoryPeriodStats, _ previousStats: HistoryPeriodStats) -> String {
         guard let current = stats.restDays, let previous = previousStats.restDays else { return "" }
         return delta(Double(current - previous))

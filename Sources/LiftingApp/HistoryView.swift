@@ -215,7 +215,7 @@ private struct HistoryWorkoutRow: View {
                 else {
                     let total = WorkTotal(session, settings: settings)
                     let exercises = session.exercises.filter { $0.sets.contains { $0.completedAt != nil } }.count
-                    Text([counted(exercises, "exercise"), counted(session.completedSets, "set"), clockText(session.duration()), total.empty ? nil : total.value, total.note, session.health?.activeKcal.map { "\(grouped($0)) kcal" }]
+                    Text([counted(exercises, "exercise"), counted(session.completedSets, "set"), durationText(session.duration()), total.empty ? nil : total.value, total.note, session.health?.activeKcal.map { "\(grouped($0)) kcal" }]
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     let changes = session.planChanges, changed = changes.added.count + changes.swapped.count + changes.removed.count
@@ -286,7 +286,7 @@ struct SessionDetail: View {
                     } else {
                         HStack(alignment: .top, spacing: 16) {
                             detailMetric("Sets", value: "\(session.completedSets)", change: compared.map { delta(Double(session.completedSets - $0.completedSets)) })
-                            detailMetric("Duration", value: clockText(session.duration()), change: compared.map { timeDelta(session.duration() - $0.duration()) })
+                            detailMetric("Duration", value: durationText(session.duration()), change: compared.map { durationChange(session.duration() - $0.duration()) })
                             let total = WorkTotal(session, settings: store.data.settings)
                             detailMetric(total.caption, value: total.value, change: compared.flatMap { total.change(from: WorkTotal($0, settings: store.data.settings)) })
                         }
@@ -314,7 +314,7 @@ struct SessionDetail: View {
                                         HStack {
                                             Text(part.activityName)
                                             Spacer()
-                                            Text([clockText(part.duration), part.activeKcal.map { "\(number($0, decimals: 0)) kcal" }].compactMap { $0 }.joined(separator: " · ")).monospacedDigit()
+                                            Text([durationText(part.duration), part.activeKcal.map { "\(number($0, decimals: 0)) kcal" }].compactMap { $0 }.joined(separator: " · ")).monospacedDigit()
                                         }.foregroundStyle(.secondary).padding(.leading, 28)
                                     }
                                 }
@@ -460,7 +460,7 @@ struct SessionDetail: View {
             Image(systemName: set.completedAt == nil ? "minus" : "checkmark").font(.caption2.weight(.semibold))
                 .foregroundStyle(set.completedAt == nil ? Color.secondary : palette.completed)
             SetBadge(text: setBadge(exercise.sets.map(\.plan), index: index, types: palette.setTypes), plan: set.plan)
-            Text(loggedSetSummary(set, mode: exercise.mode, unit: store.data.settings.unit)).monospacedDigit()
+            Text(setText(set, mode: exercise.mode, unit: store.data.settings.unit)).monospacedDigit()
         }
         .opacity(set.completedAt == nil ? 0.5 : 1)
         .accessibilityElement(children: .combine)
