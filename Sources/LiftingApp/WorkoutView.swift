@@ -20,6 +20,8 @@ struct WorkoutView: View {
     @State private var cancelling = false
     @State private var sessionNotes = false
     @State private var warmups = false
+    /// The weight keypad Enter Weight on the Lock Screen asked for.
+    @State private var weightEntry: NumericEdit?
     var body: some View {
         NavigationStack {
             ScrollViewReader { reader in
@@ -73,6 +75,16 @@ struct WorkoutView: View {
             #endif
             .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in store.perform { data in for exercise in exercises { try data.addExerciseToSession(exercise.id) } } }).environmentObject(store).sheetSize() }
             .sheet(isPresented: $warmups) { WarmupsSheet().environmentObject(store).sheetSize() }
+            .sheet(item: $weightEntry) { NumberEditor(edit: $0).environmentObject(store) }
+            .task(id: store.weightRequest) {
+                guard let request = store.weightRequest else { return }
+                // Let the workout screen finish coming up before a keypad is put over it.
+                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                store.perform { $0.setExerciseExpanded(request.exerciseID, expanded: true, focus: true) }
+                store.autoFocusedExerciseID = request.exerciseID; store.autoFocusRevision += 1
+                weightEntry = store.weightBeforeLogging(exerciseID: request.exerciseID, setID: request.setID)
+                store.weightRequest = nil
+            }
             .sheet(isPresented: $finishing) { finishSheet }
             .alert("Discard this workout?", isPresented: $cancelling) {
                 Button("Discard Workout", role: .destructive) { store.discard() }
