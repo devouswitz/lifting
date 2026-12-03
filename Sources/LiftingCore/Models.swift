@@ -112,13 +112,18 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         else if kind == .failure && newKind != .failure && amrap { amrap = false }
         kind = newKind; self.customTypeID = customTypeID
     }
-    public func resolvedWeight(working: Double, increment: Double) -> Double? {
+    /// The set's load from a working weight. A percentage rounds down to the increment, and for a lift loaded on a
+    /// bar, down again to a weight the lifter's plates make (`PlateSet.loadable`).
+    public func resolvedWeight(working: Double, increment: Double, plates: PlateSet? = nil) -> Double? {
         switch load {
         case .none: return nil
         case .working: return weightOverride ?? working
         case .fixed: return fixedWeight
         case .percent:
-            return roundDown(working * percent / 100, to: increment)
+            let weight = roundDown(working * percent / 100, to: increment)
+            // An unset working weight stays unknown rather than becoming the empty bar.
+            guard weight > 0, let plates else { return weight }
+            return plates.loadable(atMost: weight)
         }
     }
 }
@@ -195,9 +200,9 @@ public struct LoggedSet: Identifiable, Codable, Equatable, Sendable {
     /// Explicit entries survive later changes to the exercise's suggested load.
     public var weightIsEdited: Bool?
     /// RPE starts empty: the plan's RPE is a target, and only an entered RPE is logged.
-    public init(plan: SetPlan, variant: Variant) {
+    public init(plan: SetPlan, variant: Variant, plates: PlateSet? = nil) {
         id = UUID(); self.plan = plan; weightIsEdited = plan.load == .working && plan.weightOverride != nil
-        weight = plan.resolvedWeight(working: variant.workingWeight, increment: variant.rounding)
+        weight = plan.resolvedWeight(working: variant.workingWeight, increment: variant.rounding, plates: plates)
         reps = plan.initialReps; seconds = plan.seconds; meters = plan.meters
     }
     /// The count a range or AMRAP set is logged with when it is checked without one: last time's reps for
@@ -240,14 +245,15 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     /// exactly those. Kept only while the workout runs.
     public var removedMiniSets: [String: Int]?
     public var sets: [LoggedSet]
-    public init(variant: Variant, exercise: Exercise, slotID: UUID? = nil) {
+    /// `plates` rounds percentage loads for a lift loaded on a bar (`TrainingData.plateSet(for:)`).
+    public init(variant: Variant, exercise: Exercise, slotID: UUID? = nil, plates: PlateSet? = nil) {
         id = UUID(); self.slotID = slotID; variantID = variant.id; exerciseID = exercise.id
         name = exercise.name; label = variant.label; mode = exercise.mode; recurringNotes = variant.notes
         muscle = exercise.muscle; secondaryMuscles = exercise.secondaryMuscles
         notes = ""; restSeconds = variant.restSeconds; progressionEligible = true; timerElapsed = 0
         warmupRestSeconds = variant.warmupRestSeconds; failRestSeconds = variant.failRestSeconds
         workingWeight = variant.workingWeight; roundingIncrement = variant.rounding
-        let weights = variant.resolvedWeights
+        let weights = variant.resolvedWeights(plates: plates)
         sets = variant.sets.enumerated().map { index, plan in
             var set = LoggedSet(plan: plan, variant: variant)
             // A load derived from an unset working weight is unknown, not zero.

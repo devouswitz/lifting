@@ -923,6 +923,7 @@ final class TrainingTests: XCTestCase {
 
     func testWorkingWeightShadowsOnlyUntouchedSetsAndUpdatesWarmups() throws {
         var data = TrainingData.starter()
+        data.settings.unit = .kg // Kilogram plates make these bench loads exactly.
         let id = data.routines[0].slots[0].variantID
         let v = data.variants.firstIndex { $0.id == id }!
         data.variants[v].workingWeight = 0
@@ -1003,6 +1004,7 @@ final class TrainingTests: XCTestCase {
 
     func testIndependentWeightChainsMatchTemplatesAndWorkouts() throws {
         var data = TrainingData.starter()
+        data.settings.unit = .kg // Kilogram plates make these bench loads exactly.
         let day = data.routines[0]
         let index = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
         var variant = data.variants[index]
@@ -1291,7 +1293,8 @@ final class TrainingTests: XCTestCase {
         let rounding = data.variant(item.variantID)!.rounding
         XCTAssertEqual(data.activeSession!.exercises[e].sets.last!.weight!, floor(40 / rounding) * rounding, accuracy: 0.00001)
         XCTAssertEqual(data.activeSession!.exercises[e].sets[2].plan.restSeconds, 0)
-        XCTAssertNil(data.restDeadline)
+        // The rest of the set just logged keeps running.
+        XCTAssertNotNil(data.restDeadline)
         XCTAssertNoThrow(try data.validated())
     }
 
@@ -1321,6 +1324,7 @@ final class TrainingTests: XCTestCase {
 
     func testMyoAndDropVolumeIncludedAndWarmupsExcluded() throws {
         var data = TrainingData.starter()
+        data.settings.unit = .kg // Kilogram plates make these bench loads exactly.
         let id = data.routines[0].slots[0].variantID
         let v = data.variants.firstIndex { $0.id == id }!
         data.variants[v].workingWeight = 100; data.variants[v].rounding = 1
@@ -2370,6 +2374,7 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.activeSession!.exercises[0].sets.filter { $0.plan.kind == .myoMini }.count, 0)
 
         // A new AMRAP set starts empty even after a logged one.
+        data.activeSession!.exercises[0].sets[last].plan.kind = .working
         data.activeSession!.exercises[0].sets[last].plan.amrap = true
         data.activeSession!.exercises[0].sets[last].plan.reps = 5
         data.activeSession!.exercises[0].sets[last].reps = 11
@@ -3782,5 +3787,190 @@ extension TrainingTests {
             try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
             XCTAssertEqual(data.restDeadline, now.addingTimeInterval(60))
         }
+    }
+
+    func testPlatesMakeTheHeaviestLoadableWeightWithTheHeaviestPlatesFirst() {
+        let lb = WeightUnit.lb
+        let pounds = PlateSet(bar: lb.kilograms(45), plates: [45, 35, 25, 10, 5, 2.5], unit: .lb)
+        // 60% of 165 is 99: pound plates go in 5 lb steps, so a warm-up rounds down to 95.
+        XCTAssertEqual(lb.display(pounds.loadable(atMost: lb.kilograms(99))), 95, accuracy: 0.0001)
+        XCTAssertEqual(lb.display(pounds.loadable(atMost: lb.kilograms(135))), 135, accuracy: 0.0001)
+        // Under the bar is the bar.
+        XCTAssertEqual(lb.display(pounds.loadable(atMost: lb.kilograms(30))), 45, accuracy: 0.0001)
+        // 165 loads as 45 + 10 + 5 a side, as a lifter loads it, not 35 + 25.
+        XCTAssertEqual(pounds.loading(lb.kilograms(165)), PlateSet.Loading(plates: [45, 10, 5], short: 0))
+        XCTAssertEqual(pounds.loading(lb.kilograms(45)), PlateSet.Loading(plates: [], short: 0))
+        // A weight the plates cannot make reads as the one under it and what is left out.
+        let odd = pounds.loading(lb.kilograms(97.5))
+        XCTAssertEqual(odd?.plates, [25]); XCTAssertEqual(odd?.short ?? 0, 2.5, accuracy: 0.0001); XCTAssertEqual(odd?.exact, false)
+        XCTAssertNil(pounds.loading(lb.kilograms(40)))
+        // Sizes the greedy choice gets wrong: 40 a side from 25s and 20s is two 20s.
+        let gym = PlateSet(bar: 20, plates: [25, 20], unit: .kg)
+        XCTAssertEqual(gym.loading(100), PlateSet.Loading(plates: [20, 20], short: 0))
+        XCTAssertEqual(gym.loadable(atMost: 75), 70, accuracy: 0.0001)
+        // Kilogram plates down to 1.25 make 2.5 kg steps on a 20 kg bar.
+        let kilos = PlateSet(bar: 20, plates: [25, 20, 15, 10, 5, 2.5, 1.25], unit: .kg)
+        XCTAssertEqual(kilos.loadable(atMost: 61.9), 60, accuracy: 0.0001)
+        XCTAssertEqual(kilos.loading(102.5)?.plates, [25, 15, 1.25])
+    }
+
+    func testBarbellPercentagesRoundToThePlatesAndOtherLiftsDoNot() throws {
+        var data = TrainingData.starter()
+        let bench = data.exercises.first { $0.name == "Bench press" }!
+        let lateral = data.exercises.first { $0.name == "Cable lateral raise" }!
+        XCTAssertNotNil(data.plateSet(for: bench.id)); XCTAssertNil(data.plateSet(for: lateral.id))
+        XCTAssertTrue(TrainingData.usesBar("Smith Machine")); XCTAssertFalse(TrainingData.usesBar("Machine"))
+        let lb = WeightUnit.lb
+        let plan = Variant(exerciseID: bench.id, label: "Day", workingWeight: lb.kilograms(165), rounding: lb.kilograms(2.5),
+                           sets: [SetPlan(kind: .warmup, load: .percent, percent: 60, reps: 5, repCeiling: nil), SetPlan(reps: 5, repCeiling: nil),
+                                  SetPlan(kind: .drop, load: .percent, percent: 80, reps: 10, repCeiling: nil)])
+        // The day shows what the workout will: 99 and 132 lb become 95 and 130.
+        let shown = plan.resolvedWeights(plates: data.plateSet(for: bench.id)).map { $0.map(lb.display) }
+        XCTAssertEqual(shown[0] ?? 0, 95, accuracy: 0.0001); XCTAssertEqual(shown[1] ?? 0, 165, accuracy: 0.0001); XCTAssertEqual(shown[2] ?? 0, 130, accuracy: 0.0001)
+        XCTAssertEqual(plan.resolvedWeights.first.flatMap { $0 }.map(lb.display) ?? 0, 97.5, accuracy: 0.0001)
+        data.variants.append(plan)
+        var day = Routine(name: "Bench"); day.slots = [RoutineSlot(variantID: plan.id)]
+        data.routines.append(day)
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        XCTAssertEqual(lb.display(item.sets[0].weight ?? 0), 95, accuracy: 0.0001)
+        // A new working weight carries the warm-up and the drop with it, still on the plates.
+        try data.setLoggedWeight(lb.kilograms(185), exerciseID: item.id, setID: item.sets[1].id)
+        let after = data.activeSession!.exercises[0].sets.map { lb.display($0.weight ?? 0) }
+        XCTAssertEqual(after[0], 110, accuracy: 0.0001); XCTAssertEqual(after[2], 145, accuracy: 0.0001)
+        // An unset working weight stays unknown rather than becoming the empty bar.
+        let unset = Variant(exerciseID: bench.id, label: "New", sets: [SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 5, repCeiling: nil), SetPlan()])
+        XCTAssertEqual(unset.resolvedWeights(plates: data.plateSet(for: bench.id)).first ?? nil, 0)
+        // No plate sizes, no plate rounding.
+        data.settings.platesLB = []
+        XCTAssertNil(data.plateSet(for: bench.id))
+    }
+
+    func testCheckingABlankWeightOnAWeightedLiftNeedsAWeightFirst() {
+        let lift = Exercise(name: "Machine press", equipment: "Machine")
+        let push = Exercise(name: "Push-up", equipment: "Bodyweight", mode: .bodyweight)
+        let plan = Variant(exerciseID: lift.id, label: "Day", sets: [SetPlan(), SetPlan(load: .none)])
+        var item = SessionExercise(variant: plan, exercise: lift)
+        XCTAssertNil(item.sets[0].weight)
+        XCTAssertTrue(item.needsWeight(item.sets[0]))
+        // A set planned with no weight, an entered zero, and a logged set ask for nothing.
+        XCTAssertFalse(item.needsWeight(item.sets[1]))
+        item.sets[0].weight = 0
+        XCTAssertFalse(item.needsWeight(item.sets[0]))
+        item.sets[0].weight = nil; item.sets[0].completedAt = Date()
+        XCTAssertFalse(item.needsWeight(item.sets[0]))
+        // An empty bodyweight entry is bodyweight only.
+        let bodyweight = SessionExercise(variant: Variant(exerciseID: push.id, label: "Day", sets: [SetPlan(load: .none)]), exercise: push)
+        XCTAssertFalse(bodyweight.needsWeight(bodyweight.sets[0]))
+    }
+
+    func testWeightTypedIntoALoggedSetFillsThePendingSetsAfterIt() throws {
+        let lift = Exercise(name: "Machine overhead press", equipment: "Machine")
+        let plan = Variant(exerciseID: lift.id, label: "Day", sets: [SetPlan(), SetPlan(), SetPlan(), SetPlan()])
+        var (data, day) = oneDayLibrary([lift], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        XCTAssertEqual(item.sets.map(\.weight), [nil, nil, nil, nil])
+        try data.setLoggedWeight(30, exerciseID: item.id, setID: item.sets[0].id)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.setLoggedWeight(35, exerciseID: item.id, setID: item.sets[2].id)
+        // Set 1 was logged at 30 and is corrected to 40: set 2 follows; set 3 has its own entry and set 4 follows that.
+        try data.setLoggedWeight(40, exerciseID: item.id, setID: item.sets[0].id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [40, 40, 35, 35])
+        // A logged set in between keeps its weight and starts its own chain.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id)
+        try data.setLoggedWeight(45, exerciseID: item.id, setID: item.sets[0].id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [45, 40, 35, 35])
+    }
+
+    func testDropAddedDuringARestKeepsTheRest() throws {
+        var data = TrainingData.starter()
+        data.settings.autoOrder = false
+        try data.start(routineID: data.routines[0].id)
+        let e = data.activeSession!.exercises.count - 1
+        let item = data.activeSession!.exercises[e]
+        let now = Date(timeIntervalSince1970: 2_000_000)
+        for set in item.sets { try data.toggleSet(exerciseID: item.id, setID: set.id, now: now) }
+        let rest = try XCTUnwrap(data.restDeadline)
+        try data.applyTechnique(to: item.id, plans: TechniqueDefaults().plans(.drop), isDrop: true, replaceRemaining: false, saveFuture: false)
+        try data.applyTechnique(to: item.id, plans: TechniqueDefaults().plans(.myo), isDrop: false, replaceRemaining: false, saveFuture: false)
+        XCTAssertEqual(data.restDeadline, rest)
+    }
+
+    func testAddSetAfterADropRepeatsTheSetItCameOff() throws {
+        var data = TrainingData.starter()
+        data.settings.autoOrder = false
+        data.settings.unit = .kg // Kilogram plates make these bench loads exactly.
+        try data.start(routineID: data.routines[0].id)
+        let item = data.activeSession!.exercises[0]
+        let last = item.sets.count - 1
+        try data.setLoggedWeight(100, exerciseID: item.id, setID: item.sets[last].id)
+        try data.applyTechnique(to: item.id, plans: TechniqueDefaults().plans(.drop), isDrop: true, replaceRemaining: false, saveFuture: false)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.last?.plan.kind, .drop)
+        let added = try data.addSessionSet(to: item.id)
+        let set = try XCTUnwrap(data.activeSession!.exercises[0].sets.first { $0.id == added })
+        let source = data.activeSession!.exercises[0].sets[last]
+        XCTAssertEqual(set.plan.kind, .working); XCTAssertEqual(set.plan.load, .working)
+        XCTAssertEqual(set.weight, 100); XCTAssertEqual(set.plan.repTarget, source.plan.repTarget)
+        XCTAssertNil(set.plan.restSeconds); XCTAssertNil(set.completedAt)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.last?.id, added)
+        // A MYO mini-set still continues its cluster.
+        try data.applyTechnique(to: item.id, plans: TechniqueDefaults().plans(.myo), isDrop: false, replaceRemaining: false, saveFuture: false)
+        let mini = try data.addSessionSet(to: item.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.first { $0.id == mini }?.plan.kind, .myoMini)
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testSwappedExerciseArrivesOpenAndAloneOpen() throws {
+        var data = TrainingData.starter()
+        data.settings.autoOrder = false
+        try data.start(routineID: data.routines[0].id)
+        let exercises = data.activeSession!.exercises
+        XCTAssertEqual(exercises.map { $0.collapsed == true }, [false] + Array(repeating: true, count: exercises.count - 1))
+        let other = data.exercises.first { $0.name == "Seated dumbbell press" }!
+        // Swapping a closed card opens the exercise swapped in and closes the open one.
+        try data.substitute(sessionExerciseID: exercises[1].id, with: other.id, future: false)
+        XCTAssertEqual(data.activeSession!.exercises.filter { $0.collapsed != true }.map(\.exerciseID), [other.id])
+        // With sets already logged, those stay behind on their own closed card.
+        let first = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: first.id, setID: first.sets[0].id)
+        let dumbbell = data.exercises.first { $0.name == "Incline dumbbell press" }!
+        try data.substitute(sessionExerciseID: first.id, with: dumbbell.id, future: false)
+        let open = data.activeSession!.exercises.filter { $0.collapsed != true }
+        XCTAssertEqual(open.map(\.exerciseID), [dumbbell.id])
+        XCTAssertEqual(data.activeSession!.exercises[0].collapsed, true)
+    }
+
+    func testRunningWorkoutRecordsMatchTheSavedWorkoutsRecords() throws {
+        var data = TrainingData.starter()
+        let day = data.routines[0].id, start = Date(timeIntervalSince1970: 1_792_300_000)
+        let lb = WeightUnit.lb
+        func log(_ week: Int, _ sets: [(Double, Int)]) throws {
+            let now = start.addingTimeInterval(Double(week) * 604_800)
+            try data.start(routineID: day, now: now)
+            let item = data.activeSession!.exercises[0]
+            let work = item.sets.indices.filter { item.sets[$0].plan.kind != .warmup }
+            for (index, set) in zip(work, sets) {
+                data.activeSession!.exercises[0].sets[index].weight = lb.kilograms(set.0)
+                data.activeSession!.exercises[0].sets[index].reps = set.1
+                try data.toggleSet(exerciseID: item.id, setID: item.sets[index].id, now: now.addingTimeInterval(Double(index) * 60))
+            }
+        }
+        try log(0, [(100, 6), (100, 5), (90, 8)])
+        try data.finish(now: start.addingTimeInterval(1800))
+        // Heavier: a weight record. The same weight for more reps than before at it: a reps record.
+        try log(1, [(105, 3), (90, 9), (100, 5)])
+        let session = data.activeSession!
+        let running = data.records(inRunning: session) { data.liftSessions(exerciseID: $0) }
+        XCTAssertEqual(running.map(\.kind), [.weight, .reps])
+        XCTAssertEqual(running.map(\.setID), [session.exercises[0].sets[2].id, session.exercises[0].sets[3].id])
+        try data.finish(now: start.addingTimeInterval(606_000))
+        XCTAssertEqual(data.records(in: data.sessions.last!), running)
+        // The first workout of a lift has nothing to beat.
+        try data.start(routineID: data.routines[1].id, now: start.addingTimeInterval(1_300_000))
+        let squat = data.activeSession!.exercises[0]
+        data.activeSession!.exercises[0].sets[2].weight = lb.kilograms(200); data.activeSession!.exercises[0].sets[2].reps = 5
+        try data.toggleSet(exerciseID: squat.id, setID: squat.sets[2].id)
+        XCTAssertTrue(data.records(inRunning: data.activeSession!) { data.liftSessions(exerciseID: $0) }.isEmpty)
     }
 }

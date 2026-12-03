@@ -7,14 +7,17 @@ public extension Variant {
             .resolvedWeight(working: workingWeight, increment: rounding) ?? workingWeight
     }
 
-    var resolvedWeights: [Double?] {
+    var resolvedWeights: [Double?] { resolvedWeights(plates: nil) }
+
+    /// Each set's load. `plates` rounds percentages for a lift loaded on a bar, as the workout does.
+    func resolvedWeights(plates: PlateSet?) -> [Double?] {
         let firstWeight = referenceWeight
         var inherited = workingWeight
         return sets.map { plan in
             if plan.kind == .warmup {
-                return plan.resolvedWeight(working: firstWeight, increment: rounding)
+                return plan.resolvedWeight(working: firstWeight, increment: rounding, plates: plates)
             }
-            let weight = plan.resolvedWeight(working: inherited, increment: rounding)
+            let weight = plan.resolvedWeight(working: inherited, increment: rounding, plates: plates)
             if plan.load == .working, let weight { inherited = weight }
             return weight
         }
@@ -52,11 +55,17 @@ public extension Variant {
 }
 
 public extension SessionExercise {
+    /// A pending set of a lift that uses weight, with no weight entered or worked out. Checking it asks for the
+    /// weight first, so a weighted lift is never logged without one.
+    func needsWeight(_ set: LoggedSet) -> Bool {
+        mode == .strength && set.completedAt == nil && set.plan.load != .none && set.weight == nil
+    }
+
     /// Classify older saves before changing their base. Unequal entries stay independent.
-    fileprivate mutating func resolveLegacyWeightEntries(fallback: Double) {
+    fileprivate mutating func resolveLegacyWeightEntries(fallback: Double, plates: PlateSet?) {
         let base = workingWeight ?? fallback
         for index in sets.indices where sets[index].weightIsEdited == nil {
-            let expected = sets[index].plan.resolvedWeight(working: base, increment: roundingIncrement ?? 0)
+            let expected = sets[index].plan.resolvedWeight(working: base, increment: roundingIncrement ?? 0, plates: plates)
             let actual = sets[index].weight
             sets[index].weightIsEdited = actual.flatMap { a in expected.map { abs(a - $0) > 0.00001 } } ?? (actual != expected)
         }
@@ -67,11 +76,13 @@ public extension SessionExercise {
     private func followsEntries(_ plan: SetPlan) -> Bool { plan.load == .working || isBodyweightEntry(plan) }
     private func isBodyweightEntry(_ plan: SetPlan) -> Bool { mode == .bodyweight && (plan.load == .none || plan.load == .fixed) }
 
-    fileprivate mutating func setWeight(_ weight: Double?, at index: Int, fallback: Double) {
-        resolveLegacyWeightEntries(fallback: fallback)
+    /// Enters a set's weight. Pending sets after it with no entry of their own follow it, whether this set is
+    /// logged or not, up to the next entry or logged set; warm-ups follow the first working set.
+    fileprivate mutating func setWeight(_ weight: Double?, at index: Int, fallback: Double, plates: PlateSet?) {
+        resolveLegacyWeightEntries(fallback: fallback, plates: plates)
         sets[index].weight = weight
         sets[index].weightIsEdited = true
-        if sets[index].completedAt == nil, followsEntries(sets[index].plan), sets[index].plan.kind != .warmup {
+        if followsEntries(sets[index].plan), sets[index].plan.kind != .warmup {
             for next in sets.indices.dropFirst(index + 1) {
                 let set = sets[next]
                 if set.plan.kind == .warmup { continue }
@@ -80,12 +91,12 @@ public extension SessionExercise {
                 guard set.completedAt == nil, set.weightIsEdited != true,
                       followsEntries(set.plan) || set.plan.load == .percent else { continue }
                 if isBodyweightEntry(set.plan) { sets[next].weight = weight; continue }
-                sets[next].weight = weight.flatMap { set.plan.resolvedWeight(working: $0, increment: roundingIncrement ?? 0) }
+                sets[next].weight = weight.flatMap { set.plan.resolvedWeight(working: $0, increment: roundingIncrement ?? 0, plates: plates) }
             }
         }
         workingWeight = workingLoad(fallback: fallback)
         for warmup in sets.indices where sets[warmup].plan.kind == .warmup && sets[warmup].completedAt == nil && sets[warmup].weightIsEdited != true {
-            sets[warmup].weight = sets[warmup].plan.resolvedWeight(working: workingWeight ?? fallback, increment: roundingIncrement ?? 0)
+            sets[warmup].weight = sets[warmup].plan.resolvedWeight(working: workingWeight ?? fallback, increment: roundingIncrement ?? 0, plates: plates)
         }
     }
 }
@@ -99,7 +110,7 @@ public extension TrainingData {
             throw TrainingError.invalid("Enter a valid weight.")
         }
         activeSession!.exercises[exerciseIndex].roundingIncrement = activeSession!.exercises[exerciseIndex].roundingIncrement ?? variant.rounding
-        activeSession!.exercises[exerciseIndex].setWeight(weight, at: setIndex, fallback: variant.workingWeight)
+        activeSession!.exercises[exerciseIndex].setWeight(weight, at: setIndex, fallback: variant.workingWeight, plates: plateSet(for: activeSession!.exercises[exerciseIndex].exerciseID))
     }
 
     /// Makes today's version of an exercise its saved prescription: its sets, types, targets, entered loads,

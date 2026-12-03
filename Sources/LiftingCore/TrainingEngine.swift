@@ -6,7 +6,7 @@ public extension TrainingData {
         guard let routine = routines.first(where: { $0.id == routineID }), !routine.slots.isEmpty else { throw TrainingError.invalid("Add an exercise to this day first.") }
         let items = try routine.slots.map { slot -> SessionExercise in
             guard let variant = variant(slot.variantID), let exercise = exercise(variant.exerciseID) else { throw TrainingError.invalid("An exercise is missing.") }
-            var item = SessionExercise(variant: variant, exercise: exercise, slotID: slot.id)
+            var item = SessionExercise(variant: variant, exercise: exercise, slotID: slot.id, plates: plateSet(for: exercise.id))
             item.group = slot.group.isEmpty ? nil : slot.group
             item.groupRestSeconds = slot.groupRestSeconds; item.transitionSeconds = slot.transitionSeconds
             return item
@@ -153,7 +153,8 @@ public extension TrainingData {
         let pending = old.sets.filter { $0.completedAt == nil }
         guard !pending.isEmpty else { throw TrainingError.invalid("All sets are complete. Add another exercise instead.") }
         let replacement = substitutionVariant(from: source, to: exercise)
-        var item = SessionExercise(variant: replacement, exercise: exercise, slotID: old.slotID)
+        let plates = plateSet(for: exercise.id)
+        var item = SessionExercise(variant: replacement, exercise: exercise, slotID: old.slotID, plates: plates)
         item.group = old.group; item.groupRestSeconds = old.groupRestSeconds; item.transitionSeconds = old.transitionSeconds
         // History names the planned exercise, however many swaps it took, and nothing once it is back.
         let planned = old.substitutedFrom ?? old.name
@@ -166,7 +167,7 @@ public extension TrainingData {
                 var plan = logged.plan; plan.id = UUID(); plan.weightOverride = nil
                 plan.seconds = logged.seconds; plan.meters = logged.meters
                 if plan.load == .fixed { plan.fixedWeight = 0 }
-                var replacementSet = LoggedSet(plan: plan, variant: replacement)
+                var replacementSet = LoggedSet(plan: plan, variant: replacement, plates: plates)
                 replacementSet.reps = logged.reps; replacementSet.rpe = logged.rpe
                 // A substitute with no working weight yet has an unknown load, not an empty bar.
                 if replacementSet.weight == 0 { replacementSet.weight = nil }
@@ -180,6 +181,8 @@ public extension TrainingData {
             item.progressionEligible = false
             activeSession!.exercises.insert(item, at: index + 1)
         } else { activeSession!.exercises[index] = item }
+        // The exercise swapped in arrives open, and as when a card is opened, the others close.
+        setExerciseExpanded(item.id, expanded: true, focus: true)
         if future, let routineID = activeSession!.routineID,
            let r = routines.firstIndex(where: { $0.id == routineID }),
            let s = routines[r].slots.firstIndex(where: { $0.id == old.slotID }) {

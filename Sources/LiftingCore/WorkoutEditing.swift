@@ -11,7 +11,7 @@ public extension TrainingData {
         let base = [session.programID.flatMap(program)?.name, session.name].compactMap { $0 }.joined(separator: " · ")
         let selected = current ?? prescribed ?? previous ?? newVariant(for: exercise, label: Self.uniqueName(base, among: variants.filter { $0.exerciseID == exerciseID }.map(\.label)))
         if variant(selected.id) == nil { variants.append(selected) }
-        var item = SessionExercise(variant: selected, exercise: exercise)
+        var item = SessionExercise(variant: selected, exercise: exercise, plates: plateSet(for: exerciseID))
         if activeSession!.exercises.contains(where: { $0.collapsed != true }) { item.collapsed = true }
         activeSession!.exercises.append(item)
     }
@@ -88,7 +88,7 @@ public extension TrainingData {
             if loadChanged {
                 let base = plan.kind == .warmup ? item.workingLoad(fallback: variant.workingWeight)
                     : item.sets.prefix(s).last(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.weight ?? item.workingLoad(fallback: variant.workingWeight)
-                let weight = plan.resolvedWeight(working: base, increment: item.roundingIncrement ?? variant.rounding)
+                let weight = plan.resolvedWeight(working: base, increment: item.roundingIncrement ?? variant.rounding, plates: plateSet(for: item.exerciseID))
                 try setLoggedWeight(weight, exerciseID: exerciseID, setID: setID)
                 activeSession!.exercises[e].sets[s].weightIsEdited = plan.load == .working ? plan.weightOverride != nil : false
             }
