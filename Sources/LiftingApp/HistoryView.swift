@@ -230,7 +230,7 @@ struct SessionDetail: View {
                 Text(counted(records.count, "record")).font(.caption).foregroundStyle(.secondary)
                 ForEach(records) { record in
                     Label {
-                        Text("\(record.name) \(number(unit.display(record.weight))) \(unit.rawValue) × \(record.reps) \(Text("up from \(number(unit.display(record.previousWeight))) × \(record.previousReps)").foregroundStyle(.secondary))")
+                        Text("\(record.name) \(loadText(record.weight, mode: record.mode, unit: unit) ?? "") × \(record.reps)")
                     } icon: { Image(systemName: "star.fill").foregroundStyle(palette.best) }.font(.subheadline).monospacedDigit()
                 }
             }.accessibilityElement(children: .combine).accessibilityIdentifier("history.records")

@@ -1064,7 +1064,7 @@ func progressColor(_ index: Int, scheme: ColorScheme) -> Color {
 private func progressUnit(_ metric: Metric, weightUnit: WeightUnit) -> String {
     switch metric {
     case .weight, .volume, .estimatedMax: return metric == .volume ? "\(weightUnit.rawValue) × reps" : weightUnit.rawValue
-    case .reps: return "reps"
+    case .reps, .topReps: return "reps"
     case .duration: return "min"
     case .distance: return DistanceDisplay.unit.rawValue
     case .pace: return "min/\(DistanceDisplay.unit.rawValue)"

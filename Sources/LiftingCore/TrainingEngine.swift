@@ -205,7 +205,8 @@ public extension TrainingData {
         routines[r].slots[s].variantID = substitutionVariant(from: source, to: exercise).id
     }
 
-    func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date = .distantPast) -> [ProgressPoint] {
+    /// One value per session for a metric. `repCap` is the most reps an estimated 1RM is drawn from.
+    func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date = .distantPast, repCap: Int = 12) -> [ProgressPoint] {
         sessions.filter { $0.startedAt >= since }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
             let items = session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }
             let completed = items.flatMap { item in item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.map { (set: $0, load: item.load(of: $0, bodyWeight: session.bodyWeight)) } }
@@ -215,8 +216,8 @@ public extension TrainingData {
             switch metric {
             case .weight: values = sets.compactMap(\.weight)
             case .volume: values = completed.compactMap { s in guard let w = s.load, let reps = s.set.reps else { return nil }; return w * Double(reps) }
-            case .estimatedMax: values = completed.compactMap { s in guard let w = s.load, let reps = s.set.reps, reps > 0, reps <= 12 else { return nil }; return reps == 1 ? w : w * (1 + Double(reps) / 30) }
-            case .reps: values = sets.compactMap { $0.reps.map(Double.init) }
+            case .estimatedMax: values = completed.compactMap { s in s.load.flatMap { load in s.set.reps.flatMap { estimatedMax(load: load, reps: $0, cap: repCap) } } }
+            case .reps, .topReps: values = sets.compactMap { $0.reps.map(Double.init) }
             case .duration: values = sets.compactMap { $0.seconds.map { $0 / 60 } }
             case .distance: values = sets.compactMap { $0.meters.map { $0 / 1000 } }
             // Seconds per kilometer over the sets that logged both time and distance.
@@ -266,7 +267,7 @@ public extension TrainingData {
               (settings.quickAdd ?? []).count <= 4, (settings.quickAdd ?? []).allSatisfy({ ["drop", "myo", "warmup", "failure", "working", "myoActivation", "myoMini"].contains($0) || ($0.hasPrefix("type:") && UUID(uuidString: String($0.dropFirst(5))) != nil) }) else { throw TrainingError.invalid("Invalid set types.") }
         guard unique(bodyWeights), bodyWeights.count <= 100_000, bodyWeights.allSatisfy(\.isValid),
               settings.techniques?.isValid ?? true, exercises.allSatisfy({ $0.techniques?.isValid ?? true }),
-              settings.restStep.map({ (1...600).contains($0) }) ?? true,
+              settings.restStep.map({ (1...600).contains($0) }) ?? true, settings.muscleTargetsAreValid,
               [settings.warmupRest, settings.failRest].allSatisfy({ $0.map { (0...86400).contains($0) } ?? true }),
               variants.allSatisfy({ [$0.warmupRestSeconds, $0.failRestSeconds].allSatisfy { $0.map { (0...86400).contains($0) } ?? true } }) else { throw TrainingError.invalid("Invalid body weight or workout settings.") }
         guard unique(warmupPresets), warmupPresets.count <= 10000, warmupPresets.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.name.count <= 200 && (1...1000).contains($0.sets.count) && unique($0.sets) && $0.sets.allSatisfy { $0.kind == .warmup && $0.isValid } }) else { throw TrainingError.invalid("Invalid warm-up preset.") }

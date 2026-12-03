@@ -362,6 +362,14 @@ public struct Settings: Codable, Equatable, Sendable {
         get { gestureHints ?? true }
         set { gestureHints = newValue ? nil : false; if newValue { learnedGestures = nil } }
     }
+    /// Weekly set targets by muscle, keyed by `ExerciseCategory.key`. A target of 0 to 0 is none.
+    public var muscleTargets: [String: MuscleTarget]?
+    /// The targeted muscles' target. Nil is 10 to 20 sets a week.
+    public var muscleTargetDefault: MuscleTarget?
+    /// Secondary muscles count as half a set. Nil is on.
+    public var countsSecondary: Bool?
+    /// 1 once the starter exercises have their specific muscles.
+    public var muscleRevision: Int?
     public init() {}
 }
 
@@ -427,10 +435,10 @@ public enum TrainingError: LocalizedError, Equatable {
 }
 
 public enum Metric: String, CaseIterable, Identifiable, Sendable {
-    case weight, volume, estimatedMax, reps, duration, distance, pace, rpe
+    case weight, volume, estimatedMax, topReps, reps, duration, distance, pace, rpe
     public var id: String { rawValue }
     public var title: String {
-        switch self { case .weight: return "Top weight"; case .volume: return "Volume"; case .estimatedMax: return "Estimated 1RM"; case .reps: return "Reps"; case .duration: return "Time"; case .distance: return "Distance"; case .pace: return "Pace"; case .rpe: return "RPE" }
+        switch self { case .weight: return "Top weight"; case .volume: return "Volume"; case .estimatedMax: return "Estimated 1RM"; case .topReps: return "Most reps"; case .reps: return "Total reps"; case .duration: return "Time"; case .distance: return "Distance"; case .pace: return "Pace"; case .rpe: return "RPE" }
     }
     /// Pace improves as it falls.
     public var lowerIsBetter: Bool { self == .pace }

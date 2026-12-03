@@ -11,30 +11,258 @@ public struct MuscleSummary: Identifiable, Equatable, Sendable {
     public func setCount(includeSecondary: Bool) -> Double { Double(directSets) + (includeSecondary ? Double(secondarySets) * 0.5 : 0) }
 }
 
-public extension TrainingData {
-    func muscleSummary(programID: UUID? = nil, since: Date = .distantPast, until: Date = .distantFuture) -> [MuscleSummary] {
-        var result: [String: MuscleSummary] = [:]
-        func name(_ value: String) -> String {
-            let cleaned = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            return cleaned.isEmpty ? "Other" : cleaned.localizedCapitalized
+public enum MuscleGroups {
+    /// Broad groups and the muscles inside them.
+    public static let parents: [String: [String]] = [
+        "Legs": ["Quadriceps", "Hamstrings", "Glutes", "Calves", "Adductors", "Abductors"],
+        "Arms": ["Biceps", "Triceps", "Forearms"]]
+    /// Row order. Anything else follows, A to Z.
+    public static let order = ["Chest", "Back", "Shoulders", "Biceps", "Triceps", "Forearms",
+                               "Quadriceps", "Hamstrings", "Glutes", "Calves", "Core"]
+    /// Muscles that have a target unless the lifter clears it.
+    public static let targeted = ["Chest", "Back", "Shoulders", "Biceps", "Triceps",
+                                  "Quadriceps", "Hamstrings", "Glutes", "Calves"]
+    public static func parent(of muscle: String) -> String? {
+        parents.first { $0.value.contains(muscle) }?.key
+    }
+    /// Trimmed and capitalized; empty is Other.
+    public static func clean(_ value: String) -> String {
+        let cleaned = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "Other" : cleaned.localizedCapitalized
+    }
+    /// `order` first, then A to Z.
+    public static func sorted(_ names: [String]) -> [String] {
+        names.sorted { a, b in
+            let left = order.firstIndex(of: a) ?? order.count, right = order.firstIndex(of: b) ?? order.count
+            return left != right ? left < right : a.localizedStandardCompare(b) == .orderedAscending
         }
-        for session in sessions(inProgram: programID) where session.startedAt >= since && session.startedAt < until && session.skipped != true {
+    }
+}
+
+/// Weekly sets a muscle aims for. Low and high both zero is no target.
+public struct MuscleTarget: Codable, Equatable, Sendable {
+    public var low: Double
+    public var high: Double
+    public init(low: Double, high: Double) { self.low = low; self.high = high }
+    public static let standard = MuscleTarget(low: 10, high: 20)
+    public static let none = MuscleTarget(low: 0, high: 0)
+    public var isNone: Bool { low == 0 && high == 0 }
+    public var isValid: Bool { low.isFinite && high.isFinite && 0 <= low && low <= high && high <= 100 }
+    /// Under below the range, over above it, with 0.05 of slack for a value shown to one decimal.
+    public func status(_ value: Double) -> MuscleStatus {
+        value < low - 0.05 ? .under : value > high + 0.05 ? .over : .within
+    }
+}
+
+public enum MuscleStatus: Sendable { case under, within, over }
+
+public extension Settings {
+    /// The target the targeted muscles use unless they have their own. Nil is 10 to 20.
+    var defaultMuscleTarget: MuscleTarget { muscleTargetDefault ?? .standard }
+    /// A muscle's own target, else the default for the muscles that have one; nil when it has none.
+    func muscleTarget(for muscle: String) -> MuscleTarget? {
+        if let own = muscleTargets?[ExerciseCategory.key(muscle)] { return own.isNone ? nil : own }
+        guard MuscleGroups.targeted.contains(muscle), !defaultMuscleTarget.isNone else { return nil }
+        return defaultMuscleTarget
+    }
+    /// Secondary muscles get half a set. On unless turned off.
+    var countsSecondaryMuscles: Bool { get { countsSecondary ?? true } set { countsSecondary = newValue ? nil : false } }
+    var muscleTargetsAreValid: Bool {
+        (muscleTargets ?? [:]).count <= 200 && (muscleTargets ?? [:]).values.allSatisfy(\.isValid) && (muscleTargetDefault?.isValid ?? true)
+    }
+}
+
+/// One logged strength or bodyweight exercise in one workout, as the muscle views count it.
+public struct MuscleCredit: Equatable, Sendable {
+    /// Session start.
+    public var date: Date
+    public var sessionID: UUID
+    public var exerciseID: UUID
+    public var primary: String
+    public var secondary: [String]
+    /// Completed, not warm-up.
+    public var sets: Int
+    public var reps: Int
+    /// Known loads only.
+    public var volume: Double
+}
+
+/// One week or month of sets for a muscle, or for every muscle.
+public struct MuscleBucket: Equatable, Sendable {
+    public var start: Date
+    /// Length of the period.
+    public var days: Int
+    /// Sets as the primary muscle.
+    public var direct: Double
+    /// Sets as a secondary muscle, before the half.
+    public var secondary: Double
+    public var volume: Double
+    public func sets(includeSecondary: Bool) -> Double { direct + (includeSecondary ? secondary * 0.5 : 0) }
+}
+
+public extension TrainingData {
+    /// The muscles a logged exercise counts toward. A workout logged under a broad group (Legs) counts toward
+    /// the exercise's current muscle when that is inside the group, so refining an exercise refines its history.
+    func muscles(of item: SessionExercise) -> (primary: String, secondary: [String]) {
+        muscles(of: item, exercise: exercise(item.exerciseID))
+    }
+
+    func muscles(of item: SessionExercise, exercise: Exercise?) -> (primary: String, secondary: [String]) {
+        let snapshot = MuscleGroups.clean(item.muscle ?? exercise?.muscle ?? "Other")
+        var primary = snapshot
+        if let children = MuscleGroups.parents[snapshot], let current = exercise.map({ MuscleGroups.clean($0.muscle) }), children.contains(current) { primary = current }
+        var seen: Set<String> = [primary]
+        let secondary = (item.secondaryMuscles ?? exercise?.secondaryMuscles ?? []).map(MuscleGroups.clean).filter { seen.insert($0).inserted }
+        return (primary, secondary)
+    }
+
+    /// One entry per logged strength or bodyweight exercise per workout, oldest first.
+    func muscleCredits(programID: UUID? = nil) -> [MuscleCredit] {
+        let library = Dictionary(exercises.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var credits: [MuscleCredit] = []
+        for session in sessions(inProgram: programID).sorted(by: { $0.startedAt < $1.startedAt }) where session.skipped != true {
             for item in session.exercises where item.mode != .cardio {
                 let sets = item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }
                 guard !sets.isEmpty else { continue }
-                let primary = name(item.muscle ?? exercise(item.exerciseID)?.muscle ?? "Other")
-                var entry = result[primary] ?? MuscleSummary(name: primary)
-                entry.directSets += sets.count; entry.sessions.insert(session.id)
-                entry.reps += sets.compactMap(\.reps).reduce(0, +)
-                entry.volume += sets.reduce(0) { $0 + (item.load(of: $1, bodyWeight: session.bodyWeight) ?? 0) * Double($1.reps ?? 0) }
-                result[primary] = entry
-                for secondary in Set((item.secondaryMuscles ?? exercise(item.exerciseID)?.secondaryMuscles ?? []).map(name)) where secondary != primary {
-                    var other = result[secondary] ?? MuscleSummary(name: secondary)
-                    other.secondarySets += sets.count; other.sessions.insert(session.id)
-                    result[secondary] = other
-                }
+                let muscles = muscles(of: item, exercise: library[item.exerciseID])
+                let volume = sets.reduce(0.0) { $0 + (item.load(of: $1, bodyWeight: session.bodyWeight) ?? 0) * Double($1.reps ?? 0) }
+                credits.append(MuscleCredit(date: session.startedAt, sessionID: session.id, exerciseID: item.exerciseID, primary: muscles.primary,
+                                            secondary: muscles.secondary, sets: sets.count, reps: sets.compactMap(\.reps).reduce(0, +), volume: volume))
+            }
+        }
+        return credits
+    }
+
+    func muscleSummary(programID: UUID? = nil, since: Date = .distantPast, until: Date = .distantFuture) -> [MuscleSummary] {
+        muscleCredits(programID: programID).summary(since: since, until: until)
+    }
+
+    /// Working-set volume per week (or month), credited to primary muscles like `muscleSummary`, each period
+    /// counted whole. Empty weeks are kept so gaps show. `muscle` limits it to one primary muscle.
+    func volumeBuckets(programID: UUID? = nil, since: Date, until: Date = .now, muscle: String? = nil, monthly: Bool, calendar: Calendar = .current) -> [VolumeBucket] {
+        muscleCredits(programID: programID).buckets(muscle: muscle, since: since, until: until, monthly: monthly, calendar: calendar)
+            .map { VolumeBucket(start: $0.start, volume: $0.volume) }
+    }
+
+    /// Gives starter exercises still on their original broad muscle a specific one and their secondary
+    /// muscles. Only exercises with the starter id, the original muscle, and no secondary muscles change,
+    /// so a lifter's own choice is never overridden, and two synced devices make the same change.
+    mutating func refineStarterMuscles() {
+        for entry in StarterMuscles.table {
+            let id = ExternalHistoryCSV.stableID("starter|exercise|\(entry.name)")
+            guard let index = exercises.firstIndex(where: { $0.id == id }), exercises[index].muscle == entry.original,
+                  (exercises[index].secondaryMuscles ?? []).isEmpty else { continue }
+            exercises[index].muscle = entry.primary
+            if !entry.secondary.isEmpty { exercises[index].secondaryMuscles = entry.secondary }
+        }
+        settings.muscleRevision = 1
+    }
+}
+
+/// The starter catalog's muscles as first shipped, and the specific muscle and secondary muscles each gets.
+enum StarterMuscles {
+    static let table: [(name: String, original: String, primary: String, secondary: [String])] = [
+        ("Bench press", "Chest", "Chest", ["Triceps", "Shoulders"]), ("Push-up", "Chest", "Chest", ["Triceps", "Shoulders"]),
+        ("Dip", "Chest", "Chest", ["Triceps", "Shoulders"]), ("Incline dumbbell press", "Chest", "Chest", ["Shoulders", "Triceps"]),
+        ("Overhead press", "Shoulders", "Shoulders", ["Triceps"]), ("Seated dumbbell press", "Shoulders", "Shoulders", ["Triceps"]),
+        ("Face pull", "Shoulders", "Shoulders", ["Back"]),
+        ("Barbell row", "Back", "Back", ["Biceps"]), ("Chest-supported row", "Back", "Back", ["Biceps"]), ("Lat pulldown", "Back", "Back", ["Biceps"]),
+        ("Seated cable row", "Back", "Back", ["Biceps"]), ("Pull-up", "Back", "Back", ["Biceps"]), ("Chin-up", "Back", "Back", ["Biceps"]),
+        ("Squat", "Legs", "Quadriceps", ["Glutes"]), ("Front squat", "Legs", "Quadriceps", ["Glutes"]), ("Leg press", "Legs", "Quadriceps", ["Glutes"]),
+        ("Bulgarian split squat", "Legs", "Quadriceps", ["Glutes"]), ("Leg extension", "Legs", "Quadriceps", []),
+        ("Deadlift", "Legs", "Hamstrings", ["Glutes", "Back"]), ("Romanian deadlift", "Legs", "Hamstrings", ["Glutes"]), ("Leg curl", "Legs", "Hamstrings", []),
+        ("Hip thrust", "Glutes", "Glutes", ["Hamstrings"]), ("Calf raise", "Legs", "Calves", []),
+        ("Cable curl", "Arms", "Biceps", []), ("Dumbbell curl", "Arms", "Biceps", []), ("Hammer curl", "Arms", "Biceps", ["Forearms"]),
+        ("Triceps pressdown", "Arms", "Triceps", []), ("Overhead triceps extension", "Arms", "Triceps", []),
+    ]
+}
+
+public extension Array where Element == MuscleCredit {
+    /// The first credit on or after `date`. The array is in date order.
+    private func firstIndex(onOrAfter date: Date) -> Int {
+        var low = 0, high = count
+        while low < high {
+            let middle = (low + high) / 2
+            if self[middle].date < date { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+
+    private func slice(since: Date, until: Date) -> ArraySlice<MuscleCredit> {
+        let start = firstIndex(onOrAfter: since)
+        return self[start..<Swift.max(start, firstIndex(onOrAfter: until))]
+    }
+
+    /// Sets, reps, and volume per muscle in `[since, until)`, most direct sets first.
+    func summary(since: Date, until: Date) -> [MuscleSummary] {
+        var result: [String: MuscleSummary] = [:]
+        for credit in slice(since: since, until: until) {
+            var entry = result[credit.primary] ?? MuscleSummary(name: credit.primary)
+            entry.directSets += credit.sets; entry.reps += credit.reps; entry.volume += credit.volume; entry.sessions.insert(credit.sessionID)
+            result[credit.primary] = entry
+            for name in credit.secondary {
+                var other = result[name] ?? MuscleSummary(name: name)
+                other.secondarySets += credit.sets; other.sessions.insert(credit.sessionID)
+                result[name] = other
             }
         }
         return result.values.sorted { $0.directSets == $1.directSets ? $0.name < $1.name : $0.directSets > $1.directSets }
+    }
+
+    /// Calendar weeks, or months when `monthly`, from the one holding `since` (or the first credit) to the one
+    /// in progress at `until`. Each counts its whole length, so the first bar is never a partial week. Empty
+    /// periods are kept so gaps show. `muscle` nil is every muscle.
+    func buckets(muscle: String?, since: Date, until: Date, monthly: Bool, calendar: Calendar) -> [MuscleBucket] {
+        let first = since == .distantPast ? self.first?.date ?? until : since
+        let unit: Calendar.Component = monthly ? .month : .weekOfYear
+        guard var start = calendar.dateInterval(of: unit, for: first)?.start else { return [] }
+        var buckets: [MuscleBucket] = []
+        while start < until, buckets.count < 520 {
+            guard let end = calendar.date(byAdding: unit, value: 1, to: start) else { break }
+            var bucket = MuscleBucket(start: start, days: calendar.dateComponents([.day], from: start, to: end).day ?? 7, direct: 0, secondary: 0, volume: 0)
+            for credit in slice(since: start, until: end) {
+                if muscle == nil || credit.primary == muscle { bucket.direct += Double(credit.sets); bucket.volume += credit.volume }
+                if let muscle, credit.secondary.contains(muscle) { bucket.secondary += Double(credit.sets) }
+            }
+            buckets.append(bucket)
+            start = end
+        }
+        return buckets
+    }
+
+    /// Exercises behind a muscle in `[since, until)`, the most sets first (secondary at half).
+    func exercises(for muscle: String, since: Date, until: Date) -> [(exerciseID: UUID, direct: Int, secondary: Int)] {
+        var totals: [UUID: (direct: Int, secondary: Int)] = [:]
+        for credit in slice(since: since, until: until) {
+            if credit.primary == muscle { totals[credit.exerciseID, default: (0, 0)].direct += credit.sets }
+            else if credit.secondary.contains(muscle) { totals[credit.exerciseID, default: (0, 0)].secondary += credit.sets }
+        }
+        func weight(_ entry: (direct: Int, secondary: Int)) -> Double { Double(entry.direct) + Double(entry.secondary) / 2 }
+        return totals.sorted { weight($0.value) != weight($1.value) ? weight($0.value) > weight($1.value) : $0.key.uuidString < $1.key.uuidString }
+            .map { (exerciseID: $0.key, direct: $0.value.direct, secondary: $0.value.secondary) }
+    }
+
+    /// Sets per muscle over the `days` before `now` (0 is all of history): the total for a week, else the
+    /// average a week. A window reaching back past the first workout is divided by the weeks trained, never
+    /// fewer than one. The same length just before comes back too, when at least two weeks of history come
+    /// before the window.
+    func weeklySets(days: Int, now: Date, includeSecondary: Bool) -> (current: [String: Double], previous: [String: Double]?) {
+        guard let firstDate = first?.date else { return ([:], nil) }
+        let day = 86_400.0
+        let since = days == 0 ? firstDate : now.addingTimeInterval(-Double(days) * day)
+        func weeks(_ start: Date, _ end: Date) -> Double {
+            days == 7 ? 1 : Swift.max(7, Swift.min(end.timeIntervalSince(start), end.timeIntervalSince(firstDate)) / day) / 7
+        }
+        func sets(_ start: Date, _ end: Date) -> [String: Double] {
+            let divisor = weeks(start, end)
+            var result: [String: Double] = [:]
+            for row in summary(since: start, until: end.addingTimeInterval(1)) where row.setCount(includeSecondary: includeSecondary) > 0 {
+                result[row.name] = row.setCount(includeSecondary: includeSecondary) / divisor
+            }
+            return result
+        }
+        let current = sets(since, now)
+        guard days > 0, since.timeIntervalSince(firstDate) >= 14 * day else { return (current, nil) }
+        return (current, sets(since.addingTimeInterval(-Double(days) * day), since.addingTimeInterval(-1)))
     }
 }
