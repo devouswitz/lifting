@@ -24,6 +24,9 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]; encoder.dateEncodingStrategy = .millisecondsSince1970; return encoder
     }
     private static func decoder() -> JSONDecoder { let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .millisecondsSince1970; return decoder }
+    /// The record kinds this build writes. Records of other kinds come from a newer build and are left as they are.
+    static let kinds: Set<String> = ["exercise", "variant", "routine", "program", "session", "warmup", "settype", "bodyweight", "import"]
+    static func kind(of key: String) -> String { String(key.prefix { $0 != "/" }) }
     private static func payloads(_ data: TrainingData) throws -> [String: Data] {
         let encoder = encoder(); var result: [String: Data] = [:]
         func add<T: Encodable & Identifiable>(_ items: [T], kind: String) throws where T.ID == UUID {
@@ -38,7 +41,8 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     public mutating func capture(_ data: TrainingData) throws {
         _ = try data.validated()
         let payloads = try Self.payloads(data)
-        let changed = Set(payloads.keys).union(records.keys).filter { records[$0]?.payload != payloads[$0] }
+        // A kind this build does not write has no payload here; comparing it would turn it into a deletion.
+        let changed = Set(payloads.keys).union(records.keys.filter { Self.kinds.contains(Self.kind(of: $0)) }).filter { records[$0]?.payload != payloads[$0] }
         guard !changed.isEmpty else { return }
         guard clock < Int64.max - 1 else { throw TrainingError.invalid("Sync revision limit reached.") }
         clock += 1

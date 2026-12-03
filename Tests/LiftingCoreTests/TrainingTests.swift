@@ -2982,4 +2982,22 @@ extension TrainingTests {
         }
         XCTAssertEqual(try result(addedFirst: false), try result(addedFirst: true), accuracy: 0.001)
     }
+
+    func testSyncKeepsRecordKindsFromANewerAppVersion() throws {
+        let original = TrainingData.starter()
+        var newer = DeviceSyncState(), older = DeviceSyncState()
+        try newer.capture(original)
+        // A record of a kind this build does not read, written by a newer build.
+        let key = "futurekind/\(UUID().uuidString)"
+        newer.clock += 1
+        newer.records[key] = SyncRecord(revision: SyncRevision(counter: newer.clock, device: newer.deviceID), payload: Data("{}".utf8))
+        let local = try older.merge([newer], into: TrainingData())
+        XCTAssertNotNil(older.records[key]?.payload)
+        // The older device's next sync captures first, with no edit in between.
+        try older.capture(local)
+        XCTAssertNotNil(older.records[key]?.payload)
+        // The newer device merges the older one's replica and must still have its record.
+        _ = try newer.merge([older], into: original)
+        XCTAssertNotNil(newer.records[key]?.payload)
+    }
 }
