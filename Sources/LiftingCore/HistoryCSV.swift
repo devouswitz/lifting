@@ -107,7 +107,7 @@ public enum HistoryCSV {
             var typedPlan = plan
             typedPlan.customTypeID = data.csvSetType(name: r.text("set_type_name"), badge: r.text("set_type_badge"), color: "", countsAs: kind)
             var logged = LoggedSet(plan: typedPlan, variant: data.variant(variantID)!)
-            logged.reps = reps
+            logged.reps = reps; logged.rpe = plan.rpe
             if !r.text("source_fields").isEmpty {
                 logged.sourceFields = try JSONDecoder().decode([String: String].self, from: Data(r.text("source_fields").utf8))
             }

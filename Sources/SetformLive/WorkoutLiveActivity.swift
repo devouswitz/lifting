@@ -114,7 +114,7 @@ struct WorkoutLines: View {
     var body: some View {
         VStack(spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(context.state.exercise ?? context.attributes.name).font(.headline).lineLimit(1)
+                Text(context.state.exercise ?? context.state.name).font(.headline).lineLimit(1)
                 Spacer(minLength: 0)
                 if clock { WorkoutClock(workout: workout, tint: tint, size: 28) }
             }

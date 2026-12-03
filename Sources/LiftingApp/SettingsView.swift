@@ -41,7 +41,7 @@ struct SettingsView: View {
                     ForEach(TrainSummary.allCases) { Text($0.title).tag($0) }
                 } label: { TileLabel(title: "This Week on Train", symbol: "calendar", role: .completed) }
             }
-            Section("Workout") {
+            Section {
                 NavigationLink { WarmupPresetLibrary() } label: { TileLabel(title: "Warm-up Presets", symbol: "flame.fill", role: .warmup) }.accessibilityIdentifier("settings.warmups")
                 NavigationLink { SetTypesView() } label: { TileLabel(title: "Set Types", symbol: "square.stack.3d.up.fill", role: .technique) }.accessibilityIdentifier("settings.settypes")
                 Toggle(isOn: setting(\.autoRest)) { TileLabel(title: "Start Rest Timer Automatically", symbol: "timer", role: .rest) }
@@ -54,6 +54,7 @@ struct SettingsView: View {
                     ForEach([120, 180, 240, 300, 420], id: \.self) { Text(clockText(Double($0))).tag(Int?.some($0)) }
                 } label: { TileLabel(title: "Rest After a Missed Target", symbol: "arrow.uturn.down", role: .failure) }
                 Toggle(isOn: setting(\.completesSetOnReps)) { TileLabel(title: "Complete Set When Reps Are Entered", symbol: "checkmark.square.fill", role: .completed) }
+                Toggle(isOn: setting(\.fillsRepsOnCheck)) { TileLabel(title: "Fill Reps When a Set Is Checked", symbol: "number.square.fill", role: .completed) }.accessibilityIdentifier("settings.fillReps")
                 Toggle(isOn: setting(\.ordersExercisesAsLogged)) { TileLabel(title: "Order Exercises as You Go", symbol: "arrow.up.arrow.down", role: .action) }
                 Toggle(isOn: Binding(get: { store.data.settings.showsWarmupVolume == true }, set: { value in store.perform { $0.settings.showsWarmupVolume = value ? true : nil } })) {
                     TileLabel(title: "Show Warm-up Volume", symbol: "scalemass", role: .warmup)
@@ -80,6 +81,8 @@ struct SettingsView: View {
                 Toggle(isOn: setting(\.haptics)) { TileLabel(title: "Haptics", symbol: "hand.tap.fill", color: .pink) }
                 Toggle(isOn: setting(\.showsGestureHints)) { TileLabel(title: "Gesture Hints", symbol: "hand.draw.fill", role: .action) }.accessibilityIdentifier("settings.hints")
                 Toggle(isOn: setting(\.keepAwake)) { TileLabel(title: "Keep Screen On During Workouts", symbol: "sun.max.fill", color: .orange) }
+            } header: { Text("Workout") } footer: {
+                Text("Fill Reps: a range or AMRAP set checked without a count takes last time's reps at the same or a lighter weight, otherwise the bottom of its range or its AMRAP goal. Off leaves it without a count; it then adds nothing to volume, estimated 1RM, records, or progression.")
             }
             Section("Plates") {
                 NumberRow("Bar Weight (\(store.data.settings.unit.rawValue))", value: Binding(get: { store.data.settings.barWeight }, set: { value in store.perform { $0.settings.barWeight = value } }), factor: store.data.settings.unit.kilograms(1))

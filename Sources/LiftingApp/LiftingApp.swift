@@ -16,8 +16,8 @@ struct SetformApp: App {
                 .onOpenURL { store.open($0) }
                 .onChange(of: phase) { _, value in
                     if value == .active { store.refreshLiveActivity(); store.watchForForgottenWorkout(); Task { await store.syncNow(); await store.refreshHealth() } }
-                    // Edits are written in the background; finish before the app can be suspended.
-                    else { store.saver?.flush() }
+                    // Edits are written in the background; finish before the app can be suspended, with any text still being typed.
+                    else { store.commitPendingText(); store.saver?.flush() }
                 }
         }
         #if os(macOS)

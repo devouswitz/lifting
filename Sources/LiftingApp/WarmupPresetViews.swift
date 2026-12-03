@@ -309,7 +309,6 @@ struct WarmupsSheet: View {
             else { try data.applyWarmups(plans, toVariants: ids, replacing: replacing) }
         }) else { return }
         if live {
-            store.cancelRestAlert()
             if let first = store.data.activeSession?.exercises.first(where: { ids.contains($0.id) }) {
                 store.perform { $0.setExerciseExpanded(first.id, expanded: true, focus: true) }
                 store.autoFocusedExerciseID = first.id; store.autoFocusRevision += 1
