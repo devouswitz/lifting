@@ -216,8 +216,10 @@ public extension TrainingData {
             switch metric {
             case .weight: values = sets.compactMap(\.weight)
             case .volume: values = completed.compactMap { s in guard let w = s.load, let reps = s.set.reps else { return nil }; return w * Double(reps) }
-            case .estimatedMax: values = completed.compactMap { s in s.load.flatMap { load in s.set.reps.flatMap { estimatedMax(load: load, reps: $0, cap: repCap) } } }
-            case .reps, .topReps: values = sets.compactMap { $0.reps.map(Double.init) }
+            // Estimates and most reps leave out drop and MYO mini-sets, which are done fatigued.
+            case .estimatedMax: values = completed.filter { ![.drop, .myoMini].contains($0.set.plan.kind) }.compactMap { s in s.load.flatMap { load in s.set.reps.flatMap { estimatedMax(load: load, reps: $0, cap: repCap) } } }
+            case .topReps: values = sets.filter { ![.drop, .myoMini].contains($0.plan.kind) }.compactMap { $0.reps.map(Double.init) }
+            case .reps: values = sets.compactMap { $0.reps.map(Double.init) }
             case .duration: values = sets.compactMap { $0.seconds.map { $0 / 60 } }
             case .distance: values = sets.compactMap { $0.meters.map { $0 / 1000 } }
             // Seconds per kilometer over the sets that logged both time and distance.

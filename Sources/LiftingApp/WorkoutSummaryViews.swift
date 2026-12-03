@@ -18,7 +18,8 @@ enum WorkoutSummaryText {
     /// "2 sets have no reps and are not in volume."
     static func setsWithoutReps(_ session: Session) -> String? {
         let count = session.exercises.filter { $0.mode != .cardio }.flatMap(\.sets)
-            .filter { $0.completedAt != nil && $0.plan.kind != .warmup && $0.reps == nil }.count
+            // Timed sets, such as a plank, are measured in time instead.
+            .filter { $0.completedAt != nil && $0.plan.kind != .warmup && $0.reps == nil && $0.seconds == nil && $0.meters == nil }.count
         guard count > 0 else { return nil }
         return count == 1 ? "1 set has no reps and is not in volume." : "\(count) sets have no reps and are not in volume."
     }

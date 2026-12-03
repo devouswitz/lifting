@@ -2688,6 +2688,11 @@ final class TrainingTests: XCTestCase {
         // A bodyweight lift with no weigh-in has no load to estimate from.
         XCTAssertEqual(basis(Array(repeating: [(nil, 10, .working)], count: 3), exercise: "Chin-up"), .reps)
         XCTAssertEqual(basis([[(100, 8, .working)], [(60, 15, .working)], [(100, 10, .working)], [(60, 20, .working)]]), .estimatedMax)
+        // A drop set after sets above 12 reps does not make an estimate.
+        let (drops, id) = liftHistory(Array(repeating: [(20, 15, .working), (20, 14, .working), (14, 12, .drop)], count: 3), exercise: "Cable lateral raise")
+        XCTAssertTrue(drops.liftSessions(exerciseID: id).allSatisfy { $0.estimatedMax == nil })
+        XCTAssertEqual(TrainingData.liftBasis(drops.liftSessions(exerciseID: id)), .highRep)
+        XCTAssertTrue(drops.points(exerciseID: id, metric: .estimatedMax).isEmpty)
     }
 
     func testLightDaysOnEstimatesTellADeloadFromAHigherRepDay() {

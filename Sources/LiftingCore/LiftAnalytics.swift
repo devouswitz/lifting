@@ -29,7 +29,8 @@ public struct LiftSession: Identifiable, Equatable, Sendable {
     public var setsWithoutReps: Int
     /// Load × reps where the load is known.
     public var volume: Double
-    /// Heaviest load above zero, more reps breaking a tie, then the earlier set.
+    /// Heaviest load above zero, more reps breaking a tie, then the earlier set. This and the figures below
+    /// leave out drop and MYO mini-sets.
     public var topSet: LiftSet?
     public var estimatedMax: Double?
     public var estimatedMaxSet: LiftSet?
@@ -97,7 +98,8 @@ public extension TrainingData {
                 }
             }
             guard lift.setCount > 0 else { return nil }
-            for set in lift.sets {
+            // Drop and MYO mini-sets are done fatigued; a 12-rep drop after sets of 15 would read as the estimate.
+            for set in lift.sets where set.kind != .drop && set.kind != .myoMini {
                 if let load = set.load, load > 0 {
                     if TrainingData.heavier(set, than: lift.topSet) { lift.topSet = set }
                     if let estimate = TrainingData.estimate(set, cap: 12), estimate > (lift.estimatedMax ?? 0) + 0.001 { lift.estimatedMax = estimate; lift.estimatedMaxSet = set }
