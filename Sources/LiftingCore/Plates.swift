@@ -51,7 +51,12 @@ public struct PlateSet: Equatable, Sendable {
         // Every per-side load is a multiple of the sizes' common divisor, so the table counts in those steps.
         let step = sizes.reduce(0) { gcd($0, $1) }
         let limit = target / step
-        guard limit < 200_000 else { return (0, []) }
+        guard limit < 200_000 else {
+            // A table this long means odd plate sizes and an extreme weight: heaviest plates first, without it.
+            var rest = target, chosen: [Int] = []
+            for size in sizes { while rest >= size { chosen.append(size); rest -= size } }
+            return (target - rest, chosen)
+        }
         let units = sizes.map { $0 / step }
         var reachable = [Bool](repeating: false, count: limit + 1)
         reachable[0] = true
