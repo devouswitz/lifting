@@ -44,7 +44,9 @@ struct ExerciseProgress: View {
         let highReps = mode != .cardio && series.basis == .highRep && metric == .estimatedMax
         let repCap = highReps ? 30 : 12
         let availableTracks = history.tracks(exerciseID: exerciseID, metric: metric, repCap: repCap)
-        let tracks = history.tracks(exerciseID: exerciseID, variantID: selectedVariant, metric: metric, range: range, repCap: repCap)
+        // A cardio exercise keeps the color it has in the Cardio view.
+        let colorOffset = mode == .cardio ? history.cardioColor(exerciseID) ?? 0 : 0
+        let tracks = history.tracks(exerciseID: exerciseID, variantID: selectedVariant, metric: metric, range: range, repCap: repCap).map { $0.colored(from: colorOffset) }
         let allTime = history.tracks(exerciseID: exerciseID, variantID: selectedVariant, metric: metric, repCap: repCap)
         let best = [.estimatedMax, .weight, .topReps].contains(metric) ? allTime.flatMap(\.regularPoints).map(\.value).max() : nil
         let sessions = resultSessions(history)
@@ -57,24 +59,18 @@ struct ExerciseProgress: View {
                     HStack {
                         ProgressMetricPicker(metric: chosenMetric, metrics: ProgressHistory.metrics(for: mode))
                         Spacer()
-                        Text(progressUnit(metric, weightUnit: unit)).font(.subheadline).foregroundStyle(.secondary)
                     }
                     ProgressRangePicker(range: $range)
+                    // A selected session's readout takes the statistics' place, so nothing under the chart moves.
                     ProgressLineChart(tracks: tracks, metric: metric, unit: unit, height: 260, barMetrics: [.volume, .reps, .duration, .distance], best: best,
-                                      sets: { setsText($0, history: history) }, title: "\(metric.title) for \(exercise?.name ?? "this exercise")")
+                                      sets: { selectionSets($0, history: history) }, title: "\(metric.title) for \(exercise?.name ?? "this exercise")",
+                                      footer: tracks.isEmpty ? nil : AnyView(statistics(tracks: tracks, allTime: allTime, mode: mode, series: series)))
                     if highReps, !tracks.isEmpty { Text("From sets above 12 reps. Less exact.").font(.caption).foregroundStyle(.secondary) }
                     if mode == .bodyweight, !series.sessions.contains(where: { $0.sets.contains { $0.load != nil } }) {
                         NavigationLink { BodyWeightScreen() } label: {
                             HStack(spacing: 4) { Text("Log body weight to chart load."); Image(systemName: "chevron.right").font(.caption2.weight(.semibold)) }
                                 .font(.caption)
                         }.accessibilityIdentifier("progress.logBodyWeight")
-                    }
-                    if !tracks.isEmpty {
-                        Divider()
-                        ProgressStatistics(tracks: tracks, metric: metric, unit: unit, allTime: allTime)
-                        if mode == .strength, metric == .estimatedMax, let ratio = bodyWeightRatio(series) {
-                            Text("\(number(ratio, decimals: 2)) × body weight").font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                        }
                     }
                 }
                 .card()
@@ -151,6 +147,16 @@ struct ExerciseProgress: View {
         .sheet(item: $variantEditor) { SavedExerciseEditor(variantID: $0.id).environmentObject(store).sheetSize() }
     }
 
+    private func statistics(tracks: [ProgressTrack], allTime: [ProgressTrack], mode: ExerciseMode, series: LiftSeries) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Divider()
+            ProgressStatistics(tracks: tracks, metric: metric, unit: unit, allTime: allTime)
+            if mode == .strength, metric == .estimatedMax, let ratio = bodyWeightRatio(series) {
+                Text("\(number(ratio, decimals: 2)) × body weight").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+    }
+
     /// The heaviest weight lifted for at least 1, 3, 5, 8, 10, and 12 reps, up to the most reps logged, after the
     /// best estimated 1RM. A date in the last 30 days is in the Best color.
     @ViewBuilder private func repRecords(_ history: ProgressHistory, series: LiftSeries) -> some View {
@@ -162,7 +168,7 @@ struct ExerciseProgress: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                 if let estimate, let value = estimate.estimatedMax {
                     tile("Est. 1RM", value: estimateText(value, unit: unit), date: estimate.date,
-                         detail: estimate.estimatedMaxSet.map { exercise?.mode == .bodyweight ? liftSetText($0, mode: .bodyweight, unit: unit) : "\(number(unit.display($0.weight ?? 0))) × \($0.reps)" })
+                         detail: estimate.estimatedMaxSet.map { liftSetText($0, mode: exercise?.mode ?? .strength, unit: unit) })
                 }
                 ForEach(records, id: \.reps) { record in
                     tile(record.reps == 1 ? "1 rep" : "\(record.reps) reps", value: "\(number(unit.display(record.weight))) \(unit.rawValue)", date: record.date)
@@ -193,10 +199,10 @@ struct ExerciseProgress: View {
     }
 
     /// The sets a selected session logged, for the chart's readout.
-    private func setsText(_ sessionID: UUID, history: ProgressHistory) -> String? {
+    private func selectionSets(_ sessionID: UUID, history: ProgressHistory) -> String? {
         guard let session = history.data(for: exerciseID).sessions.first(where: { $0.id == sessionID }) else { return nil }
         let items = session.exercises.filter { $0.exerciseID == exerciseID && (selectedVariant == nil || $0.variantID == selectedVariant) }
-        let text = items.map { loggedExerciseSummary($0, unit: unit) }.joined(separator: "\n")
+        let text = items.map { setsText($0, unit: unit) }.joined(separator: "\n")
         return text.isEmpty ? nil : text
     }
 
@@ -280,13 +286,13 @@ struct ExerciseProgress: View {
             }) { item in
                 VStack(alignment: .leading, spacing: 5) {
                     if severalTracks { Text(history.trackLabel(item.variantID, fallback: item.label)).font(.caption.weight(.medium)).foregroundStyle(.secondary) }
-                    Text(loggedExerciseSummary(item, unit: unit))
+                    Text(setsText(item, unit: unit))
                         .font(.subheadline).monospacedDigit().fixedSize(horizontal: false, vertical: true)
                     if !item.notes.isEmpty { Text(item.notes).font(.subheadline).foregroundStyle(.secondary) }
                 }
             }
             ForEach(records) { record in
-                Text(recordKindText(record.kind, value: record.value, previous: record.previous, weight: record.set.weight, mode: mode, unit: unit))
+                Text(recordText(record.kind, value: record.value, previous: record.previous, weight: record.set.weight, mode: mode, unit: unit))
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             if !session.notes.isEmpty { Text(session.notes).font(.subheadline).foregroundStyle(.secondary) }

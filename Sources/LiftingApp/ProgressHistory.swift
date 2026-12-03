@@ -230,6 +230,12 @@ import LiftingCore
         return efforts
     }
 
+    /// A cardio exercise's chart color: its place among the cardio exercises logged in scope, A to Z, so an
+    /// exercise added to the library never repaints the others, and its own screen uses the same color.
+    func cardioColor(_ exerciseID: UUID) -> Int? {
+        exercises.filter { $0.mode == .cardio && !cardioEfforts($0.id).isEmpty }.firstIndex { $0.id == exerciseID }
+    }
+
     func cardioBuckets(since: Date, exerciseID: UUID?, distance: Bool, monthly: Bool) -> [VolumeBucket] {
         let key = CardioKey(since: since, exerciseID: exerciseID, distance: distance, monthly: monthly)
         if let cached = cardioCache[key] { return cached }
@@ -379,6 +385,10 @@ struct ProgressTrack: Identifiable {
         let regular = points.filter { !light.contains($0.id) }
         return regular.isEmpty ? points : regular
     }
+    /// The same track with its colors moved along by `offset` slots.
+    func colored(from offset: Int) -> ProgressTrack {
+        ProgressTrack(id: id, exerciseID: exerciseID, label: label, shortLabel: shortLabel, colorIndex: colorIndex + offset, points: points, light: light, highReps: highReps)
+    }
     var data: [ProgressChartDatum] {
         points.map { ProgressChartDatum(id: "\(id.uuidString)-\($0.id.uuidString)", sessionID: $0.id, trackID: id, date: $0.date, value: $0.value, light: light.contains($0.id), raw: $0.value) }
     }
@@ -420,10 +430,12 @@ func progressValue(_ value: Double, metric: Metric, unit: WeightUnit) -> String 
     metric == .pace ? "\(clockText(value)) /\(DistanceDisplay.unit.rawValue)" : "\(progressNumber(value, metric: metric)) \(progressUnit(metric, weightUnit: unit))"
 }
 
-/// Volume grouped by thousands, distance to two decimals, the rest to one.
+/// Volume grouped by thousands, an estimated 1RM whole (estimates are not exact), distance to two decimals,
+/// the rest to one.
 func progressNumber(_ value: Double, metric: Metric) -> String {
     switch metric {
     case .volume: return grouped(value)
+    case .estimatedMax: return number(value, decimals: 0)
     case .distance: return number(value, decimals: 2)
     case .pace: return clockText(value)
     default: return number(value)
@@ -452,12 +464,10 @@ func axisDateFormat(span: TimeInterval) -> Date.FormatStyle {
     span > 366 * 86_400 ? .dateTime.month(.abbreviated).year() : .dateTime.month(.abbreviated).day()
 }
 
-/// A change as a percentage: one decimal below 10, none from 10 up, a true minus sign.
+/// A change as a whole percentage with a true minus sign: "+9%", "−3%", "0%".
 func percentText(_ fraction: Double) -> String {
-    let percent = fraction * 100
-    let shown = abs(percent) < 10 ? number(abs(percent), decimals: 1) : number(abs(percent).rounded(), decimals: 0)
-    if shown == "0" { return "0%" }
-    return "\(percent > 0 ? "+" : "−")\(shown)%"
+    let percent = (fraction * 100).rounded()
+    return percent == 0 ? "0%" : "\(percent > 0 ? "+" : "−")\(number(abs(percent), decimals: 0))%"
 }
 
 /// A rep difference: "+2 reps", "−1 rep", "0 reps".
