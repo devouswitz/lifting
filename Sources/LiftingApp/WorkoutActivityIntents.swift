@@ -5,7 +5,7 @@ import Foundation
 // The Live Activity's buttons. This file is compiled into both the app and its Live Activity extension: the
 // extension draws the buttons, and since these are LiveActivityIntents the system runs `perform` in the app's
 // process, where `WorkoutControl.run` (WorkoutControls.swift) changes the workout. The extension's `run` is empty.
-// They run from the Lock Screen without unlocking, as a rest timer's buttons should.
+// `authenticationPolicy` lets them run from the Lock Screen without unlocking the phone.
 
 /// Ends the rest, as Skip on the workout's rest bar does.
 struct SkipRestIntent: LiveActivityIntent {
