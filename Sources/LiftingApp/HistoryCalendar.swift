@@ -9,12 +9,16 @@ struct CalendarDay: View {
     var trained = false
     var skipped = false
     var selected = false
+    /// Grows with the text, up to what seven days across a phone allow; the digits shrink past that.
+    @ScaledMetric(relativeTo: .subheadline) private var size = 34.0
     var body: some View {
         let today = Calendar.current.isDateInToday(date)
+        let side = min(size, 42)
         Text("\(Calendar.current.component(.day, from: date))")
             .font(.subheadline.weight(trained || today ? .semibold : .regular)).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.5).padding(2)
             .foregroundStyle(trained ? palette.on(.completed) : .primary)
-            .frame(width: 34, height: 34)
+            .frame(width: side, height: side)
             .background(trained ? palette.completed : .clear, in: Circle())
             .overlay(Circle().strokeBorder(skipped ? Color.secondary.opacity(0.6) : .clear, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])))
             .overlay(Circle().strokeBorder(selected ? Color.primary : today ? palette.action : .clear, lineWidth: selected ? 2 : 1).padding(-3))
@@ -26,9 +30,11 @@ struct HistoryCalendar: View {
     @Environment(\.palette) private var palette
     @Binding var month: Date
     @Binding var selectedDay: Date?
-    let sessions: [Session]
+    let index: HistoryIndex
     let unit: WeightUnit
-    private let calendar = Calendar.current
+    /// Keeps the change column lined up as text grows.
+    @ScaledMetric(relativeTo: .caption) private var changeWidth = 44.0
+    private var calendar: Calendar { index.calendar }
 
     private var monthStart: Date { calendar.dateInterval(of: .month, for: month)?.start ?? month }
     private var days: [Date?] {
@@ -37,23 +43,17 @@ struct HistoryCalendar: View {
         let dates = range.compactMap { calendar.date(byAdding: .day, value: $0 - 1, to: monthStart) }
         return Array(repeating: nil, count: offset) + dates.map(Optional.some)
     }
-    /// Workouts on each day that has any.
-    private var workoutDays: [Date: Int] { sessions.filter { $0.skipped != true }.reduce(into: [:]) { $0[calendar.startOfDay(for: $1.startedAt), default: 0] += 1 } }
-    private var skippedDays: Set<Date> { Set(sessions.filter { $0.skipped == true }.map { calendar.startOfDay(for: $0.startedAt) }) }
     private var weekdaySymbols: [String] {
         let symbols = calendar.shortStandaloneWeekdaySymbols
         let offset = calendar.firstWeekday - 1
         return Array(symbols[offset...] + symbols[..<offset])
     }
-    @EnvironmentObject private var store: AppStore
     @State private var period = ComparisonPeriod.month
-    private var ranges: (current: DateInterval, previous: DateInterval) { period.ranges(month: monthStart, now: Date(), calendar: calendar) }
 
     var body: some View {
-        let ranges = ranges
-        let stats = HistoryPeriodStats(interval: ranges.current, sessions: sessions, calendar: calendar)
-        let previousStats = HistoryPeriodStats(interval: ranges.previous, sessions: sessions, calendar: calendar)
-        let workoutDays = workoutDays, skippedDays = skippedDays
+        let comparison = index.comparison(period, month: monthStart)
+        let ranges = comparison.ranges, stats = comparison.current, previousStats = comparison.previous
+        let workoutDays = index.workoutDays, skippedDays = index.skippedDays
         return VStack(spacing: 20) {
             HStack {
                 Button { moveMonth(-1) } label: { Image(systemName: "chevron.left").frame(width: 36, height: 36).contentShape(Rectangle()) }
@@ -79,7 +79,11 @@ struct HistoryCalendar: View {
                 Menu {
                     Picker("Period", selection: $period) { ForEach(ComparisonPeriod.allCases) { Text($0.title).tag($0) } }
                 } label: {
-                    Label(period.title, systemImage: "chevron.up.chevron.down")
+                    // The chevron follows the text, as on Train's This week menu.
+                    HStack(spacing: 5) {
+                        Text(period.title)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
+                    }
                 }.compactMenu().font(.subheadline.weight(.semibold)).accessibilityIdentifier("history.period")
                 Text("\(rangeLabel(ranges.current)) compared with \(rangeLabel(ranges.previous))")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -96,15 +100,15 @@ struct HistoryCalendar: View {
                             statistic("Reps", value: "\(stats.reps)", delta: delta(Double(stats.reps - previousStats.reps)))
                         }
                         GridRow {
-                            statistic("Duration", value: clockText(stats.duration), delta: timeDelta(stats.duration - previousStats.duration))
-                            statistic("Average duration", value: clockText(stats.averageDuration), delta: timeDelta(stats.averageDuration - previousStats.averageDuration))
+                            statistic("Duration", value: hoursText(stats.duration), delta: hoursDelta(stats.duration - previousStats.duration))
+                            statistic("Average duration", value: hoursText(stats.averageDuration), delta: hoursDelta(stats.averageDuration - previousStats.averageDuration))
                         }
                         GridRow {
                             statistic("Volume (\(unit.rawValue))", value: grouped(unit.display(stats.volume)), delta: delta(unit.display(stats.volume - previousStats.volume)))
                             statistic("Average volume", value: grouped(unit.display(stats.averageVolume)), delta: delta(unit.display(stats.averageVolume - previousStats.averageVolume)))
                         }
                     }
-                    muscleAverages(ranges: ranges, stats: stats, previousStats: previousStats)
+                    muscleAverages(current: comparison.muscles, previous: comparison.previousMuscles)
                 }
             }
         }
@@ -112,9 +116,7 @@ struct HistoryCalendar: View {
     }
 
     /// Volume per workout for each primary muscle, so the rows add up to Average volume.
-    @ViewBuilder private func muscleAverages(ranges: (current: DateInterval, previous: DateInterval), stats: HistoryPeriodStats, previousStats: HistoryPeriodStats) -> some View {
-        let current = averages(ranges.current, workouts: stats.workouts)
-        let previous = averages(ranges.previous, workouts: previousStats.workouts)
+    @ViewBuilder private func muscleAverages(current: [String: Double], previous: [String: Double]) -> some View {
         let names = Set(current.keys).union(previous.keys).sorted { a, b in
             let left = (current[a] ?? 0, previous[a] ?? 0), right = (current[b] ?? 0, previous[b] ?? 0)
             return left == right ? a < b : left > right
@@ -134,17 +136,12 @@ struct HistoryCalendar: View {
                             }.frame(height: 18).accessibilityHidden(true)
                             Text(grouped(unit.display(current[name] ?? 0))).font(.figure(15)).gridColumnAlignment(.trailing)
                             Text(delta(unit.display((current[name] ?? 0) - (previous[name] ?? 0)))).font(.caption.weight(.medium).monospacedDigit()).foregroundStyle(.secondary)
-                                .frame(minWidth: 44, alignment: .leading)
+                                .frame(minWidth: changeWidth, alignment: .leading)
                         }.accessibilityElement(children: .combine)
                     }
                 }
             }.accessibilityIdentifier("history.muscles")
         }
-    }
-    private func averages(_ interval: DateInterval, workouts: Int) -> [String: Double] {
-        guard workouts > 0 else { return [:] }
-        let rows = store.data.muscleSummary(since: interval.start, until: interval.end).filter { $0.volume > 0 }
-        return Dictionary(uniqueKeysWithValues: rows.map { ($0.name, $0.volume / Double(workouts)) })
     }
 
     private func moveMonth(_ amount: Int) {
@@ -179,6 +176,14 @@ struct HistoryCalendar: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// "38 h 13 min" or "52 min": totals over days read better in hours than as a clock.
+    private func hoursText(_ seconds: Double) -> String {
+        let minutes = Int((max(0, seconds) / 60).rounded())
+        return minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
+    }
+    private func hoursDelta(_ seconds: Double) -> String {
+        Int((abs(seconds) / 60).rounded()) == 0 ? "same" : "\(seconds > 0 ? "+" : "−")\(hoursText(abs(seconds)))"
+    }
     private func restDelta(_ stats: HistoryPeriodStats, _ previousStats: HistoryPeriodStats) -> String {
         guard let current = stats.restDays, let previous = previousStats.restDays else { return "" }
         return delta(Double(current - previous))

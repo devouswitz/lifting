@@ -6,7 +6,6 @@ struct RoutineEditor: View {
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     let routineID: UUID
-    var showsStart = false
     @State private var picker = false
     @State private var lifted: LiftedRow?
     @State private var rows = RowFrames()
@@ -24,8 +23,9 @@ struct RoutineEditor: View {
         ScrollView {
             if let routine {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    if showsStart && !routine.slots.isEmpty { StartDayButton(day: routine) }
-                    TextField("Day note", text: Binding(get: { self.routine?.notes ?? "" }, set: { value in update { $0.notes = value } }), axis: .vertical)
+                    // Every day can be started from its own screen, however it was opened.
+                    if !routine.slots.isEmpty { StartDayButton(day: routine) }
+                    DeferredTextField(title: "Day note", value: routine.notes, axis: .vertical) { value in update { $0.notes = value } }
                         .lineLimit(1...6).padding(16).card(padding: 0)
                     if !routine.slots.isEmpty {
                         let lifts = routine.slots.contains { store.data.variant($0.variantID).flatMap { store.data.exercise($0.exerciseID) }?.mode != .cardio }
@@ -118,6 +118,7 @@ struct LinkTarget: Identifiable { let id: UUID }
 struct ExercisePicker: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) var dismiss
+    @Environment(\.palette) private var palette
     let title: String
     var similarMuscle: String? = nil
     var substitution = false
@@ -130,6 +131,7 @@ struct ExercisePicker: View {
     @State private var future = false
     @State private var creating = false
     @State private var committed = false
+    @State private var discarding = false
     var matches: [Exercise] {
         store.data.exercises.filter { (search.isEmpty || "\($0.name) \($0.muscle) \($0.equipment)".localizedCaseInsensitiveContains(search)) && (mode == "All" || $0.mode.title == mode) }.sorted {
             if similarMuscle != nil, ($0.muscle == similarMuscle) != ($1.muscle == similarMuscle) { return $0.muscle == similarMuscle }
@@ -162,8 +164,8 @@ struct ExercisePicker: View {
                             Spacer()
                             if onAdd != nil {
                                 if let order = selected.firstIndex(of: exercise.id) {
-                                    Text("\(order + 1)").font(.footnote.weight(.bold)).monospacedDigit().foregroundStyle(.white)
-                                        .frame(width: 24, height: 24).background(Color.accentColor, in: Circle())
+                                    Text("\(order + 1)").font(.footnote.weight(.bold)).monospacedDigit().foregroundStyle(palette.on(.action))
+                                        .frame(width: 24, height: 24).background(palette.action, in: Circle())
                                 } else { Image(systemName: "circle").font(.title3).foregroundStyle(.tertiary) }
                             }
                             if exercise.muscle == similarMuscle { Image(systemName: "arrow.left.arrow.right").foregroundStyle(.secondary) }
@@ -175,7 +177,7 @@ struct ExercisePicker: View {
             }
             .navigationTitle(title).inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { if selected.isEmpty { dismiss() } else { discarding = true } } }
                 if let onAdd {
                     // Exercises are added in the order they were ticked.
                     ToolbarItem(placement: .confirmationAction) {
@@ -194,6 +196,10 @@ struct ExercisePicker: View {
                 }.sheetSize()
             }
         }
+        // Ticked exercises are not swiped away; Cancel asks first.
+        .interactiveDismissDisabled(!selected.isEmpty && !committed)
+        .discardAlert(isPresented: $discarding) { dismiss() }
+        .storeErrorAlert()
     }
 }
 
@@ -234,7 +240,6 @@ struct ExerciseEditor: View {
             return onSave(edited)
         }) {
             ThemedForm {
-                StoreErrorRow()
                 Section {
                     TextField("Name", text: $exercise.name)
                     Picker("Type", selection: $exercise.mode) { ForEach(ExerciseMode.allCases) { Text($0.title).tag($0) } }

@@ -142,42 +142,75 @@ extension AppStore {
               configuration.automaticBackup || configuration.deviceSync else { return }
         syncing = true; defer { syncing = false }
         do {
-            let pull = configuration.deviceSync && data.activeSession == nil
-            let remote = try await Task.detached(priority: .utility) { pull ? try SyncFolderIO.read(configuration) : [] }.value
+            let wantsPull = configuration.deviceSync && data.activeSession == nil
+            let remote = try await Task.detached(priority: .utility) { wantsPull ? try SyncFolderIO.read(configuration) : [] }.value
             guard generation == syncGeneration else { return }
-            var state = syncState ?? DeviceSyncState(deviceID: configuration.deviceID)
-            try state.capture(data)
-            var recovery: Data?
-            if pull && data.activeSession == nil {
-                let merged = try state.merge(remote, into: data)
-                if merged != data {
-                    // The shared folder may be iCloud Drive, so its copies leave out Apple Health values.
-                    recovery = try LocalRepository.encode(data.withoutHealthData)
-                    if let repository {
-                        try LocalRepository.encode(data).write(to: repository.url.appendingPathExtension("before-sync"), options: .atomic)
-                        try saver?.write(merged)
-                    }
-                    data = merged; watchForForgottenWorkout()
+            // Capturing, merging and encoding years of history happen off the main thread, on a snapshot.
+            let snapshot = data, pull = wantsPull && snapshot.activeSession == nil
+            let state = syncState ?? DeviceSyncState(deviceID: configuration.deviceID)
+            let pass = try await Task.detached(priority: .utility) { try SyncPass(snapshot: snapshot, state: state, remote: pull ? remote : nil, backup: configuration.automaticBackup) }.value
+            guard generation == syncGeneration else { return }
+            if let merged = pass.merged {
+                // An edit made meanwhile isn't in the merge; applying it would lose that edit, and keeping the
+                // captured state would later replay the older copy over the other device's change. Try again.
+                guard data == snapshot else { scheduleFolderSync(); return }
+                if let repository, let local = pass.local {
+                    try local.write(to: repository.url.appendingPathExtension("before-sync"), options: .atomic)
+                    try saver?.write(merged)
                 }
+                data = merged; watchForForgottenWorkout()
             }
-            syncState = state
-            let stateBytes = try state.encoded()
-            if let url = syncStateURL { try stateBytes.write(to: url, options: .atomic) }
-            let backup = configuration.automaticBackup ? try LocalRepository.encode(data.withoutHealthData) : nil
-            let replica = configuration.deviceSync ? stateBytes : nil
-            try await Task.detached(priority: .utility) { try SyncFolderIO.write(configuration, state: replica, backup: backup, recovery: recovery) }.value
+            syncState = pass.state
+            let stateURL = syncStateURL
+            try await Task.detached(priority: .utility) {
+                if let stateURL { try pass.stateBytes.write(to: stateURL, options: .atomic) }
+                try SyncFolderIO.write(configuration, state: configuration.deviceSync ? pass.stateBytes : nil, backup: pass.backup, recovery: pass.recovery)
+            }.value
             guard generation == syncGeneration else { return }
             lastFolderSync = Date()
             syncStatus = data.activeSession != nil && configuration.deviceSync ? "Device merge waits until the workout ends." : "Saved to selected folder"
         } catch {
             guard generation == syncGeneration else { return }
             let message = error.localizedDescription
-            if configuration.automaticBackup, let backup = try? LocalRepository.encode(data.withoutHealthData) {
+            if configuration.automaticBackup {
+                let snapshot = data
                 do {
-                    try await Task.detached(priority: .utility) { try SyncFolderIO.write(configuration, state: nil, backup: backup, recovery: nil) }.value
+                    try await Task.detached(priority: .utility) {
+                        try SyncFolderIO.write(configuration, state: nil, backup: LocalRepository.encode(snapshot.withoutHealthData), recovery: nil)
+                    }.value
                     syncStatus = "Backup saved. Sync: \(message)"
                 } catch { syncStatus = "\(message) Backup: \(error.localizedDescription)" }
             } else { syncStatus = message }
         }
+    }
+}
+
+/// One sync's work on a snapshot of the library, done off the main thread: the replica captures the library,
+/// merges other devices' replicas when pulling, and everything to be written is encoded.
+private struct SyncPass: Sendable {
+    var state: DeviceSyncState
+    /// The library after a merge that changed it; nil when nothing came from other devices.
+    var merged: TrainingData?
+    /// The library before that merge: with Apple Health values for the local copy, without them for the
+    /// shared folder, which may be iCloud Drive.
+    var local: Data?
+    var recovery: Data?
+    var stateBytes: Data
+    var backup: Data?
+
+    init(snapshot: TrainingData, state: DeviceSyncState, remote: [DeviceSyncState]?, backup: Bool) throws {
+        var state = state
+        try state.capture(snapshot)
+        if let remote {
+            let merged = try state.merge(remote, into: snapshot)
+            if merged != snapshot {
+                self.merged = merged
+                local = try LocalRepository.encode(snapshot)
+                recovery = try LocalRepository.encode(snapshot.withoutHealthData)
+            }
+        }
+        self.state = state
+        stateBytes = try state.encoded()
+        self.backup = backup ? try LocalRepository.encode((merged ?? snapshot).withoutHealthData) : nil
     }
 }

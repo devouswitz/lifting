@@ -66,3 +66,33 @@ public struct HistoryPeriodStats {
         volume = workouts.reduce(0) { $0 + $1.volume }
     }
 }
+
+/// Editing a finished workout from History.
+public extension Session {
+    /// Takes an exercise out of the workout. A planned one is listed as left out, as when it is removed live.
+    mutating func removeExercise(_ exerciseID: UUID) {
+        guard let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        let item = exercises.remove(at: index)
+        if item.slotID != nil { removedExercises = (removedExercises ?? []) + [item.substitutedFrom ?? item.name] }
+    }
+
+    /// Deletes sets from an exercise. An exercise left with no sets is taken out of the workout.
+    mutating func removeSets(_ setIDs: Set<UUID>, from exerciseID: UUID) {
+        guard let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        exercises[index].sets.removeAll { setIDs.contains($0.id) }
+        if exercises[index].sets.isEmpty { removeExercise(exerciseID) }
+    }
+
+    /// Adds a set that was done but not logged: a completed copy of the last working set, placed after it,
+    /// timed at the end of the workout. Returns the new set's ID.
+    @discardableResult mutating func addSet(to exerciseID: UUID) -> UUID? {
+        guard let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return nil }
+        let sets = exercises[index].sets
+        guard let source = sets.lastIndex(where: { $0.plan.kind == .working }) ?? sets.lastIndex(where: { $0.plan.kind != .warmup }) ?? sets.indices.last else { return nil }
+        var set = sets[source]
+        set.id = UUID(); set.plan.id = UUID(); set.sourceFields = nil
+        set.completedAt = endedAt ?? startedAt
+        exercises[index].sets.insert(set, at: source + 1)
+        return set.id
+    }
+}

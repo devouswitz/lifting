@@ -59,7 +59,6 @@ struct SetTypesView: View {
     @State private var setup: Technique?
     var body: some View {
         ThemedForm {
-            StoreErrorRow()
             Section("Built in") {
                 builtIn("W1", SetPlan(kind: .warmup), "Warm-up", "Not counted in volume or progress")
                 builtIn("1", SetPlan(kind: .working), "Working", "Counted")
@@ -132,7 +131,6 @@ struct SetTypeEditor: View {
     var body: some View {
         DraftEditor(valid: type.isValid && !deleted, changed: !deleted && store.data.customSetTypes.first { $0.id == type.id } != type, confirmation: isNew ? "Create" : nil, save: { store.perform { try $0.saveSetType(type) } }) {
             ThemedForm {
-                StoreErrorRow()
                 Section {
                     LabeledContent("Name") {
                         TextField("Back-off", text: $type.name).multilineTextAlignment(.trailing)

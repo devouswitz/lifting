@@ -18,7 +18,7 @@ struct RootView: View {
                     case 3: SettingsView()
                     default: TrainView()
                     }
-                }.id([selected, store.trainRevision])
+                }.id([selected, store.trainRevision, store.restoreRevision])
                 ResumeBar(accessory: false)
                 Divider()
                 HStack(spacing: 0) {
@@ -38,9 +38,7 @@ struct RootView: View {
         .modifier(CSVImportModifier(isPresented: .constant(false), opensLaunchFile: true))
         .modifier(NoticeBanner())
         .modifier(ForgottenWorkoutPrompt(enabled: !store.workoutPresented))
-        .alert("Could not complete action", isPresented: Binding(get: { store.error != nil && !store.workoutPresented }, set: { if !$0 { store.error = nil } })) {
-            Button("OK") { store.error = nil }
-        } message: { Text(store.error ?? "") }
+        .storeErrorAlert()
         .onChange(of: store.trainRevision) { selected = 0 }
         .environment(\.palette, resolved)
     }
@@ -48,7 +46,7 @@ struct RootView: View {
     var showResume: Bool { store.data.activeSession != nil && !store.workoutPresented }
     @ViewBuilder var tabs: some View {
         let view = TabView(selection: $selected) {
-            tab(0, "Train", "dumbbell", id: store.trainRevision, path: $store.trainPath) { TrainView() }
+            tab(0, "Train", "dumbbell", id: [store.trainRevision, store.restoreRevision], path: $store.trainPath) { TrainView() }
             tab(1, "History", "calendar") { HistoryView() }
             tab(2, "Progress", "chart.xyaxis.line") { ProgressView() }
             tab(3, "Settings", "gearshape") { SettingsView() }
@@ -58,7 +56,7 @@ struct RootView: View {
             view.tabViewBottomAccessory(isEnabled: showResume) { ResumeBar(accessory: true) }.tabBarMinimizeBehavior(.onScrollDown)
         } else { view }
     }
-    @ViewBuilder func tab<Content: View>(_ tag: Int, _ title: String, _ symbol: String, id: Int = 0, path: Binding<NavigationPath> = .constant(NavigationPath()), @ViewBuilder content: () -> Content) -> some View {
+    @ViewBuilder func tab<Content: View>(_ tag: Int, _ title: String, _ symbol: String, id: [Int] = [], path: Binding<NavigationPath> = .constant(NavigationPath()), @ViewBuilder content: () -> Content) -> some View {
         let stack = NavigationStack(path: path) { content() }.id(id)
         if #available(iOS 26.1, *) { stack.tabItem { Label(title, systemImage: symbol) }.tag(tag) }
         else { stack.safeAreaInset(edge: .bottom, spacing: 0) { ResumeBar(accessory: false) }.tabItem { Label(title, systemImage: symbol) }.tag(tag) }

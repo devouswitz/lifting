@@ -69,7 +69,6 @@ struct WarmupsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    StoreErrorRow()
                     if case .preset = scope {
                         TextField("Preset name", text: $presetName).padding(16).card(padding: 0).accessibilityIdentifier("warmups.name")
                     } else { chips }
@@ -96,6 +95,7 @@ struct WarmupsSheet: View {
             }
         }
         .onAppear(perform: load)
+        .storeErrorAlert()
     }
 
     // MARK: Sections

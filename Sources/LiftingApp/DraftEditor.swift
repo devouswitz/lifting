@@ -11,6 +11,7 @@ struct DraftEditor<Content: View>: View {
     let save: () -> Bool
     @ViewBuilder let content: () -> Content
     @State private var resolved = false
+    @State private var discarding = false
 
     var body: some View {
         NavigationStack {
@@ -18,7 +19,9 @@ struct DraftEditor<Content: View>: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         if confirmation != nil || (!valid && changed) {
-                            Button("Cancel") { resolved = true; dismiss() }.keyboardShortcut(.cancelAction)
+                            Button("Cancel") {
+                                if confirmation != nil && changed { discarding = true } else { resolved = true; dismiss() }
+                            }.keyboardShortcut(.cancelAction)
                         }
                     }
                     ToolbarItem(placement: .confirmationAction) {
@@ -33,7 +36,10 @@ struct DraftEditor<Content: View>: View {
                     }
                 }
         }
-        .interactiveDismissDisabled(!valid && changed)
+        // Unconfirmed choices are not swiped away: Cancel asks first. An edit that can't be saved needs a fix or Cancel.
+        .interactiveDismissDisabled(changed && (confirmation != nil || !valid))
+        .discardAlert(isPresented: $discarding) { resolved = true; dismiss() }
+        .storeErrorAlert()
         .onDisappear {
             guard confirmation == nil, !resolved, changed, valid else { return }
             resolved = true
@@ -43,5 +49,15 @@ struct DraftEditor<Content: View>: View {
     private func finish() {
         guard confirmation != nil || changed else { resolved = true; dismiss(); return }
         if save() { resolved = true; dismiss() }
+    }
+}
+
+extension View {
+    /// Asks before unsaved choices in a sheet are thrown away.
+    func discardAlert(isPresented: Binding<Bool>, discard: @escaping () -> Void) -> some View {
+        alert("Discard changes?", isPresented: isPresented) {
+            Button("Discard", role: .destructive, action: discard)
+            Button("Keep Editing", role: .cancel) {}
+        }
     }
 }
