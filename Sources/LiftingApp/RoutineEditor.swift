@@ -148,7 +148,7 @@ struct ExercisePicker: View {
     private var equipment: String { lists.equipment.contains(equipmentChoice.wrappedValue) ? equipmentChoice.wrappedValue : "" }
 
     private func passesFilters(_ exercise: Exercise) -> Bool {
-        !excluded.contains(exercise.id) && (muscle.isEmpty || lists.isMuscle(exercise, muscle)) && (equipment.isEmpty || lists.equipment(of: exercise) == equipment)
+        !excluded.contains(exercise.id) && (muscle.isEmpty || lists.isMuscle(exercise, muscle)) && (equipment.isEmpty || ExerciseCategory.key(lists.equipment(of: exercise)) == ExerciseCategory.key(equipment))
     }
     /// Searched: names that start with the search, then names that hold it, then other names, muscles and equipment.
     /// Otherwise A to Z, a swap's muscle first.
@@ -338,7 +338,7 @@ private struct PickerLists {
         }
         muscles = MuscleGroups.sorted(Array(Set(exercises.map { MuscleGroups.clean($0.muscle) })))
         var seen = Set<String>()
-        let gear = equipmentByID.values.filter { !$0.isEmpty && seen.insert(ExerciseCategory.key($0)).inserted }
+        let gear = exercises.compactMap { equipmentByID[$0.id] }.filter { !$0.isEmpty && seen.insert(ExerciseCategory.key($0)).inserted }
         let usual = EquipmentFamily.choices.compactMap { choice in gear.first { ExerciseCategory.key($0) == ExerciseCategory.key(choice) } }
         let others = gear.filter { !usual.contains($0) }.sorted { a, b in
             a == "Other" || b == "Other" ? b == "Other" && a != "Other" : a.localizedStandardCompare(b) == .orderedAscending
