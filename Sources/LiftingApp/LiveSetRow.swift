@@ -70,7 +70,11 @@ struct LiveSetRow: View {
                         cell(title: "RPE", value: set.rpe.map { number($0) }, field: .rpe, labeled: stacked, placeholder: set.plan.rpe.map { number($0) })
                             .frame(maxWidth: stacked || !columns.hasMeasurements ? .infinity : 44)
                         let record = store.isRecord(set, in: item)
-                        Button { withAnimation(.snappy(duration: 0.25)) { store.toggle(exerciseID, setID) } } label: {
+                        Button {
+                            // A weighted lift is never logged without a weight: the check asks for it first.
+                            if let weight = store.weightBeforeLogging(exerciseID: exerciseID, setID: setID) { present(.keypad(weight)) }
+                            else { withAnimation(.snappy(duration: 0.25)) { store.toggle(exerciseID, setID) } }
+                        } label: {
                             let done = set.completedAt != nil
                             Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).symbolEffect(.bounce, value: done)
                                 .foregroundStyle(done ? palette.on(.completed) : Color.secondary.opacity(0.5))
@@ -163,6 +167,7 @@ extension AppStore {
             // Confirming a rep count logs the set.
             confirm: confirms ? { self.completeIfLogged(exerciseID, id) } : nil,
             note: note.isEmpty ? nil : note,
+            plates: field == .weight ? data.plateSet(for: item.exerciseID).map { plates in { plateLine($0, plates: plates) } } : nil,
             counts: field == .reps ? repChoices(set.plan, last: previous?.reps) : [],
             // Grey on the keypad: the target RPE, or the count a range or AMRAP set will be logged with.
             placeholder: field == .rpe ? set.plan.rpe.map { number($0) } : field == .reps ? fillCount(set, in: item).map(String.init) : nil
@@ -189,6 +194,19 @@ extension AppStore {
             }
         }
     }
+    /// The weight keypad for a pending set of a weighted lift that has no weight, which its check would otherwise log
+    /// without one. Confirming a weight logs the set as the check would have. Nil when the set can be logged as it is.
+    func weightBeforeLogging(exerciseID: UUID, setID: UUID) -> NumericEdit? {
+        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let set = item.sets.first(where: { $0.id == setID }),
+              item.needsWeight(set), var edit = liveEdit(exerciseID: exerciseID, setID: setID, field: .weight) else { return nil }
+        edit.confirm = { [weak self] in
+            guard let self, let item = self.data.activeSession?.exercises.first(where: { $0.id == exerciseID }),
+                  let set = item.sets.first(where: { $0.id == setID }), set.completedAt == nil, !item.needsWeight(set) else { return nil }
+            self.toggle(exerciseID, setID)
+            return nil
+        }
+        return edit
+    }
     /// After a set in a superset or circuit is logged, the set the workout does next; otherwise this exercise's next set.
     private func nextLiveEdit(after id: UUID, in exerciseID: UUID, field: SetField, linked: Bool) -> NumericEdit? {
         if linked, let session = data.activeSession,
@@ -208,6 +226,15 @@ extension AppStore {
 
 /// One-tap counts on the reps keypad: each count in a range (six at most, around last time's count), or for
 /// AMRAP the goal, or last time's count without one, and the three above it. None for an exact target.
+/// The plates on each side for a weight on the keypad, in the display unit: "45 + 10 + 5 per side", "Bar only", or
+/// what the plates make when they cannot make it, "25 per side makes 95 lb, not 97.5". Nothing under the bar.
+func plateLine(_ value: Double, plates: PlateSet) -> String? {
+    guard let loading = plates.loading(plates.unit.kilograms(value)) else { return nil }
+    let side = loading.plates.isEmpty ? "Bar only" : loading.plates.map { number($0, decimals: 2) }.joined(separator: " + ") + " per side"
+    if loading.exact { return side }
+    return "\(side) makes \(number(value - loading.short, decimals: 2)) \(plates.unit.rawValue), not \(number(value, decimals: 2))"
+}
+
 func repChoices(_ plan: SetPlan, last: Int?) -> [Int] {
     if let range = plan.repRange {
         guard range.count > 6 else { return Array(range) }
@@ -246,7 +273,8 @@ enum SetField: String {
     }
 
     func edit(value: Double?, context: String, unit: WeightUnit, mode: ExerciseMode, previous: (() -> NumericEdit?)?, next: (() -> NumericEdit?)?,
-              confirm: (() -> Void)? = nil, note: String? = nil, counts: [Int] = [], placeholder: String? = nil, save: @escaping (Double?) -> Bool) -> NumericEdit {
+              confirm: (() -> NumericEdit?)? = nil, note: String? = nil, plates: ((Double) -> String?)? = nil, counts: [Int] = [], placeholder: String? = nil,
+              save: @escaping (Double?) -> Bool) -> NumericEdit {
         let title: String, step: Double, maximum: Double
         var format = NumericEdit.Format.number
         switch self {
@@ -261,7 +289,7 @@ enum SetField: String {
         case .rest: title = "Rest After Set"; step = 15; maximum = 86400; format = .duration
         case .percent: title = "Percent of Working Set"; step = 5; maximum = 1000
         }
-        return NumericEdit(title: title, context: context, note: note, value: value, placeholder: placeholder, step: step, maximum: maximum, integer: self == .reps, format: format,
+        return NumericEdit(title: title, context: context, note: note, plates: plates, value: value, placeholder: placeholder, step: step, maximum: maximum, integer: self == .reps, format: format,
                            presets: self == .rest ? restPresets : counts.map(Double.init), previous: previous, next: next, confirm: confirm, onSave: save)
     }
 }

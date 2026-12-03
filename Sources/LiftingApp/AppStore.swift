@@ -221,10 +221,13 @@ final class AppStore: ObservableObject {
         editExercise(exerciseID) { e in if let i = e.sets.firstIndex(where: { $0.id == setID }) { change(&e.sets[i]) } }
     }
     /// Completes a pending set once it has a rep count, or will take one when checked, as confirming reps on the keypad does.
-    func completeIfLogged(_ exerciseID: UUID, _ setID: UUID) {
+    /// A set that still needs a weight is not logged; its weight keypad is returned to go on to, and confirming that logs it.
+    @discardableResult func completeIfLogged(_ exerciseID: UUID, _ setID: UUID) -> NumericEdit? {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let set = item.sets.first(where: { $0.id == setID }),
-              set.completedAt == nil, set.reps != nil || fillCount(set, in: item) != nil else { return }
+              set.completedAt == nil, set.reps != nil || fillCount(set, in: item) != nil else { return nil }
+        if let weight = weightBeforeLogging(exerciseID: exerciseID, setID: setID) { return weight }
         toggle(exerciseID, setID)
+        return nil
     }
     /// The count a pending range or AMRAP set will be logged with when checked, when Settings fills one.
     func fillCount(_ set: LoggedSet, in item: SessionExercise) -> Int? {
@@ -314,6 +317,7 @@ final class AppStore: ObservableObject {
     /// Brings the Lock Screen and Dynamic Island up to date with the workout, or clears them when there is none.
     func refreshLiveActivity() {
         #if os(iOS)
+        if liveActivity.restEnded == nil { liveActivity.restEnded = { [weak self] in self?.refreshLiveActivity() } }
         let next = data.activeSession?.nextSet
         liveActivity.show(data, restStartedAt: restStartedAt, fill: next.flatMap { fillCount($0.set, in: $0.exercise) })
         #endif
