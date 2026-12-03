@@ -8,6 +8,9 @@ import UserNotifications
 
 @MainActor
 final class AppStore: ObservableObject {
+    /// The one store. The app's scene and its App Intents share it, so a Lock Screen button or a shortcut changes
+    /// the workout the app shows; an intent that launches the app in the background creates it here.
+    static let shared = AppStore()
     @Published var data: TrainingData {
         didSet {
             if oldValue.sessions != data.sessions { previous = nil; bests = nil }
@@ -311,7 +314,14 @@ final class AppStore: ObservableObject {
     /// Brings the Lock Screen and Dynamic Island up to date with the workout, or clears them when there is none.
     func refreshLiveActivity() {
         #if os(iOS)
-        liveActivity.show(data, restStartedAt: restStartedAt)
+        let next = data.activeSession?.nextSet
+        liveActivity.show(data, restStartedAt: restStartedAt, fill: next.flatMap { fillCount($0.set, in: $0.exercise) })
+        #endif
+    }
+    /// Waits until the Lock Screen and Dynamic Island show the newest state.
+    func liveActivitySettled() async {
+        #if os(iOS)
+        await liveActivity.settled()
         #endif
     }
     func refreshWorkoutReminders() {

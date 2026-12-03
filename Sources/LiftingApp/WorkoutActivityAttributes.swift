@@ -20,9 +20,17 @@ struct WorkoutActivityAttributes: ActivityAttributes, Equatable {
         var clockStart: Date
         /// The time trained, while the workout is paused.
         var pausedAfter: TimeInterval?
+        /// The workout's exercise and set that `exercise` and `detail` name, which Complete Set logs.
+        var exerciseID: UUID?
+        var setID: UUID?
+        /// How far the rest buttons move the rest, in seconds (Settings > Workout).
+        var restStep: Int?
     }
     /// The app's rest color for each appearance, as 0xRRGGBB.
     var restLight: UInt32
     var restDark: UInt32
+    /// The app's Completed color, for Complete Set. Optional so an activity started by an earlier build still decodes.
+    var completedLight: UInt32?
+    var completedDark: UInt32?
 }
 #endif
