@@ -136,7 +136,7 @@ import LiftingCore
         let since = range.since
         let rows = lifts.map { exercise in
             let series = liftSeries(exercise.id)
-            return LiftRow(series: series, points: series.points.filter { !$0.light && $0.date >= since },
+            return LiftRow(series: series,
                            change: TrainingData.liftChange(series.points, basis: series.basis, since: since))
         }
         rowCache[range] = rows
@@ -331,8 +331,6 @@ struct LiftSeries {
 /// A lift in the Lifts list for one range.
 struct LiftRow: Identifiable {
     let series: LiftSeries
-    /// Regular points in the range, for the trend line.
-    let points: [LiftPoint]
     /// A fraction for an estimate, a rep difference for `.reps`; nil with fewer than two regular points.
     let change: Double?
     var id: UUID { series.exercise.id }
