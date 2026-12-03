@@ -37,6 +37,8 @@ struct WorkoutView: View {
                     .reorderingStack("workout")
                 }
             }.reorderingScroll().background(palette.background)
+            // Under the top bar, so a notice never covers Finish.
+            .modifier(NoticeBanner())
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: store.autoFocusRevision) { _, _ in
                 guard let id = store.autoFocusedExerciseID else { return }
@@ -85,7 +87,6 @@ struct WorkoutView: View {
                 }.sheetSize()
             }
         }.tint(palette.action)
-        .modifier(NoticeBanner())
         .modifier(ForgottenWorkoutPrompt())
         .storeErrorAlert()
         .onAppear {
@@ -163,27 +164,26 @@ struct WorkoutView: View {
     }
 }
 
-/// Elapsed time, volume, and set progress for the active workout.
+/// Elapsed time, volume, and set progress for the active workout. It stays one row at every text size, its text
+/// stopping at the largest standard size, so the sets keep the screen.
 struct WorkoutSummaryHeader: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var valueSize: CGFloat = 17
     let session: Session
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 0))
-            layout {
+            HStack(alignment: .top, spacing: 0) {
                 TimelineView(.periodic(from: .now, by: 1)) { context in stat("Duration", clockText(session.duration(at: context.date))) }
                 let total = WorkTotal(session, settings: store.data.settings)
                 stat(total.title, total.value, note: total.note)
                 stat("Sets", "\(session.completedSets) of \(session.totalSets)")
             }
             CapsuleProgress(value: session.totalSets == 0 ? 0 : Double(session.completedSets) / Double(session.totalSets))
-        }.padding(.horizontal, 4).padding(.bottom, 4)
+        }.padding(.horizontal, 4).padding(.bottom, 4).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
     func stat(_ title: String, _ value: String, note: String? = nil) -> some View {
         VStack(spacing: 1) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             Text(value).font(.system(size: min(valueSize, 28), weight: .semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8).contentTransition(.numericText())
             if let note { Text(note).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8) }
         }.frame(maxWidth: .infinity).multilineTextAlignment(.center).accessibilityElement(children: .combine)
@@ -196,7 +196,7 @@ struct TightLabelStyle: LabelStyle {
 }
 
 /// The rest timer above the bottom edge. When rest runs out it turns solid in the rest color, with one firm
-/// vibration, and stays until skipped or the next set is logged.
+/// vibration, and stays until Done, the next set, or a minute later (`AppStore.restDoneShown`).
 struct RestBar: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
@@ -222,7 +222,8 @@ struct RestBar: View {
                         .frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel(over ? "Rest complete" : "Rest, \(clockText(remaining)) left")
                     let step = store.data.settings.restAdjustment
                     Group {
-                        capsuleButton("−\(stepText(step))", ink: ink, fill: ink.opacity(palette.dark || over ? 0.2 : 0.12), width: 48) { store.adjustRest(-Double(step)) }.accessibilityLabel("Subtract \(step) seconds")
+                        // A rest that has run out has nothing to take away.
+                        if !over { capsuleButton("−\(stepText(step))", ink: ink, fill: ink.opacity(palette.dark ? 0.2 : 0.12), width: 48) { store.adjustRest(-Double(step)) }.accessibilityLabel("Subtract \(step) seconds") }
                         capsuleButton("+\(stepText(step))", ink: ink, fill: ink.opacity(palette.dark || over ? 0.2 : 0.12), width: 48) { store.adjustRest(Double(step)) }.accessibilityLabel("Add \(step) seconds")
                     }.contextMenu { RestStepPicker() }
                     capsuleButton(over ? "Done" : "Skip", ink: over ? palette.rest : palette.on(.rest), fill: over ? palette.on(.rest) : palette.rest, width: 56, action: store.skipRest)
@@ -310,7 +311,13 @@ struct WorkoutExerciseCard: View {
             let exercises = store.workoutSession?.exercises ?? []
             let done = item.sets.filter { $0.completedAt != nil }.count
             ExerciseCard(name: item.name, link: linkText, summary: compactSummary(item), expanded: item.collapsed != true,
-                         toggle: { withAnimation(.snappy) { _ = store.perform { $0.setExerciseExpanded(exerciseID, expanded: item.collapsed == true, focus: item.collapsed == true) } } },
+                         toggle: {
+                             let opening = item.collapsed == true
+                             // An open card above closes as this one opens, which would lift this one's name under the top bar.
+                             let above = opening && exercises.prefix { $0.id != exerciseID }.contains { $0.collapsed != true }
+                             withAnimation(.snappy) { _ = store.perform { $0.setExerciseExpanded(exerciseID, expanded: opening, focus: opening) } }
+                             if above { store.autoFocusedExerciseID = exerciseID; store.autoFocusRevision += 1 }
+                         },
                          order: CardOrder(id: exerciseID, canMoveUp: exercises.first?.id != exerciseID, canMoveDown: exercises.last?.id != exerciseID, reordering: reordering) { offset in
                              store.perform { $0.moveSessionExercise(exerciseID, offset: offset) }
                          },
@@ -321,7 +328,7 @@ struct WorkoutExerciseCard: View {
                 else { Text("\(done) of \(item.sets.count)").font(.system(size: min(statusSize, 20), weight: .medium).monospacedDigit()).foregroundStyle(.secondary).contentTransition(.numericText()) }
             } menu: { menuItems(item) } content: {
                 ExerciseInfoRow(exerciseID: item.exerciseID, swap: { id in store.perform { try $0.substitute(sessionExerciseID: exerciseID, with: id, future: false) } }, swapDisabled: completed,
-                                load: loadSummary(item.sets.filter { $0.plan.kind != .warmup }.map(\.weight), mode: item.mode, unit: store.data.settings.unit), rest: item.restSeconds,
+                                load: workingLoadSummary(item.sets.map(\.plan), weights: item.sets.map(\.weight), mode: item.mode, unit: store.data.settings.unit), rest: item.restSeconds,
                                 warmupRest: item.sets.contains { $0.plan.kind == .warmup } ? item.warmupRestSeconds ?? store.data.settings.warmupRestDefault : nil,
                                 editRest: { sheet = .keypad(.rest(item.restSeconds, context: item.name) { seconds in editItem { $0.restSeconds = seconds } }) },
                                 editWarmupRest: {
@@ -468,7 +475,8 @@ struct WorkoutExerciseCard: View {
         if let target = first.plan.repTarget { parts.append("\(work.count) × \(displayTarget(target))") }
         else if let seconds = first.plan.seconds { parts.append(work.count > 1 ? "\(work.count) × \(clockText(seconds))" : clockText(seconds)) }
         else { parts.append(counted(work.count, "set")) }
-        if let load = loadSummary([first.weight], mode: item.mode, unit: store.data.settings.unit) { parts.append(load) }
+        // The same working weight the open card shows.
+        if let load = workingLoadSummary(item.sets.map(\.plan), weights: item.sets.map(\.weight), mode: item.mode, unit: store.data.settings.unit) { parts.append(load) }
         return parts.joined(separator: " · ")
     }
 }

@@ -337,6 +337,8 @@ final class AppStore: ObservableObject {
         refreshWorkoutReminders()
         refreshLiveActivity()
         watchForForgottenWorkout()
+        // A rest left from before the launch clears itself as one that ran out now would.
+        clearRestDone()
     }
     /// A tap on the Lock Screen or Dynamic Island opens the workout; Enter Weight there also opens the set's weight keypad.
     func open(_ url: URL) {
@@ -559,13 +561,13 @@ func workTarget(_ work: [SetPlan]) -> String? {
 }
 
 /// One-line prescription in the app's standard form, for example "3 × 5 · 95 lb · RPE 8".
-func planSummary(_ variant: Variant, unit: WeightUnit) -> String {
+func planSummary(_ variant: Variant, unit: WeightUnit, plates: PlateSet? = nil) -> String {
     let work = prescribedWork(variant.sets)
     guard let first = work.first, let target = workTarget(work) else { return counted(variant.sets.count, "warm-up") }
     var parts = [target]
-    // An unset working weight resolves to zero; that is unknown, so it is left out.
-    let weights = zip(variant.sets, variant.resolvedWeights).compactMap { $0.kind == .warmup ? nil : $1 }.filter { $0 > 0 }
-    if !weights.isEmpty { parts.append(weightSummary(weights, unit: unit)) }
+    // The working sets' weight, as the exercise's other summaries give it. An unset working weight resolves to zero;
+    // that is unknown, so it is left out.
+    if let load = workingLoadSummary(variant.sets, weights: variant.resolvedWeights(plates: plates), mode: .strength, unit: unit) { parts.append(load) }
     if first.repTarget != nil, let seconds = first.seconds { parts.append(clockText(seconds)) }
     if let rpe = first.rpe { parts.append("RPE \(number(rpe))") }
     return parts.joined(separator: " · ")

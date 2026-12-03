@@ -72,10 +72,19 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
                 if let link { Label(link, systemImage: "link").font(.footnote.weight(.medium)).foregroundStyle(palette.technique).lineLimit(2) }
                 if !expanded { Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? nil : 1) }
             }
+            // The text takes the row's width before the spacer, so a superset line wraps only when it must.
+            .layoutPriority(1)
             if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
             status()
         }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
     }
+}
+
+/// An exercise's working weight wherever it is summed up, open or collapsed, in a workout, a day, or on Train: a weight
+/// or range over its working sets (`prescribedWork`), so warm-ups and the drop and MYO sets after the work do not widen it.
+func workingLoadSummary(_ plans: [SetPlan], weights: [Double?], mode: ExerciseMode, unit: WeightUnit) -> String? {
+    let main = Set(prescribedWork(plans).map(\.id))
+    return loadSummary(zip(plans, weights).filter { main.contains($0.0.id) }.map(\.1), mode: mode, unit: unit)
 }
 
 /// A destructive menu row. A menu draws every icon in its tint, so this icon is drawn red to match its title.

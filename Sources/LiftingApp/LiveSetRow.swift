@@ -22,74 +22,30 @@ struct LiveSetRow: View {
             let previous = self.previous
             SwipeToDelete(action: removeSet) {
             VStack(alignment: .leading, spacing: 3) {
-                let stacked = typeSize.isAccessibilitySize || (item.mode == .cardio && (set.weight != nil || set.reps != nil))
-                let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
-                layout {
-                    VStack(spacing: 0) {
-                        SetTypeButton(plan: set.plan, change: { plan in
-                            store.perform { try $0.replaceSetPlan(exerciseID: exerciseID, setID: setID, plan: plan) }
-                        }, convert: { technique in
-                            store.perform { try $0.convertSessionSet(exerciseID: exerciseID, setID: setID, to: technique) }
-                        }, details: { present(.details(setID)) }, delete: removeSet, spokenName: "\(palette.title(set.plan)), set \(setLabel(item))") {
-                            SetBadge(text: setLabel(item), plan: set.plan)
+                if typeSize.isAccessibilitySize {
+                    // At accessibility sizes, two lines: the badge with last time's set, then the values and a larger check.
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 10) {
+                            badge(set, item: item)
+                            if let previous { copyPrevious(previous, item: item, unit: unit, inline: false) }
+                            Spacer(minLength: 0)
                         }
-                        if set.plan.load == .percent {
-                            Button("\(number(set.plan.percent))%") { open(.percent) }
-                                .font(.caption).frame(minWidth: 44, minHeight: 20)
-                                .longPress("Weight settings", teaches: .weight) { present(.load(setID)) }
+                        HStack(spacing: 6) {
+                            values(set, item: item, columns: columns, unit: unit, labeled: true)
+                            check(set, item: item, large: true)
                         }
-                    }.frame(width: typeSize.isAccessibilitySize ? nil : 44)
-                    let measurements = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
-                    measurements {
-                        if let previous {
-                            let summary = setText(previous, mode: item.mode, unit: unit, rpe: false)
-                            if stacked { Button("Copy previous: \(summary)") { copy(previous) }.font(.footnote).buttonStyle(.plain) }
-                            else {
-                                Button { copy(previous) } label: { Text(summary).font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(width: 64, height: 44) }
-                                    .buttonStyle(.plain).accessibilityLabel("Copy previous: \(summary)")
-                            }
-                        } else if !stacked { Text("–").foregroundStyle(.tertiary).frame(width: 64, height: 44) }
-                        if columns.weight {
-                            cell(title: item.mode == .bodyweight ? "+\(unit.rawValue.uppercased())" : unit.rawValue.uppercased(), value: loadText(set.weight, mode: item.mode, unit: unit), field: .weight, labeled: stacked)
-                                .longPress("Weight settings", teaches: .weight) { present(.load(setID)) }
+                    }
+                } else {
+                    let stacked = item.mode == .cardio && (set.weight != nil || set.reps != nil)
+                    let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
+                    layout {
+                        badge(set, item: item).frame(width: 44)
+                        HStack(spacing: 6) {
+                            if let previous { copyPrevious(previous, item: item, unit: unit, inline: !stacked) }
+                            else if !stacked { Text("–").foregroundStyle(.tertiary).frame(width: 64, height: 44) }
+                            values(set, item: item, columns: columns, unit: unit, labeled: stacked)
+                            check(set, item: item, large: false)
                         }
-                        if columns.reps {
-                            // A range or AMRAP set shows the count checking it will log, with its target under it.
-                            // Logged without a count, it shows a dash over its target.
-                            let target = untypedTarget(set.plan)
-                            let fill = store.fillCount(set, in: item)
-                            let caption = fill != nil || (set.completedAt != nil && set.reps == nil) ? target : nil
-                            cell(title: set.plan.amrap ? "AMRAP" : "REPS", value: set.reps.map(String.init), field: .reps, labeled: stacked,
-                                 placeholder: fill.map(String.init) ?? (set.completedAt == nil ? target : nil), caption: caption,
-                                 spokenPlaceholder: fill.map { "\($0) when checked" + (target.map { ", target \($0)" } ?? "") } ?? target.map { "target \($0)" })
-                                .longPress("Edit rep target", teaches: .reps) { present(.reps(setID)) }
-                        }
-                        if columns.time { cell(title: "TIME", value: set.seconds.map(clockText), field: .time, labeled: stacked) }
-                        if columns.distance { cell(title: DistanceDisplay.unit.rawValue.uppercased(), value: set.meters.map { number(DistanceDisplay.value($0), decimals: 2) }, field: .distance, labeled: stacked) }
-                        // The target RPE shows in grey; only an entered RPE is logged.
-                        cell(title: "RPE", value: set.rpe.map { number($0) }, field: .rpe, labeled: stacked, placeholder: set.plan.rpe.map { number($0) })
-                            .frame(maxWidth: stacked || !columns.hasMeasurements ? .infinity : 44)
-                        let record = store.recordKind(set)
-                        Button {
-                            // A weighted lift is never logged without a weight: the check asks for it first.
-                            if let weight = store.weightBeforeLogging(exerciseID: exerciseID, setID: setID) { present(.keypad(weight)) }
-                            else { withAnimation(.snappy(duration: 0.25)) { store.toggle(exerciseID, setID) } }
-                        } label: {
-                            let done = set.completedAt != nil
-                            Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).symbolEffect(.bounce, value: done)
-                                .foregroundStyle(done ? palette.on(.completed) : Color.secondary.opacity(0.5))
-                                .frame(width: 32, height: 32)
-                                .background(done ? palette.completed : palette.field, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                // A record so far, starred as History will star it: filled for weight or estimated 1RM, outlined for reps.
-                                .overlay(alignment: .topTrailing) {
-                                    if let record {
-                                        Image(systemName: record == .reps ? "star" : "star.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(palette.best)
-                                            .padding(3).background(palette.card, in: Circle()).offset(x: 6, y: -6)
-                                            .transition(.scale.combined(with: .opacity))
-                                    }
-                                }
-                                .frame(width: 44, height: 44).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityLabel("\(set.completedAt == nil ? "Complete" : "Undo") \(palette.title(set.plan).lowercased()) set \(setLabel(item))").accessibilityValue(record == nil ? "" : record == .reps ? "Reps record" : "Record").accessibilityIdentifier("workout.\(exerciseID).\(setID).complete")
                     }
                 }
                 // A set's own rest, or none before a drop, which follows straight on.
@@ -109,6 +65,81 @@ struct LiveSetRow: View {
             .accessibilityAction(named: "Log Distance") { open(.distance) }
             .accessibilityAction(named: "Rest After Set") { open(.rest) }
         }
+    }
+    /// The set's badge, which changes its type, with its percentage under it when its load is one.
+    private func badge(_ set: LoggedSet, item: SessionExercise) -> some View {
+        VStack(spacing: 0) {
+            SetTypeButton(plan: set.plan, change: { plan in
+                store.perform { try $0.replaceSetPlan(exerciseID: exerciseID, setID: setID, plan: plan) }
+            }, convert: { technique in
+                store.perform { try $0.convertSessionSet(exerciseID: exerciseID, setID: setID, to: technique) }
+            }, details: { present(.details(setID)) }, delete: removeSet, spokenName: "\(palette.title(set.plan)), set \(setLabel(item))") {
+                SetBadge(text: setLabel(item), plan: set.plan)
+            }
+            if set.plan.load == .percent {
+                Button("\(number(set.plan.percent))%") { open(.percent) }
+                    .font(.caption).frame(minWidth: 44, minHeight: 20)
+                    .longPress("Weight settings", teaches: .weight) { present(.load(setID)) }
+            }
+        }
+    }
+    /// Last time's set, which copies into this one: in its column, or written out where there is room.
+    @ViewBuilder private func copyPrevious(_ previous: LoggedSet, item: SessionExercise, unit: WeightUnit, inline: Bool) -> some View {
+        let summary = setText(previous, mode: item.mode, unit: unit, rpe: false)
+        if inline {
+            Button { copy(previous) } label: { Text(summary).font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(width: 64, height: 44) }
+                .buttonStyle(.plain).accessibilityLabel("Copy previous: \(summary)")
+        } else {
+            Button("Copy previous: \(summary)") { copy(previous) }.font(.footnote).buttonStyle(.plain)
+        }
+    }
+    /// The set's value cells: weight, reps, time, distance, and RPE, as the exercise uses them.
+    @ViewBuilder private func values(_ set: LoggedSet, item: SessionExercise, columns: SetTableColumns, unit: WeightUnit, labeled: Bool) -> some View {
+        if columns.weight {
+            cell(title: item.mode == .bodyweight ? "+\(unit.rawValue.uppercased())" : unit.rawValue.uppercased(), value: loadText(set.weight, mode: item.mode, unit: unit), field: .weight, labeled: labeled)
+                .longPress("Weight settings", teaches: .weight) { present(.load(setID)) }
+        }
+        if columns.reps {
+            // A range or AMRAP set shows the count checking it will log, with its target under it.
+            // Logged without a count, it shows a dash over its target.
+            let target = untypedTarget(set.plan)
+            let fill = store.fillCount(set, in: item)
+            let caption = fill != nil || (set.completedAt != nil && set.reps == nil) ? target : nil
+            cell(title: set.plan.amrap ? "AMRAP" : "REPS", value: set.reps.map(String.init), field: .reps, labeled: labeled,
+                 placeholder: fill.map(String.init) ?? (set.completedAt == nil ? target : nil), caption: caption,
+                 spokenPlaceholder: fill.map { "\($0) when checked" + (target.map { ", target \($0)" } ?? "") } ?? target.map { "target \($0)" })
+                .longPress("Edit rep target", teaches: .reps) { present(.reps(setID)) }
+        }
+        if columns.time { cell(title: "TIME", value: set.seconds.map(clockText), field: .time, labeled: labeled) }
+        if columns.distance { cell(title: DistanceDisplay.unit.rawValue.uppercased(), value: set.meters.map { number(DistanceDisplay.value($0), decimals: 2) }, field: .distance, labeled: labeled) }
+        // The target RPE shows in grey; only an entered RPE is logged.
+        cell(title: "RPE", value: set.rpe.map { number($0) }, field: .rpe, labeled: labeled, placeholder: set.plan.rpe.map { number($0) })
+            .frame(maxWidth: labeled || !columns.hasMeasurements ? .infinity : 44)
+    }
+    /// The check that logs the set, starred when the set holds a record. Larger at accessibility text sizes.
+    private func check(_ set: LoggedSet, item: SessionExercise, large: Bool) -> some View {
+        let record = store.recordKind(set)
+        let done = set.completedAt != nil
+        return Button {
+            // A weighted lift is never logged without a weight: the check asks for it first.
+            if let weight = store.weightBeforeLogging(exerciseID: exerciseID, setID: setID) { present(.keypad(weight)) }
+            else { withAnimation(.snappy(duration: 0.25)) { store.toggle(exerciseID, setID) } }
+        } label: {
+            Image(systemName: "checkmark").font(.system(size: large ? 24 : 14, weight: .bold)).symbolEffect(.bounce, value: done)
+                .foregroundStyle(done ? palette.on(.completed) : Color.secondary.opacity(0.5))
+                .frame(width: large ? 56 : 32, height: large ? 56 : 32)
+                .background(done ? palette.completed : palette.field, in: RoundedRectangle(cornerRadius: large ? 12 : 8, style: .continuous))
+                // A record so far, starred as History will star it: filled for weight or estimated 1RM, outlined for reps.
+                .overlay(alignment: .topTrailing) {
+                    if let record {
+                        Image(systemName: record == .reps ? "star" : "star.fill").font(.system(size: large ? 14 : 10, weight: .bold)).foregroundStyle(palette.best)
+                            .padding(3).background(palette.card, in: Circle()).offset(x: 6, y: -6)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
+                .frame(width: large ? 60 : 44, height: large ? 60 : 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel("\(done ? "Undo" : "Complete") \(palette.title(set.plan).lowercased()) set \(setLabel(item))")
+            .accessibilityValue(record == nil ? "" : record == .reps ? "Reps record" : "Record").accessibilityIdentifier("workout.\(exerciseID).\(setID).complete")
     }
     func cell(title: String, value: String?, field: SetField, labeled: Bool = false, placeholder: String? = nil, caption: String? = nil, spokenPlaceholder: String? = nil) -> some View {
         let set = self.set
