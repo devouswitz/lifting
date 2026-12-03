@@ -177,7 +177,8 @@ struct FieldButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 40)
             .background(palette.field, in: Capsule())
             .opacity(enabled ? configuration.isPressed ? 0.6 : 1 : 0.4)
-            .contentShape(Rectangle())
+            // A 44-point hit area around the 40-point capsule, taking no extra room.
+            .padding(.vertical, 2).contentShape(Rectangle()).padding(.vertical, -2)
     }
 }
 
