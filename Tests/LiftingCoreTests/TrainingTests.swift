@@ -3263,4 +3263,30 @@ extension TrainingTests {
         let march = ComparisonPeriod.month.ranges(month: comparisonDate(2026, 3, 15, calendar), now: april, calendar: calendar)
         XCTAssertEqual(calendar.dateComponents([.day], from: march.previous.start, to: march.previous.end).day, 28)
     }
+
+    func testLibraryTooLargeToLoadIsNeverSaved() throws {
+        // The real limit is 100 MB, about 10,000 long workouts; a small one stands in for it here.
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        try data.start(routineID: data.dayTemplates[0].id, now: start)
+        let item = data.activeSession!.exercises[1]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(60))
+        try data.finish(now: start.addingTimeInterval(600))
+        let size = try LocalRepository.encode(data).count
+        // Whatever encode writes under a limit, decode reads under the same limit.
+        XCTAssertNoThrow(try LocalRepository.decode(LocalRepository.encode(data, limit: size), limit: size))
+        // One more workout goes over it, and is refused when saving rather than when loading.
+        var session = data.sessions[0]; session.id = UUID()
+        session.changeStart(to: start.addingTimeInterval(86_400))
+        for e in session.exercises.indices { session.exercises[e].id = UUID() }
+        data.sessions.append(session)
+        XCTAssertThrowsError(try LocalRepository.encode(data, limit: size))
+        // Sync replicas keep to their reader's limit too.
+        var state = DeviceSyncState()
+        try state.capture(data)
+        let replica = try state.encoded().count
+        XCTAssertNoThrow(try DeviceSyncState.decode(state.encoded(limit: replica), limit: replica))
+        XCTAssertThrowsError(try state.encoded(limit: replica - 1))
+    }
+
 }

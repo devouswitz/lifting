@@ -111,9 +111,14 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         self = next
         return result
     }
-    public func encoded() throws -> Data { try Self.encoder().encode(self) }
-    public static func decode(_ bytes: Data) throws -> DeviceSyncState {
-        guard bytes.count <= 100_000_000 else { throw TrainingError.invalid("Sync file is too large.") }
+    /// A replica larger than other devices read is refused here, before it is written.
+    public func encoded(limit: Int = LocalRepository.sizeLimit) throws -> Data {
+        let bytes = try Self.encoder().encode(self)
+        guard bytes.count <= limit else { throw TrainingError.invalid("Sync file is too large.") }
+        return bytes
+    }
+    public static func decode(_ bytes: Data, limit: Int = LocalRepository.sizeLimit) throws -> DeviceSyncState {
+        guard bytes.count <= limit else { throw TrainingError.invalid("Sync file is too large.") }
         let state = try decoder().decode(Self.self, from: bytes)
         guard state.version == 1, state.clock >= 0, state.clock < Int64.max - 1, state.records.count <= 500_000,
               state.records.values.allSatisfy({ $0.revision.counter >= 0 && $0.revision.counter <= state.clock }) else { throw TrainingError.invalid("Unsupported or invalid sync file.") }

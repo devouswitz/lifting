@@ -11,12 +11,17 @@ public struct LocalRepository {
     /// The file at `url` as this process last read or wrote it, when it held a valid library.
     private let known = KnownFile()
     public init(url: URL) { self.url = url }
-    public static func encode(_ data: TrainingData) throws -> Data {
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]; encoder.dateEncodingStrategy = .millisecondsSince1970
-        return try encoder.encode(data.validated())
+    /// The largest library file that is read, and so the largest that is written: a save never leaves a file
+    /// the next launch refuses. Compact JSON keeps about 10,000 long workouts under it.
+    public static let sizeLimit = 100_000_000
+    public static func encode(_ data: TrainingData, limit: Int = sizeLimit) throws -> Data {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]; encoder.dateEncodingStrategy = .millisecondsSince1970
+        let bytes = try encoder.encode(data.validated())
+        guard bytes.count <= limit else { throw TrainingError.invalid("The library is too large to save. Export your history as CSV, then delete old workouts.") }
+        return bytes
     }
-    public static func decode(_ bytes: Data) throws -> TrainingData {
-        guard bytes.count <= 100_000_000 else { throw TrainingError.invalid("The backup is too large.") }
+    public static func decode(_ bytes: Data, limit: Int = sizeLimit) throws -> TrainingData {
+        guard bytes.count <= limit else { throw TrainingError.invalid("The backup is too large.") }
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .millisecondsSince1970
         var data = try decoder.decode(TrainingData.self, from: bytes)
         data.separateSharedPlans()
