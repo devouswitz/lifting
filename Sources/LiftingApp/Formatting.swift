@@ -1,7 +1,7 @@
 import Foundation
 import LiftingCore
 
-// One way to write sets, durations, and records everywhere outside the live workout.
+// One way to write sets and durations everywhere outside the live workout.
 
 // MARK: Sets
 
@@ -9,6 +9,18 @@ import LiftingCore
 func setText(weight: Double?, reps: Int, mode: ExerciseMode, unit: WeightUnit) -> String {
     "\(recordWeightText(weight, mode: mode, unit: unit)) × \(reps)"
 }
+
+/// A set's weight with its unit: "190 lb", "BW", "+25 lb".
+func recordWeightText(_ weight: Double?, mode: ExerciseMode, unit: WeightUnit) -> String {
+    if mode == .bodyweight {
+        let load = loadText(weight, mode: .bodyweight, unit: unit) ?? "BW"
+        return load == "BW" ? load : "\(load) \(unit.rawValue)"
+    }
+    return "\(number(unit.display(weight ?? 0))) \(unit.rawValue)"
+}
+
+/// An estimate, whole: estimates are not exact.
+func estimateText(_ kilograms: Double, unit: WeightUnit) -> String { "\(number(unit.display(kilograms), decimals: 0)) \(unit.rawValue)" }
 
 /// A logged set as one set reads: "195 lb × 8", "BW × 12", "20:00 · 3.2 km", with "· RPE 8" when one was
 /// entered. A set still to do shows the range it aims for ("195 lb × 6–8"). `unitLabel` false leaves the unit
@@ -81,24 +93,3 @@ func durationText(_ seconds: Double) -> String {
     guard minutes >= 60 else { return "\(minutes) min" }
     return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
 }
-
-/// A change in a total time: "+12 min", "−1 h 5 min", "+30 s", or "same" when it rounds to nothing.
-func durationChange(_ seconds: Double) -> String {
-    let text = durationText(abs(seconds))
-    return text == "0 s" ? "same" : "\(seconds > 0 ? "+" : "−")\(text)"
-}
-
-// MARK: Records
-
-/// What a record beat, by kind, with units: "Heaviest, up 5 lb", "Est. 1RM 287 lb, up 7 lb",
-/// "Most reps at 190 lb, up 1 rep".
-func recordText(_ kind: RecordKind, value: Double, previous: Double, weight: Double?, mode: ExerciseMode, unit: WeightUnit) -> String {
-    switch kind {
-    case .weight: return "Heaviest, up \(riseText(unit.display(value) - unit.display(previous))) \(unit.rawValue)"
-    case .estimatedMax: return "Est. 1RM \(estimateText(value, unit: unit)), up \(riseText(unit.display(value) - unit.display(previous))) \(unit.rawValue)"
-    case .reps: return "Most reps at \(recordWeightText(weight, mode: mode, unit: unit)), up \(counted(Int(value - previous), "rep"))"
-    }
-}
-
-/// The size of a rise: whole from 1 up, one decimal below.
-private func riseText(_ value: Double) -> String { number(value, decimals: abs(value) < 1 ? 1 : 0) }

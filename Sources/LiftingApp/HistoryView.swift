@@ -9,91 +9,56 @@ struct HistoryView: View {
     @AppStorage("history.mode") private var mode = HistoryMode.calendar
     @State private var month = Calendar.current.dateInterval(of: .month, for: .now)?.start ?? .now
     @State private var selectedDay: Date?
-    /// Where each view was scrolled to, so switching between them returns to the same place in each.
-    @State private var logPosition: String?
-    @State private var calendarPosition: String?
 
     var body: some View {
         let index = HistoryIndex.current(store.data)
-        // Each view has its own scroll view, so neither opens partway down because of the other; the picker
-        // scrolls with the page, so only the title stays pinned.
-        Group {
-            if mode == .calendar { calendarPage(index) } else { logPage(index) }
+        VStack(spacing: 0) {
+            Picker("History view", selection: $mode) {
+                ForEach(HistoryMode.allCases) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 14).readableWidth()
+                .accessibilityIdentifier("history.mode")
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    if mode == .calendar {
+                        HistoryCalendar(month: $month, selectedDay: $selectedDay, index: index, unit: store.data.settings.unit)
+                        if let selectedDay, let sessions = index.sessions(on: selectedDay) { daySessions(selectedDay, sessions, index: index) }
+                    } else {
+                        let months = index.months(matching: search)
+                        if months.isEmpty {
+                            EmptyState(symbol: "clock", text: store.data.sessions.isEmpty ? "No workouts logged." : "No matching workouts.")
+                        } else {
+                            ForEach(months) { month in
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(alignment: .firstTextBaseline) {
+                                        Text(month.month, format: .dateTime.month(.wide).year()).font(.headline)
+                                        Spacer()
+                                        Text(counted(month.sessions.filter { $0.skipped != true }.count, "workout")).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    sessionList(month.sessions, index: index)
+                                }
+                            }
+                        }
+                    }
+                }.padding(.horizontal, 16).padding(.bottom, 24 + tabBarRoom).readableWidth()
+            }
         }
         .background(palette.background)
         .navigationTitle("History")
         .searchable(text: $search, prompt: "Search workouts")
         // Search results are a list, so searching shows the log.
         .onChange(of: search) { _, value in if !value.isEmpty { mode = .log } }
-        .onAppear { selectToday(index) }
-        .onChange(of: mode) { _, _ in selectToday(index) }
         // A day left without workouts, because its last one was deleted or moved to another date, is no longer selected.
         .onChange(of: index.generation) {
             if let day = selectedDay, index.sessions(on: day) == nil { selectedDay = nil }
         }
     }
 
-    private var modePicker: some View {
-        Picker("History view", selection: $mode) {
-            ForEach(HistoryMode.allCases) { Text($0.rawValue).tag($0) }
-        }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("history.mode").id("picker")
-    }
-
-    private func calendarPage(_ index: HistoryIndex) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
-                modePicker
-                HistoryCalendar(month: $month, selectedDay: $selectedDay, index: index).id("calendar")
-                // The tapped day's workouts sit right under the grid, above the comparison.
-                if let selectedDay, let sessions = index.sessions(on: selectedDay) { daySessions(selectedDay, sessions).id("day") }
-                HistoryComparisonCard(month: month, index: index, unit: store.data.settings.unit).id("comparison")
-            }
-            .scrollTargetLayout()
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24 + tabBarRoom).readableWidth()
-        }
-        .scrollPosition(id: $calendarPosition, anchor: .top)
-    }
-
-    private func logPage(_ index: HistoryIndex) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
-                modePicker
-                let months = index.months(matching: search)
-                if months.isEmpty {
-                    EmptyState(symbol: "clock", text: store.data.sessions.isEmpty ? "No workouts logged." : "No matching workouts.").id("empty")
-                } else {
-                    ForEach(months) { month in
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(month.month, format: .dateTime.month(.wide).year()).font(.headline)
-                                Spacer()
-                                Text(counted(month.sessions.filter { $0.skipped != true }.count, "workout")).font(.caption).foregroundStyle(.secondary)
-                            }
-                            sessionList(month.sessions, index: index)
-                        }.id("month \(month.month.timeIntervalSince1970)")
-                    }
-                }
-            }
-            .scrollTargetLayout()
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24 + tabBarRoom).readableWidth()
-        }
-        .scrollPosition(id: $logPosition, anchor: .top)
-    }
-
-    /// Opening the calendar on this month selects today when it has a workout, so its workouts show at once.
-    private func selectToday(_ index: HistoryIndex) {
-        let calendar = Calendar.current
-        guard mode == .calendar, selectedDay == nil, calendar.isDate(month, equalTo: .now, toGranularity: .month),
-              index.sessions(on: .now) != nil else { return }
-        selectedDay = calendar.startOfDay(for: .now)
-    }
-
     /// The workouts on the day tapped in the calendar.
-    private func daySessions(_ day: Date, _ sessions: [Session]) -> some View {
+    private func daySessions(_ day: Date, _ sessions: [Session], index: HistoryIndex) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             let thisYear = Calendar.current.isDate(day, equalTo: .now, toGranularity: .year)
             Text(day, format: thisYear ? .dateTime.weekday(.wide).month(.abbreviated).day() : .dateTime.weekday(.wide).month(.abbreviated).day().year()).font(.headline)
-            sessionList(sessions, index: HistoryIndex.current(store.data))
+            sessionList(sessions, index: index)
         }
     }
 
@@ -231,6 +196,9 @@ enum HistoryMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// A change in a time, as a clock: "+4:05", "−1:02:10", or "same".
+func timeDelta(_ value: Double) -> String { abs(value) < 1 ? "same" : "\(value > 0 ? "+" : "−")\(clockText(abs(value)))" }
+
 /// One logged workout in the list: date, title, and totals. Exercises and sets are on its own screen.
 private struct HistoryWorkoutRow: View {
     let session: Session
@@ -250,7 +218,7 @@ private struct HistoryWorkoutRow: View {
                 else {
                     let total = WorkTotal(session, settings: settings)
                     let exercises = session.exercises.filter { $0.sets.contains { $0.completedAt != nil } }.count
-                    Text([counted(exercises, "exercise"), counted(session.completedSets, "set"), durationText(session.duration()), total.empty ? nil : total.value, total.note, session.health?.activeKcal.map { "\(grouped($0)) kcal" }]
+                    Text([counted(exercises, "exercise"), counted(session.completedSets, "set"), clockText(session.duration()), total.empty ? nil : total.value, total.note, session.health?.activeKcal.map { "\(grouped($0)) kcal" }]
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     let changes = session.planChanges, changed = changes.added.count + changes.swapped.count + changes.removed.count
@@ -290,8 +258,6 @@ struct SessionDetail: View {
             } else { EmptyState(symbol: "clock", text: "Workout unavailable.") }
         }
         .navigationTitle(session.map { store.data.title(for: $0) } ?? "Workout").inlineTitle()
-        // While editing, Done is the way out; a Back beside it would do the same thing.
-        .navigationBarBackButtonHidden(editing)
         .toolbar { if session != nil { Button(editing ? "Done" : "Edit") { editing.toggle() }.fontWeight(editing ? .semibold : .regular).accessibilityIdentifier("history.edit") } }
         .alert("Delete this workout?", isPresented: $deleting) {
             Button("Delete Workout", role: .destructive) {
@@ -307,13 +273,10 @@ struct SessionDetail: View {
     }
 
     private func workoutDetail(_ session: Session) -> some View {
-        // Records come from each lift's cached series, judged by the same rules as Progress.
+        // Records come from each lift's cached history, judged as the workout judged them while lifting.
         let history = ProgressHistory.current(store.data)
-        let records = TrainingData.recordSets(TrainingData.liftOrder(session).flatMap { history.liftSeries($0).records.filter { $0.sessionID == session.id } }, in: session)
-        let recordKinds = Dictionary(records.map { ($0.setID, $0.kind) }, uniquingKeysWith: { first, _ in first })
+        let records = TrainingData.recordSets(TrainingData.liftOrder(session).flatMap { history.liftRecords($0).filter { $0.sessionID == session.id } }, in: session)
         let earlier = store.data.previousSession(before: session)
-        // Totals are compared only with a workout of about the same size.
-        let compared = earlier.flatMap { WorkoutSummaryText.comparable(session, with: $0) ? $0 : nil }
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 16) {
@@ -322,24 +285,15 @@ struct SessionDetail: View {
                         Label("Skipped", systemImage: "forward").font(.headline).foregroundStyle(.secondary)
                     } else {
                         HStack(alignment: .top, spacing: 16) {
-                            detailMetric("Sets", value: "\(session.completedSets)", change: compared.map { delta(Double(session.completedSets - $0.completedSets)) })
-                            detailMetric("Duration", value: durationText(session.duration()), change: compared.map { durationChange(session.duration() - $0.duration()) })
+                            detailMetric("Sets", value: "\(session.completedSets)", change: earlier.map { delta(Double(session.completedSets - $0.completedSets)) })
+                            detailMetric("Duration", value: clockText(session.duration()), change: earlier.map { timeDelta(session.duration() - $0.duration()) })
                             let total = WorkTotal(session, settings: store.data.settings)
-                            detailMetric(total.caption, value: total.value, change: compared.flatMap { total.change(from: WorkTotal($0, settings: store.data.settings)) })
+                            detailMetric(total.caption, value: total.value, change: earlier.flatMap { total.change(from: WorkTotal($0, settings: store.data.settings)) })
                         }
                         if let earlier {
                             let sameYear = Calendar.current.isDate(earlier.startedAt, equalTo: session.startedAt, toGranularity: .year)
-                            let date = earlier.startedAt.formatted(sameYear ? .dateTime.weekday(.wide).month(.wide).day() : .dateTime.month(.wide).day().year())
-                            // A much shorter workout names the one its exercises are compared with, and its size, instead.
-                            Text(compared != nil ? "Compared with \(date)" : "Last time, \(date): \(counted(WorkoutSummaryText.workSets(earlier), "set"))")
+                            Text("Compared with \(earlier.startedAt.formatted(sameYear ? .dateTime.weekday(.wide).month(.wide).day() : .dateTime.month(.wide).day().year()))")
                                 .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("history.compared")
-                        }
-                        if let text = WorkoutSummaryText.setsWithoutReps(session) { Text(text).font(.caption).foregroundStyle(.secondary) }
-                        if let muscles = WorkoutSummaryText.setsByMuscle(session, data: store.data) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Sets by muscle").font(.caption).foregroundStyle(.secondary)
-                                Text(muscles).font(.subheadline).monospacedDigit()
-                            }.accessibilityElement(children: .combine).accessibilityIdentifier("history.setsByMuscle")
                         }
                         recordList(records)
                         if let health = session.health, health.hasData {
@@ -351,7 +305,7 @@ struct SessionDetail: View {
                                         HStack {
                                             Text(part.activityName)
                                             Spacer()
-                                            Text([durationText(part.duration), part.activeKcal.map { "\(number($0, decimals: 0)) kcal" }].compactMap { $0 }.joined(separator: " · ")).monospacedDigit()
+                                            Text([clockText(part.duration), part.activeKcal.map { "\(number($0, decimals: 0)) kcal" }].compactMap { $0 }.joined(separator: " · ")).monospacedDigit()
                                         }.foregroundStyle(.secondary).padding(.leading, 28)
                                     }
                                 }
@@ -371,21 +325,14 @@ struct SessionDetail: View {
                                 }
                                 Spacer()
                                 if records.contains(where: { $0.exerciseID == exercise.exerciseID }) {
-                                    let heavy = records.contains { $0.exerciseID == exercise.exerciseID && $0.kind != .reps }
-                                    Label("Record", systemImage: heavy ? "star.fill" : "star").labelStyle(TightLabelStyle()).font(.caption.weight(.medium)).foregroundStyle(palette.best)
+                                    Label("Record", systemImage: "star.fill").labelStyle(TightLabelStyle()).font(.caption.weight(.medium)).foregroundStyle(palette.best)
                                 }
                                 Image(systemName: "chart.xyaxis.line").font(.subheadline).foregroundStyle(palette.action)
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
-                        // An exercise with nothing done is one line, not a table of empty sets.
-                        if !exercise.sets.contains(where: { $0.completedAt != nil }) {
-                            Text("Skipped").font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("history.skippedExercise")
-                        } else {
-                            if let earlier, exercise.mode != .cardio { LastTimeLine(item: exercise, earlier: earlier, unit: store.data.settings.unit) }
-                            if let from = exercise.substitutedFrom { Label("Instead of \(from)", systemImage: "arrow.triangle.2.circlepath").font(.caption).foregroundStyle(.secondary) }
-                            else if exercise.slotID == nil, session.routineID != nil { Label("Added to this workout", systemImage: "plus").font(.caption).foregroundStyle(.secondary) }
-                            HistorySetTable(sets: exercise.sets, mode: exercise.mode, unit: store.data.settings.unit, records: recordKinds)
-                        }
+                        if let from = exercise.substitutedFrom { Label("Instead of \(from)", systemImage: "arrow.triangle.2.circlepath").font(.caption).foregroundStyle(.secondary) }
+                        else if exercise.slotID == nil, session.routineID != nil { Label("Added to this workout", systemImage: "plus").font(.caption).foregroundStyle(.secondary) }
+                        HistorySetTable(sets: exercise.sets, mode: exercise.mode, unit: store.data.unit(for: exercise.exerciseID), records: Set(records.map(\.setID)))
                         if !exercise.recurringNotes.isEmpty { Label(exercise.recurringNotes, systemImage: "pin.fill").font(.caption).foregroundStyle(.secondary) }
                         if !exercise.notes.isEmpty { Text(exercise.notes).font(.subheadline).textSelection(.enabled) }
                     }.card(padding: 16)
@@ -395,19 +342,28 @@ struct SessionDetail: View {
         }.background(palette.background)
     }
 
-    /// The workout's records, with the set that made each and what it beat.
+    /// The lifts that set a best in this workout, with the set that did it and the best it beat.
     @ViewBuilder private func recordList(_ records: [RecordSet]) -> some View {
         if !records.isEmpty {
-            let unit = store.data.settings.unit
             VStack(alignment: .leading, spacing: 5) {
                 Text(counted(records.count, "record")).font(.caption).foregroundStyle(.secondary)
                 ForEach(records) { record in
-                    let text = WorkoutSummaryText.record(record, unit: unit)
+                    // Each lift in its own unit.
+                    let unit = store.data.unit(for: record.exerciseID)
                     Label {
-                        Text("\(text.set) \(Text("· \(text.kind)").foregroundStyle(.secondary))")
-                    } icon: { Image(systemName: record.kind == .reps ? "star" : "star.fill").foregroundStyle(palette.best) }.font(.subheadline).monospacedDigit()
+                        Text("\(record.name) \(setText(weight: record.weight, reps: record.reps, mode: record.mode, unit: unit)) \(Text(beaten(record, unit: unit)).foregroundStyle(.secondary))")
+                    } icon: { Image(systemName: "star.fill").foregroundStyle(palette.best) }.font(.subheadline).monospacedDigit()
                 }
             }.accessibilityElement(children: .combine).accessibilityIdentifier("history.records")
+        }
+    }
+
+    /// What a record beat: "up from 185 lb", "up from 190 × 7", or "est. 1RM 234 lb, up from 228".
+    private func beaten(_ record: RecordSet, unit: WeightUnit) -> String {
+        switch record.kind {
+        case .weight: return "up from \(recordWeightText(record.previous, mode: record.mode, unit: unit))"
+        case .reps: return "up from \(loadText(record.weight, mode: record.mode, unit: unit) ?? "BW") × \(Int(record.previous))"
+        case .estimatedMax: return "est. 1RM \(estimateText(record.value, unit: unit)), up from \(number(unit.display(record.previous), decimals: 0))"
         }
     }
 
@@ -429,7 +385,7 @@ struct SessionDetail: View {
 
     /// For example "412 kcal · 128 bpm average · Apple Watch".
     private func healthSummary(_ health: HealthLink) -> String {
-        [health.activeKcal.map { "\(grouped($0)) kcal" }, health.averageHeartRate.map { "\(number($0, decimals: 0)) bpm average" }, health.sourceName.isEmpty ? nil : health.sourceName]
+        [health.activeKcal.map { "\(number($0, decimals: 0)) kcal" }, health.averageHeartRate.map { "\(number($0, decimals: 0)) bpm average" }, health.sourceName.isEmpty ? nil : health.sourceName]
             .compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -443,8 +399,7 @@ struct SessionDetail: View {
     }
 
     private func editForm(_ session: Session) -> some View {
-        let unit = store.data.settings.unit
-        return ThemedForm {
+        ThemedForm {
             Section {
                 DatePicker("Date", selection: Binding(get: { self.session?.startedAt ?? .now }, set: { date in
                     update { $0.changeStart(to: date) }
@@ -456,8 +411,9 @@ struct SessionDetail: View {
                 DeferredTextField(title: "Workout note", value: session.notes, axis: .vertical) { value in update { $0.notes = value } }
             }
             ForEach(session.exercises) { exercise in
+                let unit = store.data.unit(for: exercise.exerciseID)
                 Section {
-                    ForEach(Array(exercise.sets.enumerated()), id: \.element.id) { index, set in
+                    ForEach(exercise.sets) { set in
                         NavigationLink {
                             LoggedSetEditor(set: Binding(get: { self.session?.exercises.first { $0.id == exercise.id }?.sets.first { $0.id == set.id } ?? set }, set: { newSet in
                                 update { value in
@@ -467,14 +423,11 @@ struct SessionDetail: View {
                                     }
                                 }
                             }), mode: exercise.mode, unit: unit, completedAt: session.endedAt ?? session.startedAt)
-                        } label: { setRow(set, index: index, in: exercise) }
-                        // The trash symbol in red, as set rows swipe elsewhere. Deleting an exercise's last set takes
-                        // the exercise out of the workout.
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) { update { $0.removeSets([set.id], from: exercise.id) } } label: {
-                                Label("Delete Set", systemImage: "trash.fill").labelStyle(.iconOnly)
-                            }
-                        }
+                        } label: { setRow(set, mode: exercise.mode, unit: unit) }
+                    }.onDelete { offsets in
+                        // Deleting an exercise's last set takes the exercise out of the workout.
+                        let ids = Set(offsets.map { exercise.sets[$0].id })
+                        update { $0.removeSets(ids, from: exercise.id) }
                     }
                     AddRow(title: "Add Set") { update { _ = $0.addSet(to: exercise.id) } }
                     DeferredTextField(title: "Note for this exercise", value: exercise.notes, axis: .vertical) { value in
@@ -484,7 +437,7 @@ struct SessionDetail: View {
                     }
                     Button("Remove Exercise", role: .destructive) { removing = exercise }
                 } header: {
-                    Text([exercise.name, trackLabel(exercise, in: session)].compactMap { $0 }.joined(separator: " · ")).textCase(nil)
+                    HStack { Text(exercise.name); Spacer(); Text(exercise.label).textCase(nil) }
                 } footer: {
                     if !exercise.recurringNotes.isEmpty { Text(exercise.recurringNotes) }
                 }
@@ -510,17 +463,15 @@ struct SessionDetail: View {
         return label
     }
 
-    /// A set as the read-only table shows it: done or not, its badge, and what was logged.
-    private func setRow(_ set: LoggedSet, index: Int, in exercise: SessionExercise) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: set.completedAt == nil ? "minus" : "checkmark").font(.caption2.weight(.semibold))
+    private func setRow(_ set: LoggedSet, mode: ExerciseMode, unit: WeightUnit) -> some View {
+        HStack(alignment: .top) {
+            Image(systemName: set.completedAt == nil ? "minus.circle" : "checkmark.circle.fill")
                 .foregroundStyle(set.completedAt == nil ? Color.secondary : palette.completed)
-            SetBadge(text: setBadge(exercise.sets.map(\.plan), index: index, types: palette.setTypes), plan: set.plan)
-            Text(setText(set, mode: exercise.mode, unit: store.data.settings.unit)).monospacedDigit()
+            VStack(alignment: .leading, spacing: 4) {
+                Text(loggedSetSummary(set, mode: mode, unit: unit)).monospacedDigit()
+                if set.plan.kind != .working || set.plan.customTypeID != nil { Text(palette.title(set.plan)).font(.caption).foregroundStyle(palette.color(for: set.plan)) }
+            }
         }
-        .opacity(set.completedAt == nil ? 0.5 : 1)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(palette.title(set.plan)) set \(setBadge(exercise.sets.map(\.plan), index: index, types: palette.setTypes)), \(set.completedAt == nil ? "not completed" : "completed"), \(loggedSetSummary(set, mode: exercise.mode, unit: store.data.settings.unit))")
     }
 }
 
@@ -530,8 +481,8 @@ private struct HistorySetTable: View {
     let sets: [LoggedSet]
     let mode: ExerciseMode
     let unit: WeightUnit
-    /// The sets that set a record, starred in their rows: filled for weight and estimated 1RM, outlined for reps.
-    var records: [UUID: RecordKind] = [:]
+    /// The sets that were a record when logged, starred in their rows.
+    var records: Set<UUID> = []
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Room for the set badge and for each value column, growing with the text.
     @ScaledMetric(relativeTo: .subheadline) private var setWidth = 76.0
@@ -558,22 +509,12 @@ private struct HistorySetTable: View {
                         Image(systemName: set.completedAt == nil ? "minus" : "checkmark").font(.caption2.weight(.semibold))
                             .foregroundStyle(set.completedAt == nil ? Color.secondary : palette.completed)
                         SetBadge(text: setBadge(sets.map(\.plan), index: index, types: palette.setTypes), plan: set.plan)
-                        if let kind = records[set.id] { Image(systemName: kind == .reps ? "star" : "star.fill").font(.caption2).foregroundStyle(palette.best) }
+                        if records.contains(set.id) { Image(systemName: "star.fill").font(.caption2).foregroundStyle(palette.best) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    ForEach(columns) { column in
-                        // A set completed without a count shows the dash, with the target it aimed at underneath.
-                        if column == .reps, set.completedAt != nil, set.reps == nil, let target = untypedTarget(set.plan) {
-                            VStack(alignment: .trailing, spacing: 0) {
-                                Text("–")
-                                Text(target).font(.caption2).foregroundStyle(.secondary)
-                            }.frame(maxWidth: .infinity, alignment: .trailing)
-                        } else {
-                            Text(column.value(set, mode: mode, unit: unit) ?? "–").frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                    }
+                    ForEach(columns) { column in Text(column.value(set, mode: mode, unit: unit) ?? "-").frame(maxWidth: .infinity, alignment: .trailing) }
                 }.font(.subheadline).monospacedDigit().padding(.vertical, 6).opacity(set.completedAt == nil ? 0.5 : 1)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(palette.title(set.plan)) set \(setBadge(sets.map(\.plan), index: index, types: palette.setTypes)), \(set.completedAt == nil ? "not completed" : "completed"), \(loggedSetSummary(set, mode: mode, unit: unit))\(records[set.id] != nil ? ", record" : "")")
+                    .accessibilityLabel("\(palette.title(set.plan)) set \(setBadge(sets.map(\.plan), index: index, types: palette.setTypes)), \(set.completedAt == nil ? "not completed" : "completed"), \(loggedSetSummary(set, mode: mode, unit: unit))\(records.contains(set.id) ? ", record" : "")")
                 if index < sets.count - 1 { Divider().opacity(0.5) }
             }
         }
@@ -618,7 +559,7 @@ struct LoggedSetEditor: View {
                 ForEach(SetKind.allCases) { Text($0.title).tag(SetTypeChoice.kind($0)) }
                 ForEach(palette.setTypes) { Text($0.name).tag(SetTypeChoice.custom($0.id)) }
             }
-            Toggle("Completed", isOn: Binding(get: { set.completedAt != nil }, set: { set.completedAt = $0 ? completedAt : nil })).tint(palette.completed)
+            Toggle("Completed", isOn: Binding(get: { set.completedAt != nil }, set: { set.completedAt = $0 ? completedAt : nil }))
             if !cardio || set.weight != nil {
                 NumberRow(mode == .bodyweight ? "Added Weight (+\(unit.rawValue))" : "Weight (\(unit.rawValue))", value: $set.weight, factor: unit.kilograms(1))
             }
@@ -630,6 +571,6 @@ struct LoggedSetEditor: View {
                 NumberRow("Distance (\(DistanceDisplay.unit.rawValue))", value: $set.meters, factor: DistanceDisplay.unit.meters)
             }
             NumberRow("RPE", value: $set.rpe)
-        }.formStyle(.grouped).navigationTitle("Edit Set").inlineTitle()
+        }.formStyle(.grouped).navigationTitle("Edit set").inlineTitle()
     }
 }
