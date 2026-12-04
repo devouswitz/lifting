@@ -64,11 +64,29 @@ struct MuscleAnalyticsView: View {
             EmptyState(symbol: "figure.strengthtraining.traditional", text: "No strength sets logged in this range.", compact: true)
         } else {
             let scale = max(1, rows.map(\.value).max() ?? 1)
-            Text("Average sets a week").font(.caption).foregroundStyle(.secondary)
+            let areas = areaRows(rows, hasBefore: before != nil)
+            let total = areas.reduce(0) { $0 + $1.value }
+            // Broad to specific: each area's share first, then every muscle.
+            Text("Average sets a week by area").font(.caption).foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                ForEach(areas) { area in
+                    listRow(area.name, detail: "\(number(area.value, decimals: 1)) sets a week" + (area.previous.map { " · \(number($0, decimals: 1)) before" } ?? ""),
+                            share: total > 0 ? area.value / total : 0)
+                    if area.id != areas.last?.id { Divider() }
+                }
+            }.accessibilityIdentifier("muscles.areas")
+            Text("By muscle").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
             VStack(spacing: 14) {
                 ForEach(rows) { row in setRow(row, scale: scale) }
             }.accessibilityIdentifier("muscles.chart")
         }
+    }
+
+    /// Muscles added up into their area (Legs, Arms; a muscle outside both is its own area), ordered as `setRows`.
+    private func areaRows(_ rows: [SetRow], hasBefore: Bool) -> [SetRow] {
+        Dictionary(grouping: rows) { MuscleGroups.parent(of: $0.name) ?? $0.name }.map { name, members in
+            SetRow(name: name, value: members.reduce(0) { $0 + $1.value }, previous: hasBefore ? members.reduce(0) { $0 + ($1.previous ?? 0) } : nil)
+        }.sorted(by: rowOrder)
     }
 
     /// The muscle and its figure, with the period before beside it, over a bar the width of the card, so every bar
@@ -97,11 +115,13 @@ struct MuscleAnalyticsView: View {
             let previous: Double? = before.map { list in (list.summary.first { $0.name == name }?.setCount(includeSecondary: secondary) ?? 0) / list.weeks }
             return SetRow(name: name, value: value, previous: previous)
         }
-        return rows.filter { $0.value > 0 || ($0.previous ?? 0) > 0 }.sorted { a, b in
-            if a.value != b.value { return a.value > b.value }
-            let left = a.previous ?? 0, right = b.previous ?? 0
-            return left != right ? left > right : a.name < b.name
-        }
+        return rows.filter { $0.value > 0 || ($0.previous ?? 0) > 0 }.sorted(by: rowOrder)
+    }
+
+    private func rowOrder(_ a: SetRow, _ b: SetRow) -> Bool {
+        if a.value != b.value { return a.value > b.value }
+        let left = a.previous ?? 0, right = b.previous ?? 0
+        return left != right ? left > right : a.name < b.name
     }
 
     // MARK: Volume
@@ -150,6 +170,15 @@ struct MuscleAnalyticsView: View {
             .frame(height: 200)
             .accessibilityLabel("\(monthly ? "Monthly" : "Weekly") volume\(muscle.map { " for \($0)" } ?? ""), average \(short(average)) \(unit.rawValue)")
             let total = muscles.reduce(0) { $0 + $1.volume }
+            let areas = volumeAreas(muscles)
+            Text("By area").font(.caption).foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                ForEach(areas, id: \.name) { area in
+                    listRow(area.name, detail: "\(short(unit.display(area.volume) / weeks)) \(unit.rawValue) a week", share: total > 0 ? area.volume / total : 0)
+                    if area.name != areas.last?.name { Divider() }
+                }
+            }
+            Text("By muscle").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
             VStack(spacing: 0) {
                 ForEach(muscles) { row in
                     listRow(row.name, detail: "\(short(unit.display(row.volume) / weeks)) \(unit.rawValue) a week", share: total > 0 ? row.volume / total : 0)
@@ -157,6 +186,14 @@ struct MuscleAnalyticsView: View {
                 }
             }
         }
+    }
+
+    /// Each area's volume (Legs, Arms; a muscle outside both is its own area), the most first.
+    private func volumeAreas(_ muscles: [MuscleSummary]) -> [(name: String, volume: Double)] {
+        var totals: [String: Double] = [:]
+        for muscle in muscles { totals[MuscleGroups.parent(of: muscle.name) ?? muscle.name, default: 0] += muscle.volume }
+        let areas: [(name: String, volume: Double)] = totals.map { (name: $0.key, volume: $0.value) }
+        return areas.sorted { a, b in a.volume != b.volume ? a.volume > b.volume : a.name < b.name }
     }
 
     private func bucketCaption(_ buckets: [MuscleBucket], values: [Double], index: Int, monthly: Bool) -> String {
