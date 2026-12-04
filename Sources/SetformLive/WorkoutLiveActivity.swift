@@ -207,7 +207,8 @@ struct SmallWorkout: View {
                 Text(set ?? workout.label(context.state)).font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
             Spacer(minLength: 0)
-            if !dimmed {
+            // Hidden, not removed, when dimmed, so the layout keeps one size awake and dimmed.
+            Group {
                 if workout.resting != nil {
                     Button(intent: SkipRestIntent()) { ButtonLabel(text: "Skip", ink: colors.onRest, fill: colors.rest).frame(width: 56) }
                         .buttonStyle(.plain).accessibilityLabel("Skip rest")
@@ -217,24 +218,27 @@ struct SmallWorkout: View {
                             .frame(width: 44, height: 44).background(colors.completed, in: Circle())
                     }.buttonStyle(.plain).accessibilityLabel("Complete Set")
                 }
-            }
+            }.opacity(dimmed ? 0 : 1).allowsHitTesting(!dimmed).accessibilityHidden(dimmed)
         }.padding(10)
     }
 }
 
 /// During a rest, − and + by the app's step and Skip, in the Rest color; between rests, Complete Set for the
 /// set named above, in the Completed color, or Enter Weight, which opens its weight keypad in the app when the set
-/// has no weight yet. Each is at least 44 points tall for a gloved thumb. They are left out on the dimmed Always
-/// On screen, where the lines above read on their own.
+/// has no weight yet. Each is at least 44 points tall for a gloved thumb. On the dimmed Always
+/// On screen they are hidden but keep their space, and the lines above read on their own.
 struct WorkoutButtons: View {
     @Environment(\.isLuminanceReduced) private var dimmed
     let context: ActivityViewContext<WorkoutActivityAttributes>
     let workout: WorkoutMoment
     let colors: ActivityColors
     var body: some View {
-        if dimmed {
-            EmptyView()
-        } else if workout.resting != nil {
+        // Dimmed, the row is invisible but keeps its height: iOS can keep the height the activity had when
+        // it was first drawn on the dimmed screen, and a shorter one clipped the clock and the buttons on wake.
+        row.opacity(dimmed ? 0 : 1).allowsHitTesting(!dimmed).accessibilityHidden(dimmed)
+    }
+    @ViewBuilder private var row: some View {
+        if workout.resting != nil {
             let step = context.state.restStep ?? 15
             HStack(spacing: 8) {
                 Button(intent: AdjustRestIntent(seconds: -step)) { ButtonLabel(text: "−\(stepText(step))", ink: colors.rest, fill: colors.rest.opacity(0.2)) }
