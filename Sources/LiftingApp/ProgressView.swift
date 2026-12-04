@@ -1213,7 +1213,7 @@ private struct ProgressLineChart: View {
                         let origin = geometry[frame].origin
                         ZStack(alignment: .topLeading) {
                             ForEach(lineEnds(proxy), id: \.id) { end in
-                                Text(number(end.value)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                                Text(number(end.value, decimals: metric == .estimatedMax ? 0 : 1)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
                                     .offset(x: origin.x + end.x + 7, y: origin.y + end.y - 7)
                             }
                         }
