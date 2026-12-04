@@ -332,8 +332,7 @@ struct SessionDetail: View {
                         }.buttonStyle(.plain)
                         if let from = exercise.substitutedFrom { Label("Instead of \(from)", systemImage: "arrow.triangle.2.circlepath").font(.caption).foregroundStyle(.secondary) }
                         else if exercise.slotID == nil, session.routineID != nil { Label("Added to this workout", systemImage: "plus").font(.caption).foregroundStyle(.secondary) }
-                        // The exercise's own unit, once exercises have one.
-                        HistorySetTable(sets: exercise.sets, mode: exercise.mode, unit: store.data.settings.unit, records: Set(records.map(\.setID)))
+                        HistorySetTable(sets: exercise.sets, mode: exercise.mode, unit: store.data.unit(for: exercise.exerciseID), records: Set(records.map(\.setID)))
                         if !exercise.recurringNotes.isEmpty { Label(exercise.recurringNotes, systemImage: "pin.fill").font(.caption).foregroundStyle(.secondary) }
                         if !exercise.notes.isEmpty { Text(exercise.notes).font(.subheadline).textSelection(.enabled) }
                     }.card(padding: 16)
@@ -346,11 +345,11 @@ struct SessionDetail: View {
     /// The lifts that set a best in this workout, with the set that did it and the best it beat.
     @ViewBuilder private func recordList(_ records: [RecordSet]) -> some View {
         if !records.isEmpty {
-            // The exercise's own unit, once exercises have one.
-            let unit = store.data.settings.unit
             VStack(alignment: .leading, spacing: 5) {
                 Text(counted(records.count, "record")).font(.caption).foregroundStyle(.secondary)
                 ForEach(records) { record in
+                    // Each lift in its own unit.
+                    let unit = store.data.unit(for: record.exerciseID)
                     Label {
                         Text("\(record.name) \(setText(weight: record.weight, reps: record.reps, mode: record.mode, unit: unit)) \(Text(beaten(record, unit: unit)).foregroundStyle(.secondary))")
                     } icon: { Image(systemName: "star.fill").foregroundStyle(palette.best) }.font(.subheadline).monospacedDigit()
@@ -400,9 +399,7 @@ struct SessionDetail: View {
     }
 
     private func editForm(_ session: Session) -> some View {
-        // The exercise's own unit, once exercises have one.
-        let unit = store.data.settings.unit
-        return ThemedForm {
+        ThemedForm {
             Section {
                 DatePicker("Date", selection: Binding(get: { self.session?.startedAt ?? .now }, set: { date in
                     update { $0.changeStart(to: date) }
@@ -414,6 +411,7 @@ struct SessionDetail: View {
                 DeferredTextField(title: "Workout note", value: session.notes, axis: .vertical) { value in update { $0.notes = value } }
             }
             ForEach(session.exercises) { exercise in
+                let unit = store.data.unit(for: exercise.exerciseID)
                 Section {
                     ForEach(exercise.sets) { set in
                         NavigationLink {

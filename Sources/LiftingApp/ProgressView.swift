@@ -69,7 +69,7 @@ struct ProgressView: View {
                     if records.isEmpty && !unlogged { EmptyState(symbol: "magnifyingglass", text: "No matching exercises.", compact: true) }
                     ForEach(records) { record in
                         NavigationLink { ExerciseProgress(exerciseID: record.exercise.id, programID: selectedProgramID) } label: {
-                            ProgressRecordRow(record: record, unit: store.data.settings.unit)
+                            ProgressRecordRow(record: record, unit: store.data.unit(for: record.exercise.id))
                         }
                         .buttonStyle(.plain)
                         .contextMenu { Button("Hide from Progress", systemImage: "eye.slash") { store.setHiddenFromProgress(record.exercise.id, true) } }
@@ -282,8 +282,8 @@ struct ExerciseProgress: View {
 
     private var exercise: Exercise? { store.data.exercise(exerciseID) }
     private var variants: [Variant] { store.data.variants.filter { $0.exerciseID == exerciseID } }
-    // The exercise's own unit, once exercises have one.
-    private var unit: WeightUnit { store.data.settings.unit }
+    /// One lift, so its own unit.
+    private var unit: WeightUnit { store.data.unit(for: exerciseID) }
 
     var body: some View {
         let history = ProgressHistory.current(store.data, programID: programID)
@@ -925,7 +925,6 @@ private struct ProgressRecordRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
-    // The exercise's own unit, once exercises have one.
     private func setText(_ set: TopSet) -> String { "\(number(unit.display(set.weight))) \(unit.rawValue) × \(set.reps)" }
 }
 
@@ -1039,7 +1038,9 @@ private struct ProgressRecordRow: View {
         let tracks = scoped.enumerated().compactMap { index, descriptor -> ProgressTrack? in
             guard variantID == nil || descriptor.id == variantID,
                   Self.metrics(for: descriptor.exercise.mode).contains(metric) else { return nil }
-            let points = points(exerciseID: descriptor.exercise.id, variantID: descriptor.id, metric: metric, since: range.since)
+            // One lift's tracks read in its own unit.
+            let points = points(exerciseID: descriptor.exercise.id, variantID: descriptor.id, metric: metric, since: range.since,
+                                unit: data.unit(for: descriptor.exercise.id))
             guard !points.isEmpty else { return nil }
             let shortLabel = trackLabel(descriptor.id, fallback: descriptor.label)
             let siblings = descriptors.filter { $0.exercise.id == descriptor.exercise.id }
@@ -1057,7 +1058,8 @@ private struct ProgressRecordRow: View {
         let key = TrackKey(lifts: shown.map { "\($0.slot) \($0.exercise.id)" }, metric: metric, range: range)
         if let cached = trackCache[key] { return cached }
         let tracks = shown.compactMap { lift -> ProgressTrack? in
-            let points = points(exerciseID: lift.exercise.id, metric: metric, since: range.since)
+            // Lifts sharing one chart share the app's unit.
+            let points = points(exerciseID: lift.exercise.id, metric: metric, since: range.since, unit: data.settings.unit)
             guard !points.isEmpty else { return nil }
             return ProgressTrack(id: lift.exercise.id, exerciseID: lift.exercise.id, label: lift.exercise.name, shortLabel: lift.exercise.name,
                                  colorIndex: lift.slot, points: points, light: lightSessions(exerciseID: lift.exercise.id, metric: metric))
@@ -1066,11 +1068,11 @@ private struct ProgressRecordRow: View {
         return tracks
     }
 
-    /// An exercise's points, across all its tracks or for one, in the display unit.
-    private func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date) -> [ProgressPoint] {
+    /// An exercise's points, across all its tracks or for one, in the unit shown.
+    private func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date, unit: WeightUnit) -> [ProgressPoint] {
         data(for: exerciseID).points(exerciseID: exerciseID, variantID: variantID, metric: metric, since: since).map { point in
             var shown = point
-            shown.value = displayed(point.value, metric: metric, unit: data.settings.unit)
+            shown.value = displayed(point.value, metric: metric, unit: unit)
             return shown
         }.filter { $0.value.isFinite }
     }
