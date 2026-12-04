@@ -4101,6 +4101,28 @@ extension TrainingTests {
         XCTAssertEqual(kilos.loading(102.5)?.plates, [25, 15, 1.25])
     }
 
+    func testAPercentageUnderTheBarKeepsItsWeight() throws {
+        var data = TrainingData.starter()
+        let bench = data.exercises.first { $0.name == "Bench press" }!
+        let lb = WeightUnit.lb
+        // A light working weight on an EZ bar or a Smith machine, under the 45 lb bar in Settings.
+        let plan = Variant(exerciseID: bench.id, label: "Day", workingWeight: lb.kilograms(40), rounding: lb.kilograms(2.5),
+                           sets: [SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 5, repCeiling: nil), SetPlan(reps: 8, repCeiling: nil),
+                                  SetPlan(kind: .drop, load: .percent, percent: 80, reps: 10, repCeiling: nil)])
+        let shown = plan.resolvedWeights(plates: data.plateSet(for: bench.id)).map { $0.map(lb.display) }
+        // 20 and 30 lb, not the bar's 45, which is heavier than the 40 lb working set.
+        XCTAssertEqual(shown[0] ?? 0, 20, accuracy: 0.0001); XCTAssertEqual(shown[1] ?? 0, 40, accuracy: 0.0001); XCTAssertEqual(shown[2] ?? 0, 30, accuracy: 0.0001)
+        // At 70 lb the 80% drop is over the bar and still rounds to the plates: 56 lb loads as 55.
+        var heavier = plan; heavier.workingWeight = lb.kilograms(70)
+        let drop = heavier.resolvedWeights(plates: data.plateSet(for: bench.id))[2].map(lb.display) ?? 0
+        XCTAssertEqual(drop, 55, accuracy: 0.0001)
+        data.variants.append(plan)
+        var day = Routine(name: "Light bench"); day.slots = [RoutineSlot(variantID: plan.id)]
+        data.routines.append(day)
+        try data.start(routineID: day.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map { lb.display($0.weight ?? 0).rounded() }, [20, 40, 30])
+    }
+
     func testBarbellPercentagesRoundToThePlatesAndOtherLiftsDoNot() throws {
         var data = TrainingData.starter()
         let bench = data.exercises.first { $0.name == "Bench press" }!

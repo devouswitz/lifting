@@ -6,14 +6,17 @@ struct HistoryView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     @State private var search = ""
-    @AppStorage("history.mode") private var mode = HistoryMode.calendar
+    /// The view chosen; searching shows the log without changing it.
+    @AppStorage("history.mode") private var savedMode = HistoryMode.calendar
+    private var mode: HistoryMode { search.isEmpty ? savedMode : .log }
     @State private var month = Calendar.current.dateInterval(of: .month, for: .now)?.start ?? .now
     @State private var selectedDay: Date?
 
     var body: some View {
         let index = HistoryIndex.current(store.data)
         VStack(spacing: 0) {
-            Picker("History view", selection: $mode) {
+            // Choosing Calendar during a search ends the search.
+            Picker("History view", selection: Binding(get: { mode }, set: { savedMode = $0; if $0 != .log { search = "" } })) {
                 ForEach(HistoryMode.allCases) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 14).readableWidth()
                 .accessibilityIdentifier("history.mode")
@@ -45,8 +48,6 @@ struct HistoryView: View {
         .background(palette.background)
         .navigationTitle("History")
         .searchable(text: $search, prompt: "Search workouts")
-        // Search results are a list, so searching shows the log.
-        .onChange(of: search) { _, value in if !value.isEmpty { mode = .log } }
         // A day left without workouts, because its last one was deleted or moved to another date, is no longer selected.
         .onChange(of: index.generation) {
             if let day = selectedDay, index.sessions(on: day) == nil { selectedDay = nil }

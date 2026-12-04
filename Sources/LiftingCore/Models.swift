@@ -130,7 +130,9 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         kind = newKind; self.customTypeID = customTypeID
     }
     /// The set's load from a working weight. A percentage rounds down to the increment, and for a lift loaded on a
-    /// bar, down again to a weight the lifter's plates make (`PlateSet.loadable`).
+    /// bar, down again to a weight the lifter's plates make (`PlateSet.loadable`). A percentage under the bar keeps
+    /// its own weight: rounding it up to the bar could make it heavier than the working set, and an EZ bar or a
+    /// Smith machine is often lighter than the bar in Settings.
     public func resolvedWeight(working: Double, increment: Double, plates: PlateSet? = nil) -> Double? {
         switch load {
         case .none: return nil
@@ -139,7 +141,7 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         case .percent:
             let weight = roundDown(working * percent / 100, to: increment)
             // An unset working weight stays unknown rather than becoming the empty bar.
-            guard weight > 0, let plates else { return weight }
+            guard weight > 0, let plates, plates.loading(weight) != nil else { return weight }
             return plates.loadable(atMost: weight)
         }
     }
