@@ -5,7 +5,7 @@ import LiftingCore
 struct PlanSettingsEditor: View {
     @EnvironmentObject private var store: AppStore
     @State var variant: Variant
-    private var unit: WeightUnit { store.data.settings.unit }
+    private var unit: WeightUnit { store.data.unit(for: variant.exerciseID) }
     private var valid: Bool {
         !variant.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && variant.label.count <= 200
             && variant.rounding.isFinite && variant.rounding >= 0
@@ -252,7 +252,7 @@ struct TechniqueEditor: View {
                     }
                     Section("Preview") {
                         ForEach(setup.plans(technique)) { plan in
-                            VStack(alignment: .leading, spacing: 5) { Text(plan.kind.title).font(.headline); Text(setPlanSummary(plan, unit: store.data.settings.unit)).font(.subheadline).foregroundStyle(.secondary) }
+                            VStack(alignment: .leading, spacing: 5) { Text(plan.kind.title).font(.headline); Text(setPlanSummary(plan, unit: exerciseID.map { store.data.unit(for: $0) } ?? store.data.settings.unit)).font(.subheadline).foregroundStyle(.secondary) }
                         }
                     }
                 } else {

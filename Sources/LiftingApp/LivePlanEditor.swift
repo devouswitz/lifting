@@ -11,6 +11,8 @@ struct LivePlanEditor: View {
     @State private var removed = false
     init(exerciseID: UUID, setID: UUID, initial: SetPlan) { self.exerciseID = exerciseID; self.setID = setID; _plan = State(initialValue: initial) }
     /// The set's plan as saved; nil once the set is gone, by Delete Set here or from elsewhere.
+    /// The exercise's unit (`TrainingData.unit(for:)`).
+    private var unit: WeightUnit { store.data.activeSession?.exercises.first { $0.id == exerciseID }.map { store.data.unit(for: $0.exerciseID) } ?? store.data.settings.unit }
     private var saved: SetPlan? { store.data.activeSession?.exercises.first { $0.id == exerciseID }?.sets.first { $0.id == setID }?.plan }
     var body: some View {
         DraftEditor(valid: plan.isValid, changed: !removed && saved != nil && saved != plan, save: {
@@ -20,10 +22,10 @@ struct LivePlanEditor: View {
         }) {
             if plan.kind == .warmup, let item = store.data.activeSession?.exercises.first(where: { $0.id == exerciseID }) {
                 WarmupSetEditor(plan: $plan, badge: item.sets.firstIndex { $0.id == setID }.map { setBadge(item.sets.map(\.plan), index: $0, types: store.data.customSetTypes) },
-                                name: item.name, weight: loggedSet?.wrappedValue.weight, loggedSet: loggedSet,
+                                name: item.name, unit: store.data.unit(for: item.exerciseID), weight: loggedSet?.wrappedValue.weight, loggedSet: loggedSet,
                                 remove: { removed = true; store.editExercise(exerciseID) { $0.sets.removeAll { $0.id == setID } } })
             } else {
-                PlanEditor(plan: $plan, unit: store.data.settings.unit, suggestedWeight: loggedSet?.wrappedValue.weight, ownsDraft: false, loggedSet: loggedSet)
+                PlanEditor(plan: $plan, unit: unit, suggestedWeight: loggedSet?.wrappedValue.weight, ownsDraft: false, loggedSet: loggedSet)
             }
         }
     }

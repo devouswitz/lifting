@@ -123,7 +123,7 @@ struct CSVImportPreview: View {
                                 ForEach(session.exercises) { exercise in
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text(exercise.name).font(.headline)
-                                        Text(setsText(exercise, unit: store.data.settings.unit)).font(.subheadline).monospacedDigit()
+                                        Text(setsText(exercise, unit: bundle.content.exercise(exercise.exerciseID)?.unit ?? store.data.settings.unit)).font(.subheadline).monospacedDigit()
                                         if !exercise.notes.isEmpty { Text(exercise.notes).font(.caption).foregroundStyle(.secondary) }
                                     }
                                 }
@@ -150,7 +150,7 @@ struct CSVImportPreview: View {
             if day.slots.isEmpty { Text("No exercises").foregroundStyle(.secondary) }
             ForEach(day.slots) { slot in
                 if let variant = data.variant(slot.variantID), let exercise = data.exercise(variant.exerciseID) {
-                    VStack(alignment: .leading, spacing: 4) { Text(exercise.name); Text(planSummary(variant, unit: store.data.settings.unit)).font(.caption).foregroundStyle(.secondary) }
+                    VStack(alignment: .leading, spacing: 4) { Text(exercise.name); Text(planSummary(variant, unit: exercise.unit ?? store.data.settings.unit)).font(.caption).foregroundStyle(.secondary) }
                 }
             }
         } label: { HStack { Text(day.name); Spacer(); Text(counted(day.slots.count, "exercise")).foregroundStyle(.secondary) } }

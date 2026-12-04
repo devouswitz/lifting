@@ -24,7 +24,7 @@ struct TemplateExerciseCard: View {
     @State private var sheet: Sheet?
     @State private var liftedSet: LiftedRow?
     @State private var setRows = RowFrames()
-    private var unit: WeightUnit { store.data.settings.unit }
+    private var unit: WeightUnit { store.data.unit(for: variant.exerciseID) }
     private var exercise: Exercise? { store.data.exercise(variant.exerciseID) }
     private var mode: ExerciseMode { exercise?.mode ?? .strength }
 
@@ -189,7 +189,11 @@ struct TemplateExerciseCard: View {
         }
         return field.edit(value: value, context: "\(exercise?.name ?? "Exercise"), set \(setBadge(variant.sets, index: index, types: store.data.customSetTypes))", unit: unit, mode: mode,
             previous: adjacentNumericID(id, offset: -1, field: field) != nil ? { adjacentNumeric(id, offset: -1, field: field) } : nil,
-            next: adjacentNumericID(id, offset: 1, field: field) != nil ? { adjacentNumeric(id, offset: 1, field: field) } : nil
+            next: adjacentNumericID(id, offset: 1, field: field) != nil ? { adjacentNumeric(id, offset: 1, field: field) } : nil,
+            switchUnit: field == .weight && exercise != nil ? { newUnit in
+                guard store.perform({ try $0.setUnit(newUnit, for: variant.exerciseID) }) else { return nil }
+                return numericEdit(id, field: .weight)
+            } : nil
         ) { value in
             if field == .weight, let value {
                 var edited = variant; edited.setWeight(unit.kilograms(value), for: id)

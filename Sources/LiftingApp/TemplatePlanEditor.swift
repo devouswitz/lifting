@@ -25,9 +25,9 @@ struct TemplatePlanEditor: View {
         }) {
             if plan.kind == .warmup {
                 WarmupSetEditor(plan: $plan, badge: variant.sets.firstIndex { $0.id == plan.id }.map { setBadge(variant.sets, index: $0, types: store.data.customSetTypes) },
-                                name: store.data.exercise(variant.exerciseID)?.name, weight: variant.weight(for: plan), remove: remove)
+                                name: store.data.exercise(variant.exerciseID)?.name, unit: store.data.unit(for: variant.exerciseID), weight: variant.weight(for: plan), remove: remove)
             } else {
-                PlanEditor(plan: $plan, unit: store.data.settings.unit, suggestedWeight: variant.weight(for: plan), ownsDraft: false)
+                PlanEditor(plan: $plan, unit: store.data.unit(for: variant.exerciseID), suggestedWeight: variant.weight(for: plan), ownsDraft: false)
             }
         }
     }

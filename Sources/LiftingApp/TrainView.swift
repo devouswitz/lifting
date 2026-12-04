@@ -201,7 +201,7 @@ struct ExerciseTargets: View {
             ForEach(Array(day.slots.enumerated()), id: \.element.id) { index, slot in
                 if let variant = store.data.variant(slot.variantID), let exercise = store.data.exercise(variant.exerciseID) {
                     let target = workTarget(prescribedWork(variant.sets)) ?? ""
-                    let load = workingLoadSummary(variant.sets, weights: variant.resolvedWeights(plates: store.data.plateSet(for: exercise.id)), mode: exercise.mode, unit: store.data.settings.unit) ?? ""
+                    let load = workingLoadSummary(variant.sets, weights: variant.resolvedWeights(plates: store.data.plateSet(for: exercise.id)), mode: exercise.mode, unit: store.data.unit(for: exercise.id)) ?? ""
                     // At the largest text sizes the figures go under the name, so neither is cut off.
                     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
                     layout {
