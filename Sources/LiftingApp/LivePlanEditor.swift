@@ -10,9 +10,9 @@ struct LivePlanEditor: View {
     /// Deleted from the details: nothing is left to save.
     @State private var removed = false
     init(exerciseID: UUID, setID: UUID, initial: SetPlan) { self.exerciseID = exerciseID; self.setID = setID; _plan = State(initialValue: initial) }
-    /// The set's plan as saved; nil once the set is gone, by Delete Set here or from elsewhere.
     /// The exercise's unit (`TrainingData.unit(for:)`).
     private var unit: WeightUnit { store.data.activeSession?.exercises.first { $0.id == exerciseID }.map { store.data.unit(for: $0.exerciseID) } ?? store.data.settings.unit }
+    /// The set's plan as saved; nil once the set is gone, by Delete Set here or from elsewhere.
     private var saved: SetPlan? { store.data.activeSession?.exercises.first { $0.id == exerciseID }?.sets.first { $0.id == setID }?.plan }
     var body: some View {
         DraftEditor(valid: plan.isValid, changed: !removed && saved != nil && saved != plan, save: {

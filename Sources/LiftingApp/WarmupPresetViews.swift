@@ -237,9 +237,9 @@ struct WarmupsSheet: View {
         }
     }
     private var focusWarmups: [SetPlan]? { focus?.warmups }
-    /// The weights the rows resolve against, for the opened exercise.
     /// The opened exercise's unit (`TrainingData.unit(for:)`), else the app's.
     private var shownUnit: WeightUnit { basis.map { store.data.unit(for: $0.exerciseID) } ?? store.data.settings.unit }
+    /// The weights the rows resolve against, for the opened exercise.
     private var basis: Variant? {
         switch scope {
         case .variant(let id): return store.data.variant(id)
