@@ -1800,6 +1800,92 @@ final class TrainingTests: XCTestCase {
         XCTAssertTrue(partial.light.isEmpty)
     }
 
+    func testCustomSetTypeRulesRebuildEveryBuiltInType() {
+        func fields(_ plans: [SetPlan]) -> [String] {
+            plans.map { plan in
+                let load = plan.load == .percent ? String(format: "%.3f", plan.percent) : "-"
+                return "\(plan.kind.rawValue) \(plan.load.rawValue) \(load) \(plan.reps.map(String.init) ?? "-")-\(plan.repCeiling.map(String.init) ?? "-") \(plan.amrap) \(plan.rpe.map { String($0) } ?? "-") \(plan.restSeconds.map(String.init) ?? "-")"
+            }
+        }
+        let blank = CustomSetType(name: "Mine", badge: "M")
+        let source = SetPlan(reps: 8, repCeiling: 12)
+        // Warm-up as Add Warm-up makes it, Working as planned, Failure as the built-in Failure set.
+        XCTAssertEqual(fields(blank.starting(from: .warmup).plans(after: source)), fields([SetPlan(kind: .warmup, load: .percent, reps: 5, repCeiling: nil)]))
+        XCTAssertEqual(fields(blank.starting(from: .working).plans(after: source)), fields([source]))
+        var failure = source; failure.changeType(to: .failure)
+        XCTAssertEqual(fields(blank.starting(from: .failure).plans(after: source)), fields([failure]))
+        // Drop and MYO as their buttons add them, with the default setup and a lifter's own.
+        let setup = TechniqueDefaults()
+        XCTAssertEqual(fields(blank.starting(from: .drop).plans(after: source)), fields(setup.plans(.drop)))
+        XCTAssertEqual(fields(blank.starting(from: .myo).plans(after: source)), fields(setup.plans(.myo)))
+        var own = setup; own.dropCount = 3; own.dropPercent = 25; own.miniCount = 2; own.myoRest = 15; own.mini.reps = 4
+        XCTAssertEqual(fields(blank.starting(from: .drop, setup: own).plans(after: source)), fields(own.plans(.drop)))
+        XCTAssertEqual(fields(blank.starting(from: .myo, setup: own).plans(after: source)), fields(own.plans(.myo)))
+        for preset in CustomSetType.Preset.allCases {
+            let type = blank.starting(from: preset)
+            XCTAssertTrue(type.isValid); XCTAssertEqual(type.counts, preset != .warmup)
+        }
+        // A type made before the rules reads as it behaved.
+        XCTAssertEqual(CustomSetType(name: "Old", badge: "O", countsAs: .warmup).withRules.weight, .ofWorking)
+        XCTAssertEqual(CustomSetType(name: "Old", badge: "O", countsAs: .failure).withRules.toFailure, true)
+    }
+
+    func testCustomSetTypesWithRulesAddTheirSetsInAWorkoutAndADay() throws {
+        var data = TrainingData.starter()
+        let lb = WeightUnit.lb
+        var strip = CustomSetType(name: "Strip", badge: "S").starting(from: .drop); strip.more = 1
+        var ramp = CustomSetType(name: "Ramp", badge: "R").starting(from: .warmup); ramp.percent = 70
+        let cluster = CustomSetType(name: "Rest-pause", badge: "RP").starting(from: .myo)
+        for type in [strip, ramp, cluster] { try data.saveSetType(type) }
+        // A lift without a bar, so the weights are the plain percentages rounded to 2.5 lb.
+        let lateral = data.exercises.first { $0.name == "Cable lateral raise" }!
+        let plan = Variant(exerciseID: lateral.id, label: "Day", workingWeight: lb.kilograms(40), rounding: lb.kilograms(2.5),
+                           sets: [SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 10, repCeiling: nil), SetPlan(reps: 12, repCeiling: nil)])
+        data.variants.append(plan)
+        var day = Routine(name: "Arms"); day.slots = [RoutineSlot(variantID: plan.id)]
+        data.routines.append(day)
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id)
+
+        // Two drops off the 40 lb set, straight after it: 32 and 25.6 lb round down to 30 and 25.
+        try data.addTypedSet(to: item.id, kind: strip.countsAs, customTypeID: strip.id)
+        var sets = data.activeSession!.exercises[0].sets
+        XCTAssertEqual(sets.suffix(2).map(\.plan.kind), [.drop, .drop])
+        XCTAssertEqual(sets.suffix(2).map { (lb.display($0.weight ?? 0) * 100).rounded() / 100 }, [30, 25])
+        XCTAssertEqual(sets.suffix(2).map(\.plan.customTypeID), [strip.id, strip.id])
+        XCTAssertEqual(sets[1].plan.restSeconds, 0)
+        XCTAssertEqual(sets.suffix(2).map(\.plan.restSeconds), [0, nil])
+
+        // A warm-up type joins the warm-ups ahead of the work: 70% of 40 lb is 28, which rounds down to 27.5.
+        try data.addTypedSet(to: item.id, kind: ramp.countsAs, customTypeID: ramp.id)
+        sets = data.activeSession!.exercises[0].sets
+        XCTAssertEqual(sets[1].plan.customTypeID, ramp.id); XCTAssertEqual(sets[1].plan.kind, .warmup)
+        XCTAssertEqual(lb.display(sets[1].weight ?? 0), 27.5, accuracy: 0.0001)
+
+        // A cluster: the first set to failure, then its mini-sets 20 s apart.
+        try data.addTypedSet(to: item.id, kind: cluster.countsAs, customTypeID: cluster.id)
+        let added = Array(data.activeSession!.exercises[0].sets.suffix(5))
+        XCTAssertEqual(added.map(\.plan.kind), [.myoActivation] + Array(repeating: .myoMini, count: 4))
+        XCTAssertEqual(added[0].plan.repTarget, "15+"); XCTAssertEqual(added[1].plan.repTarget, "5")
+        XCTAssertEqual(added.map(\.plan.restSeconds), [20, 20, 20, 20, nil])
+
+        // A saved day adds them the same way.
+        var saved = plan
+        saved.addCustomSets(cluster, mode: .strength)
+        XCTAssertEqual(saved.sets.suffix(5).map(\.kind), [.myoActivation] + Array(repeating: .myoMini, count: 4))
+
+        // New rules move the pending sets that use the type: without following sets, each is a failure set.
+        var single = cluster; single.more = 0
+        try data.saveSetType(single)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.suffix(5).map(\.plan.kind), Array(repeating: .failure, count: 5))
+
+        // Giving one set the type takes its first set's rules.
+        var one = SetPlan(reps: 8, repCeiling: 12)
+        data.setType(strip.id)!.assign(to: &one)
+        XCTAssertEqual(one.kind, .drop); XCTAssertEqual(one.load, .percent); XCTAssertEqual(one.percent, 80, accuracy: 0.0001); XCTAssertEqual(one.reps, 10)
+    }
+
     func testCustomSetTypesCountAsTheirBaseKindAndTravelThroughCSVAndSync() throws {
         var data = TrainingData.starter()
         let backoff = CustomSetType(name: "Back-off", badge: "b", countsAs: .working)
