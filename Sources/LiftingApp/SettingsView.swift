@@ -244,8 +244,10 @@ struct PlateInventoryView: View {
 struct PlateView: View {
     @Environment(\.dismiss) var dismiss
     var initialWeight: Double? = nil
+    /// The exercise's unit when opened from one; nil is the app's.
+    var unit: WeightUnit? = nil
     var body: some View {
-        NavigationStack { PlateCalculatorView(initialWeight: initialWeight).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
+        NavigationStack { PlateCalculatorView(initialWeight: initialWeight, exerciseUnit: unit).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
     }
 }
 
@@ -255,14 +257,17 @@ struct PlateCalculatorView: View {
     @Environment(\.palette) var palette
     /// The weight to start from, in the display unit. Without one it starts from a loaded bar: 135 lb or 60 kg.
     var initialWeight: Double? = nil
+    /// Plates and bar in an exercise's own unit (`Settings.plates(in:)`, `bar(in:)`); nil is the app's unit.
+    var exerciseUnit: WeightUnit? = nil
     @State private var target = 135.0
-    var unit: WeightUnit { store.data.settings.unit }
-    var result: (plates: [Double], remainder: Double) { PlateCalculator.plates(total: target, bar: unit.display(store.data.settings.barWeight), available: unit == .lb ? store.data.settings.platesLB : store.data.settings.platesKG) }
+    var unit: WeightUnit { exerciseUnit ?? store.data.settings.unit }
+    private var bar: Double { store.data.settings.bar(in: unit) }
+    var result: (plates: [Double], remainder: Double) { PlateCalculator.plates(total: target, bar: unit.display(bar), available: store.data.settings.plates(in: unit)) }
     var body: some View {
         ThemedForm {
             Section {
                 NumberRow("Target (\(unit.rawValue))", value: $target)
-                LabeledContent("Bar", value: "\(number(unit.display(store.data.settings.barWeight))) \(unit.rawValue)")
+                LabeledContent("Bar", value: "\(number(unit.display(bar))) \(unit.rawValue)")
             }
             Section("Per side") {
                 ScrollView(.horizontal) {
@@ -272,7 +277,7 @@ struct PlateCalculatorView: View {
                     }.frame(minHeight: 130)
                 }
                 Text(result.plates.isEmpty ? "Bar only" : result.plates.map { number($0) }.joined(separator: " + "))
-                if target < unit.display(store.data.settings.barWeight) { Text("Target is below the bar weight.").foregroundStyle(palette.failure) }
+                if target < unit.display(bar) { Text("Target is below the bar weight.").foregroundStyle(palette.failure) }
                 else if result.remainder > 0.01 { Text("Unloaded: \(number(result.remainder)) \(unit.rawValue)").foregroundStyle(palette.warmup) }
             }
         }.formStyle(.grouped).navigationTitle("Plate Calculator").inlineTitle()

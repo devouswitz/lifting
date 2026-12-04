@@ -18,7 +18,7 @@ struct LiveSetRow: View {
     var body: some View {
         if let set, let item {
             let columns = SetTableColumns(item: item)
-            let unit = store.data.settings.unit
+            let unit = store.data.unit(for: item.exerciseID)
             let previous = self.previous
             SwipeToDelete(action: removeSet) {
             VStack(alignment: .leading, spacing: 3) {
@@ -175,7 +175,7 @@ extension AppStore {
     func liveEdit(exerciseID: UUID, setID id: UUID, field: SetField) -> NumericEdit? {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == id }) else { return nil }
         let set = item.sets[index]
-        let unit = data.settings.unit
+        let unit = data.unit(for: item.exerciseID)
         let value: Double?
         switch field {
         case .percent: value = set.plan.percent
@@ -202,7 +202,11 @@ extension AppStore {
             plates: field == .weight ? data.plateSet(for: item.exerciseID).map { plates in { plateLine($0, plates: plates) } } : nil,
             counts: field == .reps ? repChoices(set.plan, last: previous?.reps) : [],
             // Grey on the keypad: the target RPE, or the count a range or AMRAP set will be logged with.
-            placeholder: field == .rpe ? set.plan.rpe.map { number($0) } : field == .reps ? fillCount(set, in: item).map(String.init) : nil
+            placeholder: field == .rpe ? set.plan.rpe.map { number($0) } : field == .reps ? fillCount(set, in: item).map(String.init) : nil,
+            switchUnit: field == .weight && data.exercise(item.exerciseID) != nil ? { newUnit in
+                guard self.perform({ try $0.setUnit(newUnit, for: item.exerciseID) }) else { return nil }
+                return self.liveEdit(exerciseID: exerciseID, setID: id, field: .weight)
+            } : nil
         ) { newValue in
             self.perform { data in
                 switch field {
@@ -294,15 +298,19 @@ enum SetField: String {
         }
     }
 
+    /// `unit` is the exercise's (`TrainingData.unit(for:)`). `switchUnit` puts the lb | kg switch on a weight keypad.
     func edit(value: Double?, context: String, unit: WeightUnit, mode: ExerciseMode, previous: (() -> NumericEdit?)?, next: (() -> NumericEdit?)?,
               confirm: (() -> NumericEdit?)? = nil, note: String? = nil, plates: ((Double) -> String?)? = nil, counts: [Int] = [], placeholder: String? = nil,
-              save: @escaping (Double?) -> Bool) -> NumericEdit {
+              switchUnit: ((WeightUnit) -> NumericEdit?)? = nil, save: @escaping (Double?) -> Bool) -> NumericEdit {
         let title: String, step: Double, maximum: Double
         var format = NumericEdit.Format.number
+        var units: UnitSwitch?
         switch self {
         case .weight:
             // Pound plates jump by 5 and 10; kilogram plates by 2.5 and 5.
-            title = mode == .bodyweight ? "Added Weight (\(unit.rawValue))" : "Weight (\(unit.rawValue))"; step = unit == .lb ? 5 : 2.5; maximum = 100000
+            let label = mode == .bodyweight ? "Added Weight" : "Weight"
+            title = "\(label) (\(unit.rawValue))"; step = unit == .lb ? 5 : 2.5; maximum = 100000
+            units = switchUnit.map { UnitSwitch(label: label, unit: unit, change: $0) }
             if mode == .bodyweight { format = .signed }
         case .reps: title = "Reps"; step = 1; maximum = 10000
         case .time: title = "Time"; step = 60; maximum = 359999; format = .duration
@@ -312,7 +320,7 @@ enum SetField: String {
         case .percent: title = "Percent of Working Set"; step = 5; maximum = 1000
         }
         return NumericEdit(title: title, context: context, note: note, plates: plates, value: value, placeholder: placeholder, step: step, maximum: maximum, integer: self == .reps, format: format,
-                           presets: self == .rest ? restPresets : counts.map(Double.init), previous: previous, next: next, confirm: confirm, onSave: save)
+                           presets: self == .rest ? restPresets : counts.map(Double.init), previous: previous, next: next, confirm: confirm, units: units, onSave: save)
     }
 }
 

@@ -283,7 +283,7 @@ final class AppStore: ObservableObject {
             // Weight and estimated 1RM records are announced; a reps record gets its outline star on the set only.
             if let item = data.activeSession?.exercises.first(where: { $0.sets.contains { $0.id == setID } }), let set = item.sets.first(where: { $0.id == setID }),
                let kind = recordKind(set), kind != .reps {
-                announce("Record: \(item.name) \(setText(weight: set.weight, reps: set.reps ?? 0, mode: item.mode, unit: data.settings.unit))", symbol: "star.fill", role: .best)
+                announce("Record: \(item.name) \(setText(weight: set.weight, reps: set.reps ?? 0, mode: item.mode, unit: data.unit(for: item.exerciseID)))", symbol: "star.fill", role: .best)
             }
             // Scroll only when focus moves to another exercise, so rows stay put while logging the same one.
             if data.activeSession?.linkTitle(for: exerciseID) != nil, let target = data.activeSession?.exercises.first(where: { $0.collapsed == false }), target.id != exerciseID {
