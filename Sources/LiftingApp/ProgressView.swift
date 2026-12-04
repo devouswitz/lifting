@@ -454,7 +454,7 @@ private struct LiftChart: View {
 
     /// Volume reads in thousands on the axis: "12k".
     private func axisText(_ value: Double) -> String {
-        guard series.metric == .volume, abs(value) >= 1000 else { return number(value, decimals: 0) }
+        guard series.metric == .volume, abs(value) >= 1000 else { return number(value) }
         return "\(number(value / 1000, decimals: abs(value) >= 10_000 ? 0 : 1))k"
     }
 }
@@ -1143,7 +1143,7 @@ private struct ProgressStatistics: View {
     }
     private static var cache: (source: Source, histories: [Scope: ProgressHistory])?
 
-    /// The overview leaves out exercises hidden from Progress; an exercise's own screen, Muscles, and Cardio
+    /// The Exercises view leaves out exercises hidden from Progress; an exercise's own screen, Muscles, and Cardio
     /// include them.
     static func current(_ data: TrainingData, programID: UUID? = nil, includeHidden: Bool = true) -> ProgressHistory {
         let source = Source(sessions: data.sessions, exercises: data.exercises, variants: data.variants, programs: data.programs, unit: data.settings.unit,
