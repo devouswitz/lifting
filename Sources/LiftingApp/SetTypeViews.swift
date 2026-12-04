@@ -73,7 +73,7 @@ struct SetTypesView: View {
                             SetBadge(text: type.badge, plan: SetPlan(customTypeID: type.id)).frame(minWidth: 34)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(type.name).foregroundStyle(Color.primary)
-                                Text(countsText(type.countsAs)).font(.caption).foregroundStyle(.secondary)
+                                Text(setTypeSummary(type)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
                             Spacer()
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
@@ -118,7 +118,8 @@ func countsText(_ kind: SetKind) -> String {
     switch kind { case .warmup: return "Counts as a warm-up"; case .failure: return "Counts as a failure set"; default: return "Counts as a working set" }
 }
 
-/// Name, badge, color, and counting rule for one custom set type.
+/// One custom set type on one page: its name, badge, and color, then the rules that make its sets. Starting
+/// from a built-in type fills the rules in for changing.
 struct SetTypeEditor: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) var dismiss
@@ -126,10 +127,12 @@ struct SetTypeEditor: View {
     @State var type: CustomSetType
     @State private var deleting = false
     @State private var deleted = false
-    private var isNew: Bool { !store.data.customSetTypes.contains { $0.id == type.id } }
+    init(type: CustomSetType) { _type = State(initialValue: type.withRules) }
+    private var saved: CustomSetType? { store.data.customSetTypes.first { $0.id == type.id } }
+    private var isNew: Bool { saved == nil }
     private var preview: Palette { var p = palette; p.setTypes = [type]; return p }
     var body: some View {
-        DraftEditor(valid: type.isValid && !deleted, changed: !deleted && store.data.customSetTypes.first { $0.id == type.id } != type, confirmation: isNew ? "Create" : nil, save: { store.perform { try $0.saveSetType(type) } }) {
+        DraftEditor(valid: type.isValid && !deleted, changed: !deleted && saved?.withRules != type, confirmation: isNew ? "Create" : nil, save: { store.perform { try $0.saveSetType(type) } }) {
             ThemedForm {
                 Section {
                     LabeledContent("Name") {
@@ -137,25 +140,61 @@ struct SetTypeEditor: View {
                             .onChange(of: type.name) { old, new in if type.badge.isEmpty || type.badge == CustomSetType.suggestedBadge(for: old) { type.badge = CustomSetType.suggestedBadge(for: new) } }
                     }
                     LabeledContent("Badge") {
-                        TextField("B", text: Binding(get: { type.badge }, set: { type.badge = String($0.prefix(3)).uppercased() })).multilineTextAlignment(.trailing)
+                        HStack(spacing: 12) {
+                            TextField("B", text: Binding(get: { type.badge }, set: { type.badge = String($0.prefix(3)).uppercased() })).multilineTextAlignment(.trailing)
+                            SetBadge(text: type.badge.isEmpty ? "?" : type.badge, plan: SetPlan(customTypeID: type.id)).environment(\.palette, preview)
+                        }
                     }
-                    Picker("Counts as", selection: $type.countsAs) {
-                        Text("Working set").tag(SetKind.working)
-                        Text("Warm-up").tag(SetKind.warmup)
-                        Text("Failure set").tag(SetKind.failure)
-                    }
-                } footer: { Text(type.countsAs == .warmup ? "Not counted in volume, records, or progression, and grouped with warm-ups." : "Counted in volume and records like a working set.") }
-                Section {
                     Toggle("Use the Drop and MYO color", isOn: Binding(get: { type.color == nil }, set: { type.color = $0 ? nil : ColorTheme.format(ColorRole.technique.defaultHex(dark: palette.dark)) }))
                     if type.color != nil {
                         ColorPicker("Color", selection: Binding(get: { type.color.flatMap(ColorTheme.parse).map { Color(hex: UInt($0)) } ?? palette.technique }, set: { type.color = $0.hexValue.map(ColorTheme.format) }), supportsOpacity: false)
                     }
-                    HStack {
-                        Text("Preview")
-                        Spacer()
-                        SetBadge(text: type.badge.isEmpty ? "?" : type.badge, plan: SetPlan(customTypeID: type.id)).environment(\.palette, preview)
+                    if isNew {
+                        Picker("Start From", selection: Binding<CustomSetType.Preset?>(get: { nil }, set: { preset in
+                            if let preset { type = type.starting(from: preset, setup: store.data.settings.techniques ?? TechniqueDefaults()) }
+                        })) {
+                            Text("Choose").tag(CustomSetType.Preset?.none)
+                            ForEach(CustomSetType.Preset.allCases) { Text($0.rawValue).tag(Optional($0)) }
+                        }.accessibilityIdentifier("settype.start")
                     }
                 }
+                Section {
+                    Picker("Weight", selection: weight) {
+                        Text("Working weight").tag(SetTypeWeight.working)
+                        Text("% of working weight").tag(SetTypeWeight.ofWorking)
+                        if type.counts { Text("Lighter than the set before").tag(SetTypeWeight.lighter) }
+                        Text("No weight").tag(SetTypeWeight.none)
+                    }.accessibilityIdentifier("settype.weight")
+                    if type.weight == .ofWorking || type.weight == .lighter {
+                        let lighter = type.weight == .lighter
+                        Stepper(value: Binding(get: { type.percent ?? (lighter ? 20 : 50) }, set: { type.percent = $0 }), in: lighter ? 5...90 : 5...150, step: 5) {
+                            LabeledContent(lighter ? "Lighter by" : "Percent", value: "\(number(type.percent ?? (lighter ? 20 : 50)))%")
+                        }.accessibilityIdentifier("settype.percent")
+                    }
+                    LabeledContent("Reps") {
+                        TextField("As planned", text: count($type.reps)).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                    }.accessibilityIdentifier("settype.reps")
+                    Toggle("To failure", isOn: toFailure).accessibilityIdentifier("settype.failure")
+                    Picker("RPE", selection: $type.rpe) {
+                        Text("None").tag(Double?.none)
+                        ForEach(Array(stride(from: 6.0, through: 10.0, by: 0.5)), id: \.self) { Text(number($0)).tag(Optional($0)) }
+                    }
+                    Toggle("Counts toward progress", isOn: counts).accessibilityIdentifier("settype.counts")
+                } header: { Text("Each set") } footer: {
+                    if !type.counts { Text("Goes with the warm-ups, before the work sets, and is left out of volume, records, and progression.") }
+                }
+                Section {
+                    Toggle("No rest before it", isOn: Binding(get: { type.noRestBefore == true }, set: { type.noRestBefore = $0 ? true : nil })).accessibilityIdentifier("settype.noRest")
+                    Stepper(value: Binding(get: { type.more ?? 0 }, set: { type.more = $0 > 0 ? $0 : nil }), in: 0...20) {
+                        LabeledContent("More sets after it", value: (type.more ?? 0) > 0 ? "\(type.more ?? 0)" : "None")
+                    }.accessibilityIdentifier("settype.more")
+                    if (type.more ?? 0) > 0 {
+                        LabeledContent("Reps each") {
+                            TextField("Same as the first", text: count($type.moreReps)).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                        }
+                        DurationRow("Rest between", seconds: $type.restBetween, placeholder: "Usual", presets: [0, 10, 15, 20, 30, 60])
+                    }
+                } header: { Text("In a row") } footer: { Text(setTypeSummary(type)).accessibilityIdentifier("settype.summary") }
                 if !isNew {
                     Section { Button("Delete Set Type", role: .destructive) { deleting = true } }
                 }
@@ -164,7 +203,63 @@ struct SetTypeEditor: View {
             .alert("Delete \(type.name)?", isPresented: $deleting) {
                 Button("Delete Set Type", role: .destructive) { if store.perform({ $0.removeSetType(type.id) }) { deleted = true; dismiss() } }
                 Button("Cancel", role: .cancel) {}
-            } message: { Text("Sets that used it keep counting the same way and show as \(type.countsAs.title).") }
+            } message: { Text("Sets that used it keep their weights and targets and show as the built-in type they count as.") }
         }
     }
+
+    /// Switching to a percentage starts it where that rule usually sits.
+    private var weight: Binding<SetTypeWeight> {
+        Binding(get: { type.weight ?? .working }, set: { value in
+            guard value != type.weight else { return }
+            type.weight = value
+            type.percent = value == .lighter ? 20 : value == .ofWorking ? (type.counts ? 80 : 50) : nil
+        })
+    }
+    /// Whether it counts, kept with what earlier builds read: warm-up, failure, or working.
+    private var counts: Binding<Bool> {
+        Binding(get: { type.counts }, set: { on in
+            type.countsAs = on ? (type.toFailure == true ? .failure : .working) : .warmup
+            if !on && type.weight == .lighter { type.weight = .ofWorking; type.percent = 50 }
+        })
+    }
+    private var toFailure: Binding<Bool> {
+        Binding(get: { type.toFailure == true }, set: { on in
+            type.toFailure = on
+            if type.counts { type.countsAs = on ? .failure : .working }
+        })
+    }
+    /// A whole number typed into a field; empty is none.
+    private func count(_ value: Binding<Int?>) -> Binding<String> {
+        Binding(get: { value.wrappedValue.map(String.init) ?? "" }, set: { text in
+            let digits = String(text.filter(\.isNumber).prefix(4))
+            value.wrappedValue = Int(digits).flatMap { $0 > 0 ? $0 : nil }
+        })
+    }
+}
+
+/// What one tap adds, in a sentence: "15+ reps at RPE 9 at the working weight, then 4 more of 5 reps, 20 s apart."
+func setTypeSummary(_ type: CustomSetType) -> String {
+    guard type.hasRules else { return countsText(type.countsAs) }
+    let failure = type.toFailure == true
+    var reps = type.reps.map { "\($0)\(failure ? "+" : "") rep\($0 == 1 && !failure ? "" : "s")" } ?? (failure ? "To failure" : "The planned reps")
+    if let rpe = type.rpe { reps += " at RPE \(number(rpe))" }
+    let percent = number(type.percent ?? 0)
+    let weight: String
+    switch type.weight ?? .working {
+    case .working: weight = "at the working weight"
+    case .ofWorking: weight = "at \(percent)% of the working weight"
+    case .lighter: weight = "\(percent)% lighter than the set before"
+    case .none: weight = "with no weight"
+    }
+    var parts = ["\(reps) \(weight)"]
+    if type.noRestBefore == true { parts.append("with no rest before it") }
+    if let more = type.more, more > 0 {
+        var then = "then \(more) more"
+        if let each = type.moreReps { then += " of \(each) rep\(each == 1 ? "" : "s")" }
+        if type.weight == .lighter { then += ", each \(percent)% lighter" }
+        if let rest = type.restBetween { then += rest == 0 ? ", no rest between" : ", \(durationText(Double(rest))) apart" }
+        parts.append(then)
+    }
+    if !type.counts { parts.append("not counted") }
+    return parts.joined(separator: ", ") + "."
 }

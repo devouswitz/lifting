@@ -299,6 +299,38 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertFalse(lifts.exists)
     }
 
+    func testASetTypeBuiltFromItsRulesAddsItsSetsInOneTap() {
+        launch()
+        app.tabBars.buttons["Settings"].tap()
+        tap("settings.settypes")
+        tap("settypes.new")
+        // A cluster from scratch: 15 reps to failure, then 4 more of 5 reps.
+        let name = app.textFields["Back-off"]
+        name.tap(); name.typeText("Cluster")
+        let reps = app.textFields["As planned"]
+        reps.tap(); reps.typeText("15")
+        let failure = app.switches["settype.failure"]
+        failure.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        let more = app.steppers["settype.more"].buttons.element(boundBy: 1)
+        for _ in 0..<4 { more.tap() }
+        let each = app.textFields["Same as the first"]
+        each.tap(); each.typeText("5")
+        expect("15+ reps at the working weight, then 4 more of 5 reps.")
+        tap("editor.save")
+        expect("Cluster")
+
+        // On the first quick-add button, one tap adds all five sets.
+        app.buttons["First button"].firstMatch.tap()
+        app.buttons["Cluster"].firstMatch.tap()
+        app.tabBars.buttons["Train"].tap()
+        startWorkout()
+        tap("Expand Bench press")
+        app.buttons.matching(NSPredicate(format: "identifier ENDSWITH %@", ".addDrop")).firstMatch.tap()
+        expect("Cluster, set C1")
+        expect("Cluster, set C5")
+        XCTAssertFalse(element("Cluster, set C6").exists)
+    }
+
     func testProgramEditorEndsReorderingAndAsksBeforeDeletingADay() {
         launch()
         tap("train.program")

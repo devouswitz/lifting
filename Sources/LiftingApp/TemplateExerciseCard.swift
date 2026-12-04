@@ -247,7 +247,9 @@ struct TemplateExerciseCard: View {
     }
     private var adder: SetAdder {
         SetAdder(set: addSet, warmup: addWarmup, typed: { kind, id in
-            if kind == .warmup {
+            if let type = store.data.setType(id), type.hasRules {
+                variant.addCustomSets(type, mode: exercise?.mode ?? .strength)
+            } else if kind == .warmup {
                 addWarmup()
                 if let index = variant.sets.lastIndex(where: { $0.kind == .warmup }) { variant.sets[index].customTypeID = id }
             } else {

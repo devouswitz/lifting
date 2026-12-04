@@ -79,7 +79,7 @@ struct SetTypeButton<Label: View>: View {
                 Button(marked("Drop")) { convert(.drop) }
                 Button(marked("MYO")) { convert(.myo) }
                 Button(marked("Failure")) { select(.failure) }
-                ForEach(store.data.customSetTypes) { type in Button(marked(type.name)) { select(type.countsAs, customID: type.id) } }
+                ForEach(store.data.customSetTypes) { type in Button(marked(type.name)) { var edited = plan; type.assign(to: &edited); change(edited) } }
                 Button("Set Details", action: details)
                 if let duplicate { Button("Duplicate Set", action: duplicate) }
                 if let delete { Button("Delete Set", role: .destructive, action: delete) }
