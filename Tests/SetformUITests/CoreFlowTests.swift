@@ -320,7 +320,7 @@ final class CoreFlowTests: XCTestCase {
         expect("Cluster")
 
         // On the first quick-add button, one tap adds all five sets.
-        app.buttons["First button"].firstMatch.tap()
+        tap("First button")
         app.buttons["Cluster"].firstMatch.tap()
         app.tabBars.buttons["Train"].tap()
         startWorkout()
