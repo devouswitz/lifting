@@ -10,6 +10,8 @@ struct WarmupSetEditor: View {
     @Binding var plan: SetPlan
     var badge: String? = nil
     var name: String? = nil
+    /// The exercise's unit; nil is the app's.
+    var unit: WeightUnit? = nil
     /// The resolved weight, shown under the percentage.
     var weight: Double? = nil
     var loggedSet: Binding<LoggedSet>? = nil
@@ -20,7 +22,7 @@ struct WarmupSetEditor: View {
         case keypad(NumericEdit), reps
         var id: String { if case .keypad(let edit) = self { return "keypad.\(edit.id)" }; return "reps" }
     }
-    private var unit: WeightUnit { store.data.settings.unit }
+    private var shownUnit: WeightUnit { unit ?? store.data.settings.unit }
 
     var body: some View {
         ThemedForm {
@@ -91,6 +93,7 @@ struct WarmupSetEditor: View {
     }
 
     private var load: (title: String, value: String, caption: String, edit: NumericEdit?) {
+        let unit = shownUnit
         let weightCaption = weight.map { "\(number(unit.display($0))) \(unit.rawValue)" } ?? ""
         switch plan.load {
         case .percent:

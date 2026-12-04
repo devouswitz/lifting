@@ -24,7 +24,17 @@ struct NumericEdit: Identifiable {
     /// Runs after an entry is confirmed: the checkmark, a count chip, Next Set, or a changed value dismissed by swipe.
     /// It can return a keypad to go on to, such as the weight a set still needs before it is logged.
     var confirm: (() -> NumericEdit?)? = nil
+    /// The weight keypad's lb | kg switch, shown beside its title.
+    var units: UnitSwitch? = nil
     let onSave: (Double?) -> Bool
+}
+
+/// The lb | kg switch on a weight keypad. Switching sets the exercise's unit and returns the same set's keypad in it.
+struct UnitSwitch {
+    /// The title without its unit, "Weight" or "Added Weight".
+    let label: String
+    let unit: WeightUnit
+    let change: (WeightUnit) -> NumericEdit?
 }
 
 /// Rest durations offered on the rest keypad.
@@ -110,6 +120,7 @@ struct NumberEditor: View {
                 }.padding(20)
             }.navigationTitle(edit.title).inlineTitle()
                 .toolbar {
+                    if let units = edit.units { ToolbarItem(placement: .principal) { UnitTitle(units: units, choose: switchUnit) } }
                     if !entry.isValid { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { resolved = true; dismiss() } } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done", systemImage: "checkmark") { finish() }
@@ -149,6 +160,31 @@ struct NumberEditor: View {
     private func show(_ next: NumericEdit) {
         edit = next
         entry = KeypadValue(next)
+    }
+    /// A weight already entered converts, so 20 kg reads 20 kg rather than 44.1. Digits typed and not yet confirmed
+    /// stay as typed: they were read off the equipment, and the switch corrects the unit they are in.
+    private func switchUnit(_ unit: WeightUnit) {
+        guard let units = edit.units, unit != units.unit, var next = units.change(unit) else { return }
+        // Still the same set, so confirming it does what it would have, such as logging a set that needed its weight.
+        next.confirm = edit.confirm
+        let typed = entry.changed ? entry : nil
+        edit = next
+        entry = typed ?? KeypadValue(next)
+    }
+}
+
+/// A weight keypad's title with its lb | kg switch beside it.
+private struct UnitTitle: View {
+    let units: UnitSwitch
+    let choose: (WeightUnit) -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(units.label).font(.headline).lineLimit(1)
+            Picker("Unit", selection: Binding(get: { units.unit }, set: choose)) {
+                ForEach(WeightUnit.allCases) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                .accessibilityLabel("\(units.label) unit").accessibilityIdentifier("number.unit")
+        }
     }
 }
 

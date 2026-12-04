@@ -114,7 +114,7 @@ struct WarmupsSheet: View {
     }
 
     private var table: some View {
-        let unit = store.data.settings.unit
+        let unit = shownUnit
         let allPercent = rows.allSatisfy { $0.load == .percent }
         return VStack(spacing: 8) {
             HStack(spacing: 8) {
@@ -144,7 +144,7 @@ struct WarmupsSheet: View {
                 SetValueCell(title: "Load", value: plan.load == .working ? "Work" : "–", dimmed: true) { sheet = .details(plan.id) }
             }
             if let basis {
-                Text(plan.load == .none ? "–" : plan.resolvedWeight(working: basis.referenceWeight, increment: basis.rounding).map { number(unit.display($0)) } ?? "–")
+                Text(plan.load == .none ? "–" : plan.resolvedWeight(working: basis.referenceWeight, increment: basis.rounding, plates: store.data.plateSet(for: basis.exerciseID)).map { number(unit.display($0)) } ?? "–")
                     .font(.figure(17, weight: .regular)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             }
             SetValueCell(title: "Reps", value: plan.repTarget.map(displayTarget) ?? "–") { sheet = .reps(plan.id) }
@@ -196,7 +196,7 @@ struct WarmupsSheet: View {
             if let index = rows.firstIndex(where: { $0.id == id }) {
                 NavigationStack {
                     WarmupSetEditor(plan: Binding(get: { rows.first { $0.id == id } ?? rows[min(index, rows.count - 1)] }, set: replace),
-                                    badge: "W\(index + 1)", name: focus?.name, weight: basis.flatMap { b in rows[index].resolvedWeight(working: b.referenceWeight, increment: b.rounding) },
+                                    badge: "W\(index + 1)", name: focus?.name, unit: shownUnit, weight: basis.flatMap { b in rows[index].resolvedWeight(working: b.referenceWeight, increment: b.rounding, plates: store.data.plateSet(for: b.exerciseID)) },
                                     remove: rows.count > 1 ? { rows.removeAll { $0.id == id } } : nil)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton() } }
                 }.sheetSize()
@@ -237,6 +237,8 @@ struct WarmupsSheet: View {
         }
     }
     private var focusWarmups: [SetPlan]? { focus?.warmups }
+    /// The opened exercise's unit (`TrainingData.unit(for:)`), else the app's.
+    private var shownUnit: WeightUnit { basis.map { store.data.unit(for: $0.exerciseID) } ?? store.data.settings.unit }
     /// The weights the rows resolve against, for the opened exercise.
     private var basis: Variant? {
         switch scope {
@@ -249,7 +251,7 @@ struct WarmupsSheet: View {
         }
     }
     private func subtitle(_ focus: Item) -> String? {
-        let unit = store.data.settings.unit
+        let unit = shownUnit
         guard let basis, let load = loadText(basis.referenceWeight, mode: .strength, unit: unit) else { return focus.name }
         return "\(focus.name) · \(load) \(unit.rawValue) working"
     }

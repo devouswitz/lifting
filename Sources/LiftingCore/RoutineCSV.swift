@@ -8,7 +8,7 @@ public struct RoutineBundle: Sendable {
 }
 
 public enum RoutineCSV {
-    public static let headers = ["format", "record_type", "program_id", "program", "program_notes", "day_order", "day_id", "day", "day_notes", "exercise_order", "slot_id", "exercise_id", "exercise", "mode", "muscle", "equipment", "variant_id", "variant", "working_weight_kg", "rounding_kg", "rest_seconds", "exercise_notes", "progression", "increment_kg", "deload_after", "deload_percent", "group", "set_order", "set_id", "set_type", "load_rule", "fixed_weight_kg", "percent", "reps_min", "reps_max", "seconds", "meters", "rpe", "amrap", "set_rest_seconds", "group_rest_seconds", "transition_seconds", "secondary_muscles", "set_type_name", "set_type_badge", "set_type_color", "weight_override_kg", "warmup_rest_seconds", "fail_rest_seconds"]
+    public static let headers = ["format", "record_type", "program_id", "program", "program_notes", "day_order", "day_id", "day", "day_notes", "exercise_order", "slot_id", "exercise_id", "exercise", "mode", "muscle", "equipment", "variant_id", "variant", "working_weight_kg", "rounding_kg", "rest_seconds", "exercise_notes", "progression", "increment_kg", "deload_after", "deload_percent", "group", "set_order", "set_id", "set_type", "load_rule", "fixed_weight_kg", "percent", "reps_min", "reps_max", "seconds", "meters", "rpe", "amrap", "set_rest_seconds", "group_rest_seconds", "transition_seconds", "secondary_muscles", "set_type_name", "set_type_badge", "set_type_color", "weight_override_kg", "warmup_rest_seconds", "fail_rest_seconds", "weight_unit"]
 
     public static func export(_ data: TrainingData, programID: UUID? = nil, dayID: UUID? = nil) throws -> Data {
         let owner = programID.flatMap(data.program)
@@ -32,6 +32,8 @@ public enum RoutineCSV {
                 values["fail_rest_seconds"] = variant.failRestSeconds.map(String.init) ?? ""
                 values["transition_seconds"] = slot.transitionSeconds.map(String.init) ?? ""
                 values["secondary_muscles"] = exercise.secondaryMuscles?.joined(separator: "|") ?? ""
+                // Only an exercise's own unit; an empty column reads in the importing app's unit.
+                values["weight_unit"] = exercise.unit?.rawValue ?? ""
                 // An exercise with no sets still needs its row, or it would leave the day.
                 if variant.sets.isEmpty { values["record_type"] = "exercise"; rows.append(row(values)) }
                 for (setOrder, plan) in variant.sets.enumerated() {
@@ -100,6 +102,7 @@ public enum RoutineCSV {
             let exerciseID = exerciseIDs[exerciseKey] ?? sourceExerciseID ?? UUID(); exerciseIDs[exerciseKey] = exerciseID
             var exercise = Exercise(id: exerciseID, name: exerciseName, muscle: r.text("muscle", default: "Other"), equipment: r.text("equipment"), mode: mode)
             exercise.secondaryMuscles = r.text("secondary_muscles").isEmpty ? nil : r.text("secondary_muscles").components(separatedBy: "|")
+            exercise.unit = try r.weightUnit("weight_unit")
             if let existing = data.exercise(exerciseID) { guard existing == exercise else { throw TrainingError.invalid("Conflicting exercise details on row \(r.number).") } }
             else { data.exercises.append(exercise) }
             let sourceVariantID = try r.uuid("variant_id")
@@ -152,7 +155,9 @@ public extension TrainingData {
         for exercise in source.exercises {
             if let existing = next.exercises.first(where: { $0.name.caseInsensitiveCompare(exercise.name) == .orderedSame && $0.mode == exercise.mode && $0.equipment.caseInsensitiveCompare(exercise.equipment) == .orderedSame }) { exerciseMap[exercise.id] = existing.id }
             // A catalog exercise of the same name joins the library with its own id, as it does when picked.
-            else if let entry = catalog.first(where: { $0.name.caseInsensitiveCompare(exercise.name) == .orderedSame && $0.mode == exercise.mode && (exercise.equipment.isEmpty || $0.equipment.caseInsensitiveCompare(exercise.equipment) == .orderedSame) }) {
+            else if var entry = catalog.first(where: { $0.name.caseInsensitiveCompare(exercise.name) == .orderedSame && $0.mode == exercise.mode && (exercise.equipment.isEmpty || $0.equipment.caseInsensitiveCompare(exercise.equipment) == .orderedSame) }) {
+                // New to the library, so it takes the file's unit; an exercise already in the library keeps its own.
+                entry.unit = exercise.unit
                 next.exercises.append(entry); exerciseMap[exercise.id] = entry.id; catalog.removeAll { $0.id == entry.id }
             }
             else { var copy = exercise; copy.id = UUID(); next.exercises.append(copy); exerciseMap[exercise.id] = copy.id }

@@ -94,7 +94,7 @@ final class WorkoutActivity {
         // After a relaunch the rest's start is the set that began it.
         let restStart = restStartedAt ?? session.exercises.flatMap(\.sets).compactMap(\.completedAt).max()
         let now = Date()
-        return .init(name: session.name, exercise: next?.exercise.name, detail: next.map { nextSetText($0, unit: data.settings.unit, fill: fill) },
+        return .init(name: session.name, exercise: next?.exercise.name, detail: next.map { nextSetText($0, unit: data.unit(for: $0.exercise.exerciseID), fill: fill) },
                      completed: session.completedSets, total: session.totalSets,
                      restStart: data.restDeadline.flatMap { _ in restStart }, restEnd: data.restDeadline,
                      restDone: data.restDeadline.map { $0 <= now },

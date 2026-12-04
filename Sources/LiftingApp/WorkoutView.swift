@@ -340,7 +340,7 @@ struct WorkoutExerciseCard: View {
                 else { Text("\(done) of \(item.sets.count)").font(.system(size: min(statusSize, 20), weight: .medium).monospacedDigit()).foregroundStyle(.secondary).contentTransition(.numericText()) }
             } menu: { menuItems(item) } content: {
                 ExerciseInfoRow(exerciseID: item.exerciseID, swap: { id in store.perform { try $0.substitute(sessionExerciseID: exerciseID, with: id, future: false) } }, swapDisabled: completed,
-                                load: workingLoadSummary(item.sets.map(\.plan), weights: item.sets.map(\.weight), mode: item.mode, unit: store.data.settings.unit), rest: item.restSeconds,
+                                load: workingLoadSummary(item.sets.map(\.plan), weights: item.sets.map(\.weight), mode: item.mode, unit: store.data.unit(for: item.exerciseID)), rest: item.restSeconds,
                                 warmupRest: item.sets.contains { $0.plan.kind == .warmup } ? item.warmupRestSeconds ?? store.data.settings.warmupRestDefault : nil,
                                 editRest: { sheet = .keypad(.rest(item.restSeconds, context: item.name) { seconds in editItem { $0.restSeconds = seconds } }) },
                                 editWarmupRest: {
@@ -399,7 +399,7 @@ struct WorkoutExerciseCard: View {
                  })
     }
     @ViewBuilder private func sheetContent(_ sheet: ExerciseSheet, item: SessionExercise) -> some View {
-        let unit = store.data.settings.unit
+        let unit = store.data.unit(for: item.exerciseID)
         let set = { (id: UUID) in item.sets.first { $0.id == id } }
         switch sheet {
         case .substitute:
@@ -413,7 +413,7 @@ struct WorkoutExerciseCard: View {
                 store.perform { try $0.applyTechnique(to: exerciseID, plans: plans, isDrop: technique == .drop, replaceRemaining: replace, saveFuture: future) }
             }.sheetSize()
         case .savedPlan(let id): SavedExerciseEditor(variantID: id).sheetSize()
-        case .plates: PlateView(initialWeight: unit.display(item.sets.last?.weight ?? 0)).sheetSize()
+        case .plates: PlateView(initialWeight: unit.display(item.sets.last?.weight ?? 0), unit: unit).sheetSize()
         case .link: LinkedExerciseEditor(exerciseID: exerciseID).sheetSize()
         case .warmups: WarmupsSheet(exerciseID: exerciseID).sheetSize()
         case .rest:
@@ -440,7 +440,7 @@ struct WorkoutExerciseCard: View {
         let columns = SetTableColumns(item: item)
         let warmups = Array(item.sets.enumerated()).filter { $0.element.plan.kind == .warmup }
         let work = Array(item.sets.enumerated()).filter { $0.element.plan.kind != .warmup }
-        let unit = store.data.settings.unit.rawValue
+        let unit = store.data.unit(for: item.exerciseID).rawValue
         // Row spacing matches the day editor's set table.
         return VStack(alignment: .leading, spacing: 8) {
             if !typeSize.isAccessibilitySize {
@@ -488,7 +488,7 @@ struct WorkoutExerciseCard: View {
         else if let seconds = first.plan.seconds { parts.append(work.count > 1 ? "\(work.count) × \(clockText(seconds))" : clockText(seconds)) }
         else { parts.append(counted(work.count, "set")) }
         // The same working weight the open card shows.
-        if let load = workingLoadSummary(item.sets.map(\.plan), weights: item.sets.map(\.weight), mode: item.mode, unit: store.data.settings.unit) { parts.append(load) }
+        if let load = workingLoadSummary(item.sets.map(\.plan), weights: item.sets.map(\.weight), mode: item.mode, unit: store.data.unit(for: item.exerciseID)) { parts.append(load) }
         return parts.joined(separator: " · ")
     }
 }
