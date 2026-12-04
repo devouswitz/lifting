@@ -99,6 +99,46 @@ public extension SessionExercise {
             sets[warmup].weight = sets[warmup].plan.resolvedWeight(working: workingWeight ?? fallback, increment: roundingIncrement ?? 0, plates: plates)
         }
     }
+
+    /// Percentage loads still to do that nobody typed, worked out again after the rounding or plates changed:
+    /// warm-ups from the working load, other sets from the working set before them.
+    fileprivate mutating func resolvePendingPercentages(fallback: Double, plates: PlateSet?) {
+        for index in sets.indices where sets[index].completedAt == nil && sets[index].plan.load == .percent && sets[index].weightIsEdited != true {
+            let plan = sets[index].plan
+            let base = plan.kind == .warmup ? workingLoad(fallback: fallback)
+                : sets.prefix(index).last(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.weight ?? workingLoad(fallback: fallback)
+            // A load from an unset working weight is unknown, not zero.
+            sets[index].weight = plan.resolvedWeight(working: base, increment: roundingIncrement ?? 0, plates: plates).flatMap { $0 == 0 ? nil : $0 }
+        }
+    }
+}
+
+public extension TrainingData {
+    /// The unit an exercise's set weights are shown and typed in: its own, else the app's. Totals that add several
+    /// exercises, such as a workout's volume, stay in the app's unit.
+    func unit(for exerciseID: UUID) -> WeightUnit { exercise(exerciseID)?.unit ?? settings.unit }
+
+    /// Shows and takes an exercise's weights in `unit`, as the weight keypad's lb | kg switch does. The app's unit
+    /// clears the exercise's own. Weights stay stored in kilograms as they are, so 16 kg reads 16 kg and switching
+    /// back reads as before. The exercise's plans round and progress by steps of the new unit, and in the workout,
+    /// percentage loads not yet logged or typed are worked out again with that rounding and the new unit's plates.
+    mutating func setUnit(_ unit: WeightUnit, for exerciseID: UUID) throws {
+        guard let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { throw TrainingError.invalid("Exercise unavailable.") }
+        let old = self.unit(for: exerciseID)
+        exercises[index].unit = unit == settings.unit ? nil : unit
+        guard unit != old else { return }
+        for v in variants.indices where variants[v].exerciseID == exerciseID {
+            variants[v].rounding = old.step(variants[v].rounding, standard: \.defaultRounding, to: unit)
+            variants[v].progression.increment = old.step(variants[v].progression.increment, standard: \.defaultIncrement, to: unit)
+        }
+        guard activeSession != nil else { return }
+        let plates = plateSet(for: exerciseID)
+        for e in activeSession!.exercises.indices where activeSession!.exercises[e].exerciseID == exerciseID {
+            let plan = variant(activeSession!.exercises[e].variantID)
+            activeSession!.exercises[e].roundingIncrement = activeSession!.exercises[e].roundingIncrement.map { old.step($0, standard: \.defaultRounding, to: unit) } ?? plan?.rounding
+            activeSession!.exercises[e].resolvePendingPercentages(fallback: plan?.workingWeight ?? 0, plates: plates)
+        }
+    }
 }
 
 public extension TrainingData {

@@ -10,6 +10,20 @@ public enum WeightUnit: String, Codable, CaseIterable, Identifiable, Sendable {
     public var defaultRounding: Double { self == .kg ? 2.5 : kilograms(2.5) }
     public var defaultIncrement: Double { self == .kg ? 2.5 : kilograms(5) }
     public var defaultBar: Double { self == .kg ? 20 : kilograms(45) }
+
+    /// A rounding or progression step, in kilograms, carried from this unit to `unit` when an exercise changes unit.
+    /// This unit's standard (`\.defaultRounding` or `\.defaultIncrement`) becomes the other's. Any other step becomes
+    /// the nearest step lifters use in the other unit, leaving out its standard, so a step switched there and back
+    /// is the step it was: 5 lb rounding is 2 kg, and 2 kg is 5 lb again. Zero, no rounding, stays zero.
+    public func step(_ kilograms: Double, standard: KeyPath<WeightUnit, Double>, to unit: WeightUnit) -> Double {
+        guard unit != self, kilograms > 0, kilograms.isFinite else { return kilograms }
+        if sameWeight(kilograms, self[keyPath: standard]) { return unit[keyPath: standard] }
+        let value = unit.display(kilograms)
+        let steps: [Double] = unit == .lb ? [0.5, 1, 1.25, 2, 2.5, 5, 10, 20, 25, 50] : [0.25, 0.5, 1, 1.25, 2, 2.5, 4, 5, 10, 20, 25]
+        let nearest = steps.filter { !sameWeight(unit.kilograms($0), unit[keyPath: standard]) }
+            .min { abs(log($0 / value)) < abs(log($1 / value)) } ?? value
+        return unit.kilograms(nearest)
+    }
 }
 
 public enum ExerciseMode: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -30,6 +44,9 @@ public struct Exercise: Identifiable, Codable, Equatable, Sendable {
     public var hiddenFromProgress: Bool?
     /// Drop and MYO setup for this exercise. Nil uses the app-wide defaults.
     public var techniques: TechniqueDefaults?
+    /// The unit this exercise's set weights are shown and typed in, such as kilograms for a kettlebell in a pound
+    /// library. Nil uses the app's unit; read it through `TrainingData.unit(for:)`.
+    public var unit: WeightUnit?
     public init(id: UUID = UUID(), name: String, muscle: String = "Other", equipment: String = "", mode: ExerciseMode = .strength) {
         self.id = id; self.name = name; self.muscle = muscle; self.equipment = equipment; self.mode = mode
     }

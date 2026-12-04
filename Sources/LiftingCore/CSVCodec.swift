@@ -79,6 +79,13 @@ struct CSVRow {
         guard let id = UUID(uuidString: value) else { throw TrainingError.invalid("Invalid \(key) on CSV row \(number).") }
         return id
     }
+    /// An exercise's own weight unit, "lb" or "kg"; empty is the app's unit.
+    func weightUnit(_ key: String) throws -> WeightUnit? {
+        let value = text(key).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if value.isEmpty { return nil }
+        guard let unit = WeightUnit(rawValue: value) else { throw TrainingError.invalid("Invalid \(key) on CSV row \(number). Use lb or kg.") }
+        return unit
+    }
     func bool(_ key: String) throws -> Bool {
         switch text(key).lowercased() { case "", "false", "0", "no": return false; case "true", "1", "yes": return true; default: throw TrainingError.invalid("Invalid \(key) on CSV row \(number).") }
     }
