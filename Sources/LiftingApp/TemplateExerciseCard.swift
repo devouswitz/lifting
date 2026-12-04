@@ -189,11 +189,7 @@ struct TemplateExerciseCard: View {
         }
         return field.edit(value: value, context: "\(exercise?.name ?? "Exercise"), set \(setBadge(variant.sets, index: index, types: store.data.customSetTypes))", unit: unit, mode: mode,
             previous: adjacentNumericID(id, offset: -1, field: field) != nil ? { adjacentNumeric(id, offset: -1, field: field) } : nil,
-            next: adjacentNumericID(id, offset: 1, field: field) != nil ? { adjacentNumeric(id, offset: 1, field: field) } : nil,
-            switchUnit: field == .weight && exercise != nil ? { newUnit in
-                guard store.perform({ try $0.setUnit(newUnit, for: variant.exerciseID) }) else { return nil }
-                return numericEdit(id, field: .weight)
-            } : nil
+            next: adjacentNumericID(id, offset: 1, field: field) != nil ? { adjacentNumeric(id, offset: 1, field: field) } : nil
         ) { value in
             if field == .weight, let value {
                 var edited = variant; edited.setWeight(unit.kilograms(value), for: id)
@@ -247,7 +243,9 @@ struct TemplateExerciseCard: View {
     }
     private var adder: SetAdder {
         SetAdder(set: addSet, warmup: addWarmup, typed: { kind, id in
-            if kind == .warmup {
+            if let type = store.data.setType(id), type.hasRules {
+                variant.addCustomSets(type, mode: exercise?.mode ?? .strength)
+            } else if kind == .warmup {
                 addWarmup()
                 if let index = variant.sets.lastIndex(where: { $0.kind == .warmup }) { variant.sets[index].customTypeID = id }
             } else {

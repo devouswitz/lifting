@@ -123,7 +123,8 @@ func setTypeChoice(_ plan: Binding<SetPlan>, types: [CustomSetType]) -> Binding<
     Binding(get: { plan.wrappedValue.customTypeID.flatMap { id in types.contains { $0.id == id } ? .custom(id) : nil } ?? .kind(plan.wrappedValue.kind) }, set: { choice in
         switch choice {
         case .kind(let kind): plan.wrappedValue.changeType(to: kind)
-        case .custom(let id): plan.wrappedValue.changeType(to: types.first { $0.id == id }?.countsAs ?? .working, customTypeID: id)
+        case .custom(let id):
+            if let type = types.first(where: { $0.id == id }) { type.assign(to: &plan.wrappedValue) } else { plan.wrappedValue.changeType(to: .working, customTypeID: id) }
         }
     })
 }

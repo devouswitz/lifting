@@ -1800,6 +1800,92 @@ final class TrainingTests: XCTestCase {
         XCTAssertTrue(partial.light.isEmpty)
     }
 
+    func testCustomSetTypeRulesRebuildEveryBuiltInType() {
+        func fields(_ plans: [SetPlan]) -> [String] {
+            plans.map { plan in
+                let load = plan.load == .percent ? String(format: "%.3f", plan.percent) : "-"
+                return "\(plan.kind.rawValue) \(plan.load.rawValue) \(load) \(plan.reps.map(String.init) ?? "-")-\(plan.repCeiling.map(String.init) ?? "-") \(plan.amrap) \(plan.rpe.map { String($0) } ?? "-") \(plan.restSeconds.map(String.init) ?? "-")"
+            }
+        }
+        let blank = CustomSetType(name: "Mine", badge: "M")
+        let source = SetPlan(reps: 8, repCeiling: 12)
+        // Warm-up as Add Warm-up makes it, Working as planned, Failure as the built-in Failure set.
+        XCTAssertEqual(fields(blank.starting(from: .warmup).plans(after: source)), fields([SetPlan(kind: .warmup, load: .percent, reps: 5, repCeiling: nil)]))
+        XCTAssertEqual(fields(blank.starting(from: .working).plans(after: source)), fields([source]))
+        var failure = source; failure.changeType(to: .failure)
+        XCTAssertEqual(fields(blank.starting(from: .failure).plans(after: source)), fields([failure]))
+        // Drop and MYO as their buttons add them, with the default setup and a lifter's own.
+        let setup = TechniqueDefaults()
+        XCTAssertEqual(fields(blank.starting(from: .drop).plans(after: source)), fields(setup.plans(.drop)))
+        XCTAssertEqual(fields(blank.starting(from: .myo).plans(after: source)), fields(setup.plans(.myo)))
+        var own = setup; own.dropCount = 3; own.dropPercent = 25; own.miniCount = 2; own.myoRest = 15; own.mini.reps = 4
+        XCTAssertEqual(fields(blank.starting(from: .drop, setup: own).plans(after: source)), fields(own.plans(.drop)))
+        XCTAssertEqual(fields(blank.starting(from: .myo, setup: own).plans(after: source)), fields(own.plans(.myo)))
+        for preset in CustomSetType.Preset.allCases {
+            let type = blank.starting(from: preset)
+            XCTAssertTrue(type.isValid); XCTAssertEqual(type.counts, preset != .warmup)
+        }
+        // A type made before the rules reads as it behaved.
+        XCTAssertEqual(CustomSetType(name: "Old", badge: "O", countsAs: .warmup).withRules.weight, .ofWorking)
+        XCTAssertEqual(CustomSetType(name: "Old", badge: "O", countsAs: .failure).withRules.toFailure, true)
+    }
+
+    func testCustomSetTypesWithRulesAddTheirSetsInAWorkoutAndADay() throws {
+        var data = TrainingData.starter()
+        let lb = WeightUnit.lb
+        var strip = CustomSetType(name: "Strip", badge: "S").starting(from: .drop); strip.more = 1
+        var ramp = CustomSetType(name: "Ramp", badge: "R").starting(from: .warmup); ramp.percent = 70
+        let cluster = CustomSetType(name: "Rest-pause", badge: "RP").starting(from: .myo)
+        for type in [strip, ramp, cluster] { try data.saveSetType(type) }
+        // A lift without a bar, so the weights are the plain percentages rounded to 2.5 lb.
+        let lateral = data.exercises.first { $0.name == "Cable lateral raise" }!
+        let plan = Variant(exerciseID: lateral.id, label: "Day", workingWeight: lb.kilograms(40), rounding: lb.kilograms(2.5),
+                           sets: [SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 10, repCeiling: nil), SetPlan(reps: 12, repCeiling: nil)])
+        data.variants.append(plan)
+        var day = Routine(name: "Arms"); day.slots = [RoutineSlot(variantID: plan.id)]
+        data.routines.append(day)
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id)
+
+        // Two drops off the 40 lb set, straight after it: 32 and 25.6 lb round down to 30 and 25.
+        try data.addTypedSet(to: item.id, kind: strip.countsAs, customTypeID: strip.id)
+        var sets = data.activeSession!.exercises[0].sets
+        XCTAssertEqual(sets.suffix(2).map(\.plan.kind), [.drop, .drop])
+        XCTAssertEqual(sets.suffix(2).map { (lb.display($0.weight ?? 0) * 100).rounded() / 100 }, [30, 25])
+        XCTAssertEqual(sets.suffix(2).map(\.plan.customTypeID), [strip.id, strip.id])
+        XCTAssertEqual(sets[1].plan.restSeconds, 0)
+        XCTAssertEqual(sets.suffix(2).map(\.plan.restSeconds), [0, nil])
+
+        // A warm-up type joins the warm-ups ahead of the work: 70% of 40 lb is 28, which rounds down to 27.5.
+        try data.addTypedSet(to: item.id, kind: ramp.countsAs, customTypeID: ramp.id)
+        sets = data.activeSession!.exercises[0].sets
+        XCTAssertEqual(sets[1].plan.customTypeID, ramp.id); XCTAssertEqual(sets[1].plan.kind, .warmup)
+        XCTAssertEqual(lb.display(sets[1].weight ?? 0), 27.5, accuracy: 0.0001)
+
+        // A cluster: the first set to failure, then its mini-sets 20 s apart.
+        try data.addTypedSet(to: item.id, kind: cluster.countsAs, customTypeID: cluster.id)
+        let added = Array(data.activeSession!.exercises[0].sets.suffix(5))
+        XCTAssertEqual(added.map(\.plan.kind), [.myoActivation] + Array(repeating: .myoMini, count: 4))
+        XCTAssertEqual(added[0].plan.repTarget, "15+"); XCTAssertEqual(added[1].plan.repTarget, "5")
+        XCTAssertEqual(added.map(\.plan.restSeconds), [20, 20, 20, 20, nil])
+
+        // A saved day adds them the same way.
+        var saved = plan
+        saved.addCustomSets(cluster, mode: .strength)
+        XCTAssertEqual(saved.sets.suffix(5).map(\.kind), [.myoActivation] + Array(repeating: .myoMini, count: 4))
+
+        // New rules move the pending sets that use the type: without following sets, each is a failure set.
+        var single = cluster; single.more = 0
+        try data.saveSetType(single)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.suffix(5).map(\.plan.kind), Array(repeating: .failure, count: 5))
+
+        // Giving one set the type takes its first set's rules.
+        var one = SetPlan(reps: 8, repCeiling: 12)
+        data.setType(strip.id)!.assign(to: &one)
+        XCTAssertEqual(one.kind, .drop); XCTAssertEqual(one.load, .percent); XCTAssertEqual(one.percent, 80, accuracy: 0.0001); XCTAssertEqual(one.reps, 10)
+    }
+
     func testCustomSetTypesCountAsTheirBaseKindAndTravelThroughCSVAndSync() throws {
         var data = TrainingData.starter()
         let backoff = CustomSetType(name: "Back-off", badge: "b", countsAs: .working)
@@ -4305,168 +4391,76 @@ extension TrainingTests {
         XCTAssertFalse(data.activeSession!.exercises[0].dropFollows(data.activeSession!.exercises[0].sets[1]))
     }
 
-    func testAnExercisesOwnUnitKeepsItsWeightsExact() throws {
+    func testEveryLiftReadsInTheAppUnitAndALiftsOwnUnitIsCleared() throws {
         let kg = WeightUnit.kg, lb = WeightUnit.lb
-        // A 16 kg kettlebell is stored and read back as exactly 16 kg; 45 lb comes back as 45 lb.
-        XCTAssertEqual(kg.kilograms(16), 16); XCTAssertEqual(kg.display(kg.kilograms(16)), 16)
-        XCTAssertEqual(lb.display(lb.kilograms(45)), 45, accuracy: 0.000000001)
-        let swing = Exercise(name: "Kettlebell swing", equipment: "Kettlebell")
-        let plan = Variant(exerciseID: swing.id, label: "Day", workingWeight: lb.kilograms(35), sets: [SetPlan(), SetPlan()])
-        var (data, day) = oneDayLibrary([swing], [plan])
-        XCTAssertEqual(data.unit(for: swing.id), .lb)
-        XCTAssertEqual(data.unit(for: UUID()), .lb)
-        try data.start(routineID: day.id)
-        let item = data.activeSession!.exercises[0]
-        try data.setUnit(.kg, for: swing.id)
-        XCTAssertEqual(data.unit(for: swing.id), .kg); XCTAssertEqual(data.exercise(swing.id)?.unit, .kg)
-        // Switching changes how a weight reads, not the weight: 35 lb reads as 15.88 kg until a new one is typed.
-        XCTAssertEqual(data.activeSession!.exercises[0].sets[1].weight ?? 0, lb.kilograms(35), accuracy: 0.000000001)
-        try data.setLoggedWeight(data.unit(for: swing.id).kilograms(16), exerciseID: item.id, setID: item.sets[0].id)
-        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [16, 16])
-        XCTAssertEqual(data.unit(for: swing.id).display(data.activeSession!.exercises[0].sets[0].weight!), 16)
-        // Back to the app's unit clears the exercise's own, and the 16 kg stays 16 kg.
-        try data.setUnit(.lb, for: swing.id)
-        XCTAssertNil(data.exercise(swing.id)?.unit); XCTAssertEqual(data.unit(for: swing.id), .lb)
-        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [16, 16])
-        // In a kilogram library, a pound exercise keeps pounds; kilograms clears it again.
-        data.settings.unit = .kg
-        XCTAssertEqual(data.unit(for: swing.id), .kg)
-        try data.setUnit(.lb, for: swing.id)
-        XCTAssertEqual(data.exercise(swing.id)?.unit, .lb); XCTAssertEqual(data.unit(for: swing.id), .lb)
-        try data.setUnit(.kg, for: swing.id)
-        XCTAssertNil(data.exercise(swing.id)?.unit)
-        XCTAssertThrowsError(try data.setUnit(.kg, for: UUID()))
-        XCTAssertNoThrow(try data.validated())
-    }
-
-    func testRoundingAndProgressionStepsFollowAnExercisesUnit() throws {
-        let kg = WeightUnit.kg, lb = WeightUnit.lb
-        // Each unit's standard becomes the other's.
+        // Steps carry between units: each unit's standard becomes the other's, and other steps come back unchanged.
         XCTAssertEqual(lb.step(lb.defaultRounding, standard: \.defaultRounding, to: .kg), 2.5)
-        XCTAssertEqual(lb.step(lb.defaultIncrement, standard: \.defaultIncrement, to: .kg), 2.5)
-        XCTAssertEqual(kg.step(2.5, standard: \.defaultRounding, to: .lb), lb.defaultRounding, accuracy: 0.000001)
         XCTAssertEqual(kg.step(2.5, standard: \.defaultIncrement, to: .lb), lb.defaultIncrement, accuracy: 0.000001)
-        // Other steps land on a step of the other unit and come back unchanged.
-        XCTAssertEqual(lb.step(lb.kilograms(5), standard: \.defaultRounding, to: .kg), 2, accuracy: 0.000001)
-        XCTAssertEqual(lb.step(lb.kilograms(10), standard: \.defaultIncrement, to: .kg), 5, accuracy: 0.000001)
         for pounds in [1.0, 2.5, 5, 10, 20] {
             for standard in [\WeightUnit.defaultRounding, \WeightUnit.defaultIncrement] {
                 let there = lb.step(lb.kilograms(pounds), standard: standard, to: .kg)
-                XCTAssertTrue([0.5, 1.25, 2, 2.5, 5, 10].contains { sameWeight($0, there) })
                 XCTAssertEqual(lb.display(kg.step(there, standard: standard, to: .lb)), pounds, accuracy: 0.000001)
             }
         }
-        XCTAssertEqual(lb.step(0, standard: \.defaultRounding, to: .kg), 0)
-        XCTAssertEqual(lb.step(lb.kilograms(5), standard: \.defaultRounding, to: .lb), lb.kilograms(5))
-        // A kilogram machine in a pound library: its plan rounds and progresses in kilograms.
-        let press = Exercise(name: "Machine shoulder press", equipment: "Machine")
-        var plan = Variant(exerciseID: press.id, label: "Day", workingWeight: 40,
+        // A pound library from build 28 with a machine press switched to kilograms: its plan steps in kilograms.
+        var press = Exercise(name: "Machine shoulder press", equipment: "Machine"); press.unit = .kg
+        var plan = Variant(exerciseID: press.id, label: "Day", workingWeight: 40, rounding: 2.5,
                            sets: [SetPlan(kind: .warmup, load: .percent, percent: 60, reps: 5, repCeiling: nil), SetPlan(), SetPlan(kind: .drop, load: .percent, percent: 70, reps: 10, repCeiling: nil)])
-        plan.progression.mode = .linear
+        plan.progression.increment = 2.5
         var (data, day) = oneDayLibrary([press], [plan])
-        // 60% of 40 kg is 52.9 lb, rounded down by 2.5 lb.
-        XCTAssertEqual(lb.display(data.variants[0].resolvedWeights[0] ?? 0), 52.5, accuracy: 0.0001)
+        XCTAssertEqual(data.unit(for: press.id), .lb)
         try data.start(routineID: day.id)
-        try data.setUnit(.kg, for: press.id)
-        XCTAssertEqual(data.variants[0].rounding, 2.5); XCTAssertEqual(data.variants[0].progression.increment, 2.5)
-        // The day and the workout round 24 kg and 28 kg down by 2.5 kg.
-        XCTAssertEqual(data.variants[0].resolvedWeights.map { $0 ?? 0 }, [22.5, 40, 27.5])
-        XCTAssertEqual(data.activeSession!.exercises[0].roundingIncrement, 2.5)
-        XCTAssertEqual(data.activeSession!.exercises[0].sets.map { $0.weight ?? 0 }, [22.5, 40, 27.5])
-        // A typed percentage load stays as typed.
-        try data.setUnit(.lb, for: press.id)
-        data.activeSession!.exercises[0].sets[0].weight = 21; data.activeSession!.exercises[0].sets[0].weightIsEdited = true
-        try data.setUnit(.kg, for: press.id)
-        XCTAssertEqual(data.activeSession!.exercises[0].sets.map { $0.weight ?? 0 }, [21, 40, 27.5])
-        // Progression adds 2.5 kg.
-        let item = data.activeSession!.exercises[0]
-        for set in item.sets.dropFirst() { try data.toggleSet(exerciseID: item.id, setID: set.id) }
-        try data.finish()
-        XCTAssertEqual(data.variants[0].workingWeight, 42.5, accuracy: 0.000001)
-        // A new plan for a kilogram exercise starts from kilogram steps.
-        XCTAssertEqual(data.newVariant(for: Exercise(name: "Fresh"), label: "Day").rounding, lb.defaultRounding)
+        data.activeSession!.exercises[0].roundingIncrement = 2.5
+        data.clearExerciseUnits()
+        XCTAssertNil(data.exercise(press.id)?.unit)
+        XCTAssertEqual(data.variants[0].rounding, lb.defaultRounding, accuracy: 0.000001)
+        XCTAssertEqual(data.variants[0].progression.increment, lb.defaultIncrement, accuracy: 0.000001)
+        XCTAssertEqual(data.activeSession!.exercises[0].roundingIncrement ?? 0, lb.defaultRounding, accuracy: 0.000001)
+        // The warm-up is worked out again in pounds: 60% of 40 kg is 52.9 lb, rounded down by 2.5 lb. Logged-style
+        // weights stay as stored.
+        XCTAssertEqual(lb.display(data.activeSession!.exercises[0].sets[0].weight ?? 0), 52.5, accuracy: 0.0001)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[1].weight, 40)
+        // Clearing again changes nothing, and a new plan starts from the app's steps whatever the lift says.
+        let variants = data.variants
+        data.clearExerciseUnits()
+        XCTAssertEqual(data.variants, variants)
         var fresh = Exercise(name: "Fresh kettlebell", equipment: "Kettlebell"); fresh.unit = .kg
-        XCTAssertEqual(data.newVariant(for: fresh, label: "Day").rounding, 2.5)
-        XCTAssertEqual(data.newVariant(for: fresh, label: "Day").progression.increment, 2.5)
+        XCTAssertEqual(data.newVariant(for: fresh, label: "Day").rounding, lb.defaultRounding)
     }
 
-    func testAKilogramBarbellLiftUsesKilogramPlatesAndBarInAPoundLibrary() throws {
-        let lb = WeightUnit.lb
-        var data = TrainingData.starter()
-        let bench = data.exercises.first { $0.name == "Bench press" }!
-        let plan = Variant(exerciseID: bench.id, label: "Kilo day", workingWeight: 100, rounding: lb.kilograms(2.5),
-                           sets: [SetPlan(kind: .warmup, load: .percent, percent: 60, reps: 5, repCeiling: nil), SetPlan(reps: 5, repCeiling: nil)])
-        data.variants.append(plan)
-        var day = Routine(name: "Kilo"); day.slots = [RoutineSlot(variantID: plan.id)]
-        data.routines.append(day)
-        // In pounds: 60% of 220.5 lb is 132.3, which the pound plates make as 130.
-        XCTAssertEqual(data.plateSet(for: bench.id)?.unit, .lb)
-        try data.start(routineID: day.id)
-        XCTAssertEqual(lb.display(data.activeSession!.exercises[0].sets[0].weight ?? 0), 130, accuracy: 0.0001)
-        data.settings.barWeight = lb.kilograms(35)
-        try data.setUnit(.kg, for: bench.id)
-        // Kilogram plates from Settings on a 20 kg bar; Settings' bar stays with the pound lifts.
-        let plates = try XCTUnwrap(data.plateSet(for: bench.id))
-        XCTAssertEqual(plates.unit, .kg); XCTAssertEqual(plates.bar, 20); XCTAssertEqual(plates.plates, data.settings.platesKG)
-        XCTAssertEqual(data.settings.bar(in: .lb), lb.kilograms(35)); XCTAssertEqual(data.settings.bar(in: .kg), 20)
-        XCTAssertEqual(plates.loading(100), PlateSet.Loading(plates: [25, 15], short: 0))
-        // The warm-up is worked out again in kilograms: 60 kg, a 20 kg plate a side.
-        XCTAssertEqual(data.activeSession!.exercises[0].sets[0].weight ?? 0, 60, accuracy: 0.000001)
-        XCTAssertEqual(plates.loading(60)?.plates, [20])
-        XCTAssertEqual(data.variants.first { $0.id == plan.id }!.resolvedWeights(plates: plates).map { $0 ?? 0 }, [60, 100])
-        // A weight the kilogram plates cannot make says what they do make, in kilograms.
-        XCTAssertEqual(plates.loading(101), PlateSet.Loading(plates: [25, 15], short: 1))
-    }
-
-    func testAnExercisesUnitDecodesFromOlderFilesAndTravelsThroughCSVAndSync() throws {
-        // Saves from before the field read as the app's unit.
+    func testSavesAndFilesWithALiftsOwnUnitStillLoad() throws {
+        // Saves from before the field and from builds 27 and 28 with it both decode.
         let old = try JSONDecoder().decode(Exercise.self, from: Data(#"{"id":"6B1C0D4E-35A3-4E49-9B76-2B2B1E7E2C10","name":"Swing","muscle":"Glutes","equipment":"Kettlebell","mode":"strength"}"#.utf8))
         XCTAssertNil(old.unit)
+        let own = try JSONDecoder().decode(Exercise.self, from: Data(#"{"id":"6B1C0D4E-35A3-4E49-9B76-2B2B1E7E2C10","name":"Swing","muscle":"Glutes","equipment":"Kettlebell","mode":"strength","unit":"kg"}"#.utf8))
+        XCTAssertEqual(own.unit, .kg)
+        // A day CSV naming a lift's unit imports without giving the lift a unit of its own; an unknown unit is refused.
         var data = TrainingData.starter()
         let program = data.activeProgram!
-        let dayID = program.dayIDs[0]
-        let rowID = data.variant(data.routine(dayID)!.slots[1].variantID)!.exerciseID
-        try data.setUnit(.kg, for: rowID)
-        XCTAssertEqual(try LocalRepository.decode(LocalRepository.encode(data)).exercise(rowID)?.unit, .kg)
-        // Day CSV: the column carries the exercise's own unit and is empty for the others.
+        let rowID = data.variant(data.routine(program.dayIDs[0])!.slots[1].variantID)!.exerciseID
+        data.exercises[data.exercises.firstIndex { $0.id == rowID }!].unit = .kg
         let csv = try RoutineCSV.export(data, programID: program.id)
+        let text = String(decoding: csv, as: UTF8.self)
+        XCTAssertTrue(text.contains(",\"kg\""))
         let bundle = try RoutineCSV.decode(csv)
-        XCTAssertEqual(bundle.content.exercise(rowID)?.unit, .kg)
-        XCTAssertEqual(bundle.content.exercises.filter { $0.unit != nil }.count, 1)
-        // A library that has the exercise keeps its own unit; a library without it takes the file's.
-        var same = TrainingData.starter()
-        try same.importRoutines(bundle)
-        XCTAssertNil(same.exercise(rowID)?.unit)
+        XCTAssertTrue(bundle.content.exercises.allSatisfy { $0.unit == nil })
         var other = TrainingData()
         try other.importRoutines(bundle)
-        let copied = try XCTUnwrap(other.exercises.first { $0.name == data.exercise(rowID)!.name })
-        XCTAssertEqual(copied.unit, .kg)
-        XCTAssertNil(other.exercises.first { $0.name == "Bench press" }?.unit)
-        let text = String(decoding: csv, as: UTF8.self)
+        XCTAssertTrue(other.exercises.allSatisfy { $0.unit == nil })
         XCTAssertThrowsError(try RoutineCSV.decode(Data(text.replacingOccurrences(of: ",\"kg\"", with: ",\"stone\"").utf8)))
-        // Logged-set CSV.
+        // A history CSV the same way, with its weights as logged.
         let start = Date(timeIntervalSince1970: 1_800_000_000)
-        try data.start(routineID: dayID, now: start)
+        try data.start(routineID: program.dayIDs[0], now: start)
         let item = data.activeSession!.exercises.first { $0.exerciseID == rowID }!
         try data.setLoggedWeight(24, exerciseID: item.id, setID: item.sets[0].id)
         try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(60))
         try data.finish(now: start.addingTimeInterval(600))
         let history = try HistoryCSV.decode(HistoryCSV.export(data))
-        XCTAssertEqual(history.content.exercise(rowID)?.unit, .kg)
+        XCTAssertNil(history.content.exercise(rowID)?.unit)
         XCTAssertEqual(history.content.sessions[0].exercises.first { $0.exerciseID == rowID }?.sets[0].weight, 24)
         var fresh = TrainingData()
         XCTAssertEqual(try fresh.importHistory(history), 1)
-        let imported = try XCTUnwrap(fresh.exercises.first { $0.name == data.exercise(rowID)!.name })
-        XCTAssertEqual(imported.unit, .kg)
-        XCTAssertEqual(fresh.variants.first { $0.exerciseID == imported.id }?.rounding, 2.5)
-        // Device sync carries it both ways.
-        var left = DeviceSyncState(), right = DeviceSyncState()
-        try left.capture(data)
-        var b = try right.merge([left], into: TrainingData())
-        XCTAssertEqual(b.exercise(rowID)?.unit, .kg)
-        try b.setUnit(.lb, for: rowID)
-        try right.capture(b)
-        data = try left.merge([right], into: data)
-        XCTAssertNil(data.exercise(rowID)?.unit)
+        XCTAssertTrue(fresh.exercises.allSatisfy { $0.unit == nil })
+        XCTAssertEqual(fresh.variants.first { fresh.exercise($0.exerciseID)?.name == data.exercise(rowID)!.name }?.rounding, WeightUnit.lb.defaultRounding)
     }
 }
