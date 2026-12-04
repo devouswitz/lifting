@@ -2,6 +2,18 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Earlier data screens, one-lift Progress, and weights in kg, build 27 (December 3, 2026)
+
+iPhone 17 simulator (iOS 27.1), showcase library. Branch `claude/best-pass`; not uploaded to TestFlight.
+
+- Spencer preferred the build 25 History, workout summary, and Progress screens to build 26's redesign, so History and the summary are back as build 25 had them, with build 26's fixes kept underneath (remembered choices, Edit's Add Set, Remove Exercise and Duration, years on long chart spans, a lift in its own unit). Screenshot: the calendar matches build 25.
+- Progress > Exercises: one lift at a time, chosen from the card's title or by tapping it in the plain list below; a big latest value, its change over the range, one line with a light fill, the best in gold, range chips, and Details. Muscles: one row per muscle with its bar and the period before. Every choice is kept. Screenshots in light and dark; tapping Bench press in the list loaded it into the card and scrolled up.
+- Weights in kg: the weight keypad has an lb | kg switch that sets the exercise's own unit; 190 lb read 86.18 kg with kilogram steps and "25 + 5 + 2.5 per side makes 85 kg, not 86.18". Weigh-ins can be typed in either unit.
+- The Live Activity kept a shorter height when it was first drawn on the dimmed Lock Screen, clipping its clock and buttons on wake; its buttons are now hidden but keep their space (seen dimmed and awake).
+- 203 core tests pass under `./scripts/check.sh` and `xcodebuild test`. 13 of 14 UI tests pass. The Lock Screen buttons test fails: after Skip, the Lock Screen did not show Complete Set within 20 seconds, though the set state had changed underneath (a second tap ran Complete Set). The Live Activity code path is unchanged since build 26, when the test passed, and the system log showed the activity throttled; the likeliest cause is the simulator's Live Activity update budget after a day of these tests. Not confirmed: running build 26's test again on the same simulator was cut short by a full disk.
+
+Not verified: a physical iPhone; Lock Screen redraw speed, which on this Mac at a load average near 285 (other sessions) took over six seconds after a button.
+
 ## Stress-test pass, build 26 (December 3, 2026)
 
 iPhone 17 simulator (iOS 27.1), showcase library and the UI tests' own libraries. Branch `claude/best-pass`; not uploaded to TestFlight.
