@@ -2,6 +2,18 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Compare Lifts, Muscles by area, and review fixes, build 28 (December 4, 2026)
+
+iPhone 17 simulator (iOS 27.0), a new device, showcase library. Branch `claude/best-pass`.
+
+- Progress > Exercises: Spencer asked to keep a chart of several lifts beside the one-lift card. Compare Lifts, first in the lift menu, charts up to six lifts in one measure with a legend that switches each line, and reads the chart lifts Build 25 saved. UI test: switch to Compare, hide and show a line, relaunch with Compare kept, back to one lift. Screenshots of the lift menu, the chart, and the lift switches.
+- Muscles reads broad to specific: areas (Legs, Back, Shoulders, Chest, Arms, Core) with their share of the total, then each muscle; Volume lists them the same way. Screenshot.
+- A read-only review of everything since build 25. Upgrade: libraries made by Build 25's own code (starter, demo, showcase, a running workout with a rest) loaded with identical counts and weight sums, and a Build 25 replica merged. No crash path found in the changed analytics and charts. Fixed, with a test: a barbell or Smith machine percentage under the bar was raised to the bar, so a 40 lb working set's 50% warm-up read 45 lb; it keeps its own weight now. Fixed: a History search left History opening in Log.
+- Known and left: a device still on Build 25 that syncs with this build drops an exercise's kg unit (its weights are intact) and may stop syncing over an unlogged empty set until it is updated, so update every device. On the weight keypad, switching lb to kg after changing the number keeps the digits typed; an untouched value converts.
+- 204 core tests pass under `./scripts/check.sh`. The full UI suite (15 tests) on the morning's new simulator, at a load average near 43 from other sessions: 13 passed; the hold-and-drag exercise test (a drag offset) and the Lock Screen buttons test failed. Run again alone, the drag test passed and the Lock Screen buttons test failed again; it also failed on a second new simulator at a load average of 260 to 400. Each time the Lock Screen still showed the rest and its Skip button after Skip was tapped, under iOS's "Allow Live Activities from Setform?" prompt, which appeared on the second new simulator as well. The same test passed twice earlier that morning on the first new simulator (alone, and in a full 14-test run). The app's repeated-tap guard limits only Skip and Complete Set, so the test's Add then Skip is not refused by the app. Cause not established: the Lock Screen redrawing slowly under load, or the unanswered prompt holding the activity's updates.
+
+Not verified: a physical iPhone, including the Lock Screen buttons; the two-second repeated-tap guard on a phone that redraws the Lock Screen more slowly than that.
+
 ## Earlier data screens, one-lift Progress, and weights in kg, build 27 (December 3, 2026)
 
 iPhone 17 simulator (iOS 27.1), showcase library. Branch `claude/best-pass`; not uploaded to TestFlight.
@@ -10,7 +22,7 @@ iPhone 17 simulator (iOS 27.1), showcase library. Branch `claude/best-pass`; not
 - Progress > Exercises: one lift at a time, chosen from the card's title or by tapping it in the plain list below; a big latest value, its change over the range, one line with a light fill, the best in gold, range chips, and Details. Muscles: one row per muscle with its bar and the period before. Every choice is kept. Screenshots in light and dark; tapping Bench press in the list loaded it into the card and scrolled up.
 - Weights in kg: the weight keypad has an lb | kg switch that sets the exercise's own unit; 190 lb read 86.18 kg with kilogram steps and "25 + 5 + 2.5 per side makes 85 kg, not 86.18". Weigh-ins can be typed in either unit.
 - The Live Activity kept a shorter height when it was first drawn on the dimmed Lock Screen, clipping its clock and buttons on wake; its buttons are now hidden but keep their space (seen dimmed and awake).
-- 203 core tests pass under `./scripts/check.sh` and `xcodebuild test`. 13 of 14 UI tests pass. The Lock Screen buttons test fails: after Skip, the Lock Screen did not show Complete Set within 20 seconds, though the set state had changed underneath (a second tap ran Complete Set). The Live Activity code path is unchanged since build 26, when the test passed, and the system log showed the activity throttled; the likeliest cause is the simulator's Live Activity update budget after a day of these tests. Not confirmed: running build 26's test again on the same simulator was cut short by a full disk.
+- 203 core tests pass under `./scripts/check.sh` and `xcodebuild test`. 13 of 14 UI tests pass. The Lock Screen buttons test fails: after Skip, the Lock Screen did not show Complete Set within 20 seconds, though the set state had changed underneath (a second tap ran Complete Set). The system log showed the activity throttled after a day of these tests on that simulator. Build 27 did change the button row (buttons kept at zero opacity on the dimmed Lock Screen). On a new simulator the next day both Lock Screen tests and the full suite passed; see build 28.
 
 Not verified: a physical iPhone; Lock Screen redraw speed, which on this Mac at a load average near 285 (other sessions) took over six seconds after a button.
 
