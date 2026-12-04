@@ -196,7 +196,7 @@ public extension TrainingData {
         let originID = source.substitutionSourceID ?? source.id
         if let existing = variants.first(where: { $0.exerciseID == exercise.id && ($0.substitutionSourceID ?? $0.id) == originID }) { return existing }
         let sourceMode = self.exercise(source.exerciseID)?.mode
-        var replacement = Variant.standard(for: exercise, label: Self.uniqueName(source.label, among: variants.filter { $0.exerciseID == exercise.id }.map(\.label)), unit: exercise.unit ?? settings.unit)
+        var replacement = Variant.standard(for: exercise, label: Self.uniqueName(source.label, among: variants.filter { $0.exerciseID == exercise.id }.map(\.label)), unit: settings.unit)
         replacement.restSeconds = exercise.mode == .cardio ? 0 : source.restSeconds
         replacement.substitutionSourceID = originID
         if exercise.mode == sourceMode {

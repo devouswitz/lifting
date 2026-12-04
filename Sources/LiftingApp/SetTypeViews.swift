@@ -192,7 +192,7 @@ struct SetTypeEditor: View {
                         LabeledContent("Reps each") {
                             TextField("Same as the first", text: count($type.moreReps)).keyboardType(.numberPad).multilineTextAlignment(.trailing)
                         }
-                        DurationRow("Rest between", seconds: $type.restBetween, placeholder: "Usual", presets: [0, 10, 15, 20, 30, 60])
+                        DurationRow("Rest between", seconds: $type.restBetween, placeholder: type.isDrop ? "None" : "Usual", presets: [0, 10, 15, 20, 30, 60])
                     }
                 } header: { Text("In a row") } footer: { Text(setTypeSummary(type)).accessibilityIdentifier("settype.summary") }
                 if !isNew {
@@ -257,7 +257,7 @@ func setTypeSummary(_ type: CustomSetType) -> String {
         var then = "then \(more) more"
         if let each = type.moreReps { then += " of \(each) rep\(each == 1 ? "" : "s")" }
         if type.weight == .lighter { then += ", each \(percent)% lighter" }
-        if let rest = type.restBetween { then += rest == 0 ? ", no rest between" : ", \(durationText(Double(rest))) apart" }
+        if let rest = type.restBetween ?? (type.isDrop ? 0 : nil) { then += rest == 0 ? ", no rest between" : ", \(durationText(Double(rest))) apart" }
         parts.append(then)
     }
     if !type.counts { parts.append("not counted") }

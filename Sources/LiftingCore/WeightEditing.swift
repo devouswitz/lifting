@@ -124,19 +124,32 @@ public extension TrainingData {
         for index in exercises.indices {
             guard let own = exercises[index].unit else { continue }
             exercises[index].unit = nil
-            let unit = settings.unit, exerciseID = exercises[index].id
-            guard own != unit else { continue }
-            for v in variants.indices where variants[v].exerciseID == exerciseID {
-                variants[v].rounding = own.step(variants[v].rounding, standard: \.defaultRounding, to: unit)
-                variants[v].progression.increment = own.step(variants[v].progression.increment, standard: \.defaultIncrement, to: unit)
-            }
-            guard activeSession != nil else { continue }
-            let plates = plateSet(for: exerciseID)
-            for e in activeSession!.exercises.indices where activeSession!.exercises[e].exerciseID == exerciseID {
-                let plan = variant(activeSession!.exercises[e].variantID)
-                activeSession!.exercises[e].roundingIncrement = activeSession!.exercises[e].roundingIncrement.map { own.step($0, standard: \.defaultRounding, to: unit) } ?? plan?.rounding
-                activeSession!.exercises[e].resolvePendingPercentages(fallback: plan?.workingWeight ?? 0, plates: plates)
-            }
+            if own != settings.unit { carrySteps(from: own, to: settings.unit, exercises: [exercises[index].id]) }
+        }
+    }
+
+    /// Changes the app's weight unit, the one every lift reads in. Weights stay stored in kilograms; plans round
+    /// and progress by the new unit's steps (2.5 lb rounding becomes 2.5 kg, 5 lb steps 2.5 kg), and in the workout,
+    /// percentage loads not yet logged or typed are worked out again with that rounding and the new unit's plates.
+    mutating func setAppUnit(_ unit: WeightUnit) {
+        let old = settings.unit
+        guard unit != old else { return }
+        settings.unit = unit
+        carrySteps(from: old, to: unit, exercises: nil)
+    }
+
+    /// Carries plans' rounding and progression steps, and the workout's rounding, from one unit to another, for some
+    /// exercises or all of them.
+    private mutating func carrySteps(from old: WeightUnit, to unit: WeightUnit, exercises ids: Set<UUID>?) {
+        for v in variants.indices where ids?.contains(variants[v].exerciseID) ?? true {
+            variants[v].rounding = old.step(variants[v].rounding, standard: \.defaultRounding, to: unit)
+            variants[v].progression.increment = old.step(variants[v].progression.increment, standard: \.defaultIncrement, to: unit)
+        }
+        guard activeSession != nil else { return }
+        for e in activeSession!.exercises.indices where ids?.contains(activeSession!.exercises[e].exerciseID) ?? true {
+            let item = activeSession!.exercises[e], plan = variant(item.variantID)
+            activeSession!.exercises[e].roundingIncrement = item.roundingIncrement.map { old.step($0, standard: \.defaultRounding, to: unit) } ?? plan?.rounding
+            activeSession!.exercises[e].resolvePendingPercentages(fallback: plan?.workingWeight ?? 0, plates: plateSet(for: item.exerciseID))
         }
     }
 }

@@ -28,7 +28,7 @@ struct SettingsView: View {
         ThemedForm {
             Section("General") {
                 LabeledContent {
-                    Picker("Weight unit", selection: setting(\.unit)) { ForEach(WeightUnit.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden().frame(width: 110)
+                    Picker("Weight unit", selection: Binding(get: { store.data.settings.unit }, set: { value in store.perform { $0.setAppUnit(value) } })) { ForEach(WeightUnit.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden().frame(width: 110)
                 } label: { TileLabel(title: "Weight Unit", symbol: "scalemass.fill", color: .gray) }
                 LabeledContent {
                     Picker("Distance unit", selection: Binding(get: { store.data.settings.distance }, set: { value in store.perform { $0.settings.distanceUnit = value } })) {

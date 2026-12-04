@@ -1886,6 +1886,75 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(one.kind, .drop); XCTAssertEqual(one.load, .percent); XCTAssertEqual(one.percent, 80, accuracy: 0.0001); XCTAssertEqual(one.reps, 10)
     }
 
+    func testCustomSetTypesKeepBodyweightLoadsCopyTheLastSetAndKeepTheirClusters() throws {
+        var data = TrainingData.starter()
+        let lb = WeightUnit.lb
+        let top = CustomSetType(name: "Top", badge: "T").starting(from: .working)
+        let last = CustomSetType(name: "Last", badge: "L").starting(from: .failure)
+        var easier = CustomSetType(name: "Easier", badge: "E").starting(from: .working); easier.weight = .lighter; easier.percent = 10
+        let cluster = CustomSetType(name: "Cluster", badge: "C").starting(from: .myo)
+        for type in [top, last, easier, cluster] { try data.saveSetType(type) }
+        XCTAssertEqual(easier.kind(), .working)
+
+        // A bodyweight lift at +20 lb: a type on the working weight keeps the added weight, adding and retyping;
+        // a percentage on it is bodyweight only, as built-in drops are.
+        let pull = data.exercises.first { $0.mode == .bodyweight }!
+        let added = SetPlan(load: .fixed, fixedWeight: lb.kilograms(20), reps: 8, repCeiling: nil)
+        let body = Variant(exerciseID: pull.id, label: "Day", workingWeight: 0, sets: [added, added, added].map { var plan = $0; plan.id = UUID(); return plan })
+        // A lift without a bar: the second weighs 40 lb, then 50 lb is typed on its second set.
+        let lateral = data.exercises.first { $0.name == "Cable lateral raise" }!
+        let raise = Variant(exerciseID: lateral.id, label: "Day", workingWeight: lb.kilograms(40), rounding: lb.kilograms(2.5), sets: [SetPlan(reps: 12, repCeiling: nil), SetPlan(reps: 12, repCeiling: nil)])
+        data.variants += [body, raise]
+        var day = Routine(name: "Mixed"); day.slots = [RoutineSlot(variantID: body.id), RoutineSlot(variantID: raise.id)]
+        data.routines.append(day)
+        try data.start(routineID: day.id)
+        let pullItem = data.activeSession!.exercises[0], raiseItem = data.activeSession!.exercises[1]
+        try data.addTypedSet(to: pullItem.id, kind: top.countsAs, customTypeID: top.id)
+        var sets = data.activeSession!.exercises[0].sets
+        XCTAssertEqual(sets.last!.plan.load, .fixed); XCTAssertEqual(lb.display(sets.last!.weight ?? 0), 20, accuracy: 0.0001)
+        var retyped = sets[1].plan
+        top.assign(to: &retyped)
+        XCTAssertEqual(retyped.load, .fixed); XCTAssertEqual(lb.display(retyped.fixedWeight), 20, accuracy: 0.0001)
+        try data.addTypedSet(to: pullItem.id, kind: easier.countsAs, customTypeID: easier.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.last!.plan.load, .none)
+
+        // A counted type repeats the last work set's weight, as the built-in buttons do: 50 lb, not the first set's 40.
+        try data.setLoggedWeight(lb.kilograms(50), exerciseID: raiseItem.id, setID: raiseItem.sets[1].id)
+        try data.addTypedSet(to: raiseItem.id, kind: last.countsAs, customTypeID: last.id)
+        sets = data.activeSession!.exercises[1].sets
+        XCTAssertEqual(lb.display(sets.last!.weight ?? 0), 50, accuracy: 0.0001)
+        // Lighter with rest before it is a back-off set: 10% off 50 lb, and the set before keeps its rest.
+        try data.addTypedSet(to: raiseItem.id, kind: easier.countsAs, customTypeID: easier.id)
+        sets = data.activeSession!.exercises[1].sets
+        XCTAssertEqual(sets.last!.plan.kind, .working); XCTAssertEqual(lb.display(sets.last!.weight ?? 0), 45, accuracy: 0.0001)
+        XCTAssertNil(sets[sets.count - 2].plan.restSeconds)
+        XCTAssertFalse(data.activeSession!.exercises[1].dropFollows(sets[sets.count - 2]))
+
+        // Two clusters added back to back stay two when the type is saved again.
+        try data.addTypedSet(to: raiseItem.id, kind: cluster.countsAs, customTypeID: cluster.id)
+        try data.addTypedSet(to: raiseItem.id, kind: cluster.countsAs, customTypeID: cluster.id)
+        let clusterKinds: [SetKind] = ([.myoActivation] + Array(repeating: .myoMini, count: 4)) + ([.myoActivation] + Array(repeating: .myoMini, count: 4))
+        XCTAssertEqual(data.activeSession!.exercises[1].sets.suffix(10).map(\.plan.kind), clusterKinds)
+        var recolored = cluster; recolored.color = "#FF9500"
+        try data.saveSetType(recolored)
+        XCTAssertEqual(data.activeSession!.exercises[1].sets.suffix(10).map(\.plan.kind), clusterKinds)
+    }
+
+    func testChangingTheAppUnitCarriesPlanSteps() throws {
+        var data = TrainingData.starter()
+        let lb = WeightUnit.lb
+        let index = data.variants.firstIndex { $0.sets.contains { $0.kind == .working } }!
+        XCTAssertEqual(data.variants[index].rounding, lb.defaultRounding, accuracy: 0.000001)
+        XCTAssertEqual(data.variants[index].progression.increment, lb.defaultIncrement, accuracy: 0.000001)
+        data.setAppUnit(.kg)
+        XCTAssertEqual(data.settings.unit, .kg)
+        XCTAssertEqual(data.variants[index].rounding, 2.5, accuracy: 0.000001)
+        XCTAssertEqual(data.variants[index].progression.increment, 2.5, accuracy: 0.000001)
+        data.setAppUnit(.lb)
+        XCTAssertEqual(data.variants[index].rounding, lb.defaultRounding, accuracy: 0.000001)
+        XCTAssertEqual(data.variants[index].progression.increment, lb.defaultIncrement, accuracy: 0.000001)
+    }
+
     func testCustomSetTypesCountAsTheirBaseKindAndTravelThroughCSVAndSync() throws {
         var data = TrainingData.starter()
         let backoff = CustomSetType(name: "Back-off", badge: "b", countsAs: .working)
