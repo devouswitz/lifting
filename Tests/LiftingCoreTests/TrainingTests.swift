@@ -3179,6 +3179,27 @@ final class TrainingTests: XCTestCase {
         XCTAssertNil(TrainingData.liftChange(points([100]), basis: .estimatedMax))
     }
 
+    func testChangeAndBestPointLeaveOutLightDays() {
+        // 100 × 5, 110 × 5, a deload at 60 × 5, then 105 × 5: estimated 1RM from sets of 12 or fewer.
+        let (data, id) = liftHistory([[(100, 5, .working)], [(110, 5, .working)], [(60, 5, .working)], [(105, 5, .working)]])
+        let points = data.points(exerciseID: id, metric: .estimatedMax)
+        let light = TrainingData.lightSessions(values: points.map { ($0.id, $0.date, $0.value) })
+        XCTAssertEqual(light, [points[2].id])
+        XCTAssertEqual(TrainingData.change(points, light: light) ?? 0, 5 * (1 + 5.0 / 30), accuracy: 0.001)
+        XCTAssertEqual(TrainingData.bestPoint(points, light: light)?.id, points[1].id)
+        // From the deload on, one regular point is too few for a change.
+        XCTAssertNil(TrainingData.change(Array(points.suffix(2)), light: light))
+        XCTAssertNil(TrainingData.change([]))
+        // A later session that matches the best is the best.
+        let (equal, other) = liftHistory([[(100, 5, .working)], [(110, 5, .working)], [(110, 5, .working)]])
+        let matched = equal.points(exerciseID: other, metric: .estimatedMax)
+        XCTAssertEqual(TrainingData.bestPoint(matched)?.id, matched[2].id)
+        XCTAssertEqual(TrainingData.change(matched) ?? 0, matched[2].value - matched[0].value, accuracy: 0.001)
+        // Most reps for a bodyweight lift: the difference in reps.
+        let (chins, chinID) = liftHistory([[(nil, 8, .working), (nil, 6, .working)], [(nil, 10, .working)]], exercise: "Chin-up")
+        XCTAssertEqual(TrainingData.change(chins.points(exerciseID: chinID, metric: .topReps)), 2)
+    }
+
     func testLastTimeComparesTopSetsThenReps() {
         let (data, _) = liftHistory([[(lb(190), 7, .working), (lb(190), 7, .working)], [(lb(190), 8, .working), (lb(190), 7, .working)],
                                      [(lb(195), 5, .working), (lb(150), 12, .drop)], [(lb(195), 5, .working)]])

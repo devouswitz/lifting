@@ -81,6 +81,22 @@ public extension TrainingData {
         lightSessions(values: tops.map { ($0.sessionID, $0.date, $0.weight) }, threshold: threshold)
     }
 
+    /// The last regular point minus the first. Light days are left out, so a deload never reads as a drop.
+    /// Nil with fewer than two regular points.
+    static func change(_ points: [ProgressPoint], light: Set<UUID> = []) -> Double? {
+        let regular = points.filter { !light.contains($0.id) }.sorted { $0.date < $1.date }
+        guard regular.count >= 2, let first = regular.first, let last = regular.last else { return nil }
+        return last.value - first.value
+    }
+
+    /// The highest regular point, the latest of equals, so matching a best counts as being at it.
+    static func bestPoint(_ points: [ProgressPoint], light: Set<UUID> = []) -> ProgressPoint? {
+        points.filter { !light.contains($0.id) }.sorted { $0.date < $1.date }.reduce(nil) { best, point in
+            guard let best else { return point }
+            return point.value >= best.value - 0.001 ? point : best
+        }
+    }
+
     /// For each rep count up to the most reps logged, the heaviest weight lifted for at least that many reps.
     /// A count is left out when a higher one matches its weight: 190 × 8 already says 190 for 5.
     func repRecords(exerciseID: UUID, variantID: UUID? = nil, counts: [Int] = [1, 3, 5, 8, 10, 12]) -> [RepRecord] {
