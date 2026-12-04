@@ -100,15 +100,24 @@ struct BodyWeightEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var entry: BodyWeightEntry
     @State private var deleted = false
+    /// The unit a weigh-in is typed in, kept on the device; until one is picked, the app's unit. The weight is
+    /// stored in kilograms either way, and the list and chart show the app's unit.
+    @AppStorage("bodyweight.entryUnit") private var savedUnit = ""
     private var isNew: Bool { !store.data.bodyWeights.contains { $0.id == entry.id } }
     var body: some View {
-        let unit = store.data.settings.unit
+        let unit = WeightUnit(rawValue: savedUnit) ?? store.data.settings.unit
         DraftEditor(valid: entry.isValid && !deleted, changed: !deleted && (isNew || store.data.bodyWeights.first { $0.id == entry.id } != entry),
                     saveID: "bodyweight.save", confirmation: isNew ? "Add" : nil, save: { store.perform { try $0.saveBodyWeight(entry) } }) {
             ThemedForm {
                 StoreErrorRow()
                 Section {
-                    NumberRow("Weight (\(unit.rawValue))", value: $entry.kilograms, factor: unit.kilograms(1))
+                    // Rebuilt on a unit change, so the field shows the same weight in the new unit.
+                    NumberRow("Weight (\(unit.rawValue))", value: $entry.kilograms, factor: unit.kilograms(1)).id(unit)
+                    LabeledContent("Unit") {
+                        Picker("Unit", selection: Binding(get: { unit }, set: { savedUnit = $0.rawValue })) {
+                            ForEach(WeightUnit.allCases) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented).labelsHidden().frame(width: 110)
+                    }.accessibilityIdentifier("bodyweight.unit")
                     DatePicker("Date", selection: $entry.date)
                 }
                 if !isNew {
