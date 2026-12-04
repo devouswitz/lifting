@@ -1188,14 +1188,18 @@ private struct ProgressStatistics: View {
     /// Logged strength and bodyweight exercises, A to Z.
     var lifts: [Exercise] { exercises.filter { $0.mode != .cardio } }
 
-    /// Logged strength and bodyweight exercises, the most recently trained first.
+    /// Logged strength and bodyweight exercises, the most recently trained first. Lifts from one workout keep its
+    /// order, so the first of them is the day's main lift rather than its last accessory.
     var recentLifts: [Exercise] {
         if let recentCache { return recentCache }
-        let dates = Dictionary(uniqueKeysWithValues: lifts.map { ($0.id, latestSession($0.id)?.date ?? .distantPast) })
-        // Lifts from one workout stay A to Z.
+        let order = Dictionary(uniqueKeysWithValues: lifts.map { lift -> (UUID, (date: Date, position: Int)) in
+            guard let latest = latestSession(lift.id) else { return (lift.id, (.distantPast, 0)) }
+            let position = data(for: lift.id).sessions.first { $0.id == latest.id }?.exercises.firstIndex { $0.exerciseID == lift.id } ?? 0
+            return (lift.id, (latest.date, position))
+        })
         let recent = lifts.sorted { a, b in
-            let left = dates[a.id, default: .distantPast], right = dates[b.id, default: .distantPast]
-            return left != right ? left > right : a.name.localizedStandardCompare(b.name) == .orderedAscending
+            guard let left = order[a.id], let right = order[b.id] else { return false }
+            return left.date != right.date ? left.date > right.date : left.position < right.position
         }
         recentCache = recent
         return recent
