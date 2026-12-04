@@ -257,6 +257,48 @@ final class CoreFlowTests: XCTestCase {
         expect("workout.finish")
     }
 
+    func testProgressComparesSeveralLiftsAndRemembersIt() {
+        func openExercises() {
+            app.tabBars.buttons["Progress"].tap()
+            app.buttons["Exercises"].firstMatch.tap()
+        }
+        let lifts = app.buttons["progress.lifts"]
+        let shown = app.buttons.matching(NSPredicate(format: "value == %@", "Shown"))
+        launch()
+        openExercises()
+        // Compare is kept between launches, so an earlier run may have left it on.
+        if lifts.waitForExistence(timeout: 3) { lifts.tap(); app.buttons["One Lift at a Time"].tap() }
+
+        // The lift menu switches the card to several lifts on one chart.
+        tap("progress.lift")
+        app.buttons["Compare Lifts"].tap()
+        XCTAssertTrue(lifts.waitForExistence(timeout: 5), "Expected the compared lifts menu")
+        XCTAssertTrue(shown.firstMatch.waitForExistence(timeout: 5), "Expected a lift switched on in the legend")
+        let on = shown.count
+        let before = lifts.value as? String
+        // The legend switches a line off and on again.
+        let first = shown.firstMatch
+        let name = first.label
+        first.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@ AND value == %@", name, "Hidden")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(shown.count, on - 1)
+        app.buttons.matching(NSPredicate(format: "label == %@ AND value == %@", name, "Hidden")).firstMatch.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@ AND value == %@", name, "Shown")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(lifts.value as? String, before)
+
+        // Compare is still on after a relaunch.
+        app.terminate()
+        launch()
+        openExercises()
+        XCTAssertTrue(lifts.waitForExistence(timeout: 5), "Expected Compare kept after a relaunch")
+
+        // Back to one lift: its card and Details return.
+        lifts.tap()
+        app.buttons["One Lift at a Time"].tap()
+        expect("progress.details")
+        XCTAssertFalse(lifts.exists)
+    }
+
     func testProgramEditorEndsReorderingAndAsksBeforeDeletingADay() {
         launch()
         tap("train.program")

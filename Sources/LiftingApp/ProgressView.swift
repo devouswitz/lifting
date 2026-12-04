@@ -18,6 +18,14 @@ struct ProgressView: View {
     /// Each lift's measure as "id=metric" pairs; a measure a lift no longer has reads as its default.
     @AppStorage("progress.liftMeasures") private var savedMeasures = ""
     @AppStorage("progress.liftRange") private var liftRange = ProgressRange.quarter
+    /// Whether the card compares several lifts on one chart instead of showing one.
+    @AppStorage("progress.compare") private var comparing = false
+    /// The compare chart's measure, shared by its lifts; one it no longer offers reads as estimated 1RM.
+    @AppStorage("progress.metric") private var savedCompareMeasure = Metric.estimatedMax
+    /// Up to six compared lifts. Each keeps its slot, and so its color, until it is removed.
+    @AppStorage("progress.chartLifts") private var liftSlots = ""
+    /// Compared lifts switched off from the legend.
+    @AppStorage("progress.hiddenLifts") private var hiddenLifts = ""
     private static let liftCard = "progress.liftCard"
 
     private var selectedProgramID: UUID? {
@@ -77,11 +85,17 @@ extension ProgressView {
         let lifts = history.recentLifts
         let hidden = ProgressHistory.current(store.data, programID: selectedProgramID).exercises.filter { $0.hiddenFromProgress == true }
         if let lift = lifts.first(where: { $0.id.uuidString == savedLiftID }) ?? lifts.first {
-            LiftCard(lift: lift, lifts: history.lifts, history: history, unit: store.data.unit(for: lift.id), programID: selectedProgramID,
-                     liftID: Binding(get: { lift.id }, set: { savedLiftID = $0.uuidString }),
-                     measure: Binding(get: { measure(for: lift, in: history) }, set: { setMeasure($0, for: lift.id) }),
-                     range: $liftRange)
-                .id(Self.liftCard)
+            Group {
+                if comparing {
+                    compareCard(history)
+                } else {
+                    LiftCard(lift: lift, lifts: history.lifts, history: history, unit: store.data.unit(for: lift.id), programID: selectedProgramID,
+                             liftID: Binding(get: { lift.id }, set: { savedLiftID = $0.uuidString }),
+                             measure: Binding(get: { measure(for: lift, in: history) }, set: { setMeasure($0, for: lift.id) }),
+                             range: $liftRange, compare: { comparing = true })
+                }
+            }
+            .id(Self.liftCard)
         } else {
             EmptyState(symbol: "chart.xyaxis.line", text: selectedProgramID == nil ? "No lifts logged." : "No lifts logged in this program.", compact: true).card()
         }
@@ -165,6 +179,7 @@ extension ProgressView {
 
     private func show(_ lift: Exercise, _ scroller: ScrollViewProxy) {
         savedLiftID = lift.id.uuidString
+        comparing = false
         searching = false
         withAnimation { scroller.scrollTo(Self.liftCard, anchor: .top) }
     }
@@ -189,6 +204,202 @@ extension ProgressView {
     }
 }
 
+// MARK: Compared lifts
+
+struct ComparedLift {
+    let slot: Int
+    let exercise: Exercise
+    let on: Bool
+}
+
+private let compareLimit = 6
+
+extension ProgressView {
+    private var compareMeasure: Metric { CompareCard.measures.contains(savedCompareMeasure) ? savedCompareMeasure : .estimatedMax }
+
+    private func compareCard(_ history: ProgressHistory) -> some View {
+        let lifts = comparedLifts(history)
+        return CompareCard(lifts: lifts, choices: history.lifts, tracks: history.liftTracks(lifts, metric: compareMeasure, range: liftRange),
+                           unit: store.data.settings.unit, full: slots.compactMap { $0 }.count >= compareLimit,
+                           measure: Binding(get: { compareMeasure }, set: { savedCompareMeasure = $0 }), range: $liftRange,
+                           setCompared: setCompared, toggleShown: toggleShown, showOne: { comparing = false })
+            // A restore gives exercises new identities; start again from the defaults when none of the lifts remain.
+            .onChange(of: history.lifts.map(\.id), initial: true) { _, _ in chooseLifts(history) }
+    }
+
+    private var slots: [UUID?] {
+        var ids = liftSlots.split(separator: ",", omittingEmptySubsequences: false).map { UUID(uuidString: String($0)) }
+        while ids.count < compareLimit { ids.append(nil) }
+        return Array(ids.prefix(compareLimit))
+    }
+    private var hiddenIDs: Set<UUID> { Set(hiddenLifts.split(separator: ",").compactMap { UUID(uuidString: String($0)) }) }
+    private func save(_ slots: [UUID?], hidden: Set<UUID>) {
+        liftSlots = slots.map { $0?.uuidString ?? "" }.joined(separator: ",")
+        hiddenLifts = hidden.filter { slots.contains($0) }.map(\.uuidString).joined(separator: ",")
+    }
+
+    /// The compared lifts logged in the current program filter, in slot order.
+    private func comparedLifts(_ history: ProgressHistory) -> [ComparedLift] {
+        let hidden = hiddenIDs
+        return slots.enumerated().compactMap { slot, id in
+            guard let id, let exercise = history.lifts.first(where: { $0.id == id }) else { return nil }
+            return ComparedLift(slot: slot, exercise: exercise, on: !hidden.contains(id))
+        }
+    }
+
+    /// First use, or after a restore left none of the compared lifts: the six lifts logged in the most sessions
+    /// (the main lifts, not one day's accessories), the most recent first among equals, with four switched on.
+    /// Slots the lifter emptied on purpose stay empty.
+    private func chooseLifts(_ history: ProgressHistory) {
+        let ids = slots.compactMap { $0 }
+        guard liftSlots.isEmpty || (!ids.isEmpty && !ids.contains(where: { store.data.exercise($0) != nil })) else { return }
+        var count: [UUID: Int] = [:], last: [UUID: Date] = [:]
+        for session in history.data.sessions {
+            for item in Set(session.exercises.filter { $0.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup } }.map(\.exerciseID)) {
+                count[item, default: 0] += 1
+                last[item] = max(last[item] ?? .distantPast, session.startedAt)
+            }
+        }
+        let chosen = history.lifts.sorted {
+            count[$0.id, default: 0] != count[$1.id, default: 0] ? count[$0.id, default: 0] > count[$1.id, default: 0] : (last[$0.id] ?? .distantPast) > (last[$1.id] ?? .distantPast)
+        }.prefix(compareLimit).map(\.id)
+        guard !chosen.isEmpty else { return }
+        save(chosen.map(Optional.some), hidden: Set(chosen.dropFirst(4)))
+    }
+
+    private func setCompared(_ id: UUID, _ compared: Bool) {
+        var current = slots
+        var hidden = hiddenIDs
+        if compared {
+            guard !current.contains(id), let empty = current.firstIndex(where: { $0 == nil }) else { return }
+            current[empty] = id; hidden.remove(id)
+        } else if let index = current.firstIndex(of: id) {
+            current[index] = nil
+        }
+        save(current, hidden: hidden)
+    }
+
+    private func toggleShown(_ id: UUID) {
+        var hidden = hiddenIDs
+        if hidden.contains(id) { hidden.remove(id) } else { hidden.insert(id) }
+        save(slots, hidden: hidden)
+    }
+}
+
+/// Several lifts on one chart, each in its slot's color. The legend switches each line on and off.
+private struct CompareCard: View {
+    @Environment(\.colorScheme) private var scheme
+    static let measures: [Metric] = [.estimatedMax, .weight, .volume]
+    let lifts: [ComparedLift]
+    /// The lifts in the menu, A to Z.
+    let choices: [Exercise]
+    let tracks: [ProgressTrack]
+    let unit: WeightUnit
+    /// Six lifts are compared; another can be added once one is removed.
+    let full: Bool
+    @Binding var measure: Metric
+    @Binding var range: ProgressRange
+    let setCompared: (UUID, Bool) -> Void
+    let toggleShown: (UUID) -> Void
+    let showOne: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) { liftsMenu; Spacer(minLength: 0); measureMenu }
+                VStack(alignment: .leading, spacing: 8) { liftsMenu; measureMenu }
+            }
+            ProgressLineChart(tracks: tracks, metric: measure, unit: unit, height: 270, showsLegend: false, labelsLineEnds: true, emptyText: emptyText)
+            legend
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { RangeChips(range: $range) }
+                FlowLayout(spacing: 8) { RangeChips(range: $range) }
+            }
+        }
+        .card(padding: 16)
+    }
+
+    private var emptyText: String {
+        if lifts.isEmpty { return "Choose lifts to compare from the menu above." }
+        return lifts.contains(where: \.on) ? "No logged values in this range." : "Turn on a lift below to chart it."
+    }
+
+    private var liftsMenu: some View {
+        let compared = Set(lifts.map(\.exercise.id))
+        return Menu {
+            Button("One Lift at a Time", systemImage: "chart.xyaxis.line", action: showOne)
+                .accessibilityIdentifier("progress.oneLift")
+            Section("Compare up to \(compareLimit) lifts") {
+                ForEach(choices) { lift in
+                    Toggle(lift.name, isOn: Binding(get: { compared.contains(lift.id) }, set: { setCompared(lift.id, $0) }))
+                        .disabled(full && !compared.contains(lift.id))
+                        .menuActionDismissBehavior(.disabled)
+                }
+            }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(lifts.isEmpty ? "Choose lifts" : "\(lifts.filter(\.on).count) of \(lifts.count) lifts")
+                    .font(.title3.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary)
+            }
+        }
+        .compactMenu()
+        .accessibilityLabel("Compared lifts")
+        .accessibilityValue(lifts.isEmpty ? "None" : "\(lifts.filter(\.on).count) of \(lifts.count) lifts")
+        .accessibilityIdentifier("progress.lifts")
+    }
+
+    private var measureMenu: some View {
+        Menu { Picker("Measure", selection: $measure) { ForEach(Self.measures) { Text($0.title).tag($0) } } } label: {
+            HStack(spacing: 4) {
+                Text(measure == .estimatedMax ? "Est. 1RM" : measure.title)
+                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+            }
+            .font(.subheadline).foregroundStyle(Color.secondary).fixedSize()
+        }
+        .compactMenu()
+        .accessibilityLabel("Measure").accessibilityValue(measure.title).accessibilityIdentifier("progress.measure")
+    }
+
+    /// The legend doubles as the switch for each compared lift.
+    private var legend: some View {
+        let showsLightDays = tracks.contains { track in track.points.contains { track.light.contains($0.id) } }
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], alignment: .leading, spacing: 2) {
+            ForEach(lifts, id: \.exercise.id) { lift in
+                let color = progressColor(lift.slot, scheme: scheme)
+                Button { toggleShown(lift.exercise.id) } label: {
+                    HStack(spacing: 7) {
+                        Circle().fill(lift.on ? color : .clear).overlay(Circle().strokeBorder(lift.on ? color : Color.secondary.opacity(0.6), lineWidth: 1.5)).frame(width: 9, height: 9)
+                        Text(lift.exercise.name).font(.footnote).foregroundStyle(lift.on ? Color.primary : Color.secondary).lineLimit(1)
+                    }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(lift.exercise.name).accessibilityValue(lift.on ? "Shown" : "Hidden").accessibilityHint("Shows or hides this lift on the chart")
+            }
+            if showsLightDays {
+                HStack(spacing: 7) {
+                    Circle().strokeBorder(Color.secondary, lineWidth: 1.5).frame(width: 9, height: 9)
+                    Text("Light day, off the line").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
+/// 1M, 3M, 1Y, All as chips, shared by the one-lift and compare cards.
+private struct RangeChips: View {
+    @Binding var range: ProgressRange
+    var body: some View {
+        ForEach(ProgressRange.allCases) { choice in
+            Button(choice.title) { range = choice }
+                .buttonStyle(ChipStyle(selected: range == choice, onCard: true))
+                .accessibilityLabel(choice.spokenTitle)
+                .accessibilityAddTraits(range == choice ? .isSelected : [])
+                .accessibilityIdentifier("progress.range.\(choice.title)")
+        }
+    }
+}
+
 /// One lift at a time: its latest value, the change over the range, and its chart.
 private struct LiftCard: View {
     @Environment(\.palette) private var palette
@@ -201,6 +412,8 @@ private struct LiftCard: View {
     @Binding var liftID: UUID
     @Binding var measure: Metric
     @Binding var range: ProgressRange
+    /// Switches the card to several lifts on one chart.
+    let compare: () -> Void
 
     var body: some View {
         let series = history.series(lift.id, metric: measure)
@@ -226,6 +439,9 @@ private struct LiftCard: View {
 
     private func liftMenu(lines: Int?) -> some View {
         Menu {
+            Button("Compare Lifts", systemImage: "chart.line.uptrend.xyaxis", action: compare)
+                .accessibilityIdentifier("progress.compare")
+            Divider()
             Picker("Lift", selection: $liftID) { ForEach(lifts) { Text($0.name).tag($0.id) } }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -288,15 +504,7 @@ private struct LiftCard: View {
         return Text("\(lead)\(Text(" · best ever").foregroundStyle(palette.best))")
     }
 
-    @ViewBuilder private var rangeChips: some View {
-        ForEach(ProgressRange.allCases) { choice in
-            Button(choice.title) { range = choice }
-                .buttonStyle(ChipStyle(selected: range == choice, onCard: true))
-                .accessibilityLabel(choice.spokenTitle)
-                .accessibilityAddTraits(range == choice ? .isSelected : [])
-                .accessibilityIdentifier("progress.range.\(choice.title)")
-        }
-    }
+    private var rangeChips: some View { RangeChips(range: $range) }
 
     private var details: some View {
         NavigationLink { ExerciseProgress(exerciseID: lift.id, programID: programID) } label: {
@@ -854,10 +1062,15 @@ private struct ProgressLineChart: View {
     let metric: Metric
     let unit: WeightUnit
     var height: CGFloat
+    var showsLegend = true
+    /// Labels each line's latest value at its end, for up to four lines.
+    var labelsLineEnds = false
     /// Metrics drawn as bars: amounts per session (volume, time, distance) rather than levels that carry over.
     var barMetrics: Set<Metric> = []
+    var emptyText = "No logged values in this range."
     @State private var selectedDate: Date?
     private var bars: Bool { barMetrics.contains(metric) }
+    private var endLabels: Bool { labelsLineEnds && !bars && tracks.count <= 4 }
 
     private var data: [ProgressChartDatum] { tracks.flatMap(\.data) }
     private var selectedPoints: [ProgressChartDatum] {
@@ -871,7 +1084,9 @@ private struct ProgressLineChart: View {
         let first = dates.min() ?? .now
         let last = dates.max() ?? first
         let padding = max(last.timeIntervalSince(first) * 0.025, 43_200)
-        return first.addingTimeInterval(-padding)...last.addingTimeInterval(padding)
+        // Room after the last point for the end labels.
+        let trailing = endLabels ? max(last.timeIntervalSince(first) * 0.14, 86_400 * 2) : padding
+        return first.addingTimeInterval(-padding)...last.addingTimeInterval(trailing)
     }
     private var valueDomain: ClosedRange<Double> {
         if metric == .rpe { return 0...10 }
@@ -903,7 +1118,7 @@ private struct ProgressLineChart: View {
         if plotted.isEmpty {
             VStack(spacing: 12) {
                 Image(systemName: "chart.xyaxis.line").font(.largeTitle)
-                Text("No logged values in this range.").font(.subheadline).multilineTextAlignment(.center)
+                Text(emptyText).font(.subheadline).multilineTextAlignment(.center)
             }
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity)
@@ -912,18 +1127,20 @@ private struct ProgressLineChart: View {
             VStack(alignment: .leading, spacing: 14) {
                 plot(plotted, selection: selection)
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], alignment: .leading, spacing: 8) {
-                    ForEach(tracks) { track in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Circle().fill(progressColor(track.colorIndex, scheme: scheme)).frame(width: 7, height: 7)
-                            Text(track.label).font(.caption).foregroundStyle(.secondary)
+                if showsLegend {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], alignment: .leading, spacing: 8) {
+                        ForEach(tracks) { track in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Circle().fill(progressColor(track.colorIndex, scheme: scheme)).frame(width: 7, height: 7)
+                                Text(track.label).font(.caption).foregroundStyle(.secondary)
+                            }
                         }
-                    }
-                    if plotted.contains(where: \.light) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            if bars { RoundedRectangle(cornerRadius: 1.5).fill(Color.secondary.opacity(0.35)).frame(width: 7, height: 9) }
-                            else { Circle().strokeBorder(Color.secondary, lineWidth: 1.5).frame(width: 7, height: 7) }
-                            Text(bars ? "Light day" : "Light day, off the line").font(.caption).foregroundStyle(.secondary)
+                        if plotted.contains(where: \.light) {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                if bars { RoundedRectangle(cornerRadius: 1.5).fill(Color.secondary.opacity(0.35)).frame(width: 7, height: 9) }
+                                else { Circle().strokeBorder(Color.secondary, lineWidth: 1.5).frame(width: 7, height: 7) }
+                                Text(bars ? "Light day" : "Light day, off the line").font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
@@ -990,9 +1207,32 @@ private struct ProgressLineChart: View {
             GeometryReader { geometry in
                 ChartScrub(proxy: proxy, geometry: geometry, date: $selectedDate)
             }
+            if endLabels {
+                GeometryReader { geometry in
+                    if let frame = proxy.plotFrame {
+                        let origin = geometry[frame].origin
+                        ZStack(alignment: .topLeading) {
+                            ForEach(lineEnds(proxy), id: \.id) { end in
+                                Text(number(end.value)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                                    .offset(x: origin.x + end.x + 7, y: origin.y + end.y - 7)
+                            }
+                        }
+                    }
+                }.allowsHitTesting(false)
+            }
         }
         .frame(height: height)
         .accessibilityLabel("\(metricTitle(metric)) by date")
+    }
+
+    /// Each line's latest regular point in plot coordinates, nudged apart so the labels never overlap.
+    private func lineEnds(_ proxy: ChartProxy) -> [(id: String, value: Double, x: CGFloat, y: CGFloat)] {
+        var ends = tracks.compactMap { track -> (id: String, value: Double, x: CGFloat, y: CGFloat)? in
+            guard let last = track.data.last(where: { !$0.light }), let x = proxy.position(forX: last.date), let y = proxy.position(forY: last.value) else { return nil }
+            return (last.id, last.value, x, y)
+        }.sorted { $0.y < $1.y }
+        for index in ends.indices.dropFirst() where ends[index].y - ends[index - 1].y < 14 { ends[index].y = ends[index - 1].y + 14 }
+        return ends
     }
 
     private func lineMark(_ point: ProgressChartDatum) -> some ChartContent {
@@ -1127,7 +1367,10 @@ private struct ProgressStatistics: View {
     private var effortCache: [UUID: [CardioEffort]] = [:]
     private var cardioCache: [CardioKey: [VolumeBucket]] = [:]
     private struct TrackKey: Hashable {
-        let exerciseID: UUID?, variantID: UUID?, metric: Metric, range: ProgressRange
+        var exerciseID: UUID?, variantID: UUID?
+        /// The compared lifts, as "slot id" pairs.
+        var lifts: [String] = []
+        let metric: Metric, range: ProgressRange
     }
     private struct SeriesKey: Hashable { let exerciseID: UUID, metric: Metric }
     private struct LightKey: Hashable { let exerciseID: UUID, variantID: UUID?, estimates: Bool }
@@ -1248,6 +1491,22 @@ private struct ProgressStatistics: View {
             let label = exerciseID != nil ? shortLabel : siblings.count > 1 ? "\(descriptor.exercise.name) · \(shortLabel)" : descriptor.exercise.name
             return ProgressTrack(id: descriptor.id, exerciseID: descriptor.exercise.id, label: label, shortLabel: shortLabel, colorIndex: index, points: points,
                                  light: lightSessions(exerciseID: descriptor.exercise.id, variantID: descriptor.id, metric: metric))
+        }
+        trackCache[key] = tracks
+        return tracks
+    }
+
+    /// The compare chart's lines: one for each compared lift that is switched on, across all its tracks, colored
+    /// by its slot. Lifts sharing one chart share the app's unit.
+    func liftTracks(_ lifts: [ComparedLift], metric: Metric, range: ProgressRange) -> [ProgressTrack] {
+        let shown = lifts.filter(\.on)
+        let key = TrackKey(lifts: shown.map { "\($0.slot) \($0.exercise.id)" }, metric: metric, range: range)
+        if let cached = trackCache[key] { return cached }
+        let tracks = shown.compactMap { lift -> ProgressTrack? in
+            let points = points(exerciseID: lift.exercise.id, metric: metric, since: range.since, unit: data.settings.unit)
+            guard !points.isEmpty else { return nil }
+            return ProgressTrack(id: lift.exercise.id, exerciseID: lift.exercise.id, label: lift.exercise.name, shortLabel: lift.exercise.name,
+                                 colorIndex: lift.slot, points: points, light: lightSessions(exerciseID: lift.exercise.id, metric: metric))
         }
         trackCache[key] = tracks
         return tracks
