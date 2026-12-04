@@ -2,6 +2,18 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Custom set types from rules, and one weight unit, build 29 (December 4, 2026)
+
+iPhone 17 simulator (iOS 27.0), a new device, showcase library. Branch `claude/best-pass`.
+
+- Custom set types: Spencer asked for a few tools that can build every built-in type from scratch, on the existing page, without clutter. A type now has a weight rule (working, a percentage of it, a percentage lighter than the set before, none), reps, to failure, RPE, whether it counts, no rest before it, and following sets with their reps and rest. Each set maps to a built-in kind, so the engine is unchanged. A core test builds Warm-up, Working, Failure, Drop, and MYO from the rules and matches what the built-in buttons add, with the default setup and a changed one. A UI test builds a cluster type in the editor, puts it on a quick-add button, and one tap adds exactly five sets. Screenshots of the editor from MYO and Drop, the list, and a workout.
+- One weight unit: Spencer found the per-lift lb | kg switch useless and asked for the unit to come only from Settings. The keypad's switch and the weigh-in sheet's are gone, every lift reads in the Settings unit, and a lift given its own unit by build 27 or 28 (on a phone, or synced from one) takes the Settings unit at launch with its plans' steps carried over. A core test covers a build 28 library with a kilogram lift mid-workout.
+- A read-only review of the build found no ship-blocker. Six of its bugs are fixed, each with a core test: a type on the working weight keeps a bodyweight set's added weight; a counted type repeats the last work set's weight, as the built-in buttons do; lighter than the set before is a drop only with no rest before it, otherwise a back-off set that keeps its rest; two clusters added back to back stay two when the type is saved; changing the Settings unit carries every plan's rounding and progression steps; a substitute's plan uses the Settings unit.
+- Known and left: a device still on build 28 that syncs with this build strips custom types' rules, so update every device; retyping a completed set changes its target, which progression then reads; retyping two sets to a lighter type gives both the same percentage rather than a chain; a workout left running across the update that holds a lift with its own unit loses its still-running question.
+- Tests: 206 core tests pass under `./scripts/check.sh`. Full UI suite, 16 tests: all passed on the merged code before the review fixes. After them, 15 passed, and the set type test, first in the run, missed its first set once with the Mac's load average above 50 (other sessions and iCloud); alone it passed three times, and it now waits for the card's buttons.
+
+Not verified: a physical iPhone.
+
 ## Compare Lifts, Muscles by area, and review fixes, build 28 (December 4, 2026)
 
 iPhone 17 simulator (iOS 27.0), a new device, showcase library. Branch `claude/best-pass`.

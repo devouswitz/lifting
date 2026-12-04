@@ -325,8 +325,11 @@ final class CoreFlowTests: XCTestCase {
         app.tabBars.buttons["Train"].tap()
         startWorkout()
         tap("Expand Bench press")
-        app.buttons.matching(NSPredicate(format: "identifier ENDSWITH %@", ".addDrop")).firstMatch.tap()
-        expect("Cluster, set C1")
+        // The Mac running these can be slow; the card's buttons appear once it has opened.
+        let quickAdd = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH %@", ".addDrop")).firstMatch
+        XCTAssertTrue(quickAdd.waitForExistence(timeout: 15))
+        quickAdd.tap()
+        expect("Cluster, set C1", timeout: 20)
         expect("Cluster, set C5")
         XCTAssertFalse(element("Cluster, set C6").exists)
     }
