@@ -102,7 +102,8 @@ public enum RoutineCSV {
             let exerciseID = exerciseIDs[exerciseKey] ?? sourceExerciseID ?? UUID(); exerciseIDs[exerciseKey] = exerciseID
             var exercise = Exercise(id: exerciseID, name: exerciseName, muscle: r.text("muscle", default: "Other"), equipment: r.text("equipment"), mode: mode)
             exercise.secondaryMuscles = r.text("secondary_muscles").isEmpty ? nil : r.text("secondary_muscles").components(separatedBy: "|")
-            exercise.unit = try r.weightUnit("weight_unit")
+            // Files from builds 27 and 28 may name a lift's own unit; every lift now reads in the app's.
+            _ = try r.weightUnit("weight_unit")
             if let existing = data.exercise(exerciseID) { guard existing == exercise else { throw TrainingError.invalid("Conflicting exercise details on row \(r.number).") } }
             else { data.exercises.append(exercise) }
             let sourceVariantID = try r.uuid("variant_id")
@@ -155,9 +156,7 @@ public extension TrainingData {
         for exercise in source.exercises {
             if let existing = next.exercises.first(where: { $0.name.caseInsensitiveCompare(exercise.name) == .orderedSame && $0.mode == exercise.mode && $0.equipment.caseInsensitiveCompare(exercise.equipment) == .orderedSame }) { exerciseMap[exercise.id] = existing.id }
             // A catalog exercise of the same name joins the library with its own id, as it does when picked.
-            else if var entry = catalog.first(where: { $0.name.caseInsensitiveCompare(exercise.name) == .orderedSame && $0.mode == exercise.mode && (exercise.equipment.isEmpty || $0.equipment.caseInsensitiveCompare(exercise.equipment) == .orderedSame) }) {
-                // New to the library, so it takes the file's unit; an exercise already in the library keeps its own.
-                entry.unit = exercise.unit
+            else if let entry = catalog.first(where: { $0.name.caseInsensitiveCompare(exercise.name) == .orderedSame && $0.mode == exercise.mode && (exercise.equipment.isEmpty || $0.equipment.caseInsensitiveCompare(exercise.equipment) == .orderedSame) }) {
                 next.exercises.append(entry); exerciseMap[exercise.id] = entry.id; catalog.removeAll { $0.id == entry.id }
             }
             else { var copy = exercise; copy.id = UUID(); next.exercises.append(copy); exerciseMap[exercise.id] = copy.id }

@@ -79,8 +79,9 @@ public enum HistoryCSV {
             else { guard let parsed = ExerciseMode(rawValue: r.text("mode")) else { throw TrainingError.invalid("Invalid mode on row \(r.number).") }; mode = parsed }
             let exerciseID = try r.uuid("exercise_id") ?? stableID("exercise|\(name)|\(r.text("equipment"))")
             if data.exercise(exerciseID) == nil {
-                var exercise = Exercise(id: exerciseID, name: name, muscle: r.text("muscle", default: "Other"), equipment: r.text("equipment"), mode: mode)
-                exercise.unit = try r.weightUnit("weight_unit")
+                let exercise = Exercise(id: exerciseID, name: name, muscle: r.text("muscle", default: "Other"), equipment: r.text("equipment"), mode: mode)
+                // Files from builds 27 and 28 may name a lift's own unit; every lift now reads in the app's.
+                _ = try r.weightUnit("weight_unit")
                 data.exercises.append(exercise)
             }
             let label = r.text("variant").isEmpty ? workout : r.text("variant")
@@ -212,9 +213,7 @@ public extension TrainingData {
             let linkedID = next.historyImports.first(where: { $0.sourceExerciseID == exercise.id })?.exerciseID
             if let existing = linkedID.flatMap(next.exercise) ?? next.exercise(exercise.id) ?? ExerciseMatching.match(exercise, among: next.exercises) { exerciseMap[exercise.id] = existing.id }
             // A catalog exercise joins the library with its own id, as it does when picked.
-            else if var entry = ExerciseMatching.match(exercise, among: catalog) {
-                // New to the library, so it takes the file's unit; an exercise already in the library keeps its own.
-                entry.unit = exercise.unit
+            else if let entry = ExerciseMatching.match(exercise, among: catalog) {
                 next.exercises.append(entry); exerciseMap[exercise.id] = entry.id; catalog.removeAll { $0.id == entry.id }
             } else {
                 var copy = exercise; copy.id = UUID(); next.exercises.append(copy); exerciseMap[exercise.id] = copy.id

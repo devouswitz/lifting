@@ -44,8 +44,8 @@ public struct Exercise: Identifiable, Codable, Equatable, Sendable {
     public var hiddenFromProgress: Bool?
     /// Drop and MYO setup for this exercise. Nil uses the app-wide defaults.
     public var techniques: TechniqueDefaults?
-    /// The unit this exercise's set weights are shown and typed in, such as kilograms for a kettlebell in a pound
-    /// library. Nil uses the app's unit; read it through `TrainingData.unit(for:)`.
+    /// A unit of its own, from builds 27 and 28. Every lift now reads in the app's unit (`TrainingData.unit(for:)`);
+    /// `clearExerciseUnits` takes this away. Kept so those builds' saves and synced records still decode.
     public var unit: WeightUnit?
     public init(id: UUID = UUID(), name: String, muscle: String = "Other", equipment: String = "", mode: ExerciseMode = .strength) {
         self.id = id; self.name = name; self.muscle = muscle; self.equipment = equipment; self.mode = mode

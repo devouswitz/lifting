@@ -227,4 +227,10 @@ extension AppStore {
         guard !storageBlocked, data.settings.muscleRevision == nil else { return }
         perform { $0.refineStarterMuscles() }
     }
+
+    /// Gives lifts with a unit of their own the app's unit (`TrainingData.clearExerciseUnits`).
+    func clearExerciseUnits() {
+        guard !storageBlocked, data.exercises.contains(where: { $0.unit != nil }) else { return }
+        perform { $0.clearExerciseUnits() }
+    }
 }

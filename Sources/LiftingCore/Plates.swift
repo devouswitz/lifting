@@ -77,10 +77,10 @@ public struct PlateSet: Equatable, Sendable {
 
 public extension TrainingData {
     /// The lifter's bar and plates for an exercise loaded on a bar: a barbell or Smith machine strength lift.
-    /// Nil for anything else, and when no plate sizes are set. They are in the exercise's unit (`unit(for:)`).
+    /// Nil for anything else, and when no plate sizes are set. They are in the app's unit.
     func plateSet(for exerciseID: UUID) -> PlateSet? {
         guard let exercise = exercise(exerciseID), exercise.mode == .strength, Self.usesBar(exercise.equipment) else { return nil }
-        let unit = exercise.unit ?? settings.unit
+        let unit = settings.unit
         let plates = settings.plates(in: unit)
         guard plates.contains(where: { $0 > 0 }) else { return nil }
         return PlateSet(bar: settings.bar(in: unit), plates: plates, unit: unit)
