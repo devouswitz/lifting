@@ -63,42 +63,31 @@ struct MuscleAnalyticsView: View {
         if rows.isEmpty {
             EmptyState(symbol: "figure.strengthtraining.traditional", text: "No strength sets logged in this range.", compact: true)
         } else {
-            let scale = max(1, rows.map { max($0.value, $0.previous ?? 0) }.max() ?? 1)
+            let scale = max(1, rows.map(\.value).max() ?? 1)
             Text("Average sets a week").font(.caption).foregroundStyle(.secondary)
-            VStack(spacing: 12) {
-                ForEach(rows) { row in
-                    HStack(spacing: 10) {
-                        Text(row.name).font(.subheadline).lineLimit(1).frame(width: 92, alignment: .leading)
-                        GeometryReader { geometry in
-                            ZStack(alignment: .leading) {
-                                UnevenRoundedRectangle(cornerRadii: .init(bottomTrailing: 4, topTrailing: 4)).fill(color)
-                                    .frame(width: max(2, geometry.size.width * row.value / scale), height: 14)
-                                if let previous = row.previous {
-                                    Capsule().fill(Color.secondary).frame(width: 2, height: 20).offset(x: geometry.size.width * previous / scale - 1)
-                                }
-                            }.frame(maxHeight: .infinity)
-                        }.frame(height: 20)
-                        Text(number(row.value, decimals: 1)).font(.subheadline.weight(.semibold)).monospacedDigit().frame(width: 38, alignment: .trailing)
-                    }
-                    .accessibilityElement(children: .ignore).accessibilityLabel(row.name)
-                    .accessibilityValue("\(number(row.value, decimals: 1)) sets a week\(row.previous.map { ", previously \(number($0, decimals: 1))" } ?? "")")
-                }
+            VStack(spacing: 14) {
+                ForEach(rows) { row in setRow(row, scale: scale) }
             }.accessibilityIdentifier("muscles.chart")
-            if before != nil {
-                HStack(spacing: 16) {
-                    legendItem("This period") { RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 14, height: 8) }
-                    legendItem("Period before") { Capsule().fill(Color.secondary).frame(width: 2, height: 14) }
-                }
-            }
-            let total = rows.reduce(0) { $0 + $1.value }
-            VStack(spacing: 0) {
-                ForEach(rows) { row in
-                    listRow(row.name, detail: "\(number(row.value, decimals: 1)) sets a week" + (row.previous.map { " · before \(number($0, decimals: 1))" } ?? ""),
-                            share: total > 0 ? row.value / total : 0)
-                    if row.id != rows.last?.id { Divider() }
-                }
-            }
         }
+    }
+
+    /// The muscle and its figure, with the period before beside it, over a bar the width of the card, so every bar
+    /// is drawn to one scale at any text size.
+    private func setRow(_ row: SetRow, scale: Double) -> some View {
+        let value = Text(number(row.value, decimals: 1)).fontWeight(.semibold)
+        let figures = row.previous.map { Text("\(value)  \(Text("· \(number($0, decimals: 1)) before").foregroundStyle(.secondary))") } ?? value
+        return VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) { Text(row.name); Spacer(minLength: 8); figures.fixedSize() }
+                VStack(alignment: .leading, spacing: 2) { Text(row.name); figures }
+            }
+            .font(.subheadline).monospacedDigit()
+            GeometryReader { geometry in
+                Capsule().fill(color).frame(width: row.value > 0 ? max(4, geometry.size.width * row.value / scale) : 0)
+            }.frame(height: 8)
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel(row.name)
+        .accessibilityValue("\(number(row.value, decimals: 1)) sets a week\(row.previous.map { ", \(number($0, decimals: 1)) before" } ?? "")")
     }
 
     /// Sets a week per muscle, the most first; a muscle at zero sorts by its earlier figure.
@@ -192,10 +181,6 @@ struct MuscleAnalyticsView: View {
             Spacer()
             Text("\(number(share * 100, decimals: 0))%").monospacedDigit()
         }.padding(.vertical, 8).accessibilityElement(children: .combine)
-    }
-
-    private func legendItem<Mark: View>(_ title: String, @ViewBuilder mark: () -> Mark) -> some View {
-        HStack(spacing: 6) { mark(); Text(title) }.font(.caption).foregroundStyle(.secondary)
     }
 }
 

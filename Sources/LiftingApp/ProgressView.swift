@@ -4,110 +4,52 @@ import LiftingCore
 
 struct ProgressView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     @State private var search = ""
+    @FocusState private var searching: Bool
     // Every choice here is kept on the device until it is changed.
-    @AppStorage("progress.metric") private var savedMetric = Metric.weight
+    /// The range of Muscles, Cardio, and Body Weight.
     @AppStorage("progress.range") private var range = ProgressRange.all
     /// The program filter; a program no longer in history reads as All programs.
     @AppStorage("progress.program") private var savedProgramID = ""
-    /// Up to six charted lifts. Each keeps its slot, and so its color, until it is removed.
-    @AppStorage("progress.chartLifts") private var liftSlots = ""
-    /// Charted lifts switched off from the legend.
-    @AppStorage("progress.hiddenLifts") private var hiddenLifts = ""
-    @State private var initialized = false
     @AppStorage("progress.view") private var view = ProgressMode.exercises
+    /// The lift in the Exercises card; one no longer listed reads as the most recently trained.
+    @AppStorage("progress.lift") private var savedLiftID = ""
+    /// Each lift's measure as "id=metric" pairs; a measure a lift no longer has reads as its default.
+    @AppStorage("progress.liftMeasures") private var savedMeasures = ""
+    @AppStorage("progress.liftRange") private var liftRange = ProgressRange.quarter
+    private static let liftCard = "progress.liftCard"
 
     private var selectedProgramID: UUID? {
         guard let id = UUID(uuidString: savedProgramID), store.data.recordedPrograms.contains(where: { $0.id == id }) else { return nil }
         return id
     }
-    /// The chart's metric; one kept from a metric this chart no longer offers reads as Top weight.
-    private var metric: Metric {
-        get { ProgressHistory.metrics(for: .strength).contains(savedMetric) ? savedMetric : .weight }
-        nonmutating set { savedMetric = newValue }
-    }
 
     var body: some View {
-        let history = ProgressHistory.current(store.data, programID: selectedProgramID, includeHidden: false)
-        let hidden = ProgressHistory.current(store.data, programID: selectedProgramID).exercises.filter { $0.hiddenFromProgress == true }
-        let lifts = chartedLifts(history)
-        let tracks = history.liftTracks(lifts, metric: metric, range: range)
-        let records = history.records(preferredMetric: metric).filter {
-            search.isEmpty || $0.exercise.name.localizedCaseInsensitiveContains(search)
-        }
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
-                Picker("View", selection: $view) { ForEach(ProgressMode.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("progress.view")
-                let unlogged = view == .exercises && history.exercises.isEmpty
-                VStack(alignment: .leading, spacing: 14) {
-                    if view == .exercises && !unlogged {
-                        HStack {
-                            liftMenu(lifts, history: history)
-                            Spacer(minLength: 8)
-                            ProgressMetricPicker(metric: Binding(get: { metric }, set: { metric = $0 }), metrics: ProgressHistory.metrics(for: .strength))
+        ScrollViewReader { scroller in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    Picker("View", selection: $view) { ForEach(ProgressMode.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("progress.view")
+                    if view == .exercises {
+                        exercises(scroller)
+                    } else {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ProgressRangePicker(range: $range)
+                            switch view {
+                            case .muscles: MuscleAnalyticsView(programID: selectedProgramID, since: range.since, days: range.rawValue)
+                            case .cardio: CardioProgressView(programID: selectedProgramID, since: range.since, days: range.rawValue)
+                            default: BodyWeightView(since: range.since)
+                            }
                         }
-                    }
-                    if !unlogged { ProgressRangePicker(range: $range) }
-                    switch view {
-                    case .exercises where unlogged:
-                        EmptyState(symbol: "chart.xyaxis.line", text: selectedProgramID == nil ? "No lifts logged." : "No lifts logged in this program.", compact: true)
-                    case .exercises:
-                        ProgressLineChart(tracks: tracks, metric: metric, unit: store.data.settings.unit, height: 270, showsLegend: false, labelsLineEnds: true,
-                                          emptyText: lifts.isEmpty ? "Choose lifts to chart from the menu above." : "Turn on a lift below to chart it.")
-                        liftLegend(lifts, showsLightDays: tracks.contains { track in track.points.contains { track.light.contains($0.id) } })
-                    case .muscles: MuscleAnalyticsView(programID: selectedProgramID, since: range.since, days: range.rawValue)
-                    case .cardio: CardioProgressView(programID: selectedProgramID, since: range.since, days: range.rawValue)
-                    case .body: BodyWeightView(since: range.since)
+                        .card()
                     }
                 }
-                .card()
-
-                if view == .exercises, !unlogged || !hidden.isEmpty { SectionTitle(title: "Records").padding(.top, 4); VStack(alignment: .leading, spacing: 10) {
-                    if !unlogged { recordSearch }
-                    if records.isEmpty && !unlogged { EmptyState(symbol: "magnifyingglass", text: "No matching exercises.", compact: true) }
-                    ForEach(records) { record in
-                        NavigationLink { ExerciseProgress(exerciseID: record.exercise.id, programID: selectedProgramID) } label: {
-                            ProgressRecordRow(record: record, unit: store.data.unit(for: record.exercise.id))
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu { Button("Hide from Progress", systemImage: "eye.slash") { store.setHiddenFromProgress(record.exercise.id, true) } }
-                        if record.id != records.last?.id { Divider() }
-                    }
-                    if !hidden.isEmpty {
-                        if !records.isEmpty { Divider() }
-                        NavigationLink { HiddenExercisesView(programID: selectedProgramID) } label: {
-                            HStack {
-                                Text("Hidden exercises").foregroundStyle(.primary)
-                                Spacer()
-                                Text("\(hidden.count)").foregroundStyle(.secondary).monospacedDigit()
-                                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
-                            }.padding(.vertical, 7).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityIdentifier("progress.hidden")
-                    }
-                }
-                .card(padding: 16)
-                }
+                .padding(16).padding(.bottom, tabBarRoom).readableWidth()
             }
-            .padding(16).padding(.bottom, tabBarRoom).readableWidth()
         }
         .background(palette.background)
         .navigationTitle("Progress")
-        // A restore gives exercises new identities; start the chart from the defaults when none of its lifts remain.
-        .onChange(of: history.lifts.map(\.id), initial: true) { _, _ in chooseRecentLifts(history) }
-        .onAppear {
-            guard !initialized else { return }
-            initialized = true
-            if history.tracks(metric: metric).isEmpty, let exercise = history.exercises.first {
-                metric = history.preferredMetric(for: exercise, preferred: metric)
-            }
-        }
-        .onChange(of: selectedProgramID) { _, _ in
-            search = ""
-            let scoped = ProgressHistory.current(store.data, programID: selectedProgramID, includeHidden: false)
-            if scoped.tracks(metric: metric).isEmpty, let exercise = scoped.exercises.first { metric = scoped.preferredMetric(for: exercise, preferred: metric) }
-        }
+        .onChange(of: selectedProgramID) { _, _ in search = "" }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -126,11 +68,92 @@ struct ProgressView: View {
     }
 }
 
+// MARK: Exercises
+
 extension ProgressView {
-    private var recordSearch: some View {
+    /// One lift's card, then every lift, the most recently trained first.
+    @ViewBuilder private func exercises(_ scroller: ScrollViewProxy) -> some View {
+        let history = ProgressHistory.current(store.data, programID: selectedProgramID, includeHidden: false)
+        let lifts = history.recentLifts
+        let hidden = ProgressHistory.current(store.data, programID: selectedProgramID).exercises.filter { $0.hiddenFromProgress == true }
+        if let lift = lifts.first(where: { $0.id.uuidString == savedLiftID }) ?? lifts.first {
+            LiftCard(lift: lift, lifts: history.lifts, history: history, unit: store.data.unit(for: lift.id), programID: selectedProgramID,
+                     liftID: Binding(get: { lift.id }, set: { savedLiftID = $0.uuidString }),
+                     measure: Binding(get: { measure(for: lift, in: history) }, set: { setMeasure($0, for: lift.id) }),
+                     range: $liftRange)
+                .id(Self.liftCard)
+        } else {
+            EmptyState(symbol: "chart.xyaxis.line", text: selectedProgramID == nil ? "No lifts logged." : "No lifts logged in this program.", compact: true).card()
+        }
+        if !lifts.isEmpty || !hidden.isEmpty { liftList(lifts, hidden: hidden, history: history, scroller: scroller) }
+    }
+
+    @ViewBuilder private func liftList(_ lifts: [Exercise], hidden: [Exercise], history: ProgressHistory, scroller: ScrollViewProxy) -> some View {
+        let searchable = lifts.count > 15
+        let shown = searchable && !search.isEmpty ? lifts.filter { $0.name.localizedCaseInsensitiveContains(search) } : lifts
+        VStack(alignment: .leading, spacing: 0) {
+            if searchable { liftSearch.padding(.vertical, 8) }
+            if shown.isEmpty && !lifts.isEmpty { EmptyState(symbol: "magnifyingglass", text: "No matching lifts.", compact: true) }
+            ForEach(shown) { lift in
+                Button { show(lift, scroller) } label: { liftRow(lift, history: history) }
+                    .buttonStyle(.plain)
+                    .contextMenu { Button("Hide from Progress", systemImage: "eye.slash") { store.setHiddenFromProgress(lift.id, true) } }
+                if lift.id != shown.last?.id { Divider() }
+            }
+            if !hidden.isEmpty {
+                if !shown.isEmpty { Divider() }
+                NavigationLink { HiddenExercisesView(programID: selectedProgramID) } label: {
+                    HStack {
+                        Text("Hidden exercises").foregroundStyle(Color.primary)
+                        Spacer()
+                        Text("\(hidden.count)").foregroundStyle(.secondary).monospacedDigit()
+                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                    }.padding(.vertical, 12).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("progress.hidden")
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 4)
+        .background(palette.card, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+    }
+
+    /// The name, the latest top set and its date, and the change over the card's range in the lift's measure.
+    private func liftRow(_ lift: Exercise, history: ProgressHistory) -> some View {
+        let unit = store.data.unit(for: lift.id)
+        let measure = measure(for: lift, in: history)
+        let series = history.series(lift.id, metric: measure)
+        let change = TrainingData.change(series.points(since: liftRange.since), light: series.light)
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(lift.name).foregroundStyle(Color.primary)
+                Text(latestSet(lift, history: history, unit: unit)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(change.map { changeText($0, metric: measure, unit: unit) ?? "same" } ?? "–")
+                .font(.subheadline.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(change.map { isUp($0, metric: measure) } == true ? palette.completed : Color.secondary)
+        }
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Shows this lift in the chart")
+    }
+
+    /// The heaviest set of the lift's latest workout and its date, as entered: "190 × 8 · Dec 3", "BW × 12 · Dec 3".
+    private func latestSet(_ lift: Exercise, history: ProgressHistory, unit: WeightUnit) -> String {
+        guard let session = history.latestSession(lift.id) else { return "" }
+        // Drop and MYO mini-sets are done fatigued; they are the top set only when nothing else has reps.
+        let main = session.sets.filter { $0.kind != .drop && $0.kind != .myoMini }
+        guard let top = (main.isEmpty ? session.sets : main).max(by: { outlifts(($1.weight ?? 0, $1.reps), ($0.weight ?? 0, $0.reps)) }) else {
+            return shortDate(session.date)
+        }
+        let set = loadText(top.weight, mode: lift.mode, unit: unit).map { "\($0) × \(top.reps)" } ?? counted(top.reps, "rep")
+        return "\(set) · \(shortDate(session.date))"
+    }
+
+    private var liftSearch: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search logged exercises", text: $search).textFieldStyle(.plain).accessibilityIdentifier("progress.search")
+            TextField("Search lifts", text: $search).textFieldStyle(.plain).focused($searching).accessibilityIdentifier("progress.search")
             if !search.isEmpty {
                 Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                     .buttonStyle(.plain).accessibilityLabel("Clear search")
@@ -139,117 +162,367 @@ extension ProgressView {
         .padding(.horizontal, 12).padding(.vertical, 9)
         .background(palette.field, in: Capsule())
     }
+
+    private func show(_ lift: Exercise, _ scroller: ScrollViewProxy) {
+        savedLiftID = lift.id.uuidString
+        searching = false
+        withAnimation { scroller.scrollTo(Self.liftCard, anchor: .top) }
+    }
+
+    private var savedMeasureIDs: [UUID: Metric] {
+        Dictionary(savedMeasures.split(separator: ",").compactMap { pair -> (UUID, Metric)? in
+            let parts = pair.split(separator: "=")
+            guard parts.count == 2, let id = UUID(uuidString: String(parts[0])), let metric = Metric(rawValue: String(parts[1])) else { return nil }
+            return (id, metric)
+        }, uniquingKeysWith: { _, last in last })
+    }
+
+    private func measure(for lift: Exercise, in history: ProgressHistory) -> Metric {
+        if let saved = savedMeasureIDs[lift.id], history.measures(for: lift).contains(saved) { return saved }
+        return history.defaultMeasure(for: lift)
+    }
+
+    private func setMeasure(_ metric: Metric, for id: UUID) {
+        var measures = savedMeasureIDs.filter { store.data.exercise($0.key) != nil }
+        measures[id] = metric
+        savedMeasures = measures.map { "\($0.key.uuidString)=\($0.value.rawValue)" }.sorted().joined(separator: ",")
+    }
 }
 
-// MARK: Charted lifts
+/// One lift at a time: its latest value, the change over the range, and its chart.
+private struct LiftCard: View {
+    @Environment(\.palette) private var palette
+    let lift: Exercise
+    /// The lifts in the menu, A to Z.
+    let lifts: [Exercise]
+    let history: ProgressHistory
+    let unit: WeightUnit
+    let programID: UUID?
+    @Binding var liftID: UUID
+    @Binding var measure: Metric
+    @Binding var range: ProgressRange
 
-struct ChartedLift {
-    let slot: Int
-    let exercise: Exercise
-    let on: Bool
-}
-
-extension ProgressView {
-    private static let liftLimit = 6
-    private var slots: [UUID?] {
-        var ids = liftSlots.split(separator: ",", omittingEmptySubsequences: false).map { UUID(uuidString: String($0)) }
-        while ids.count < Self.liftLimit { ids.append(nil) }
-        return Array(ids.prefix(Self.liftLimit))
-    }
-    private var hiddenIDs: Set<UUID> { Set(hiddenLifts.split(separator: ",").compactMap { UUID(uuidString: String($0)) }) }
-    private func save(_ slots: [UUID?], hidden: Set<UUID>) {
-        liftSlots = slots.map { $0?.uuidString ?? "" }.joined(separator: ",")
-        hiddenLifts = hidden.filter { slots.contains($0) }.map(\.uuidString).joined(separator: ",")
-    }
-
-    /// The charted lifts logged in the current program filter, in slot order.
-    private func chartedLifts(_ history: ProgressHistory) -> [ChartedLift] {
-        let hidden = hiddenIDs
-        return slots.enumerated().compactMap { slot, id in
-            guard let id, let exercise = history.exercises.first(where: { $0.id == id }) else { return nil }
-            return ChartedLift(slot: slot, exercise: exercise, on: !hidden.contains(id))
-        }
-    }
-
-    /// First visit, or after a restore left none of the charted lifts: the six lifts logged in the most sessions
-    /// (the main lifts, not one day's accessories), the most recent first among equals, with four switched on.
-    /// Slots the lifter emptied on purpose stay empty.
-    private func chooseRecentLifts(_ history: ProgressHistory) {
-        let ids = slots.compactMap { $0 }
-        guard liftSlots.isEmpty || (!ids.isEmpty && !ids.contains(where: { store.data.exercise($0) != nil })) else { return }
-        var count: [UUID: Int] = [:], last: [UUID: Date] = [:]
-        for session in history.data.sessions {
-            for item in Set(session.exercises.filter { $0.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup } }.map(\.exerciseID)) {
-                count[item, default: 0] += 1
-                last[item] = max(last[item] ?? .distantPast, session.startedAt)
+    var body: some View {
+        let series = history.series(lift.id, metric: measure)
+        let points = series.points(since: range.since)
+        VStack(alignment: .leading, spacing: 16) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) { liftMenu(lines: 1); Spacer(minLength: 0); measureMenu }
+                VStack(alignment: .leading, spacing: 8) { liftMenu(lines: nil); measureMenu }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                latest(series)
+                summary(series, points: points).font(.subheadline)
+            }
+            LiftChart(lift: lift, series: series, points: points, range: range, unit: unit, sessions: history.data(for: lift.id).sessions)
+                .id(lift.id)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { rangeChips; Spacer(minLength: 8); details }
+                VStack(alignment: .leading, spacing: 12) { FlowLayout(spacing: 8) { rangeChips }; details }
             }
         }
-        let chosen = history.exercises.filter { $0.mode != .cardio }.sorted {
-            count[$0.id, default: 0] != count[$1.id, default: 0] ? count[$0.id, default: 0] > count[$1.id, default: 0] : (last[$0.id] ?? .distantPast) > (last[$1.id] ?? .distantPast)
-        }.prefix(Self.liftLimit).map(\.id)
-        guard !chosen.isEmpty else { return }
-        save(chosen.map(Optional.some), hidden: Set(chosen.dropFirst(4)))
+        .card(padding: 16)
     }
 
-    private func setCharted(_ id: UUID, _ charted: Bool) {
-        var current = slots
-        var hidden = hiddenIDs
-        if charted {
-            guard !current.contains(id), let empty = current.firstIndex(where: { $0 == nil }) else { return }
-            current[empty] = id; hidden.remove(id)
-        } else if let index = current.firstIndex(of: id) {
-            current[index] = nil
-        }
-        save(current, hidden: hidden)
-    }
-
-    private func toggleShown(_ id: UUID) {
-        var hidden = hiddenIDs
-        if hidden.contains(id) { hidden.remove(id) } else { hidden.insert(id) }
-        save(slots, hidden: hidden)
-    }
-
-    private func liftMenu(_ lifts: [ChartedLift], history: ProgressHistory) -> some View {
-        let charted = Set(lifts.map(\.exercise.id))
-        let full = slots.compactMap { $0 }.count >= Self.liftLimit
-        return Menu {
-            Section("Chart up to \(Self.liftLimit) lifts") {
-                ForEach(history.exercises.filter { $0.mode != .cardio }) { exercise in
-                    Toggle(exercise.name, isOn: Binding(get: { charted.contains(exercise.id) }, set: { setCharted(exercise.id, $0) }))
-                        .disabled(full && !charted.contains(exercise.id))
-                }
-            }
+    private func liftMenu(lines: Int?) -> some View {
+        Menu {
+            Picker("Lift", selection: $liftID) { ForEach(lifts) { Text($0.name).tag($0.id) } }
         } label: {
-            HStack(spacing: 4) {
-                Text(lifts.isEmpty ? "Choose lifts" : "\(lifts.filter(\.on).count) of \(lifts.count) lifts").lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(lift.name).font(.title3.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(lines).multilineTextAlignment(.leading)
+                Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary)
             }
         }
-        .accessibilityLabel("Charted lifts").accessibilityIdentifier("progress.lifts")
+        .compactMenu()
+        .accessibilityLabel("Lift").accessibilityValue(lift.name).accessibilityIdentifier("progress.lift")
     }
 
-    /// The legend doubles as the switch for each charted lift.
-    private func liftLegend(_ lifts: [ChartedLift], showsLightDays: Bool) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], alignment: .leading, spacing: 2) {
-            ForEach(lifts, id: \.exercise.id) { lift in
-                let color = progressColor(lift.slot, scheme: scheme)
-                Button { toggleShown(lift.exercise.id) } label: {
-                    HStack(spacing: 7) {
-                        Circle().fill(lift.on ? color : .clear).overlay(Circle().strokeBorder(lift.on ? color : Color.secondary.opacity(0.6), lineWidth: 1.5)).frame(width: 9, height: 9)
-                        Text(lift.exercise.name).font(.footnote).foregroundStyle(lift.on ? Color.primary : Color.secondary).lineLimit(1)
-                    }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(lift.exercise.name).accessibilityValue(lift.on ? "Shown" : "Hidden").accessibilityHint("Shows or hides this lift on the chart")
-            }
-            if showsLightDays {
-                HStack(spacing: 7) {
-                    Circle().strokeBorder(Color.secondary, lineWidth: 1.5).frame(width: 9, height: 9)
-                    Text("Light day, off the line").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).accessibilityElement(children: .combine)
-            }
+    @ViewBuilder private var measureMenu: some View {
+        let measures = history.measures(for: lift)
+        let label = HStack(spacing: 4) {
+            Text(measure == .estimatedMax ? "Est. 1RM" : measure.title)
+            if measures.count > 1 { Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)) }
+        }
+        .font(.subheadline).foregroundStyle(Color.secondary).fixedSize()
+        if measures.count > 1 {
+            Menu { Picker("Measure", selection: $measure) { ForEach(measures) { Text($0.title).tag($0) } } } label: { label }
+                .compactMenu()
+                .accessibilityLabel("Measure").accessibilityValue(measure.title).accessibilityIdentifier("progress.measure")
+        } else {
+            label
         }
     }
+
+    /// The latest regular session's value: "234 lb", "12 reps".
+    @ViewBuilder private func latest(_ series: LiftSeries) -> some View {
+        if let latest = series.latest {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(measureFigure(latest.value, metric: measure)).font(.figure(34)).foregroundStyle(Color.primary)
+                Text(measureUnit(latest.value, metric: measure, unit: unit)).font(.title3.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .lineLimit(1).minimumScaleFactor(0.6)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Latest \(measure.title)").accessibilityValue(measureText(latest.value, metric: measure, unit: unit))
+        } else {
+            Text("–").font(.figure(34)).foregroundStyle(.secondary)
+        }
+    }
+
+    /// The change over the range, "+12 lb in 3 months", then "· best ever" when the latest is the best.
+    private func summary(_ series: LiftSeries, points: [ProgressPoint]) -> Text {
+        let first = points.first { !series.light.contains($0.id) }?.date
+        let phrase = rangePhrase(range, from: first)
+        let lead: Text
+        if let change = TrainingData.change(points, light: series.light) {
+            if let text = changeText(change, metric: measure, unit: unit) {
+                lead = Text("\(text) \(phrase)").foregroundStyle(isUp(change, metric: measure) ? palette.completed : Color.secondary)
+            } else {
+                lead = Text("No change \(phrase)").foregroundStyle(Color.secondary)
+            }
+        } else if points.isEmpty {
+            lead = Text(series.points.last.map { "Last trained \(shortDate($0.date))" } ?? "").foregroundStyle(Color.secondary)
+        } else {
+            lead = Text(points.count == 1 ? "One session \(phrase)" : "Too few sessions to compare").foregroundStyle(Color.secondary)
+        }
+        guard series.latestIsBest else { return lead }
+        return Text("\(lead)\(Text(" · best ever").foregroundStyle(palette.best))")
+    }
+
+    @ViewBuilder private var rangeChips: some View {
+        ForEach(ProgressRange.allCases) { choice in
+            Button(choice.title) { range = choice }
+                .buttonStyle(ChipStyle(selected: range == choice, onCard: true))
+                .accessibilityLabel(choice.spokenTitle)
+                .accessibilityAddTraits(range == choice ? .isSelected : [])
+                .accessibilityIdentifier("progress.range.\(choice.title)")
+        }
+    }
+
+    private var details: some View {
+        NavigationLink { ExerciseProgress(exerciseID: lift.id, programID: programID) } label: {
+            HStack(spacing: 3) {
+                Text("Details")
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+            }
+            .font(.subheadline.weight(.medium)).foregroundStyle(palette.action)
+            .frame(minHeight: 36).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("progress.details")
+    }
+}
+
+/// A lift's measure over the range: a line through its regular sessions with a light fill under it, light days
+/// as hollow points off the line, and its all-time best as a dot in the Best color. Tapping or sliding shows a
+/// session's sets.
+private struct LiftChart: View {
+    @Environment(\.palette) private var palette
+    let lift: Exercise
+    let series: LiftSeries
+    /// The range's points, oldest first.
+    let points: [ProgressPoint]
+    let range: ProgressRange
+    let unit: WeightUnit
+    /// The lift's sessions in scope, for a selected session's sets.
+    let sessions: [Session]
+    @State private var selectedDate: Date?
+    private static let height: CGFloat = 200
+
+    private var regular: [ProgressPoint] { points.filter { !series.light.contains($0.id) } }
+    private var light: [ProgressPoint] { points.filter { series.light.contains($0.id) } }
+    /// The all-time best, when it falls in the range.
+    private var best: ProgressPoint? { series.best.flatMap { best in points.contains { $0.id == best.id } ? best : nil } }
+    private var selected: ProgressPoint? {
+        guard let selectedDate else { return nil }
+        return points.min { abs($0.date.timeIntervalSince(selectedDate)) < abs($1.date.timeIntervalSince(selectedDate)) }
+    }
+    /// The range itself, so a lift trained twice in three months is not stretched across the chart.
+    private var span: TimeInterval {
+        range == .all ? (points.last?.date ?? .now).timeIntervalSince(points.first?.date ?? .now) : Double(range.rawValue) * 86_400
+    }
+    private var dateDomain: ClosedRange<Date> {
+        let end = max(Date.now, points.last?.date ?? .now)
+        let start = range == .all ? points.first?.date ?? end : range.since
+        let padding = max(end.timeIntervalSince(start) * 0.03, 43_200)
+        return start.addingTimeInterval(-padding)...end.addingTimeInterval(padding)
+    }
+    private var valueDomain: ClosedRange<Double> {
+        let values = points.map(\.value)
+        let low = values.min() ?? 0, high = values.max() ?? 1
+        let padding = max((high - low) * 0.2, max(abs(high) * 0.05, 1))
+        // Assisted bodyweight loads go below zero.
+        return (low < 0 ? low - padding : max(0, low - padding))...(high + padding)
+    }
+
+    var body: some View {
+        Group {
+            if points.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "chart.xyaxis.line").font(.title)
+                    Text("No sessions in this range.").font(.subheadline)
+                }
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity).frame(height: Self.height)
+            } else {
+                chart
+            }
+        }
+        // A selection belongs to the range it was made in.
+        .onChange(of: points.map(\.id)) { _, _ in selectedDate = nil }
+    }
+
+    private var chart: some View {
+        let domain = valueDomain
+        let selection = selected
+        return Chart {
+            ForEach(regular) { point in
+                area(point, base: domain.lowerBound)
+                line(point)
+            }
+            ForEach(light) { point in
+                dot(point) { Circle().strokeBorder(palette.action, lineWidth: 1.5).background(Circle().fill(palette.card)).frame(width: 8, height: 8) }
+            }
+            // A single session has no line to sit on.
+            if regular.count == 1, let only = regular.first {
+                dot(only) { Circle().fill(palette.action).frame(width: 8, height: 8) }
+            }
+            if let best {
+                dot(best) { Circle().fill(palette.best).frame(width: 7, height: 7).padding(2).background(Circle().fill(palette.card)) }
+            }
+            if let selection {
+                RuleMark(x: .value("Date", selection.date))
+                    .foregroundStyle(Color.secondary.opacity(0.4))
+                    .lineStyle(StrokeStyle(lineWidth: 1))
+                dot(selection) { Circle().fill(palette.action).frame(width: 10, height: 10).padding(2).background(Circle().fill(palette.card)) }
+                    // Below a point in the top half and above one in the bottom half, so it never covers the point.
+                    .annotation(position: selection.value > (domain.lowerBound + domain.upperBound) / 2 ? .bottom : .top, spacing: 8,
+                                overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) { readout(selection) }
+            }
+        }
+        .chartXScale(domain: dateDomain)
+        .chartYScale(domain: domain)
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                AxisValueLabel(format: axisDateFormat(span: span))
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { mark in
+                AxisGridLine().foregroundStyle(.primary.opacity(0.08))
+                AxisValueLabel { if let value = mark.as(Double.self) { Text(axisText(value)) } }
+            }
+        }
+        .chartOverlay { proxy in GeometryReader { ChartScrub(proxy: proxy, geometry: $0, date: $selectedDate) } }
+        .frame(height: Self.height)
+        .accessibilityLabel("\(lift.name), \(series.metric.title) by date")
+    }
+
+    private func area(_ point: ProgressPoint, base: Double) -> some ChartContent {
+        AreaMark(x: .value("Date", point.date), yStart: .value("Base", base), yEnd: .value(series.metric.title, point.value))
+            // Monotone, so the curve never rises past a session that was actually lifted.
+            .interpolationMethod(.monotone)
+            .foregroundStyle(LinearGradient(colors: [palette.action.opacity(0.2), palette.action.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+            .accessibilityHidden(true)
+    }
+
+    private func line(_ point: ProgressPoint) -> some ChartContent {
+        LineMark(x: .value("Date", point.date), y: .value(series.metric.title, point.value))
+            .interpolationMethod(.monotone)
+            .foregroundStyle(palette.action)
+            .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+    }
+
+    private func dot<Symbol: View>(_ point: ProgressPoint, @ViewBuilder symbol: () -> Symbol) -> some ChartContent {
+        PointMark(x: .value("Date", point.date), y: .value(series.metric.title, point.value)).symbol(symbol: symbol)
+    }
+
+    /// The session's value, date, and sets: "238 lb", "Nov 20", "225 × 5, 5, 5".
+    private func readout(_ point: ProgressPoint) -> some View {
+        let items = sessions.first { $0.id == point.id }?.exercises.filter { item in
+            item.exerciseID == lift.id && item.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup }
+        } ?? []
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(measureText(point.value, metric: series.metric, unit: unit)).font(.subheadline.weight(.semibold)).monospacedDigit()
+            Text(series.light.contains(point.id) ? "\(shortDate(point.date)) · light day" : shortDate(point.date)).font(.caption).foregroundStyle(.secondary)
+            ForEach(items) { item in Text(setsText(item, unit: unit)).font(.caption).monospacedDigit() }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(palette.field, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("progress.selection")
+    }
+
+    /// Volume reads in thousands on the axis: "12k".
+    private func axisText(_ value: Double) -> String {
+        guard series.metric == .volume, abs(value) >= 1000 else { return number(value) }
+        return "\(number(value / 1000, decimals: abs(value) >= 10_000 ? 0 : 1))k"
+    }
+}
+
+/// One lift's values for one measure: a point per workout across all its tracks, oldest first, in the lift's unit.
+struct LiftSeries {
+    let metric: Metric
+    let points: [ProgressPoint]
+    /// Deloads and light days: drawn off the line, and left out of the latest value, the best, and the change.
+    let light: Set<UUID>
+    /// The latest regular session.
+    let latest: ProgressPoint?
+    /// The best regular session, once there are two to compare.
+    let best: ProgressPoint?
+
+    init(metric: Metric, points: [ProgressPoint], light: Set<UUID>) {
+        self.metric = metric; self.points = points; self.light = light
+        let regular = points.filter { !light.contains($0.id) }
+        latest = regular.last
+        best = regular.count >= 2 ? TrainingData.bestPoint(regular) : nil
+    }
+
+    var latestIsBest: Bool { best != nil && best?.id == latest?.id }
+    func points(since: Date) -> [ProgressPoint] { points.filter { $0.date >= since } }
+}
+
+/// A measure's figure: estimates whole, weights to a tenth, volume grouped by thousands, reps whole.
+private func measureFigure(_ value: Double, metric: Metric) -> String {
+    switch metric {
+    case .estimatedMax: return number(value, decimals: 0)
+    case .volume: return grouped(value)
+    case .topReps: return String(Int(value.rounded()))
+    default: return number(value)
+    }
+}
+
+private func measureUnit(_ value: Double, metric: Metric, unit: WeightUnit) -> String {
+    metric == .topReps ? (Int(value.rounded()) == 1 ? "rep" : "reps") : unit.rawValue
+}
+
+/// "234 lb", "12,400 lb", "12 reps".
+private func measureText(_ value: Double, metric: Metric, unit: WeightUnit) -> String {
+    "\(measureFigure(value, metric: metric)) \(measureUnit(value, metric: metric, unit: unit))"
+}
+
+/// "+12 lb", "−2.5 kg", "+2 reps"; nil when the change rounds to nothing.
+private func changeText(_ change: Double, metric: Metric, unit: WeightUnit) -> String? {
+    guard measureFigure(abs(change), metric: metric) != "0" else { return nil }
+    return "\(change > 0 ? "+" : "−")\(measureText(abs(change), metric: metric, unit: unit))"
+}
+
+/// Up once rounded as it is shown.
+private func isUp(_ change: Double, metric: Metric) -> Bool { change > 0 && measureFigure(change, metric: metric) != "0" }
+
+/// "in 3 months", or across all of history "since Mar 2024".
+private func rangePhrase(_ range: ProgressRange, from first: Date?) -> String {
+    switch range {
+    case .month: return "in a month"
+    case .quarter: return "in 3 months"
+    case .year: return "in a year"
+    case .all: return first.map { "since \($0.formatted(.dateTime.month(.abbreviated).year()))" } ?? "so far"
+    }
+}
+
+/// "Dec 3", with the year when it is not this year: "Dec 3, 2025".
+private func shortDate(_ date: Date) -> String {
+    Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
+        ? date.formatted(.dateTime.month(.abbreviated).day()) : date.formatted(.dateTime.month(.abbreviated).day().year())
 }
 
 struct ExerciseProgress: View {
@@ -482,7 +755,7 @@ struct ExerciseProgress: View {
     }
 }
 
-/// Exercises left out of the Progress overview, with a way to show each again.
+/// Exercises left out of Progress's lift list and chart, with a way to show each again.
 struct HiddenExercisesView: View {
     @EnvironmentObject var store: AppStore
     let programID: UUID?
@@ -498,7 +771,7 @@ struct HiddenExercisesView: View {
                         Button("Show") { store.setHiddenFromProgress(exercise.id, false) }.buttonStyle(.borderless).accessibilityLabel("Show \(exercise.name) in Progress")
                     }
                 }
-            } footer: { Text("Hidden exercises are left out of the Progress chart and records. Their history is kept.") }
+            } footer: { Text("Hidden exercises are left out of the Exercises chart and list. Their history is kept.") }
         }
         .formStyle(.grouped).navigationTitle("Hidden Exercises").inlineTitle()
     }
@@ -509,6 +782,9 @@ enum ProgressRange: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var title: String {
         switch self { case .month: return "1M"; case .quarter: return "3M"; case .year: return "1Y"; case .all: return "All" }
+    }
+    var spokenTitle: String {
+        switch self { case .month: return "1 month"; case .quarter: return "3 months"; case .year: return "1 year"; case .all: return "All" }
     }
     /// From the start of the day, so a range holds whole days.
     var since: Date {
@@ -578,15 +854,10 @@ private struct ProgressLineChart: View {
     let metric: Metric
     let unit: WeightUnit
     var height: CGFloat
-    var showsLegend = true
-    /// Labels each line's latest value at its end, for up to four lines.
-    var labelsLineEnds = false
     /// Metrics drawn as bars: amounts per session (volume, time, distance) rather than levels that carry over.
     var barMetrics: Set<Metric> = []
-    var emptyText = "No logged values in this range."
     @State private var selectedDate: Date?
     private var bars: Bool { barMetrics.contains(metric) }
-    private var endLabels: Bool { labelsLineEnds && !bars && tracks.count <= 4 }
 
     private var data: [ProgressChartDatum] { tracks.flatMap(\.data) }
     private var selectedPoints: [ProgressChartDatum] {
@@ -600,9 +871,7 @@ private struct ProgressLineChart: View {
         let first = dates.min() ?? .now
         let last = dates.max() ?? first
         let padding = max(last.timeIntervalSince(first) * 0.025, 43_200)
-        // Room after the last point for the end labels.
-        let trailing = endLabels ? max(last.timeIntervalSince(first) * 0.14, 86_400 * 2) : padding
-        return first.addingTimeInterval(-padding)...last.addingTimeInterval(trailing)
+        return first.addingTimeInterval(-padding)...last.addingTimeInterval(padding)
     }
     private var valueDomain: ClosedRange<Double> {
         if metric == .rpe { return 0...10 }
@@ -634,7 +903,7 @@ private struct ProgressLineChart: View {
         if plotted.isEmpty {
             VStack(spacing: 12) {
                 Image(systemName: "chart.xyaxis.line").font(.largeTitle)
-                Text(emptyText).font(.subheadline).multilineTextAlignment(.center)
+                Text("No logged values in this range.").font(.subheadline).multilineTextAlignment(.center)
             }
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity)
@@ -643,20 +912,18 @@ private struct ProgressLineChart: View {
             VStack(alignment: .leading, spacing: 14) {
                 plot(plotted, selection: selection)
 
-                if showsLegend {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], alignment: .leading, spacing: 8) {
-                        ForEach(tracks) { track in
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Circle().fill(progressColor(track.colorIndex, scheme: scheme)).frame(width: 7, height: 7)
-                                Text(track.label).font(.caption).foregroundStyle(.secondary)
-                            }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], alignment: .leading, spacing: 8) {
+                    ForEach(tracks) { track in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Circle().fill(progressColor(track.colorIndex, scheme: scheme)).frame(width: 7, height: 7)
+                            Text(track.label).font(.caption).foregroundStyle(.secondary)
                         }
-                        if plotted.contains(where: \.light) {
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                if bars { RoundedRectangle(cornerRadius: 1.5).fill(Color.secondary.opacity(0.35)).frame(width: 7, height: 9) }
-                                else { Circle().strokeBorder(Color.secondary, lineWidth: 1.5).frame(width: 7, height: 7) }
-                                Text(bars ? "Light day" : "Light day, off the line").font(.caption).foregroundStyle(.secondary)
-                            }
+                    }
+                    if plotted.contains(where: \.light) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            if bars { RoundedRectangle(cornerRadius: 1.5).fill(Color.secondary.opacity(0.35)).frame(width: 7, height: 9) }
+                            else { Circle().strokeBorder(Color.secondary, lineWidth: 1.5).frame(width: 7, height: 7) }
+                            Text(bars ? "Light day" : "Light day, off the line").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -723,19 +990,6 @@ private struct ProgressLineChart: View {
             GeometryReader { geometry in
                 ChartScrub(proxy: proxy, geometry: geometry, date: $selectedDate)
             }
-            if endLabels {
-                GeometryReader { geometry in
-                    if let frame = proxy.plotFrame {
-                        let origin = geometry[frame].origin
-                        ZStack(alignment: .topLeading) {
-                            ForEach(lineEnds(proxy), id: \.id) { end in
-                                Text(number(end.value)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
-                                    .offset(x: origin.x + end.x + 7, y: origin.y + end.y - 7)
-                            }
-                        }
-                    }
-                }.allowsHitTesting(false)
-            }
         }
         .frame(height: height)
         .accessibilityLabel("\(metricTitle(metric)) by date")
@@ -776,16 +1030,6 @@ private struct ProgressLineChart: View {
             .foregroundStyle(by: .value("Track", point.trackID.uuidString))
             .opacity(point.light ? 0.35 : 1)
             .cornerRadius(3)
-    }
-
-    /// Each line's latest regular point in plot coordinates, nudged apart so the labels never overlap.
-    private func lineEnds(_ proxy: ChartProxy) -> [(id: String, value: Double, x: CGFloat, y: CGFloat)] {
-        var ends = tracks.compactMap { track -> (id: String, value: Double, x: CGFloat, y: CGFloat)? in
-            guard let last = track.data.last(where: { !$0.light }), let x = proxy.position(forX: last.date), let y = proxy.position(forY: last.value) else { return nil }
-            return (last.id, last.value, x, y)
-        }.sorted { $0.y < $1.y }
-        for index in ends.indices.dropFirst() where ends[index].y - ends[index - 1].y < 14 { ends[index].y = ends[index - 1].y + 14 }
-        return ends
     }
 
     private func selectionRule(_ date: Date) -> some ChartContent {
@@ -858,76 +1102,6 @@ private struct ProgressStatistics: View {
     }
 }
 
-struct ProgressRecord: Identifiable {
-    let exercise: Exercise
-    let metric: Metric
-    let tracks: [ProgressTrack]
-    /// Each session's heaviest set, for lifts with logged weights.
-    var tops: [TopSet] = []
-    /// Each session's cardio, for cardio exercises.
-    var efforts: [CardioEffort] = []
-    var id: UUID { exercise.id }
-    /// The heaviest set ever, more reps breaking a tie.
-    var bestTop: TopSet? { tops.max { $0.weight == $1.weight ? $0.reps < $1.reps : $0.weight < $1.weight } }
-    var latest: ProgressChartDatum? { tracks.flatMap(\.data).max { $0.date < $1.date } }
-    var best: Double { tracks.flatMap(\.points).map(\.value).max() ?? 0 }
-}
-
-private struct ProgressRecordRow: View {
-    @Environment(\.palette) private var palette
-    let record: ProgressRecord
-    let unit: WeightUnit
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(record.exercise.name).font(.headline).foregroundStyle(.primary)
-                if let latest = record.latest {
-                    let track = record.tracks.first { $0.id == latest.trackID }
-                    Text(record.tracks.count > 1 ? "\(track?.shortLabel ?? "") · \(latest.date.formatted(.dateTime.month(.abbreviated).day()))" : latest.date.formatted(.dateTime.month(.abbreviated).day()))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .trailing, spacing: 5) {
-                if let latest = record.tops.last, let best = record.bestTop {
-                    // The latest top set, then either that it is the record or what the record is.
-                    Text(setText(latest)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).monospacedDigit()
-                    if best.weight > latest.weight || (best.weight == latest.weight && best.reps > latest.reps) {
-                        Text("Best \(setText(best))").font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
-                    } else {
-                        Label("Record", systemImage: "star.fill").labelStyle(TightLabelStyle()).font(.caption.weight(.medium)).foregroundStyle(palette.best)
-                    }
-                } else if let latest = record.efforts.last {
-                    // The latest session's distance and time, then either that it is the longest or what the longest is.
-                    let byDistance = record.efforts.contains { $0.meters > 0 }
-                    let length: (CardioEffort) -> Double = { byDistance ? $0.meters : $0.seconds }
-                    let longest = record.efforts.max { length($0) < length($1) } ?? latest
-                    Text([latest.meters > 0 ? distanceText(latest.meters) : nil, latest.seconds > 0 ? clockText(latest.seconds) : nil].compactMap { $0 }.joined(separator: " · "))
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.primary).monospacedDigit()
-                    if length(longest) > length(latest) {
-                        Text("Longest \(byDistance ? distanceText(longest.meters) : clockText(longest.seconds))").font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
-                    } else {
-                        Label("Longest", systemImage: "star.fill").labelStyle(TightLabelStyle()).font(.caption.weight(.medium)).foregroundStyle(palette.best)
-                    }
-                } else {
-                    let latest = record.latest?.value ?? 0
-                    Text(progressValue(latest, metric: record.metric, unit: unit)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).monospacedDigit()
-                    if record.best > latest {
-                        Text("\(record.metric == .rpe ? "Peak" : "Best") \(progressValue(record.best, metric: record.metric, unit: unit))").font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
-                    } else if record.metric != .rpe {
-                        Label("Record", systemImage: "star.fill").labelStyle(TightLabelStyle()).font(.caption.weight(.medium)).foregroundStyle(palette.best)
-                    }
-                }
-            }
-            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
-        }
-        .padding(.vertical, 7)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-    private func setText(_ set: TopSet) -> String { "\(number(unit.display(set.weight))) \(unit.rawValue) × \(set.reps)" }
-}
-
 /// History as Progress reads it: the logged exercises and their tracks under one program filter.
 /// Built once per change to history and reused. An active workout changes none of what it is made from,
 /// so logging a set with Progress on screen recomputes nothing.
@@ -943,17 +1117,19 @@ private struct ProgressRecordRow: View {
     /// Each exercise's own sessions, so its charts and records never scan the rest of history.
     private let scoped: [UUID: TrainingData]
     // Results are kept, so an unchanged screen is handed the same values and redraws nothing.
-    private var recordCache: [Metric: [ProgressRecord]] = [:]
     private var trackCache: [TrackKey: [ProgressTrack]] = [:]
+    private var seriesCache: [SeriesKey: LiftSeries] = [:]
+    private var latestCache: [UUID: LiftSession?] = [:]
+    private var recentCache: [Exercise]?
     private var lightCache: [LightKey: Set<UUID>] = [:]
     private var liftRecordCache: [UUID: [LiftRecord]] = [:]
     private var creditCache: [MuscleCredit]?
     private var effortCache: [UUID: [CardioEffort]] = [:]
     private var cardioCache: [CardioKey: [VolumeBucket]] = [:]
     private struct TrackKey: Hashable {
-        var exerciseID: UUID? = nil, variantID: UUID? = nil, lifts: [String] = []
-        let metric: Metric, range: ProgressRange
+        let exerciseID: UUID?, variantID: UUID?, metric: Metric, range: ProgressRange
     }
+    private struct SeriesKey: Hashable { let exerciseID: UUID, metric: Metric }
     private struct LightKey: Hashable { let exerciseID: UUID, variantID: UUID?, estimates: Bool }
     private struct CardioKey: Hashable { let since: Date, exerciseID: UUID?, distance: Bool, monthly: Bool }
 
@@ -967,7 +1143,7 @@ private struct ProgressRecordRow: View {
     }
     private static var cache: (source: Source, histories: [Scope: ProgressHistory])?
 
-    /// The overview leaves out exercises hidden from Progress; an exercise's own screen, Muscles, and Cardio
+    /// The Exercises view leaves out exercises hidden from Progress; an exercise's own screen, Muscles, and Cardio
     /// include them.
     static func current(_ data: TrainingData, programID: UUID? = nil, includeHidden: Bool = true) -> ProgressHistory {
         let source = Source(sessions: data.sessions, exercises: data.exercises, variants: data.variants, programs: data.programs, unit: data.settings.unit,
@@ -1012,6 +1188,31 @@ private struct ProgressRecordRow: View {
     /// Logged strength and bodyweight exercises, A to Z.
     var lifts: [Exercise] { exercises.filter { $0.mode != .cardio } }
 
+    /// Logged strength and bodyweight exercises, the most recently trained first. Lifts from one workout keep its
+    /// order, so the first of them is the day's main lift rather than its last accessory.
+    var recentLifts: [Exercise] {
+        if let recentCache { return recentCache }
+        let order = Dictionary(uniqueKeysWithValues: lifts.map { lift -> (UUID, (date: Date, position: Int)) in
+            guard let latest = latestSession(lift.id) else { return (lift.id, (.distantPast, 0)) }
+            let position = data(for: lift.id).sessions.first { $0.id == latest.id }?.exercises.firstIndex { $0.exerciseID == lift.id } ?? 0
+            return (lift.id, (latest.date, position))
+        })
+        let recent = lifts.sorted { a, b in
+            guard let left = order[a.id], let right = order[b.id] else { return false }
+            return left.date != right.date ? left.date > right.date : left.position < right.position
+        }
+        recentCache = recent
+        return recent
+    }
+
+    /// A lift's latest workout in scope (`TrainingData.liftSessions`).
+    func latestSession(_ exerciseID: UUID) -> LiftSession? {
+        if let cached = latestCache[exerciseID] { return cached }
+        let latest = data(for: exerciseID).liftSessions(exerciseID: exerciseID).last
+        latestCache[exerciseID] = .some(latest)
+        return latest
+    }
+
     /// The library with only the sessions that include an exercise.
     func data(for exerciseID: UUID) -> TrainingData {
         if let found = scoped[exerciseID] { return found }
@@ -1052,20 +1253,29 @@ private struct ProgressRecordRow: View {
         return tracks
     }
 
-    /// The overview's lines: one for each charted lift that is switched on, across all its tracks, colored by its slot.
-    func liftTracks(_ lifts: [ChartedLift], metric: Metric, range: ProgressRange) -> [ProgressTrack] {
-        let shown = lifts.filter(\.on)
-        let key = TrackKey(lifts: shown.map { "\($0.slot) \($0.exercise.id)" }, metric: metric, range: range)
-        if let cached = trackCache[key] { return cached }
-        let tracks = shown.compactMap { lift -> ProgressTrack? in
-            // Lifts sharing one chart share the app's unit.
-            let points = points(exerciseID: lift.exercise.id, metric: metric, since: range.since, unit: data.settings.unit)
-            guard !points.isEmpty else { return nil }
-            return ProgressTrack(id: lift.exercise.id, exerciseID: lift.exercise.id, label: lift.exercise.name, shortLabel: lift.exercise.name,
-                                 colorIndex: lift.slot, points: points, light: lightSessions(exerciseID: lift.exercise.id, metric: metric))
-        }
-        trackCache[key] = tracks
-        return tracks
+    /// A lift's values for one measure: a point per workout across all its tracks, in the lift's own unit.
+    func series(_ exerciseID: UUID, metric: Metric) -> LiftSeries {
+        let key = SeriesKey(exerciseID: exerciseID, metric: metric)
+        if let cached = seriesCache[key] { return cached }
+        let series = LiftSeries(metric: metric, points: points(exerciseID: exerciseID, metric: metric, since: .distantPast, unit: data.unit(for: exerciseID)),
+                                light: lightSessions(exerciseID: exerciseID, metric: metric))
+        seriesCache[key] = series
+        return series
+    }
+
+    /// The measures a lift's card offers, those it has values for: estimated 1RM, top weight, and volume, and for a
+    /// bodyweight lift most reps in a set. A lift with none of them offers most reps.
+    func measures(for lift: Exercise) -> [Metric] {
+        let offered: [Metric] = lift.mode == .bodyweight ? [.estimatedMax, .weight, .volume, .topReps] : [.estimatedMax, .weight, .volume]
+        let logged = offered.filter { !series(lift.id, metric: $0).points.isEmpty }
+        return logged.isEmpty ? [.topReps] : logged
+    }
+
+    /// Estimated 1RM, or most reps in a set for a bodyweight lift done without added weight.
+    func defaultMeasure(for lift: Exercise) -> Metric {
+        let measures = measures(for: lift)
+        let preferred: Metric = lift.mode == .bodyweight && !measures.contains(.weight) ? .topReps : .estimatedMax
+        return measures.contains(preferred) ? preferred : measures[0]
     }
 
     /// An exercise's points, across all its tracks or for one, in the unit shown.
@@ -1098,20 +1308,6 @@ private struct ProgressRecordRow: View {
             if !tracks(exerciseID: exercise.id, variantID: variantID, metric: choice).isEmpty { return choice }
         }
         return exercise.mode == .cardio ? .duration : .weight
-    }
-
-    func records(preferredMetric: Metric) -> [ProgressRecord] {
-        if let cached = recordCache[preferredMetric] { return cached }
-        let records = exercises.map { exercise in
-            // Cardio lists its distance (or time), whatever the lifts' metric.
-            let metric = self.preferredMetric(for: exercise, preferred: exercise.mode == .cardio ? .distance : preferredMetric)
-            let own = data(for: exercise.id)
-            return ProgressRecord(exercise: exercise, metric: metric, tracks: tracks(exerciseID: exercise.id, metric: metric),
-                                  tops: exercise.mode == .strength ? own.topSets(exerciseID: exercise.id) : [],
-                                  efforts: exercise.mode == .cardio ? own.cardioEfforts(exerciseID: exercise.id) : [])
-        }
-        recordCache[preferredMetric] = records
-        return records
     }
 
     /// A lift's records across all its tracks (`TrainingData.liftRecords`), the ones a workout's summary lists.
