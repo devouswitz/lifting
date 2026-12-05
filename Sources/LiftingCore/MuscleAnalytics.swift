@@ -25,10 +25,34 @@ public enum MuscleGroups {
     public static func parent(of muscle: String) -> String? {
         parents.first { $0.value.contains(muscle) }?.key
     }
-    /// Trimmed and capitalized; empty is Other.
+    /// The broad areas, each muscle counted in one.
+    public static let areas = ["Chest", "Back", "Shoulders", "Arms", "Legs", "Core"]
+    /// The area a muscle belongs to, read from its words so Bicep, Rear delts, Quads or Lower back land in theirs.
+    /// A muscle that names none of them is Other.
+    public static func area(of muscle: String) -> String {
+        let words = muscle.lowercased().split { !$0.isLetter }.map(String.init)
+        func has(_ whole: Set<String>, _ stems: [String]) -> Bool {
+            words.contains { word in whole.contains(word) || stems.contains { word.hasPrefix($0) } }
+        }
+        if has(["pec", "pecs"], ["chest", "pectoral"]) { return "Chest" }
+        if has([], ["delt", "shoulder"]) { return "Shoulders" }
+        if has(["arm", "arms", "bi", "bis", "tri", "tris"], ["bicep", "tricep", "forearm", "brachi", "wrist", "grip"]) { return "Arms" }
+        if has(["leg", "legs", "quad", "quads", "ham", "hams", "hip", "hips", "calf"],
+               ["quadricep", "hamstring", "glute", "calves", "adduct", "abduct", "thigh", "tibialis", "shin"]) { return "Legs" }
+        if has(["lat", "lats", "trap", "traps"], ["back", "trapez", "rhomboid", "erector"]) { return "Back" }
+        if has(["ab", "abs", "core"], ["abdomin", "oblique"]) { return "Core" }
+        return "Other"
+    }
+    /// One spelling for a muscle named in the singular or by its short name, so Bicep and Biceps count as one.
+    private static let spellings: [String: String] = [
+        "bicep": "Biceps", "tricep": "Triceps", "forearm": "Forearms", "shoulder": "Shoulders",
+        "quad": "Quadriceps", "quads": "Quadriceps", "quadricep": "Quadriceps", "hamstring": "Hamstrings", "hams": "Hamstrings",
+        "glute": "Glutes", "calf": "Calves", "adductor": "Adductors", "abductor": "Abductors", "trap": "Traps"]
+    /// Trimmed and capitalized, singular names made plural; empty is Other.
     public static func clean(_ value: String) -> String {
         let cleaned = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? "Other" : cleaned.localizedCapitalized
+        guard !cleaned.isEmpty else { return "Other" }
+        return spellings[cleaned.lowercased()] ?? cleaned.localizedCapitalized
     }
     /// `order` first, then A to Z.
     public static func sorted(_ names: [String]) -> [String] {

@@ -82,9 +82,9 @@ struct MuscleAnalyticsView: View {
         }
     }
 
-    /// Muscles added up into their area (Legs, Arms; a muscle outside both is its own area), ordered as `setRows`.
+    /// Muscles added up into their area (Chest, Back, Shoulders, Arms, Legs, Core, Other), ordered as `setRows`.
     private func areaRows(_ rows: [SetRow], hasBefore: Bool) -> [SetRow] {
-        Dictionary(grouping: rows) { MuscleGroups.parent(of: $0.name) ?? $0.name }.map { name, members in
+        Dictionary(grouping: rows) { MuscleGroups.area(of: $0.name) }.map { name, members in
             SetRow(name: name, value: members.reduce(0) { $0 + $1.value }, previous: hasBefore ? members.reduce(0) { $0 + ($1.previous ?? 0) } : nil)
         }.sorted(by: rowOrder)
     }
@@ -188,10 +188,10 @@ struct MuscleAnalyticsView: View {
         }
     }
 
-    /// Each area's volume (Legs, Arms; a muscle outside both is its own area), the most first.
+    /// Each area's volume (Chest, Back, Shoulders, Arms, Legs, Core, Other), the most first.
     private func volumeAreas(_ muscles: [MuscleSummary]) -> [(name: String, volume: Double)] {
         var totals: [String: Double] = [:]
-        for muscle in muscles { totals[MuscleGroups.parent(of: muscle.name) ?? muscle.name, default: 0] += muscle.volume }
+        for muscle in muscles { totals[MuscleGroups.area(of: muscle.name), default: 0] += muscle.volume }
         let areas: [(name: String, volume: Double)] = totals.map { (name: $0.key, volume: $0.value) }
         return areas.sorted { a, b in a.volume != b.volume ? a.volume > b.volume : a.name < b.name }
     }

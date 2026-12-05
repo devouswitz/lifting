@@ -27,28 +27,36 @@ struct BodyWeightView: View {
                     if let summary = trendSummary(trend, unit: unit) { Text(summary).font(.subheadline).foregroundStyle(.secondary) }
                 }
             }
-            if entries.count > 1 {
-                let span = (entries.last?.date ?? .now).timeIntervalSince(entries.first?.date ?? .now)
+            if entries.isEmpty {
+                EmptyState(symbol: "scalemass", text: history.entries.isEmpty ? "No weigh-ins yet." : "No weigh-ins in this range.", compact: true)
+                    .frame(height: 200).accessibilityIdentifier("bodyweight.chart")
+            } else {
+                let days = xDomain(entries)
+                let span = days.upperBound.timeIntervalSince(days.lowerBound)
                 Chart {
                     ForEach(entries) { entry in
+                        // A lone weigh-in has no average line over it, so it is drawn solid.
                         PointMark(x: .value("Date", entry.date), y: .value("Weigh-in", unit.display(entry.kilograms)))
-                            .foregroundStyle(color.opacity(0.45)).symbolSize(22)
+                            .foregroundStyle(entries.count == 1 ? color : color.opacity(0.45)).symbolSize(entries.count == 1 ? 60 : 22)
                     }
                     ForEach(trend, id: \.date) { point in
                         LineMark(x: .value("Date", point.date), y: .value("7-day average", unit.display(point.average)))
                             .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 2)).interpolationMethod(.monotone)
                     }
                 }
-                .chartYScale(domain: .automatic(includesZero: false))
+                .chartXScale(domain: days)
+                .chartYScale(domain: yDomain(entries, trend: trend, unit: unit))
                 .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { AxisGridLine().foregroundStyle(.primary.opacity(0.1)); AxisValueLabel() } }
                 .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisGridLine().foregroundStyle(.primary.opacity(0.06)); AxisValueLabel(format: axisDateFormat(span: span)) } }
                 .chartYAxisLabel(unit.rawValue, position: .topLeading)
                 .frame(height: 200)
-                .accessibilityLabel("Body weight: weigh-ins and 7-day average")
-                HStack(spacing: 16) {
-                    HStack(spacing: 6) { Circle().fill(color.opacity(0.45)).frame(width: 7, height: 7); Text("Weigh-in") }
-                    HStack(spacing: 6) { Capsule().fill(color).frame(width: 14, height: 2); Text("7-day average") }
-                }.font(.caption).foregroundStyle(.secondary)
+                .accessibilityLabel("Body weight: weigh-ins and 7-day average").accessibilityIdentifier("bodyweight.chart")
+                if entries.count > 1 {
+                    HStack(spacing: 16) {
+                        HStack(spacing: 6) { Circle().fill(color.opacity(0.45)).frame(width: 7, height: 7); Text("Weigh-in") }
+                        HStack(spacing: 6) { Capsule().fill(color).frame(width: 14, height: 2); Text("7-day average") }
+                    }.font(.caption).foregroundStyle(.secondary)
+                }
             }
             Button { editing = BodyWeightEntry(date: .now, kilograms: history.entries.last?.kilograms ?? 0) } label: {
                 Label("Log Body Weight", systemImage: "plus")
@@ -68,6 +76,22 @@ struct BodyWeightView: View {
             }
         }
         .sheet(item: $editing) { BodyWeightEditor(entry: $0).environmentObject(store) }
+    }
+
+    /// The weigh-ins' dates; a lone weigh-in is drawn inside the range (or the two weeks before it) rather than alone.
+    private func xDomain(_ entries: [BodyWeightEntry]) -> ClosedRange<Date> {
+        let first = entries.first?.date ?? .now, last = entries.last?.date ?? .now
+        guard entries.count == 1 else { return first...max(last, first.addingTimeInterval(86_400)) }
+        let start = since == .distantPast ? first.addingTimeInterval(-14 * 86_400) : min(since, first)
+        return start...max(Date.now, first.addingTimeInterval(86_400))
+    }
+
+    /// The weights shown with room above and below, at least a pound or kilogram either side.
+    private func yDomain(_ entries: [BodyWeightEntry], trend: [BodyWeightTrend], unit: WeightUnit) -> ClosedRange<Double> {
+        let values = entries.map { unit.display($0.kilograms) } + trend.map { unit.display($0.average) }
+        let low = values.min() ?? 0, high = values.max() ?? 0
+        let room = max(1, (high - low) * 0.1)
+        return (low - room)...(high + room)
     }
 
     /// The latest 7-day average, and its weekly rate of change once there are two weeks to measure.

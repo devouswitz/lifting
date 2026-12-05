@@ -3502,6 +3502,23 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.muscles(of: item).primary, "Chest")
     }
 
+    func testEveryMuscleCountsInOneBroadArea() {
+        let expected: [(String, String)] = [
+            ("Biceps", "Arms"), ("Bicep", "Arms"), ("Triceps", "Arms"), ("tricep", "Arms"), ("Forearms", "Arms"), ("Arms", "Arms"),
+            ("Quadriceps", "Legs"), ("Quads", "Legs"), ("Hamstrings", "Legs"), ("Glutes", "Legs"), ("Calves", "Legs"),
+            ("Adductors", "Legs"), ("Abductors", "Legs"), ("Hip flexors", "Legs"), ("Legs", "Legs"),
+            ("Chest", "Chest"), ("Upper chest", "Chest"), ("Pecs", "Chest"),
+            ("Shoulders", "Shoulders"), ("Rear delts", "Shoulders"), ("Lateral delts", "Shoulders"),
+            ("Back", "Back"), ("Lats", "Back"), ("Lower back", "Back"), ("Traps", "Back"),
+            ("Core", "Core"), ("Abs", "Core"), ("Obliques", "Core"),
+            ("Full Body", "Other"), ("Cardio", "Other"), ("Other", "Other")]
+        for (muscle, area) in expected { XCTAssertEqual(MuscleGroups.area(of: muscle), area) }
+        XCTAssertEqual(MuscleGroups.clean(" bicep "), "Biceps")
+        XCTAssertEqual(MuscleGroups.clean("Quads"), "Quadriceps")
+        XCTAssertEqual(MuscleGroups.clean("rear delts"), "Rear Delts")
+        XCTAssertEqual(MuscleGroups.clean(""), "Other")
+    }
+
     func testStarterMusclesAreRefinedOnceAndOnlyWhereUntouched() {
         var data = TrainingData.starter()
         XCTAssertEqual(data.settings.muscleRevision, 1)
