@@ -219,8 +219,11 @@ public extension TrainingData {
     }
 
     /// One value per session for a metric. `repCap` is the most reps an estimated 1RM is drawn from.
+    /// The body weight ratio divides by the weigh-in in effect at the workout, or the first weigh-in for a workout
+    /// logged before any; with no weigh-ins it has no points.
     func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date = .distantPast, repCap: Int = 12) -> [ProgressPoint] {
-        sessions.filter { $0.startedAt >= since }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
+        let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms
+        return sessions.filter { $0.startedAt >= since }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
             let items = session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }
             let completed = items.flatMap { item in item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.map { (set: $0, load: item.load(of: $0, bodyWeight: session.bodyWeight)) } }
             let sets = completed.map(\.set)
@@ -230,7 +233,11 @@ public extension TrainingData {
             case .weight: values = sets.compactMap(\.weight)
             case .volume: values = completed.compactMap { s in guard let w = s.load, let reps = s.set.reps else { return nil }; return w * Double(reps) }
             // Estimates and most reps leave out drop and MYO mini-sets, which are done fatigued.
-            case .estimatedMax: values = completed.filter { ![.drop, .myoMini].contains($0.set.plan.kind) }.compactMap { s in s.load.flatMap { load in s.set.reps.flatMap { estimatedMax(load: load, reps: $0, cap: repCap) } } }
+            case .estimatedMax, .bodyWeightRatio:
+                let estimates = completed.filter { ![.drop, .myoMini].contains($0.set.plan.kind) }.compactMap { s in s.load.flatMap { load in s.set.reps.flatMap { estimatedMax(load: load, reps: $0, cap: repCap) } } }
+                if metric == .estimatedMax { values = estimates }
+                else if let body = session.bodyWeight ?? firstWeighIn, body > 0 { values = estimates.map { $0 / body } }
+                else { values = [] }
             case .topReps: values = sets.filter { ![.drop, .myoMini].contains($0.plan.kind) }.compactMap { $0.reps.map(Double.init) }
             case .reps: values = sets.compactMap { $0.reps.map(Double.init) }
             case .duration: values = sets.compactMap { $0.seconds.map { $0 / 60 } }

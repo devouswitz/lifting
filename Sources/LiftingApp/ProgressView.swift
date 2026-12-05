@@ -225,11 +225,12 @@ struct ComparedLift {
 private let compareLimit = 6
 
 extension ProgressView {
-    private var compareMeasure: Metric { CompareCard.measures.contains(savedCompareMeasure) ? savedCompareMeasure : .estimatedMax }
+    private var compareMeasures: [Metric] { CompareCard.measures + (store.data.bodyWeights.isEmpty ? [] : [.bodyWeightRatio]) }
+    private var compareMeasure: Metric { compareMeasures.contains(savedCompareMeasure) ? savedCompareMeasure : .estimatedMax }
 
     private func compareCard(_ history: ProgressHistory) -> some View {
         let lifts = comparedLifts(history)
-        return CompareCard(lifts: lifts, choices: history.lifts, tracks: history.liftTracks(lifts, metric: compareMeasure, range: liftRange),
+        return CompareCard(measures: compareMeasures, lifts: lifts, choices: history.lifts, tracks: history.liftTracks(lifts, metric: compareMeasure, range: liftRange),
                            unit: store.data.settings.unit, full: slots.compactMap { $0 }.count >= compareLimit,
                            measure: Binding(get: { compareMeasure }, set: { savedCompareMeasure = $0 }), range: $liftRange,
                            setCompared: setCompared, toggleShown: toggleShown, showOne: { comparing = false })
@@ -300,6 +301,8 @@ extension ProgressView {
 private struct CompareCard: View {
     @Environment(\.colorScheme) private var scheme
     static let measures: [Metric] = [.estimatedMax, .weight, .volume]
+    /// The measures offered: `measures`, and the body weight ratio once there are weigh-ins.
+    let measures: [Metric]
     let lifts: [ComparedLift]
     /// The lifts in the menu, A to Z.
     let choices: [Exercise]
@@ -360,7 +363,7 @@ private struct CompareCard: View {
     }
 
     private var measureMenu: some View {
-        Menu { Picker("Measure", selection: $measure) { ForEach(Self.measures) { Text($0.title).tag($0) } } } label: {
+        Menu { Picker("Measure", selection: $measure) { ForEach(measures) { Text($0.title).tag($0) } } } label: {
             HStack(spacing: 4) {
                 Text(measure == .estimatedMax ? "Est. 1RM" : measure.title)
                 Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
@@ -691,6 +694,7 @@ private struct LiftChart: View {
 
     /// Volume reads in thousands on the axis: "12k".
     private func axisText(_ value: Double) -> String {
+        if series.metric == .bodyWeightRatio { return number(value, decimals: 2) }
         guard series.metric == .volume, abs(value) >= 1000 else { return number(value) }
         return "\(number(value / 1000, decimals: abs(value) >= 10_000 ? 0 : 1))k"
     }
@@ -722,6 +726,7 @@ struct LiftSeries {
 private func measureFigure(_ value: Double, metric: Metric) -> String {
     switch metric {
     case .estimatedMax: return number(value, decimals: 0)
+    case .bodyWeightRatio: return number(value, decimals: 2)
     case .volume: return grouped(value)
     case .topReps: return String(Int(value.rounded()))
     default: return number(value)
@@ -729,12 +734,12 @@ private func measureFigure(_ value: Double, metric: Metric) -> String {
 }
 
 private func measureUnit(_ value: Double, metric: Metric, unit: WeightUnit) -> String {
-    metric == .topReps ? (Int(value.rounded()) == 1 ? "rep" : "reps") : unit.rawValue
+    metric == .topReps ? (Int(value.rounded()) == 1 ? "rep" : "reps") : metric == .bodyWeightRatio ? "× body weight" : unit.rawValue
 }
 
-/// "234 lb", "12,400 lb", "12 reps".
+/// "234 lb", "12,400 lb", "12 reps", "1.42×".
 private func measureText(_ value: Double, metric: Metric, unit: WeightUnit) -> String {
-    "\(measureFigure(value, metric: metric)) \(measureUnit(value, metric: metric, unit: unit))"
+    metric == .bodyWeightRatio ? "\(measureFigure(value, metric: metric))×" : "\(measureFigure(value, metric: metric)) \(measureUnit(value, metric: metric, unit: unit))"
 }
 
 /// "+12 lb", "−2.5 kg", "+2 reps"; nil when the change rounds to nothing.
@@ -927,17 +932,20 @@ struct ExerciseProgress: View {
     /// The lift's bests, as History's records judge them; each opens the workout that set it.
     @ViewBuilder private func records(_ lift: Exercise) -> some View {
         let bests = allPrograms.liftBests(exerciseID)
-        let rows: [(title: String, value: String, detail: String, best: LiftBest)] = [
-            bests.estimatedMax.map { ("Est. 1RM", measureText(unit.display($0.value), metric: .estimatedMax, unit: unit), setDetail($0, lift), $0) },
-            bests.weight.map { (lift.mode == .bodyweight ? "Added weight" : "Top weight", "\(number(unit.display($0.value))) \(unit.rawValue)", setDetail($0, lift), $0) },
-            bests.volume.map { ("Volume", "\(grouped(unit.display($0.value))) \(unit.rawValue)", "\($0.setCount) set\($0.setCount == 1 ? "" : "s") · \(shortDate($0.date))", $0) },
-            bests.reps.map { ("Most reps", "\(Int($0.value))", setDetail($0, lift), $0) },
+        // The best estimated 1RM over body weight, once there is a weigh-in.
+        let ratio = lift.mode == .strength ? allPrograms.series(exerciseID, metric: .bodyWeightRatio).points.max { $0.value < $1.value } : nil
+        let rows: [(title: String, value: String, detail: String, sessionID: UUID)] = [
+            bests.estimatedMax.map { ("Est. 1RM", measureText(unit.display($0.value), metric: .estimatedMax, unit: unit), setDetail($0, lift), $0.sessionID) },
+            ratio.map { ("Body weight ratio", measureText($0.value, metric: .bodyWeightRatio, unit: unit), ratioDetail($0), $0.id) },
+            bests.weight.map { (lift.mode == .bodyweight ? "Added weight" : "Top weight", "\(number(unit.display($0.value))) \(unit.rawValue)", setDetail($0, lift), $0.sessionID) },
+            bests.volume.map { ("Volume", "\(grouped(unit.display($0.value))) \(unit.rawValue)", "\($0.setCount) set\($0.setCount == 1 ? "" : "s") · \(shortDate($0.date))", $0.sessionID) },
+            bests.reps.map { ("Most reps", "\(Int($0.value))", setDetail($0, lift), $0.sessionID) },
         ].compactMap { $0 }
         if !rows.isEmpty {
             SectionTitle(title: "Records")
             VStack(spacing: 0) {
                 ForEach(rows, id: \.title) { row in
-                    recordRow(row.title, value: row.value, detail: row.detail, sessionID: row.best.sessionID, best: row.title == "Est. 1RM")
+                    recordRow(row.title, value: row.value, detail: row.detail, sessionID: row.sessionID, best: row.title == "Est. 1RM")
                     if row.title != rows.last?.title { Divider() }
                 }
             }
@@ -945,6 +953,12 @@ struct ExerciseProgress: View {
             .background(palette.card, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
             .accessibilityIdentifier("progress.records")
         }
+    }
+
+    /// "At 182 lb · Nov 3": the body weight the ratio was taken at.
+    private func ratioDetail(_ point: ProgressPoint) -> String {
+        guard let session = store.data.sessions.first(where: { $0.id == point.id }), let body = store.data.ratioBodyWeight(session) else { return shortDate(point.date) }
+        return "At \(number(unit.display(body))) \(unit.rawValue) · \(shortDate(point.date))"
     }
 
     private func setDetail(_ best: LiftBest, _ lift: Exercise) -> String {
@@ -1313,7 +1327,7 @@ private struct ProgressLineChart: View {
         .chartYAxis {
             AxisMarks(position: .leading, values: .automatic(desiredCount: 5)) { mark in
                 AxisGridLine().foregroundStyle(.primary.opacity(0.1))
-                AxisValueLabel { if let value = mark.as(Double.self) { Text(metric == .pace ? clockText(value) : number(value)) } }
+                AxisValueLabel { if let value = mark.as(Double.self) { Text(metric == .pace ? clockText(value) : number(value, decimals: metric == .bodyWeightRatio ? 2 : 1)) } }
             }
         }
         .chartYAxisLabel(progressUnit(metric, weightUnit: unit), position: .topLeading)
@@ -1327,7 +1341,7 @@ private struct ProgressLineChart: View {
                         let origin = geometry[frame].origin
                         ZStack(alignment: .topLeading) {
                             ForEach(lineEnds(proxy), id: \.id) { end in
-                                Text(number(end.value, decimals: metric == .estimatedMax ? 0 : 1)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                                Text(number(end.value, decimals: metric == .estimatedMax ? 0 : metric == .bodyWeightRatio ? 2 : 1)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
                                     .offset(x: origin.x + end.x + 7, y: origin.y + end.y - 7)
                             }
                         }
@@ -1640,7 +1654,7 @@ private struct ProgressStatistics: View {
     /// The measures a lift's card offers, those it has values for: estimated 1RM, top weight, and volume, and for a
     /// bodyweight lift most reps in a set. A lift with none of them offers most reps.
     func measures(for lift: Exercise) -> [Metric] {
-        let offered: [Metric] = lift.mode == .bodyweight ? [.estimatedMax, .weight, .volume, .topReps] : [.estimatedMax, .weight, .volume]
+        let offered: [Metric] = lift.mode == .bodyweight ? [.estimatedMax, .weight, .volume, .topReps] : [.estimatedMax, .weight, .volume, .bodyWeightRatio]
         let logged = offered.filter { !series(lift.id, metric: $0).points.isEmpty }
         return logged.isEmpty ? [.topReps] : logged
     }
@@ -1666,10 +1680,11 @@ private struct ProgressStatistics: View {
     /// follow the top set's weight.
     private func lightSessions(exerciseID: UUID, variantID: UUID? = nil, metric: Metric) -> Set<UUID> {
         guard data.exercise(exerciseID)?.mode == .strength else { return [] }
-        let key = LightKey(exerciseID: exerciseID, variantID: variantID, estimates: metric == .estimatedMax)
+        let estimates = metric == .estimatedMax || metric == .bodyWeightRatio
+        let key = LightKey(exerciseID: exerciseID, variantID: variantID, estimates: estimates)
         if let cached = lightCache[key] { return cached }
         let own = data(for: exerciseID)
-        let light = metric == .estimatedMax
+        let light = estimates
             ? TrainingData.lightSessions(values: own.points(exerciseID: exerciseID, variantID: variantID, metric: .estimatedMax).map { ($0.id, $0.date, $0.value) })
             : TrainingData.lightSessions(own.topSets(exerciseID: exerciseID, variantID: variantID))
         lightCache[key] = light
@@ -1759,11 +1774,13 @@ private func progressUnit(_ metric: Metric, weightUnit: WeightUnit) -> String {
     case .distance: return DistanceDisplay.unit.rawValue
     case .pace: return "min/\(DistanceDisplay.unit.rawValue)"
     case .rpe: return "RPE"
+    case .bodyWeightRatio: return "× body weight"
     }
 }
 
 private func progressValue(_ value: Double, metric: Metric, unit: WeightUnit) -> String {
-    metric == .pace ? "\(clockText(value)) /\(DistanceDisplay.unit.rawValue)" : "\(number(value)) \(progressUnit(metric, weightUnit: unit))"
+    metric == .pace ? "\(clockText(value)) /\(DistanceDisplay.unit.rawValue)"
+        : metric == .bodyWeightRatio ? "\(number(value, decimals: 2))×" : "\(number(value)) \(progressUnit(metric, weightUnit: unit))"
 }
 
 /// A core point value in the units shown: weights in the weight unit, distance in the distance unit,

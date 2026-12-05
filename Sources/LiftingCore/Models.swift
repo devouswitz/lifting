@@ -496,9 +496,11 @@ public enum TrainingError: LocalizedError, Equatable {
 
 public enum Metric: String, CaseIterable, Identifiable, Sendable {
     case weight, volume, estimatedMax, topReps, reps, duration, distance, pace, rpe
+    /// Estimated 1RM over body weight at the workout.
+    case bodyWeightRatio
     public var id: String { rawValue }
     public var title: String {
-        switch self { case .weight: return "Top weight"; case .volume: return "Volume"; case .estimatedMax: return "Estimated 1RM"; case .topReps: return "Most reps"; case .reps: return "Total reps"; case .duration: return "Time"; case .distance: return "Distance"; case .pace: return "Pace"; case .rpe: return "RPE" }
+        switch self { case .weight: return "Top weight"; case .volume: return "Volume"; case .estimatedMax: return "Estimated 1RM"; case .topReps: return "Most reps"; case .reps: return "Total reps"; case .duration: return "Time"; case .distance: return "Distance"; case .pace: return "Pace"; case .rpe: return "RPE"; case .bodyWeightRatio: return "Body weight ratio" }
     }
     /// Pace improves as it falls.
     public var lowerIsBetter: Bool { self == .pace }

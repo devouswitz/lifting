@@ -12,6 +12,12 @@ public struct BodyWeightEntry: Identifiable, Codable, Equatable, Sendable {
 }
 
 public extension TrainingData {
+    /// The body weight a workout's body weight ratio divides by: the weigh-in in effect when it ended, or the
+    /// first weigh-in for a workout logged before any.
+    func ratioBodyWeight(_ session: Session) -> Double? {
+        session.bodyWeight ?? bodyWeights.min { $0.date < $1.date }?.kilograms
+    }
+
     /// The latest weigh-in on or before a date.
     func bodyWeight(at date: Date) -> Double? {
         bodyWeights.filter { $0.date <= date }.max { $0.date < $1.date }?.kilograms

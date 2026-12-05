@@ -3502,6 +3502,38 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.muscles(of: item).primary, "Chest")
     }
 
+    func testBodyWeightRatioDividesEstimatesByTheWeighInAtEachWorkout() throws {
+        var data = TrainingData.starter()
+        let squat = try XCTUnwrap(data.exercises.first { $0.name == "Squat" })
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        func workout(_ day: Double, weight: Double) throws {
+            let begun = start.addingTimeInterval(day * 86_400)
+            data.activeSession = Session(name: "Legs", startedAt: begun)
+            try data.addExerciseToSession(squat.id)
+            let item = data.activeSession!.exercises[0]
+            for set in item.sets {
+                let index = data.activeSession!.exercises[0].sets.firstIndex { $0.id == set.id }!
+                data.activeSession!.exercises[0].sets[index].plan.kind = .working
+                data.activeSession!.exercises[0].sets[index].weight = weight
+                data.activeSession!.exercises[0].sets[index].reps = 1
+                try data.toggleSet(exerciseID: item.id, setID: set.id)
+            }
+            try data.finish(now: begun.addingTimeInterval(1800))
+        }
+        try workout(0, weight: 120)
+        XCTAssertTrue(data.points(exerciseID: squat.id, metric: .bodyWeightRatio).isEmpty)
+        try workout(10, weight: 130)
+        // A weigh-in on day 5, between the first two workouts, then a lighter one on day 15.
+        try data.saveBodyWeight(BodyWeightEntry(date: start.addingTimeInterval(5 * 86_400), kilograms: 80))
+        try workout(20, weight: 140)
+        try data.saveBodyWeight(BodyWeightEntry(date: start.addingTimeInterval(15 * 86_400), kilograms: 70))
+        let ratios = data.points(exerciseID: squat.id, metric: .bodyWeightRatio).map { ($0.value * 1000).rounded() / 1000 }
+        let estimates = data.points(exerciseID: squat.id, metric: .estimatedMax).map(\.value)
+        XCTAssertEqual(estimates.count, 3)
+        // The workout before any weigh-in uses the first; later ones use the weigh-in in effect.
+        XCTAssertEqual(ratios, [estimates[0] / 80, estimates[1] / 80, estimates[2] / 70].map { ($0 * 1000).rounded() / 1000 })
+    }
+
     func testEveryMuscleCountsInOneBroadArea() {
         let expected: [(String, String)] = [
             ("Biceps", "Arms"), ("Bicep", "Arms"), ("Triceps", "Arms"), ("tricep", "Arms"), ("Forearms", "Arms"), ("Arms", "Arms"),
