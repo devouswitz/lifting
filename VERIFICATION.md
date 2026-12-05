@@ -2,6 +2,17 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Progress: one chart system, records on the lift screen, and Weeks, build 31 (December 5, 2026)
+
+iPhone 17 simulator (iOS 27.0), showcase library, dark mode. Branch `claude/best-pass`.
+
+- Spencer asked for a better progress tracker, drawing on Strong and Hevy, while keeping the Progress card's graph system. Three read-only reviewers (a daily lifter, the data, the screen structure) proposed designs; the build follows where they agreed and leaves out what they showed would clutter or mislead: a configurable dashboard, tiles that repeat the segments, tabs on the lift screen, a records screen, range total tiles, best set volume, and a muscle radar.
+- The lift's own screen now draws the Progress card (no lift menu or Details) with its measure and range shared, so Details continues the chart it came from; a day picker shows one day's plan. Under it, Records (best estimated 1RM, top or added weight, workout volume, most unassisted reps for bodyweight) and rep records as rows, each opening its workout, then results starred when they set a record. A core test checks the bests sit where History's records are, and that rep records leave drop and MYO mini-sets out.
+- Weeks charts workouts, working sets, volume, or time per week (per month for All), with the average and the change on the week before; Body Weight reads Body so five tabs fit. The card shows the best in gold when the latest is not it, and records and best ever are judged across all programs, as History's are. A star in the lift list was tried and taken out: records include more reps at a weight, so it marked nearly every lift.
+- Tests: 208 core tests pass under `./scripts/check.sh`; the full UI suite, 17 tests, passes. Screenshots of the card, the lift screen, records, results, and Weeks.
+
+Not verified: a physical iPhone.
+
 ## Plain picker, a finish sheet that times the workout, and no captions, build 30 (December 5, 2026)
 
 iPhone 17 simulator (iOS 27.0), showcase library. Branch `claude/best-pass`.
