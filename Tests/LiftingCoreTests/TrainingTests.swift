@@ -3000,22 +3000,6 @@ final class TrainingTests: XCTestCase {
         // Rep records leave the drop out and know their workout.
         let reps = data.repRecords(exerciseID: exerciseID)
         XCTAssertEqual(reps.first?.reps, 1); XCTAssertEqual(reps.first?.weight, 105); XCTAssertEqual(reps.first?.sessionID, data.sessions[1].id)
-        // Weekly totals: one workout and an hour in each week, sets without warm-ups.
-        let weeks = data.trainingBuckets(since: start.addingTimeInterval(-86_400), until: start.addingTimeInterval(14 * 86_400), monthly: false)
-        XCTAssertEqual(weeks.reduce(0) { $0 + $1.workouts }, 2)
-        XCTAssertEqual(weeks.reduce(0) { $0 + $1.sets }, data.sessions.reduce(0) { total, session in
-            total + session.exercises.filter { $0.mode != .cardio }.reduce(0) { $0 + $1.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.count }
-        })
-        XCTAssertEqual(weeks.reduce(0) { $0 + $1.seconds }, 7200, accuracy: 0.001)
-        XCTAssertEqual(weeks.reduce(0) { $0 + $1.volume }, data.sessions.reduce(0) { $0 + $1.volume }, accuracy: 0.001)
-        // Each week lists its own workouts, and a workout's sets and time add up to the week's.
-        XCTAssertEqual(weeks.flatMap(\.sessionIDs), data.sessions.sorted { $0.startedAt < $1.startedAt }.map(\.id))
-        for week in weeks {
-            let own = week.sessionIDs.compactMap { id in data.sessions.first { $0.id == id } }
-            XCTAssertEqual(own.count, week.workouts)
-            XCTAssertEqual(own.reduce(0) { $0 + $1.workingSetCount }, week.sets)
-            XCTAssertEqual(own.reduce(0.0) { $0 + ($1.trainedSeconds ?? 0) }, week.seconds, accuracy: 0.001)
-        }
     }
 
     func testProgressAnalytics() throws {

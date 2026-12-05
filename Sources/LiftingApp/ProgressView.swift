@@ -45,7 +45,6 @@ struct ProgressView: View {
                         VStack(alignment: .leading, spacing: 14) {
                             ProgressRangePicker(range: $range)
                             switch view {
-                            case .weeks: TrainingWeeksView(programID: selectedProgramID, since: range.since, days: range.rawValue)
                             case .muscles: MuscleAnalyticsView(programID: selectedProgramID, since: range.since, days: range.rawValue)
                             case .cardio: CardioProgressView(programID: selectedProgramID, since: range.since, days: range.rawValue)
                             default: BodyWeightView(since: range.since)
@@ -1127,9 +1126,9 @@ enum ProgressRange: Int, CaseIterable, Identifiable {
 }
 
 private enum ProgressMode: String, CaseIterable, Identifiable {
-    case exercises = "Exercises", weeks = "Weeks", muscles = "Muscles", cardio = "Cardio", body = "Body Weight"
+    case exercises = "Exercises", muscles = "Muscles", cardio = "Cardio", body = "Body Weight"
     var id: Self { self }
-    /// Five fit in one row with Body short; the stored value keeps its name, so a kept choice survives.
+    /// Body Weight reads Body; the stored value keeps its name, so a kept choice survives.
     var title: String { self == .body ? "Body" : rawValue }
 }
 
@@ -1492,7 +1491,6 @@ private struct ProgressStatistics: View {
     private var lightCache: [LightKey: Set<UUID>] = [:]
     private var liftRecordCache: [UUID: [LiftRecord]] = [:]
     private var liftBestsCache: [UUID: LiftBests] = [:]
-    private var sessionRecordCache: [UUID: [RecordSet]] = [:]
     private var creditCache: [MuscleCredit]?
     private var effortCache: [UUID: [CardioEffort]] = [:]
     private var cardioCache: [CardioKey: [VolumeBucket]] = [:]
@@ -1715,14 +1713,6 @@ private struct ProgressStatistics: View {
     /// The workouts that set a record for the lift, the same ones History stars.
     func recordSessions(_ exerciseID: UUID) -> Set<UUID> { Set(liftRecords(exerciseID).map(\.sessionID)) }
 
-    /// A workout's records, as History lists them.
-    func sessionRecords(_ session: Session) -> [RecordSet] {
-        if let cached = sessionRecordCache[session.id] { return cached }
-        let records = data.records(in: session)
-        sessionRecordCache[session.id] = records
-        return records
-    }
-
     /// The lift's all-time bests (`TrainingData.liftBests`).
     func liftBests(_ exerciseID: UUID) -> LiftBests {
         if let cached = liftBestsCache[exerciseID] { return cached }
@@ -1851,246 +1841,3 @@ func loggedExerciseSummary(_ exercise: SessionExercise, unit: WeightUnit) -> Str
 
 /// Workouts, sets, volume, or time trained: a bar per week (per month for All) with the average, the
 /// period in progress shown but left out of it. Tapping or sliding on a bar shows that period.
-/// One week at a time (a month for All): its four figures, the weeks around it as bars, then its records and its
-/// workouts, each opening its own screen. The week in progress is shown until another is picked.
-struct TrainingWeeksView: View {
-    @EnvironmentObject var store: AppStore
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.palette) private var palette
-    let programID: UUID?
-    let since: Date
-    /// The range in days; 0 is all of history.
-    let days: Int
-    enum Measure: String, CaseIterable, Identifiable {
-        case workouts = "Workouts", sets = "Sets", volume = "Volume", time = "Time"
-        var id: String { rawValue }
-    }
-    /// The figure the bars chart, picked by tapping its tile.
-    @AppStorage("progress.weeksMeasure") private var measure = Measure.workouts
-    @State private var selectedDate: Date?
-    private var unit: WeightUnit { store.data.settings.unit }
-
-    var body: some View {
-        let monthly = days == 0
-        let buckets = store.data.trainingBuckets(programID: programID, since: since, monthly: monthly)
-        Group {
-            if buckets.allSatisfy({ $0.workouts == 0 }) {
-                EmptyState(symbol: "calendar", text: "No workouts in this range.", compact: true)
-            } else {
-                let selected = selectedDate.flatMap { date in buckets.lastIndex { $0.start <= date } } ?? buckets.count - 1
-                let bucket = buckets[selected]
-                let sessions = bucket.sessionIDs.compactMap { id in store.data.sessions.first { $0.id == id } }
-                let history = ProgressHistory.current(store.data)
-                let records = sessions.flatMap { session in history.sessionRecords(session).map { (session: session.id, record: $0) } }
-                VStack(alignment: .leading, spacing: 16) {
-                    header(buckets, selected: selected, monthly: monthly)
-                    tiles(bucket)
-                    chart(buckets, selected: selected, monthly: monthly)
-                    workoutList(sessions, recordSessions: Set(records.map(\.session)), monthly: monthly)
-                    if !records.isEmpty { recordList(latestPerLift(records.map(\.record))) }
-                }
-            }
-        }
-        .onChange(of: since) { _, _ in selectedDate = nil }
-    }
-
-    // MARK: Header
-
-    /// "This week  Nov 29 – Dec 5", or a past week's dates, with arrows to the weeks either side.
-    private func header(_ buckets: [TrainingBucket], selected: Int, monthly: Bool) -> some View {
-        let current = selected == buckets.count - 1
-        let dates = periodTitle(buckets[selected].start, monthly: monthly)
-        return HStack(spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(current ? (monthly ? "This month" : "This week") : dates).font(.headline)
-                if current { Text(dates).font(.subheadline).foregroundStyle(.secondary) }
-            }
-            .lineLimit(1).minimumScaleFactor(0.8)
-            .accessibilityElement(children: .combine).accessibilityIdentifier("weeks.period")
-            Spacer(minLength: 4)
-            step("chevron.left", label: monthly ? "Previous month" : "Previous week", enabled: selected > 0) {
-                selectedDate = buckets[selected - 1].start
-            }
-            step("chevron.right", label: monthly ? "Next month" : "Next week", enabled: !current) {
-                selectedDate = selected + 1 == buckets.count - 1 ? nil : buckets[selected + 1].start
-            }
-        }
-    }
-
-    private func step(_ symbol: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.body.weight(.semibold)).frame(width: 36, height: 36).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).foregroundStyle(enabled ? palette.action : Color.secondary.opacity(0.35)).disabled(!enabled)
-        .accessibilityLabel(label)
-    }
-
-    /// "Nov 22 – 28", "Nov 29 – Dec 5", with the year when it is not this year; a month is "November 2026".
-    private func periodTitle(_ start: Date, monthly: Bool) -> String {
-        if monthly { return start.formatted(.dateTime.month(.wide).year()) }
-        let calendar = Calendar.current
-        let end = calendar.date(byAdding: .day, value: 6, to: start) ?? start
-        let sameMonth = calendar.isDate(start, equalTo: end, toGranularity: .month)
-        let range = "\(start.formatted(.dateTime.month(.abbreviated).day())) – \(sameMonth ? end.formatted(.dateTime.day()) : end.formatted(.dateTime.month(.abbreviated).day()))"
-        return calendar.isDate(end, equalTo: .now, toGranularity: .year) ? range : "\(range), \(end.formatted(.dateTime.year()))"
-    }
-
-    // MARK: Figures
-
-    /// The week's four figures; the one tapped is the one the bars chart.
-    private func tiles(_ bucket: TrainingBucket) -> some View {
-        HStack(spacing: 8) {
-            ForEach(Measure.allCases) { choice in
-                let chosen = choice == measure
-                Button { measure = choice } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(choice.rawValue).font(.caption).foregroundStyle(.secondary)
-                        Text(figure(bucket, choice)).font(.figure(18)).foregroundStyle(Color.primary).monospacedDigit()
-                    }
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 8)
-                    .background(chosen ? palette.wash(.action) : palette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay { if chosen { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.action, lineWidth: 1.5) } }
-                }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(choice.rawValue).accessibilityValue(figure(bucket, choice))
-                .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
-                .accessibilityIdentifier("weeks.\(choice.rawValue)")
-            }
-        }
-    }
-
-    private func value(_ bucket: TrainingBucket, _ choice: Measure) -> Double {
-        switch choice {
-        case .workouts: return Double(bucket.workouts)
-        case .sets: return Double(bucket.sets)
-        case .volume: return unit.display(bucket.volume)
-        case .time: return bucket.seconds / 3600
-        }
-    }
-
-    /// "5", "82", "78k lb", "6.2 h"; time with nothing timed is a dash.
-    private func figure(_ bucket: TrainingBucket, _ choice: Measure) -> String {
-        switch choice {
-        case .workouts: return "\(bucket.workouts)"
-        case .sets: return "\(bucket.sets)"
-        case .volume: return "\(weekShort(unit.display(bucket.volume))) \(unit.rawValue)"
-        case .time: return bucket.seconds > 0 ? "\(number(bucket.seconds / 3600, decimals: 1)) h" : "–"
-        }
-    }
-
-    // MARK: Chart
-
-    private func chart(_ buckets: [TrainingBucket], selected: Int, monthly: Bool) -> some View {
-        let values = buckets.map { value($0, measure) }
-        let span = (buckets.last?.start ?? .now).timeIntervalSince(buckets.first?.start ?? .now)
-        return Chart {
-            ForEach(Array(buckets.enumerated()), id: \.offset) { index, bucket in
-                BarMark(x: .value(monthly ? "Month" : "Week", bucket.start, unit: monthly ? .month : .weekOfYear), y: .value(measure.rawValue, values[index]))
-                    .foregroundStyle(progressColor(0, scheme: scheme)).opacity(index == selected ? 1 : 0.4).cornerRadius(3)
-            }
-        }
-        .chartOverlay { proxy in GeometryReader { ChartScrub(proxy: proxy, geometry: $0, date: $selectedDate) } }
-        .chartYAxis {
-            AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { mark in
-                AxisGridLine().foregroundStyle(.primary.opacity(0.08))
-                AxisValueLabel { if let amount = mark.as(Double.self) { Text(axis(amount)) } }
-            }
-        }
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: monthly && span <= 366 * 86_400 ? .dateTime.month(.abbreviated) : axisDateFormat(span: span)) } }
-        .frame(height: 180)
-        .accessibilityLabel("\(measure.rawValue) by \(monthly ? "month" : "week")")
-    }
-
-    private func axis(_ value: Double) -> String {
-        switch measure {
-        case .volume: return weekShort(value)
-        case .time: return "\(number(value, decimals: 1)) h"
-        default: return number(value, decimals: 1)
-        }
-    }
-
-    // MARK: Records and workouts
-
-    /// One record per lift, the latest it set in the period, in the order the lifts were first trained.
-    private func latestPerLift(_ records: [RecordSet]) -> [RecordSet] {
-        var latest: [UUID: RecordSet] = [:], order: [UUID] = []
-        for record in records {
-            if latest[record.exerciseID] == nil { order.append(record.exerciseID) }
-            latest[record.exerciseID] = record
-        }
-        return order.compactMap { latest[$0] }
-    }
-
-    /// The records set in the period, as History words them; each opens its lift.
-    private func recordList(_ records: [RecordSet]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Records").font(.caption).foregroundStyle(.secondary).padding(.bottom, 2)
-            ForEach(Array(records.enumerated()), id: \.offset) { index, record in
-                if index > 0 { Divider() }
-                let unit = store.data.unit(for: record.exerciseID)
-                NavigationLink { ExerciseProgress(exerciseID: record.exerciseID, programID: programID) } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Image(systemName: "star.fill").font(.caption).foregroundStyle(palette.best)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(record.name).foregroundStyle(Color.primary)
-                            Text(recordBeatenText(record, unit: unit)).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Text(setText(weight: record.weight, reps: record.reps, mode: record.mode, unit: unit)).monospacedDigit().foregroundStyle(Color.primary)
-                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
-                    }
-                    .padding(.vertical, 10).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .accessibilityIdentifier("weeks.records")
-    }
-
-    /// The period's workouts, oldest first, each with its figure for the measure charted; a star marks one that set
-    /// a record.
-    private func workoutList(_ sessions: [Session], recordSessions: Set<UUID>, monthly: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Workouts").font(.caption).foregroundStyle(.secondary).padding(.bottom, 2)
-            if sessions.isEmpty {
-                Text(monthly ? "No workouts this month." : "No workouts this week.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 10)
-            }
-            ForEach(Array(sessions.enumerated()), id: \.element.id) { index, session in
-                if index > 0 { Divider() }
-                NavigationLink { SessionDetail(sessionID: session.id) } label: {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(session.name.isEmpty ? "Workout" : session.name).foregroundStyle(Color.primary).lineLimit(1)
-                            Text(session.startedAt, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day()).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        if recordSessions.contains(session.id) { Image(systemName: "star.fill").font(.caption).foregroundStyle(palette.best) }
-                        Text(rowFigure(session)).monospacedDigit().foregroundStyle(Color.primary)
-                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
-                    }
-                    .padding(.vertical, 10).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .accessibilityIdentifier("weeks.workouts")
-    }
-
-    /// A workout's figure for the measure charted; sets when the bars count workouts. A workout with no lifting
-    /// (a run) shows its time.
-    private func rowFigure(_ session: Session) -> String {
-        if session.workingSetCount == 0 && measure != .time { return session.trainedSeconds.map(durationText) ?? "–" }
-        switch measure {
-        case .workouts, .sets: return counted(session.workingSetCount, "set")
-        case .volume: return "\(weekShort(unit.display(session.volume))) \(unit.rawValue)"
-        case .time: return session.trainedSeconds.map(durationText) ?? "–"
-        }
-    }
-}
-
-/// 48k, 4.8k, or 480.
-private func weekShort(_ value: Double) -> String {
-    value >= 10_000 ? "\(number(value / 1000, decimals: 0))k" : value >= 1000 ? "\(number(value / 1000, decimals: 1))k" : number(value, decimals: 0)
-}
