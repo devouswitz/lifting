@@ -1955,6 +1955,39 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.variants[index].progression.increment, lb.defaultIncrement, accuracy: 0.000001)
     }
 
+    func testSaveToPlanPutsASwapOrAnAddedExerciseInTheDay() throws {
+        var data = TrainingData.starter()
+        let program = data.activeProgram!
+        let dayID = program.dayIDs[0]
+        try data.start(routineID: dayID)
+        let first = data.activeSession!.exercises[0]
+        let plannedSlots = data.routine(dayID)!.slots
+        // A swap for today only leaves the day as it was until Save to Plan.
+        let other = data.exercises.first { exercise in exercise.id != first.exerciseID && exercise.mode == first.mode && !plannedSlots.contains { data.variant($0.variantID)?.exerciseID == exercise.id } }!
+        try data.substitute(sessionExerciseID: first.id, with: other.id, future: false)
+        let swapped = data.activeSession!.exercises.first { $0.exerciseID == other.id }!
+        XCTAssertEqual(data.routine(dayID)!.slots[0].variantID, plannedSlots[0].variantID)
+        try data.saveSessionPlan(swapped.id)
+        let day = data.routine(dayID)!
+        XCTAssertEqual(day.slots.count, plannedSlots.count)
+        XCTAssertEqual(day.slots[0].id, plannedSlots[0].id)
+        XCTAssertEqual(data.variant(day.slots[0].variantID)?.exerciseID, other.id)
+        XCTAssertEqual(data.variant(day.slots[0].variantID)?.sets.count, swapped.sets.count)
+        // An exercise added today joins the day at its place in the workout.
+        let extra = data.exercises.first { exercise in exercise.mode == .strength && !data.activeSession!.exercises.contains { $0.exerciseID == exercise.id } }!
+        try data.addExerciseToSession(extra.id)
+        let added = data.activeSession!.exercises.last!
+        XCTAssertNil(added.slotID)
+        try data.saveSessionPlan(added.id)
+        let after = data.routine(dayID)!
+        XCTAssertEqual(after.slots.count, plannedSlots.count + 1)
+        XCTAssertEqual(data.variant(after.slots.last!.variantID)?.exerciseID, extra.id)
+        XCTAssertEqual(data.activeSession!.exercises.last!.slotID, after.slots.last!.id)
+        // Saving it again changes the same slot rather than adding another.
+        try data.saveSessionPlan(added.id)
+        XCTAssertEqual(data.routine(dayID)!.slots.count, plannedSlots.count + 1)
+    }
+
     func testCustomSetTypesCountAsTheirBaseKindAndTravelThroughCSVAndSync() throws {
         var data = TrainingData.starter()
         let backoff = CustomSetType(name: "Back-off", badge: "b", countsAs: .working)
