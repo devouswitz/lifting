@@ -1914,6 +1914,7 @@ struct TrainingWeeksView: View {
         let label = monthly ? buckets[index].start.formatted(.dateTime.month(.wide).year()) : "Week of \(buckets[index].start.formatted(.dateTime.month(.abbreviated).day()))"
         guard index > 0, values[index - 1] > 0 else { return label }
         let change = (values[index] - values[index - 1]) / values[index - 1] * 100
+        guard abs(change) >= 0.5 else { return "\(label) · same as the \(monthly ? "month" : "week") before" }
         return "\(label) · \(change >= 0 ? "up" : "down") \(number(abs(change), decimals: 0))% on the \(monthly ? "month" : "week") before"
     }
 }
