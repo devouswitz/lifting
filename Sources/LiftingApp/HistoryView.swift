@@ -357,14 +357,7 @@ struct SessionDetail: View {
         }
     }
 
-    /// What a record beat: "up from 185 lb", "up from 190 × 7", or "est. 1RM 234 lb, up from 228".
-    private func beaten(_ record: RecordSet, unit: WeightUnit) -> String {
-        switch record.kind {
-        case .weight: return "up from \(recordWeightText(record.previous, mode: record.mode, unit: unit))"
-        case .reps: return "up from \(loadText(record.weight, mode: record.mode, unit: unit) ?? "BW") × \(Int(record.previous))"
-        case .estimatedMax: return "est. 1RM \(estimateText(record.value, unit: unit)), up from \(number(unit.display(record.previous), decimals: 0))"
-        }
-    }
+    private func beaten(_ record: RecordSet, unit: WeightUnit) -> String { recordBeatenText(record, unit: unit) }
 
     /// How the workout departed from its day: what was added, swapped, and taken out.
     @ViewBuilder private func planChanges(_ session: Session) -> some View {

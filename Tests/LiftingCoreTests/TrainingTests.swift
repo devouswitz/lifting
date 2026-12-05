@@ -3008,6 +3008,14 @@ final class TrainingTests: XCTestCase {
         })
         XCTAssertEqual(weeks.reduce(0) { $0 + $1.seconds }, 7200, accuracy: 0.001)
         XCTAssertEqual(weeks.reduce(0) { $0 + $1.volume }, data.sessions.reduce(0) { $0 + $1.volume }, accuracy: 0.001)
+        // Each week lists its own workouts, and a workout's sets and time add up to the week's.
+        XCTAssertEqual(weeks.flatMap(\.sessionIDs), data.sessions.sorted { $0.startedAt < $1.startedAt }.map(\.id))
+        for week in weeks {
+            let own = week.sessionIDs.compactMap { id in data.sessions.first { $0.id == id } }
+            XCTAssertEqual(own.count, week.workouts)
+            XCTAssertEqual(own.reduce(0) { $0 + $1.workingSetCount }, week.sets)
+            XCTAssertEqual(own.reduce(0.0) { $0 + ($1.trainedSeconds ?? 0) }, week.seconds, accuracy: 0.001)
+        }
     }
 
     func testProgressAnalytics() throws {

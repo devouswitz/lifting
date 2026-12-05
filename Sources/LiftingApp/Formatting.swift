@@ -20,6 +20,15 @@ func recordWeightText(_ weight: Double?, mode: ExerciseMode, unit: WeightUnit) -
 }
 
 /// An estimate, whole: estimates are not exact.
+/// What a record beat: "up from 185 lb", "up from 190 × 7", or "est. 1RM 234 lb, up from 228".
+func recordBeatenText(_ record: RecordSet, unit: WeightUnit) -> String {
+    switch record.kind {
+    case .weight: return "up from \(recordWeightText(record.previous, mode: record.mode, unit: unit))"
+    case .reps: return "up from \(loadText(record.weight, mode: record.mode, unit: unit) ?? "BW") × \(Int(record.previous))"
+    case .estimatedMax: return "est. 1RM \(estimateText(record.value, unit: unit)), up from \(number(unit.display(record.previous), decimals: 0))"
+    }
+}
+
 func estimateText(_ kilograms: Double, unit: WeightUnit) -> String { "\(number(unit.display(kilograms), decimals: 0)) \(unit.rawValue)" }
 
 /// A logged set as one set reads: "195 lb × 8", "BW × 12", "20:00 · 3.2 km", with "· RPE 8" when one was

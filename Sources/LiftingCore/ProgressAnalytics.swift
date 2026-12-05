@@ -26,6 +26,20 @@ public struct TrainingBucket: Equatable, Sendable {
     public var volume: Double
     /// Time trained, from workouts with a recorded end.
     public var seconds: Double
+    /// The workouts in the period, oldest first.
+    public var sessionIDs: [UUID] = []
+}
+
+public extension Session {
+    /// Completed working sets of strength and bodyweight exercises, as Weeks counts them.
+    var workingSetCount: Int {
+        exercises.filter { $0.mode != .cardio }.reduce(0) { $0 + $1.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.count }
+    }
+    /// Time trained, when the workout has a recorded end.
+    var trainedSeconds: Double? {
+        guard let ended = endedAt, ended > startedAt else { return nil }
+        return duration(at: ended)
+    }
 }
 
 /// Training volume in one week or month, starting at `start`.
@@ -139,15 +153,11 @@ public extension TrainingData {
         var buckets: [TrainingBucket] = []
         while start < until, buckets.count < 520 {
             guard let end = calendar.date(byAdding: unit, value: 1, to: start) else { break }
-            let inPeriod = done.filter { $0.startedAt >= start && $0.startedAt < end }
-            let sets = inPeriod.reduce(0) { total, session in
-                total + session.exercises.filter { $0.mode != .cardio }.reduce(0) { $0 + $1.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.count }
-            }
-            let seconds = inPeriod.reduce(0.0) { total, session in
-                guard let ended = session.endedAt, ended > session.startedAt else { return total }
-                return total + session.duration(at: ended)
-            }
-            buckets.append(TrainingBucket(start: start, workouts: inPeriod.count, sets: sets, volume: inPeriod.reduce(0) { $0 + $1.volume }, seconds: seconds))
+            let inPeriod = done.filter { $0.startedAt >= start && $0.startedAt < end }.sorted { $0.startedAt < $1.startedAt }
+            let sets = inPeriod.reduce(0) { $0 + $1.workingSetCount }
+            let seconds = inPeriod.reduce(0.0) { $0 + ($1.trainedSeconds ?? 0) }
+            buckets.append(TrainingBucket(start: start, workouts: inPeriod.count, sets: sets, volume: inPeriod.reduce(0) { $0 + $1.volume }, seconds: seconds,
+                                          sessionIDs: inPeriod.map(\.id)))
             start = end
         }
         return buckets
