@@ -2,6 +2,18 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Body weight ratio, and Weeks removed, build 33 (December 5, 2026)
+
+iPhone 17 simulator (iOS 27.0), showcase library, dark mode. Branch `claude/best-pass`.
+
+- Spencer asked for strength relative to body weight, such as 1.4×, wherever weight is tracked. A strength lift with a weigh-in logged offers Body weight ratio as a measure: each workout's estimated 1RM over the weigh-in in effect when it ended, or the first weigh-in for a workout before any, so one weigh-in gives the whole history a ratio. The card reads 1.68 × body weight with its change and best, the lift list shows the change as +0.17×, light days follow the estimates, Compare offers it to put lifts side by side, and the lift screen's Records list the best ratio with the body weight it was taken at. Without weigh-ins it is not offered.
+- A core test checks the ratio divides each workout's estimate by the right weigh-in, including a workout logged before the first.
+- Progress keeps computed charts until its source changes, and weigh-ins were not part of the source. A first weigh-in logged after every workout changed no workout, so the ratio would not have appeared until the next workout. Weigh-ins are now part of it.
+- Spencer called Weeks the weakest part of Progress. Three read-only reviewers agreed it repeated totals shown elsewhere and that its percent change and flat average misled after a deload. A redesign (a week you open, with its workouts and records) was built and shown; Spencer then pointed out History's calendar already covers it: workout days, a Past Week comparison of workouts, rest days, sets, reps, duration, and volume, and each workout's records in the list. Weeks and its weekly totals are removed; Progress has Exercises, Muscles, Cardio, and Body.
+- Tests: 210 core tests pass under `./scripts/check.sh`; the full UI suite, 17 tests, passes. Screenshots of the card, the lift screen, and Compare.
+
+Not verified: a physical iPhone.
+
 ## Muscle areas and the body weight chart, build 32 (December 5, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/best-pass`.
