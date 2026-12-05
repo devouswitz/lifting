@@ -101,14 +101,15 @@ struct CardioProgressView: View {
     }
 
     @ViewBuilder private func chart(_ buckets: [VolumeBucket], values: [Double], segments: [Segment], rows: [Summary], monthly: Bool) -> some View {
-        // The period in progress is shown but left out of the average, and the headline starts on the last full one.
+        // The period in progress is shown but left out of the average. The headline starts on the latest period
+        // with any cardio, so a week off never reads as 0.
         let complete = buckets.count > 1 ? Array(values.dropLast()) : values
         let average = complete.reduce(0, +) / Double(max(complete.count, 1))
-        let selected = selectedDate.flatMap { date in buckets.lastIndex { $0.start <= date } } ?? (buckets.count > 1 ? buckets.count - 2 : 0)
+        let selected = selectedDate.flatMap { date in buckets.lastIndex { $0.start <= date } } ?? (values.lastIndex { $0 > 0 } ?? max(buckets.count - 1, 0))
         let span = (buckets.last?.start ?? .now).timeIntervalSince(buckets.first?.start ?? .now)
         VStack(alignment: .leading, spacing: 2) {
             Text(amount(values[selected])).font(.figure(28)).foregroundStyle(.primary)
-            Text(caption(buckets, values: values, index: selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
+            Text(caption(buckets, index: selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
             Text("Average \(amount(average)) a \(monthly ? "month" : "week")").font(.caption).foregroundStyle(.secondary)
         }
         Chart {
@@ -165,11 +166,9 @@ struct CardioProgressView: View {
         return minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
     }
 
-    private func caption(_ buckets: [VolumeBucket], values: [Double], index: Int, monthly: Bool) -> String {
+    /// "This week so far", "Week of Nov 22", or "November 2026".
+    private func caption(_ buckets: [VolumeBucket], index: Int, monthly: Bool) -> String {
         if index == buckets.count - 1, buckets.count > 1 { return monthly ? "This month so far" : "This week so far" }
-        let label = monthly ? buckets[index].start.formatted(.dateTime.month(.wide).year()) : "Week of \(buckets[index].start.formatted(.dateTime.month(.abbreviated).day()))"
-        guard index > 0, values[index - 1] > 0 else { return label }
-        let change = (values[index] - values[index - 1]) / values[index - 1] * 100
-        return "\(label) · \(change >= 0 ? "up" : "down") \(number(abs(change), decimals: 0))% on the \(monthly ? "month" : "week") before"
+        return monthly ? buckets[index].start.formatted(.dateTime.month(.wide).year()) : "Week of \(buckets[index].start.formatted(.dateTime.month(.abbreviated).day()))"
     }
 }

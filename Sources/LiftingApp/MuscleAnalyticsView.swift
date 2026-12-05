@@ -157,9 +157,10 @@ struct MuscleAnalyticsView: View {
         let buckets = history.credits.buckets(muscle: muscle, since: since, until: .now, monthly: monthly, calendar: .current)
         let span = (buckets.last?.start ?? .now).timeIntervalSince(buckets.first?.start ?? .now)
         let values = buckets.map { unit.display($0.volume) }
-        // The period in progress is shown but left out of the average, and the headline starts on the last full one.
+        // The period in progress is shown but left out of the average. The headline starts on the latest period
+        // with any volume, so a week off never reads as 0.
         let complete = buckets.count > 1 ? Array(values.dropLast()) : values
-        let selected = selectedDate.flatMap { date in buckets.lastIndex { $0.start <= date } } ?? (buckets.count > 1 ? buckets.count - 2 : 0)
+        let selected = selectedDate.flatMap { date in buckets.lastIndex { $0.start <= date } } ?? (values.lastIndex { $0 > 0 } ?? max(buckets.count - 1, 0))
         if values.allSatisfy({ $0 == 0 }) {
             EmptyState(symbol: "scalemass", text: "No weight and reps logged in this range.", compact: true)
         } else {
@@ -172,7 +173,7 @@ struct MuscleAnalyticsView: View {
             let average = complete.reduce(0, +) / Double(max(complete.count, 1))
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(short(values[selected])) \(unit.rawValue)").font(.figure(28)).foregroundStyle(.primary)
-                Text(bucketCaption(buckets, values: values, index: selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
+                Text(bucketCaption(buckets, index: selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
                 Text("Average \(short(average)) \(unit.rawValue) a \(monthly ? "month" : "week")").font(.caption).foregroundStyle(.secondary)
             }
             Chart {
@@ -219,13 +220,10 @@ struct MuscleAnalyticsView: View {
         return areas.sorted { a, b in a.volume != b.volume ? a.volume > b.volume : a.name < b.name }
     }
 
-    private func bucketCaption(_ buckets: [MuscleBucket], values: [Double], index: Int, monthly: Bool) -> String {
+    /// "This week so far", "Week of Nov 22", or "November 2026".
+    private func bucketCaption(_ buckets: [MuscleBucket], index: Int, monthly: Bool) -> String {
         if index == buckets.count - 1, buckets.count > 1 { return monthly ? "This month so far" : "This week so far" }
-        let label = monthly ? buckets[index].start.formatted(.dateTime.month(.wide).year()) : "Week of \(buckets[index].start.formatted(.dateTime.month(.abbreviated).day()))"
-        guard index > 0, values[index - 1] > 0 else { return label }
-        let change = (values[index] - values[index - 1]) / values[index - 1] * 100
-        guard abs(change) >= 0.5 else { return "\(label) · same as the \(monthly ? "month" : "week") before" }
-        return "\(label) · \(change >= 0 ? "up" : "down") \(number(abs(change), decimals: 0))% on the \(monthly ? "month" : "week") before"
+        return monthly ? buckets[index].start.formatted(.dateTime.month(.wide).year()) : "Week of \(buckets[index].start.formatted(.dateTime.month(.abbreviated).day()))"
     }
 
     /// 48k, 4.8k, or 480: volume reads at a glance.
