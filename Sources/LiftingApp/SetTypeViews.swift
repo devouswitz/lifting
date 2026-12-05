@@ -60,21 +60,18 @@ struct SetTypesView: View {
     var body: some View {
         ThemedForm {
             Section("Built in") {
-                builtIn("W1", SetPlan(kind: .warmup), "Warm-up", "Not counted in volume or progress")
-                builtIn("1", SetPlan(kind: .working), "Working", "Counted")
-                technique(.drop, badge: "D1", "Drop", "Counted. Lighter sets right after a work set")
-                technique(.myo, badge: "A", "MYO", "Counted. Activation set, then mini-sets")
-                builtIn("F", SetPlan(kind: .failure), "Failure", "Counted. Taken to failure")
+                builtIn("W1", SetPlan(kind: .warmup), "Warm-up")
+                builtIn("1", SetPlan(kind: .working), "Working")
+                technique(.drop, badge: "D1", "Drop")
+                technique(.myo, badge: "A", "MYO")
+                builtIn("F", SetPlan(kind: .failure), "Failure")
             }
             Section {
                 ForEach(store.data.customSetTypes) { type in
                     Button { editing = type } label: {
                         HStack(spacing: 12) {
                             SetBadge(text: type.badge, plan: SetPlan(customTypeID: type.id)).frame(minWidth: 34)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(type.name).foregroundStyle(Color.primary)
-                                Text(setTypeSummary(type)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                            }
+                            Text(type.name).foregroundStyle(Color.primary)
                             Spacer()
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                         }.contentShape(Rectangle())
@@ -88,23 +85,23 @@ struct SetTypesView: View {
                         ForEach(QuickAdd.options(store.data), id: \.self) { Text($0.title(store.data)).tag($0) }
                     }
                 }
-            } header: { Text("Quick-add buttons") } footer: { Text("Shown next to Add Set in templates and workouts.") }
+            } header: { Text("Quick-add buttons") }
         }
         .formStyle(.grouped).navigationTitle("Set Types").inlineTitle()
         .sheet(item: $editing) { SetTypeEditor(type: $0).environmentObject(store).sheetSize() }
         .sheet(item: $setup) { TechniqueEditor(technique: $0).environmentObject(store).sheetSize() }
     }
     /// Drop and MYO open their app-wide setup.
-    private func technique(_ technique: Technique, badge: String, _ name: String, _ detail: String) -> some View {
+    private func technique(_ technique: Technique, badge: String, _ name: String) -> some View {
         Button { setup = technique } label: {
-            HStack { builtIn(badge, SetPlan(kind: technique == .drop ? .drop : .myoActivation), name, detail); Spacer(); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+            HStack { builtIn(badge, SetPlan(kind: technique == .drop ? .drop : .myoActivation), name); Spacer(); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
-    private func builtIn(_ badge: String, _ plan: SetPlan, _ name: String, _ detail: String) -> some View {
+    private func builtIn(_ badge: String, _ plan: SetPlan, _ name: String) -> some View {
         HStack(spacing: 12) {
             SetBadge(text: badge, plan: plan).frame(minWidth: 34)
-            VStack(alignment: .leading, spacing: 2) { Text(name).foregroundStyle(Color.primary); Text(detail).font(.caption).foregroundStyle(.secondary) }
+            Text(name).foregroundStyle(Color.primary)
         }
     }
     private func slotBinding(_ index: Int) -> Binding<QuickAdd> {
@@ -112,10 +109,6 @@ struct SetTypesView: View {
             store.perform { d in var slots = QuickAdd.slots(d).map(\.raw); slots[index] = value.raw; d.settings.quickAdd = slots }
         })
     }
-}
-
-func countsText(_ kind: SetKind) -> String {
-    switch kind { case .warmup: return "Counts as a warm-up"; case .failure: return "Counts as a failure set"; default: return "Counts as a working set" }
 }
 
 /// One custom set type on one page: its name, badge, and color, then the rules that make its sets. Starting
@@ -180,9 +173,7 @@ struct SetTypeEditor: View {
                         ForEach(Array(stride(from: 6.0, through: 10.0, by: 0.5)), id: \.self) { Text(number($0)).tag(Optional($0)) }
                     }
                     Toggle("Counts toward progress", isOn: counts).accessibilityIdentifier("settype.counts")
-                } header: { Text("Each set") } footer: {
-                    if !type.counts { Text("Goes with the warm-ups, before the work sets, and is left out of volume, records, and progression.") }
-                }
+                } header: { Text("Each set") }
                 Section {
                     Toggle("No rest before it", isOn: Binding(get: { type.noRestBefore == true }, set: { type.noRestBefore = $0 ? true : nil })).accessibilityIdentifier("settype.noRest")
                     Stepper(value: Binding(get: { type.more ?? 0 }, set: { type.more = $0 > 0 ? $0 : nil }), in: 0...20) {
@@ -194,7 +185,7 @@ struct SetTypeEditor: View {
                         }
                         DurationRow("Rest between", seconds: $type.restBetween, placeholder: type.isDrop ? "None" : "Usual", presets: [0, 10, 15, 20, 30, 60])
                     }
-                } header: { Text("In a row") } footer: { Text(setTypeSummary(type)).accessibilityIdentifier("settype.summary") }
+                } header: { Text("In a row") }
                 if !isNew {
                     Section { Button("Delete Set Type", role: .destructive) { deleting = true } }
                 }
@@ -203,7 +194,7 @@ struct SetTypeEditor: View {
             .alert("Delete \(type.name)?", isPresented: $deleting) {
                 Button("Delete Set Type", role: .destructive) { if store.perform({ $0.removeSetType(type.id) }) { deleted = true; dismiss() } }
                 Button("Cancel", role: .cancel) {}
-            } message: { Text("Sets that used it keep their weights and targets and show as the built-in type they count as.") }
+            }
         }
     }
 
@@ -235,31 +226,4 @@ struct SetTypeEditor: View {
             value.wrappedValue = Int(digits).flatMap { $0 > 0 ? $0 : nil }
         })
     }
-}
-
-/// What one tap adds, in a sentence: "15+ reps at RPE 9 at the working weight, then 4 more of 5 reps, 20 s apart."
-func setTypeSummary(_ type: CustomSetType) -> String {
-    guard type.hasRules else { return countsText(type.countsAs) }
-    let failure = type.toFailure == true
-    var reps = type.reps.map { "\($0)\(failure ? "+" : "") rep\($0 == 1 && !failure ? "" : "s")" } ?? (failure ? "To failure" : "The planned reps")
-    if let rpe = type.rpe { reps += " at RPE \(number(rpe))" }
-    let percent = number(type.percent ?? 0)
-    let weight: String
-    switch type.weight ?? .working {
-    case .working: weight = "at the working weight"
-    case .ofWorking: weight = "at \(percent)% of the working weight"
-    case .lighter: weight = "\(percent)% lighter than the set before"
-    case .none: weight = "with no weight"
-    }
-    var parts = ["\(reps) \(weight)"]
-    if type.noRestBefore == true { parts.append("with no rest before it") }
-    if let more = type.more, more > 0 {
-        var then = "then \(more) more"
-        if let each = type.moreReps { then += " of \(each) rep\(each == 1 ? "" : "s")" }
-        if type.weight == .lighter { then += ", each \(percent)% lighter" }
-        if let rest = type.restBetween ?? (type.isDrop ? 0 : nil) { then += rest == 0 ? ", no rest between" : ", \(durationText(Double(rest))) apart" }
-        parts.append(then)
-    }
-    if !type.counts { parts.append("not counted") }
-    return parts.joined(separator: ", ") + "."
 }

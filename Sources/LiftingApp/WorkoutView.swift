@@ -89,7 +89,7 @@ struct WorkoutView: View {
             .alert("Discard this workout?", isPresented: $cancelling) {
                 Button("Discard Workout", role: .destructive) { store.discard() }
                 Button("Keep Workout", role: .cancel) {}
-            } message: { Text("Logged sets in this workout will not be saved.") }
+            }
             .sheet(isPresented: $sessionNotes) {
                 NavigationStack {
                     ThemedForm {
@@ -153,8 +153,8 @@ struct WorkoutView: View {
                             MetricTile(value: total.value, label: total.caption)
                         }.padding(.vertical, 4)
                     } footer: {
-                        if session.completedSets == 0 { Text("Log at least one set to save this workout.") }
-                        else if session.completedSets < session.totalSets { Text("\(counted(session.totalSets - session.completedSets, "unchecked set")) will be saved as skipped.") }
+                        if session.completedSets == 0 { Text("No sets logged.") }
+                        else if session.completedSets < session.totalSets { Text(counted(session.totalSets - session.completedSets, "unchecked set")) }
                     }
                     Section("Name") { DeferredTextField(title: "Name", value: session.name, accepts: isValidName) { value in store.editActive { $0.name = value } }.accessibilityIdentifier("finish.name") }
                     Section("Workout note") { DeferredTextField(title: "Note", value: session.notes, axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(3...6) }
@@ -171,7 +171,7 @@ struct WorkoutView: View {
             .alert("Discard this workout?", isPresented: $discard) {
                 Button("Discard Workout", role: .destructive) { finishing = nil; store.discard() }
                 Button("Keep Workout", role: .cancel) {}
-            } message: { Text("Logged sets in this workout will not be saved.") }
+            }
         }.sheetSize()
     }
 }

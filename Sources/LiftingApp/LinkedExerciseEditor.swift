@@ -45,7 +45,7 @@ struct LinkedExerciseEditor: View {
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityAddTraits(selection.contains(member.id) ? .isSelected : []).accessibilityIdentifier("link.member.\(member.id)")
                     }
-                } header: { Text("Exercises") } footer: { Text("Two exercises make a superset; three or more make a circuit. You move through them in order, one set each round.") }
+                } header: { Text("Exercises") }
                 Section("Rest") {
                     Stepper(value: $transition, in: 0...600, step: 5) { LabeledContent("Between exercises", value: transition == 0 ? "None" : clockText(Double(transition))) }
                     Stepper(value: $rest, in: 0...3600, step: 15) { LabeledContent("Between rounds", value: rest == 0 ? "None" : clockText(Double(rest))) }

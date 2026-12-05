@@ -270,7 +270,7 @@ struct SessionDetail: View {
         .alert("Remove \(removing?.name ?? "exercise") from this workout?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Remove", role: .destructive) { if let removing { update { $0.removeExercise(removing.id) } }; removing = nil }
             Button("Cancel", role: .cancel) { removing = nil }
-        } message: { Text("Its sets are deleted from History.") }
+        }
     }
 
     private func workoutDetail(_ session: Session) -> some View {
@@ -331,8 +331,6 @@ struct SessionDetail: View {
                                 Image(systemName: "chart.xyaxis.line").font(.subheadline).foregroundStyle(palette.action)
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
-                        if let from = exercise.substitutedFrom { Label("Instead of \(from)", systemImage: "arrow.triangle.2.circlepath").font(.caption).foregroundStyle(.secondary) }
-                        else if exercise.slotID == nil, session.routineID != nil { Label("Added to this workout", systemImage: "plus").font(.caption).foregroundStyle(.secondary) }
                         HistorySetTable(sets: exercise.sets, mode: exercise.mode, unit: store.data.unit(for: exercise.exerciseID), records: Set(records.map(\.setID)))
                         if !exercise.recurringNotes.isEmpty { Label(exercise.recurringNotes, systemImage: "pin.fill").font(.caption).foregroundStyle(.secondary) }
                         if !exercise.notes.isEmpty { Text(exercise.notes).font(.subheadline).textSelection(.enabled) }

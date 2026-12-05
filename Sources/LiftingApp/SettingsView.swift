@@ -55,12 +55,9 @@ struct SettingsView: View {
                     ForEach([120, 180, 240, 300, 420], id: \.self) { Text(clockText(Double($0))).tag(Int?.some($0)) }
                 } label: { TileLabel(title: "Rest After a Missed Target", symbol: "arrow.uturn.down", role: .failure) }
             } header: { Text("Workout") }
-            // Its own group, so the note on Fill Reps sits under the switch it explains.
             Section {
                 Toggle(isOn: setting(\.completesSetOnReps)) { TileLabel(title: "Complete Set When Reps Are Entered", symbol: "checkmark.square.fill", role: .completed) }
                 Toggle(isOn: setting(\.fillsRepsOnCheck)) { TileLabel(title: "Fill Reps When a Set Is Checked", symbol: "number.square.fill", role: .completed) }.accessibilityIdentifier("settings.fillReps")
-            } footer: {
-                Text("Fill Reps: a range or AMRAP set checked without a count takes last time's reps at the same or a lighter weight, otherwise the bottom of its range or its AMRAP goal. Off leaves it without a count; it then adds nothing to volume, estimated 1RM, records, or progression.")
             }
             Section {
                 Toggle(isOn: setting(\.ordersExercisesAsLogged)) { TileLabel(title: "Order Exercises as You Go", symbol: "arrow.up.arrow.down", role: .action) }
@@ -143,7 +140,7 @@ struct SettingsView: View {
             Button("Cancel", role: .cancel) { importPreview = nil }
         } message: {
             let preview = importPreview ?? TrainingData()
-            Text("\([counted(preview.sessions.count, "workout"), counted(preview.programs.count, "program"), counted(preview.routines.count, "day"), counted(preview.exercises.count, "exercise")].joined(separator: ", ")). A copy of your current data is preserved locally.")
+            Text("\([counted(preview.sessions.count, "workout"), counted(preview.programs.count, "program"), counted(preview.routines.count, "day"), counted(preview.exercises.count, "exercise")].joined(separator: ", "))")
         }
         .modifier(CSVImportModifier(isPresented: $importingCSV))
         .background {
@@ -180,9 +177,7 @@ struct SettingsView: View {
                 TileLabel(title: "Save Workouts to Apple Health", symbol: "square.and.arrow.down.fill", color: .pink)
             }.disabled(!store.healthSettings.read).accessibilityIdentifier("settings.healthWrite")
             if let status = store.healthStatus { Label(status, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary) }
-        } header: { Text("Apple Health") } footer: {
-            Text("Calories and heart rate come from the Apple Watch or other workout recorded at the same time. Setform never changes those workouts. With saving on, Setform adds a workout only when nothing else recorded that time, and removes it if a watch workout appears later.")
-        }
+        } header: { Text("Apple Health") }
     }
     #endif
 
@@ -200,7 +195,7 @@ struct SettingsView: View {
                 if store.syncConfiguration.bookmark != nil {
                     Button("Disconnect Folder", role: .destructive) { store.configureSync { $0.bookmark = nil; $0.name = ""; $0.automaticBackup = false; $0.deviceSync = false } }
                 }
-            } header: { Text("Backup and sync") } footer: { Text("Choose the same iCloud Drive folder on each device. Sync runs while the app is open. History merges after the active workout ends.") }
+            } header: { Text("Backup and sync") }
     }
     private func chooseFolder() {
         #if os(macOS)

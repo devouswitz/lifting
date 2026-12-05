@@ -135,7 +135,7 @@ final class CoreFlowTests: XCTestCase {
         launch(environment: ["SETFORM_IMPORT_CSV": csv])
         expect("Imported Block")
         tap("csv.addAndLoad")
-        expect("Added Imported Block, now your current program")
+        expect("Added Imported Block")
         // Train now shows the imported program and its first day.
         expect("Programs, Imported Block, 2 days")
         expect("Day A")
@@ -318,7 +318,6 @@ final class CoreFlowTests: XCTestCase {
         for _ in 0..<4 { more.tap() }
         let each = app.textFields["Same as the first"]
         each.tap(); each.typeText("5")
-        expect("15+ reps at the working weight, then 4 more of 5 reps.")
         tap("editor.save")
         expect("Cluster")
 

@@ -41,7 +41,7 @@ final class WorkoutNotifications: NSObject, UNUserNotificationCenterDelegate {
                 guard !Task.isCancelled else { return }
                 let content = UNMutableNotificationContent()
                 content.title = session.pausedAt == nil ? "Workout still running" : "Workout paused"
-                content.body = "Resume or finish \(session.name)."
+                content.body = session.name
                 content.sound = .default
                 content.userInfo = ["sessionID": session.id.uuidString]
                 let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, date.timeIntervalSinceNow), repeats: false)

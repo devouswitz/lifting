@@ -88,8 +88,8 @@ struct PlanEditor: View {
             Section("Targets") {
                 SetTargetFields(plan: $plan)
             }
-            Section("Rest after this set") {
-                DurationRow("Rest", seconds: $plan.restSeconds, placeholder: "Exercise default").accessibilityIdentifier("plan.rest")
+            Section {
+                DurationRow("Rest after", seconds: $plan.restSeconds, placeholder: "Exercise default").accessibilityIdentifier("plan.rest")
             }
             if let loggedSet {
                 Section("Logged Values") {

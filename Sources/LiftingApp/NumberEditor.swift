@@ -237,7 +237,7 @@ struct RepValuesEditor: View {
                     switch mode {
                     case .none: EmptyView()
                     case .exact: NumericDisplay(entry: $lower, title: "Target reps")
-                    case .amrap: NumericDisplay(entry: $lower, title: "Goal, optional")
+                    case .amrap: NumericDisplay(entry: $lower, title: "Goal")
                     case .range:
                         HStack(spacing: 12) {
                             field("Minimum", entry: $lower, bound: .lower)

@@ -103,14 +103,14 @@ struct WarmupSetEditor: View {
             return ("Weight", number(unit.display(plan.fixedWeight)), unit.rawValue,
                     NumericEdit(title: "Weight", context: name, value: unit.display(plan.fixedWeight), step: unit == .kg ? 2.5 : 5, maximum: 10000) { plan.fixedWeight = unit.kilograms($0 ?? 0); return true })
         case .working:
-            return ("Weight", weight.map { number(unit.display($0)) } ?? "–", "working weight",
+            return ("Weight", weight.map { number(unit.display($0)) } ?? "–", unit.rawValue,
                     NumericEdit(title: "Weight", context: name, value: plan.weightOverride.map(unit.display), step: unit == .kg ? 2.5 : 5, maximum: 10000) { plan.weightOverride = $0.map(unit.kilograms); return true })
         case .none:
-            return ("Weight", "–", "none", nil)
+            return ("Weight", "–", "", nil)
         }
     }
     private var repCaption: String {
-        switch RepTargetMode(plan) { case .exact: return "exact"; case .range: return "range"; case .amrap: return "AMRAP"; case .none: return "no count" }
+        RepTargetMode(plan) == .amrap ? "AMRAP" : ""
     }
     private var extras: String {
         let parts = [plan.rpe.map { "RPE \(number($0))" }, plan.seconds.map(clockText), plan.meters.map(distanceText)].compactMap { $0 }

@@ -175,18 +175,22 @@ struct ExercisePicker: View {
                     TextField("Exercise, muscle, equipment", text: $search)
                         .textFieldStyle(.plain).accessibilityIdentifier("exercise.search")
                     if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("Clear search") }
-                }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 16).padding(.top, 8)
+                }.padding(12).background(palette.field, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 16).padding(.top, 8)
                 Picker("Type", selection: typeChoice) { Text("All").tag("All"); ForEach(ExerciseMode.allCases) { Text($0.title).tag($0.title) } }
                     .pickerStyle(.segmented).padding(.horizontal, 16).padding(.vertical, 10).accessibilityIdentifier("exercise.type")
             List {
                 if substitution {
                     Picker("Scope", selection: $future) { Text("Today only").tag(false); Text("Future sessions").tag(true) }.pickerStyle(.segmented)
-                        .accessibilityIdentifier("exercise.scope")
+                        .accessibilityIdentifier("exercise.scope").listRowBackground(Color.clear)
                 }
                 ForEach(matches) { row($0, identifier: "exercise.pick.\($0.id)") }
                 Button { creating = true } label: { Label(search.isEmpty ? "Create Exercise" : "Create \"\(search)\"", systemImage: "plus") }
-            }.listStyle(.plain)
+                    .listRowBackground(Color.clear)
+            }.listStyle(.plain).scrollContentBackground(.hidden)
             }
+            // One surface from the title to the last row, as the keypad's.
+            .background(palette.card)
+            .toolbarBackground(palette.card, for: .navigationBar)
             .navigationTitle(title).inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { if selected.isEmpty { dismiss() } else { discarding = true } } }
@@ -208,6 +212,7 @@ struct ExercisePicker: View {
                 }.sheetSize()
             }
         }
+        .presentationBackground(palette.card)
         .onChange(of: store.data.exercises, initial: true) { lists = PickerLists(store.data) }
         // Ticked exercises are not swiped away; Cancel asks first.
         .interactiveDismissDisabled(!selected.isEmpty && !committed)
@@ -258,6 +263,7 @@ private extension ExercisePicker {
                 if exercise.muscle == similarMuscle { Image(systemName: "arrow.left.arrow.right").foregroundStyle(.secondary) }
             }.padding(.vertical, 6).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected.contains(exercise.id) ? .isSelected : []).accessibilityIdentifier(identifier)
+        .listRowBackground(Color.clear)
     }
 }
 

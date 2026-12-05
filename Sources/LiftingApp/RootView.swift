@@ -118,7 +118,7 @@ struct ForgottenWorkoutPrompt: ViewModifier {
             if (session?.completedSets ?? 0) > 0 { Button("Finish at \(kept)") { store.finish(forgotten: true) } }
             Button("Keep Going", role: .cancel) { store.resumeForgotten() }
             Button("Discard Workout", role: .destructive) { store.discard() }
-        } message: { Text("No activity for \(spanText(now.timeIntervalSince(since ?? now))). That time is left out, so the workout stands at \(kept).") }
+        } message: { Text("No activity for \(spanText(now.timeIntervalSince(since ?? now))).") }
     }
     private func spanText(_ seconds: TimeInterval) -> String { durationText(max(60, seconds)) }
 }

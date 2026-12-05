@@ -91,7 +91,7 @@ struct CSVImportPreview: View {
                         if !bundle.content.programs.isEmpty { LabeledContent("Programs", value: "\(bundle.content.programs.count)") }
                         LabeledContent("Days", value: "\(bundle.dayCount)")
                         LabeledContent("Sets", value: "\(bundle.setCount)")
-                    } footer: { Text("Adds independent copies. Existing programs and history stay unchanged.") }
+                    }
                     ForEach(bundle.content.programs) { program in
                         Section(program.name) {
                             ForEach(program.dayIDs, id: \.self) { id in if let day = bundle.content.routine(id) { dayPreview(day, in: bundle.content) } }
@@ -105,8 +105,6 @@ struct CSVImportPreview: View {
                         if !bundle.content.programs.isEmpty {
                             Button("Add and Make Current Program") { add(bundle, load: true) }.accessibilityIdentifier("csv.addAndLoad")
                         }
-                    } footer: {
-                        if !bundle.content.programs.isEmpty { Text("Both add it to Programs. Your current program is the one Train shows.") }
                     }
                 }
                 if let bundle = history {
@@ -160,6 +158,6 @@ struct CSVImportPreview: View {
         dismiss()
         let programs = bundle.content.programs
         let what = programs.count == 1 ? programs[0].name : programs.isEmpty ? counted(bundle.dayCount, "saved day") : counted(programs.count, "program")
-        store.announce("Added \(what)\(load ? ", now your current program" : "")")
+        store.announce("Added \(what)")
     }
 }

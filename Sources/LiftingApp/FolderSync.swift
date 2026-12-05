@@ -168,7 +168,7 @@ extension AppStore {
             }.value
             guard generation == syncGeneration else { return }
             lastFolderSync = Date()
-            syncStatus = data.activeSession != nil && configuration.deviceSync ? "Device merge waits until the workout ends." : "Saved to selected folder"
+            syncStatus = data.activeSession != nil && configuration.deviceSync ? "Device merge waits until the workout ends." : "Saved"
         } catch {
             guard generation == syncGeneration else { return }
             let message = error.localizedDescription

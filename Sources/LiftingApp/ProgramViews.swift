@@ -67,10 +67,10 @@ struct ProgramsView: View {
         }
         .navigationDestination(item: $detail) { ProgramEditor(programID: $0) }
         .sheet(isPresented: $creatingProgram) { NewProgramView().environmentObject(store).sheetSize() }
-        .alert("Delete \(deleting?.name ?? "program")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+        .alert("Delete \(deleting?.name ?? "program") and its days?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Cancel", role: .cancel) { deleting = nil }
             Button("Delete Program", role: .destructive) { if let deleting { store.perform { $0.removeProgram(deleting.id) } }; deleting = nil }
-        } message: { Text("Its days will be removed. Saved days and workout history are kept.") }
+        }
         .modifier(CSVImportModifier(isPresented: $importing))
     }
 }
@@ -229,11 +229,11 @@ struct ProgramEditor: View {
                 .disabled(!isValidName(dayName))
             Button("Cancel", role: .cancel) {}
         }
-        .alert("Delete program and its days?", isPresented: $deleting) { Button("Cancel", role: .cancel) {} ; Button("Delete Program", role: .destructive) { if store.perform({ $0.removeProgram(programID) }) { dismiss() } } } message: { Text("Its days will be removed. Saved days and workout history are kept.") }
+        .alert("Delete program and its days?", isPresented: $deleting) { Button("Cancel", role: .cancel) {} ; Button("Delete Program", role: .destructive) { if store.perform({ $0.removeProgram(programID) }) { dismiss() } } }
         .alert("Delete \(deletingDay?.name ?? "day")?", isPresented: Binding(get: { deletingDay != nil }, set: { if !$0 { deletingDay = nil } })) {
             Button("Delete", role: .destructive) { if let deletingDay { store.perform { $0.removeDay(deletingDay.id) } }; deletingDay = nil }
             Button("Cancel", role: .cancel) { deletingDay = nil }
-        } message: { Text("Workout history is kept.") }
+        }
         .modifier(CSVExportModifier(request: $export))
     }
     func move(_ id: UUID, by offset: Int) {

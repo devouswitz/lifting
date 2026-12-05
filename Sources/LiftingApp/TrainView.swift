@@ -269,7 +269,7 @@ struct DayList: View {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(day.name).font(.headline).foregroundStyle(.primary)
-                                Text(day.slots.isEmpty ? "No exercises yet" : day.slots.compactMap { store.data.variant($0.variantID).flatMap { store.data.exercise($0.exerciseID)?.name } }.joined(separator: ", "))
+                                Text(day.slots.isEmpty ? "No exercises" : day.slots.compactMap { store.data.variant($0.variantID).flatMap { store.data.exercise($0.exerciseID)?.name } }.joined(separator: ", "))
                                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                             }.frame(maxWidth: .infinity, alignment: .leading)
                             if !showsMenu { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
@@ -329,16 +329,11 @@ struct DayMenu: View {
         .alert("Delete \(day.name)?", isPresented: $deleting) {
             Button("Delete", role: .destructive) { if store.perform({ $0.removeDay(day.id) }) { onDelete?() } }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("Workout history is kept.") }
+        }
         .alert("Skip \(day.name)?", isPresented: $skipping) {
             Button("Skip Workout") { if let program { store.skipNext(in: program.id) } }
             Button("Cancel", role: .cancel) {}
-        } message: { Text(skipMessage) }
+        }
         .modifier(CSVExportModifier(request: $export))
-    }
-    private var skipMessage: String {
-        let following = program.flatMap { store.data.upcomingDays($0.id).dropFirst().first.flatMap(store.data.routine) }
-        let next = following.map { " \($0.name) becomes the next workout." } ?? ""
-        return "It's saved to History with every set marked skipped.\(next)"
     }
 }

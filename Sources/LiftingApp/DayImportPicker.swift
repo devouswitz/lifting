@@ -13,7 +13,7 @@ struct DayImportPicker: View {
         NavigationStack {
             ThemedForm {
                 if programs.isEmpty && store.data.dayTemplates.isEmpty {
-                    Text("No days to import. Days in your other programs and in Saved Days show here.").foregroundStyle(.secondary)
+                    Text("No days to import.").foregroundStyle(.secondary)
                 }
                 ForEach(programs) { program in
                     Section(program.name) { ForEach(program.dayIDs.compactMap { store.data.routine($0) }) { day in row(day) } }
@@ -114,6 +114,6 @@ struct SavedDaysView: View {
                 deleting = nil
             }
             Button("Cancel", role: .cancel) { deleting = nil }
-        } message: { Text("Days already added to programs and workout history are kept.") }
+        }
     }
 }

@@ -4,12 +4,12 @@ import SwiftUI
 struct NumberRow: View {
     let title: String
     @Binding var value: Double?
-    var placeholder = "Optional"
+    var placeholder = "None"
     var factor: Double = 1
     var integer = false
     @State private var focused = false
 
-    init(_ title: String, value: Binding<Double?>, placeholder: String = "Optional", factor: Double = 1, integer: Bool = false) {
+    init(_ title: String, value: Binding<Double?>, placeholder: String = "None", factor: Double = 1, integer: Bool = false) {
         self.title = title; _value = value; self.placeholder = placeholder; self.factor = factor; self.integer = integer
     }
     init(_ title: String, value: Binding<Double>, factor: Double = 1) {
@@ -30,7 +30,7 @@ struct NumberRow: View {
 struct NumberField: View {
     let title: String
     @Binding var value: Double?
-    var placeholder = "Optional"
+    var placeholder = "None"
     var factor: Double = 1
     var integer = false
     @Binding var focused: Bool

@@ -320,8 +320,8 @@ private struct CompareCard: View {
     }
 
     private var emptyText: String {
-        if lifts.isEmpty { return "Choose lifts to compare from the menu above." }
-        return lifts.contains(where: \.on) ? "No logged values in this range." : "Turn on a lift below to chart it."
+        if lifts.isEmpty { return "No lifts chosen." }
+        return lifts.contains(where: \.on) ? "No logged values in this range." : "No lifts shown."
     }
 
     private var liftsMenu: some View {
@@ -379,7 +379,7 @@ private struct CompareCard: View {
             if showsLightDays {
                 HStack(spacing: 7) {
                     Circle().strokeBorder(Color.secondary, lineWidth: 1.5).frame(width: 9, height: 9)
-                    Text("Light day, off the line").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    Text("Light day").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).accessibilityElement(children: .combine)
             }
         }
@@ -979,7 +979,7 @@ struct HiddenExercisesView: View {
                         Button("Show") { store.setHiddenFromProgress(exercise.id, false) }.buttonStyle(.borderless).accessibilityLabel("Show \(exercise.name) in Progress")
                     }
                 }
-            } footer: { Text("Hidden exercises are left out of the Exercises chart and list. Their history is kept.") }
+            }
         }
         .formStyle(.grouped).navigationTitle("Hidden Exercises").inlineTitle()
     }
@@ -1139,7 +1139,7 @@ private struct ProgressLineChart: View {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 if bars { RoundedRectangle(cornerRadius: 1.5).fill(Color.secondary.opacity(0.35)).frame(width: 7, height: 9) }
                                 else { Circle().strokeBorder(Color.secondary, lineWidth: 1.5).frame(width: 7, height: 7) }
-                                Text(bars ? "Light day" : "Light day, off the line").font(.caption).foregroundStyle(.secondary)
+                                Text("Light day").font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }

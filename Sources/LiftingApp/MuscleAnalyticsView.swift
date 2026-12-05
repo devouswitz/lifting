@@ -67,7 +67,7 @@ struct MuscleAnalyticsView: View {
             let areas = areaRows(rows, hasBefore: before != nil)
             let total = areas.reduce(0) { $0 + $1.value }
             // Broad to specific: each area's share first, then every muscle.
-            Text("Average sets a week by area").font(.caption).foregroundStyle(.secondary)
+            Text("By area").font(.caption).foregroundStyle(.secondary)
             VStack(spacing: 0) {
                 ForEach(areas) { area in
                     listRow(area.name, detail: "\(number(area.value, decimals: 1)) sets a week" + (area.previous.map { " · \(number($0, decimals: 1)) before" } ?? ""),
