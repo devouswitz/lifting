@@ -107,6 +107,27 @@ final class CoreFlowTests: XCTestCase {
         expect("1 of 19")
     }
 
+    func testSaveToPlanKeepsATodayOnlySwapInTheDay() {
+        launch()
+        expect("train.start")
+        XCTAssertFalse(element("Seated dumbbell press").exists, "Expected no day on Train to list it yet")
+        startWorkout()
+        // Swap Overhead press for today only, then save today's version to the plan.
+        expect("Expand Overhead press").swipeLeft()
+        tap("Swap Overhead press")
+        tap("exercise.search")
+        app.typeText("Seated dumbbell")
+        tap("Seated dumbbell press")
+        app.buttons["Options for Seated dumbbell press"].firstMatch.tap()
+        app.buttons["Save to Plan"].firstMatch.tap()
+        // Without the workout, the Push day on Train lists the exercise swapped in.
+        tap("workout.options")
+        tap("workout.cancel")
+        app.buttons["Discard Workout"].firstMatch.tap()
+        expect("train.start")
+        expect("Seated dumbbell press")
+    }
+
     func testSavedDaySwipeSwapsAndRemovesWithUndo() {
         launch()
         app.swipeUp()
@@ -323,7 +344,9 @@ final class CoreFlowTests: XCTestCase {
 
         // On the first quick-add button, one tap adds all five sets.
         tap("First button")
+        // The type's own row reads "C, Cluster"; the menu's item is "Cluster".
         app.buttons["Cluster"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["First button, Cluster"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Train"].tap()
         startWorkout()
         tap("Expand Bench press")

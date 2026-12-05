@@ -2,6 +2,19 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Plain picker, a finish sheet that times the workout, and no captions, build 30 (December 5, 2026)
+
+iPhone 17 simulator (iOS 27.0), showcase library. Branch `claude/best-pass`.
+
+- Spencer, testing build 29: the swap picker was gross, with a tagline under its scope switch and a clashing background; the finish sheet showed 0s; the reps keypad's "lying leg curl, set 2, target 8–10" line was slop; take every such line out.
+- Exercise picker: back to the build 25 layout (search, an All / Strength / Bodyweight / Cardio switch, one list, a swap's muscle first), on one Cards-colored surface; the built-in catalog is reached by search. Screenshot.
+- Finish sheet: reproduced 0 s with two sets logged and the workout at 0:21. The time Finish was tapped lived in state only the sheet read, so the sheet saw the one from when the screen was first drawn. It is handed to the sheet now; the main workout UI test checks the duration is not 0 s. Screenshot: 28 s, 1,170 lb.
+- Text: the keypads no longer show the exercise, set, target, or last time (VoiceOver still names the set). A read-only audit of every user-facing string listed captions, footers, and alert messages that restate, explain, narrate, or reassure; about 45 were removed or shortened. DESIGN.md states the rule.
+- Save to Plan: Spencer swapped an exercise on leg day for today, chose Save to Plan, and the day kept the old exercise. Save to Plan wrote the sets to the swapped-in exercise's own plan without pointing the day at it. It now replaces the planned exercise in the day, and an exercise added today joins the day at its place; a core test covers both.
+- Tests: 207 core tests pass under `./scripts/check.sh`. Full UI suite, 16 tests, on the build before the Save to Plan fix: 14 passed. The set type test tapped its own list row, which the cleanup had left named like the menu item, so the test now waits for the button to read Cluster; the drag test missed once under load. On the final build those two and a new UI test (a today-only swap kept in the day by Save to Plan, checked on Train) pass. Screenshots of the swap screen in light and dark.
+
+Not verified: a physical iPhone.
+
 ## Custom set types from rules, and one weight unit, build 29 (December 4, 2026)
 
 iPhone 17 simulator (iOS 27.0), a new device, showcase library. Branch `claude/best-pass`.
