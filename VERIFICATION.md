@@ -2,6 +2,18 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Muscle areas and the body weight chart, build 32 (December 5, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/best-pass`.
+
+- Spencer saw Biceps, Triceps, and Arms as separate rows under By area. Areas came from a list of exact muscle names, so a muscle typed as Bicep or Tricep, or anything outside Legs and Arms, became its own area. Each muscle is now read by the words in its name into Chest, Back, Shoulders, Arms, Legs, Core, or Other, and singular names (Bicep, Tricep, Quads, Glute, Calf) take the plural spelling, so By muscle lists one Biceps. A core test covers the mapping; a UI run imported lifts logged as Bicep, Tricep, Arms, Chest, Quads, and Rear delts and showed four areas: Arms, Chest, Legs, Shoulders.
+- Body drew its chart only from two weigh-ins in the range, so with one or none the tab had no graph. The chart now shows with one weigh-in as a solid point placed in the range, and an empty range says there are no weigh-ins in its place. Screenshots: none, one, and the showcase's 112 days.
+- Spencer suggested a pie chart for sets. Muscles' Sets view draws a ring of each area's share with the total sets a week in its middle; each area keeps one color in every range, matched by a dot on its row. Screenshots in light and dark.
+- Weeks and Muscles read "same as the week before" where they said "up 0%".
+- Tests: 209 core tests pass under `./scripts/check.sh`; the full UI suite, 17 tests, passes.
+
+Not verified: a physical iPhone, and Spencer's own muscle names.
+
 ## Progress: one chart system, records on the lift screen, and Weeks, build 31 (December 5, 2026)
 
 iPhone 17 simulator (iOS 27.0), showcase library, dark mode. Branch `claude/best-pass`.
