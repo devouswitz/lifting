@@ -149,10 +149,7 @@ extension ProgressView {
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(lift.name).foregroundStyle(Color.primary)
-                // A star when the latest workout set a record, as History marks it.
-                let starred = history.latestSession(lift.id).map { allPrograms.recordSessions(lift.id).contains($0.id) } ?? false
-                Text("\(starred ? Text("★ ").foregroundStyle(palette.best) : Text(""))\(latestSet(lift, history: history, unit: unit))")
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Text(latestSet(lift, history: history, unit: unit)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(change.map { changeText($0, metric: measure, unit: unit) ?? "same" } ?? "–")
@@ -1824,7 +1821,7 @@ func loggedExerciseSummary(_ exercise: SessionExercise, unit: WeightUnit) -> Str
     }.joined(separator: "\n")
 }
 
-/// Workouts, sets, volume, or time trained: a bar per week (per month past four months) with the average, the
+/// Workouts, sets, volume, or time trained: a bar per week (per month for All) with the average, the
 /// period in progress shown but left out of it. Tapping or sliding on a bar shows that period.
 struct TrainingWeeksView: View {
     @EnvironmentObject var store: AppStore
@@ -1842,7 +1839,7 @@ struct TrainingWeeksView: View {
     private var unit: WeightUnit { store.data.settings.unit }
 
     var body: some View {
-        let monthly = days == 0 || days > 120
+        let monthly = days == 0
         let buckets = store.data.trainingBuckets(programID: programID, since: since, monthly: monthly)
         let values = buckets.map(value)
         // The period in progress is shown but left out of the average, and the headline starts on the last full one.
