@@ -68,10 +68,11 @@ struct MuscleAnalyticsView: View {
             let total = areas.reduce(0) { $0 + $1.value }
             // Broad to specific: each area's share first, then every muscle.
             Text("By area").font(.caption).foregroundStyle(.secondary)
+            if total > 0 { areaDonut(areas, total: total) }
             VStack(spacing: 0) {
                 ForEach(areas) { area in
                     listRow(area.name, detail: "\(number(area.value, decimals: 1)) sets a week" + (area.previous.map { " · \(number($0, decimals: 1)) before" } ?? ""),
-                            share: total > 0 ? area.value / total : 0)
+                            share: total > 0 ? area.value / total : 0, color: areaColor(area.name))
                     if area.id != areas.last?.id { Divider() }
                 }
             }.accessibilityIdentifier("muscles.areas")
@@ -87,6 +88,28 @@ struct MuscleAnalyticsView: View {
         Dictionary(grouping: rows) { MuscleGroups.area(of: $0.name) }.map { name, members in
             SetRow(name: name, value: members.reduce(0) { $0 + $1.value }, previous: hasBefore ? members.reduce(0) { $0 + ($1.previous ?? 0) } : nil)
         }.sorted(by: rowOrder)
+    }
+
+    /// Each area's share of the sets as a ring, the total sets a week in the middle. The rows under it carry the
+    /// figures, each with its slice's color.
+    private func areaDonut(_ areas: [SetRow], total: Double) -> some View {
+        ZStack {
+            Chart(areas.filter { $0.value > 0 }) { area in
+                SectorMark(angle: .value("Sets", area.value), innerRadius: .ratio(0.64), angularInset: 1.5)
+                    .cornerRadius(3).foregroundStyle(areaColor(area.name))
+            }
+            VStack(spacing: 0) {
+                Text(number(total, decimals: 1)).font(.figure(24)).monospacedDigit()
+                Text("sets a week").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .frame(height: 190).frame(maxWidth: .infinity)
+        .accessibilityHidden(true)
+    }
+
+    /// One fixed color per area, so Arms is the same color in every range; Other is grey.
+    private func areaColor(_ area: String) -> Color {
+        MuscleGroups.areas.firstIndex(of: area).map { progressColor($0, scheme: scheme) } ?? Color.secondary.opacity(0.5)
     }
 
     /// The muscle and its figure, with the period before beside it, over a bar the width of the card, so every bar
@@ -210,11 +233,14 @@ struct MuscleAnalyticsView: View {
         value >= 10_000 ? "\(number(value / 1000, decimals: 0))k" : value >= 1000 ? "\(number(value / 1000, decimals: 1))k" : number(value, decimals: 0)
     }
 
-    private func listRow(_ name: String, detail: String, share: Double) -> some View {
+    private func listRow(_ name: String, detail: String, share: Double, color: Color? = nil) -> some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(name).font(.headline)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    if let color { Circle().fill(color).frame(width: 9, height: 9) }
+                    Text(name).font(.headline)
+                }
+                Text(detail).font(.caption).foregroundStyle(.secondary).padding(.leading, color == nil ? 0 : 17)
             }
             Spacer()
             Text("\(number(share * 100, decimals: 0))%").monospacedDigit()
