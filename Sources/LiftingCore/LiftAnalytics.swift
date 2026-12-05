@@ -82,6 +82,31 @@ public struct LiftRecord: Identifiable, Equatable, Sendable {
     public var previous: Double
 }
 
+/// A lift's best of one kind, and the workout that set it: the first, when later workouts only matched it.
+public struct LiftBest: Equatable, Sendable {
+    /// Kilograms for a weight, estimate, or volume; a count for reps.
+    public var value: Double
+    public var sessionID: UUID
+    public var date: Date
+    /// The set, for a best set by one set; nil for a workout's volume.
+    public var set: LiftSet?
+    /// Sets that count toward the workout's volume, for a volume best.
+    public var setCount: Int
+}
+
+/// A lift's all-time bests, judged as records are: across all its tracks, drop and MYO mini-sets left out of
+/// the set bests.
+public struct LiftBests: Equatable, Sendable {
+    /// Highest estimated 1RM from a set of 12 reps or fewer.
+    public var estimatedMax: LiftBest?
+    /// Heaviest entered weight; for a bodyweight lift, the most weight added.
+    public var weight: LiftBest?
+    /// Most volume in one workout.
+    public var volume: LiftBest?
+    /// Most reps in one set, for a bodyweight lift, without assistance.
+    public var reps: LiftBest?
+}
+
 public extension TrainingData {
     /// A lift's workouts, oldest first. Skipped workouts and workouts with no completed non-warm-up set of the
     /// lift are left out.
@@ -182,6 +207,30 @@ public extension TrainingData {
             if better { best = point; since = 0 } else { since += 1 }
         }
         return since
+    }
+
+    /// The lift's bests over `sessions` (`liftSessions`), each kept by the first workout that reached it.
+    static func liftBests(_ sessions: [LiftSession], mode: ExerciseMode) -> LiftBests {
+        var bests = LiftBests()
+        func better(_ value: Double, than held: LiftBest?) -> Bool { value > (held?.value ?? 0) + 0.001 }
+        for session in sessions {
+            for set in session.sets where set.kind != .drop && set.kind != .myoMini {
+                if let estimate = estimate(set, cap: 12), better(estimate, than: bests.estimatedMax) {
+                    bests.estimatedMax = LiftBest(value: estimate, sessionID: session.id, date: session.date, set: set, setCount: 0)
+                }
+                if let weight = set.weight, weight > 0, better(weight, than: bests.weight)
+                    || (bests.weight.map { sameWeight($0.value, weight) && session.id == $0.sessionID && set.reps > ($0.set?.reps ?? 0) } ?? false) {
+                    bests.weight = LiftBest(value: weight, sessionID: session.id, date: session.date, set: set, setCount: 0)
+                }
+                if mode == .bodyweight, (set.weight ?? 0) >= 0, better(Double(set.reps), than: bests.reps) {
+                    bests.reps = LiftBest(value: Double(set.reps), sessionID: session.id, date: session.date, set: set, setCount: 0)
+                }
+            }
+            if session.volume > 0, better(session.volume, than: bests.volume) {
+                bests.volume = LiftBest(value: session.volume, sessionID: session.id, date: session.date, set: nil, setCount: session.setCount)
+            }
+        }
+        return bests
     }
 
     /// Records in date order, judged per lift across all its tracks against earlier sessions only.

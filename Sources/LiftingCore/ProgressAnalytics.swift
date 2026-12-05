@@ -8,11 +8,24 @@ public struct TopSet: Equatable, Sendable {
     public var reps: Int
 }
 
-/// The heaviest weight lifted for at least `reps` reps, and when.
+/// The heaviest weight lifted for at least `reps` reps, and the workout it was lifted in.
 public struct RepRecord: Equatable, Sendable {
     public var reps: Int
     public var weight: Double
     public var date: Date
+    public var sessionID: UUID
+}
+
+/// One week's or month's training, starting at `start`, from workouts that were not skipped.
+public struct TrainingBucket: Equatable, Sendable {
+    public var start: Date
+    public var workouts: Int
+    /// Completed working sets of strength and bodyweight exercises.
+    public var sets: Int
+    /// Load × reps of completed working sets, as a workout's volume counts it.
+    public var volume: Double
+    /// Time trained, from workouts with a recorded end.
+    public var seconds: Double
 }
 
 /// Training volume in one week or month, starting at `start`.
@@ -98,20 +111,46 @@ public extension TrainingData {
     }
 
     /// For each rep count up to the most reps logged, the heaviest weight lifted for at least that many reps.
-    /// A count is left out when a higher one matches its weight: 190 × 8 already says 190 for 5.
+    /// A count is left out when a higher one matches its weight: 190 × 8 already says 190 for 5. Drop and MYO
+    /// mini-sets are done fatigued and left out, as they are from records. Of equal weights, the first.
     func repRecords(exerciseID: UUID, variantID: UUID? = nil, counts: [Int] = [1, 3, 5, 8, 10, 12]) -> [RepRecord] {
-        let sets = sessions.flatMap { session in
+        let sets = sessions.filter { $0.skipped != true }.flatMap { session in
             session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }.flatMap(\.sets)
-                .compactMap { set -> (weight: Double, reps: Int, date: Date)? in
-                    set.lifted.map { ($0.weight, $0.reps, session.startedAt) }
+                .filter { $0.plan.kind != .drop && $0.plan.kind != .myoMini }
+                .compactMap { set -> (weight: Double, reps: Int, date: Date, sessionID: UUID)? in
+                    set.lifted.map { ($0.weight, $0.reps, session.startedAt, session.id) }
                 }
         }
         let records = counts.compactMap { count in
             sets.filter { $0.reps >= count }
                 .max { sameWeight($0.weight, $1.weight) ? $0.date > $1.date : $0.weight < $1.weight }
-                .map { RepRecord(reps: count, weight: $0.weight, date: $0.date) }
+                .map { RepRecord(reps: count, weight: $0.weight, date: $0.date, sessionID: $0.sessionID) }
         }
         return records.enumerated().filter { index, record in index + 1 == records.count || records[index + 1].weight < record.weight - 0.001 }.map(\.element)
+    }
+
+    /// Workouts, sets, volume, and time per week (or month). Each period counts its whole length, so the first
+    /// bar is never a partial week; empty periods are kept so gaps show. Sets and volume leave out warm-ups.
+    func trainingBuckets(programID: UUID? = nil, since: Date, until: Date = .now, monthly: Bool, calendar: Calendar = .current) -> [TrainingBucket] {
+        let done = sessions(inProgram: programID).filter { $0.skipped != true }
+        let first = since == .distantPast ? done.map(\.startedAt).min() ?? until : since
+        let unit: Calendar.Component = monthly ? .month : .weekOfYear
+        guard var start = calendar.dateInterval(of: unit, for: first)?.start else { return [] }
+        var buckets: [TrainingBucket] = []
+        while start < until, buckets.count < 520 {
+            guard let end = calendar.date(byAdding: unit, value: 1, to: start) else { break }
+            let inPeriod = done.filter { $0.startedAt >= start && $0.startedAt < end }
+            let sets = inPeriod.reduce(0) { total, session in
+                total + session.exercises.filter { $0.mode != .cardio }.reduce(0) { $0 + $1.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.count }
+            }
+            let seconds = inPeriod.reduce(0.0) { total, session in
+                guard let ended = session.endedAt, ended > session.startedAt else { return total }
+                return total + session.duration(at: ended)
+            }
+            buckets.append(TrainingBucket(start: start, workouts: inPeriod.count, sets: sets, volume: inPeriod.reduce(0) { $0 + $1.volume }, seconds: seconds))
+            start = end
+        }
+        return buckets
     }
 
     /// Cardio time in seconds, or distance in meters, per week (or month), from completed sets of cardio

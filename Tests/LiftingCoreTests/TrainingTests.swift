@@ -2965,6 +2965,51 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.activeSession!.exercises.prefix(3).map(\.id), [items[1].id, items[2].id, items[0].id])
     }
 
+    func testLiftBestsRepRecordsAndWeeklyTotalsAgreeWithRecords() throws {
+        var data = TrainingData.starter()
+        data.settings.autoOrder = false
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        func log(_ sets: [(Double, Int, SetKind)], at date: Date) throws {
+            try data.start(routineID: data.routines[0].id, now: date)
+            let item = data.activeSession!.exercises[0]
+            let work = item.sets.indices.filter { item.sets[$0].plan.kind != .warmup }
+            for (n, (weight, reps, kind)) in zip(work, sets) {
+                data.activeSession!.exercises[0].sets[n].weight = weight
+                data.activeSession!.exercises[0].sets[n].reps = reps
+                data.activeSession!.exercises[0].sets[n].plan.kind = kind
+                try data.toggleSet(exerciseID: item.id, setID: item.sets[n].id, now: date)
+            }
+            try data.finish(now: date.addingTimeInterval(3600))
+        }
+        try log([(100, 3, .working), (90, 6, .working), (80, 9, .working)], at: start)
+        // A week later: 105 × 2 and 85 × 10, then a heavier drop that no best or record counts.
+        try log([(105, 2, .working), (85, 10, .working), (120, 1, .drop)], at: start.addingTimeInterval(7 * 86_400))
+        let exerciseID = data.sessions[0].exercises[0].exerciseID
+        let sessions = data.liftSessions(exerciseID: exerciseID)
+        let bests = TrainingData.liftBests(sessions, mode: .strength)
+        XCTAssertEqual(bests.weight?.value, 105); XCTAssertEqual(bests.weight?.sessionID, data.sessions[1].id)
+        XCTAssertEqual(bests.estimatedMax?.value ?? 0, 85 * (1 + 10.0 / 30), accuracy: 0.0001)
+        XCTAssertEqual(bests.estimatedMax?.set?.reps, 10)
+        XCTAssertEqual(bests.volume?.value ?? 0, 100 * 3 + 90 * 6 + 80 * 9, accuracy: 0.0001)
+        XCTAssertEqual(bests.volume?.sessionID, data.sessions[0].id)
+        XCTAssertNil(bests.reps)
+        // The bests are where the records History marks say they are.
+        let records = TrainingData.liftRecords(sessions, exerciseID: exerciseID, mode: .strength)
+        XCTAssertEqual(records.last { $0.kind == .weight }?.sessionID, bests.weight?.sessionID)
+        XCTAssertEqual(records.last { $0.kind == .estimatedMax }?.value ?? 0, bests.estimatedMax?.value ?? 0, accuracy: 0.0001)
+        // Rep records leave the drop out and know their workout.
+        let reps = data.repRecords(exerciseID: exerciseID)
+        XCTAssertEqual(reps.first?.reps, 1); XCTAssertEqual(reps.first?.weight, 105); XCTAssertEqual(reps.first?.sessionID, data.sessions[1].id)
+        // Weekly totals: one workout and an hour in each week, sets without warm-ups.
+        let weeks = data.trainingBuckets(since: start.addingTimeInterval(-86_400), until: start.addingTimeInterval(14 * 86_400), monthly: false)
+        XCTAssertEqual(weeks.reduce(0) { $0 + $1.workouts }, 2)
+        XCTAssertEqual(weeks.reduce(0) { $0 + $1.sets }, data.sessions.reduce(0) { total, session in
+            total + session.exercises.filter { $0.mode != .cardio }.reduce(0) { $0 + $1.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.count }
+        })
+        XCTAssertEqual(weeks.reduce(0) { $0 + $1.seconds }, 7200, accuracy: 0.001)
+        XCTAssertEqual(weeks.reduce(0) { $0 + $1.volume }, data.sessions.reduce(0) { $0 + $1.volume }, accuracy: 0.001)
+    }
+
     func testProgressAnalytics() throws {
         // A deload at 60% stays off the trend; a normal dip does not.
         let day = Date(timeIntervalSince1970: 0)
