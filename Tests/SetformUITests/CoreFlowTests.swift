@@ -70,8 +70,11 @@ final class CoreFlowTests: XCTestCase {
         expect("1 of 19")
         tap("rest.skip")
 
-        // Finish opens the saved workout, which compares it with the last Push day and lists the change from the plan.
+        // The finish sheet times the workout from its start, not from when the screen was first drawn.
         tap("workout.finish")
+        XCTAssertTrue(app.staticTexts["Duration"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["0 s"].exists, "Expected the workout's duration on the finish sheet")
+        // Finish opens the saved workout, which compares it with the last Push day and lists the change from the plan.
         tap("workout.save")
         expect("history.compared")
         expect("Swapped Overhead press for Seated dumbbell press")

@@ -189,16 +189,11 @@ extension AppStore {
         let confirms = field == .reps && data.settings.completesSetOnReps
         let linked = confirms && data.activeSession?.linkTitle(for: exerciseID) != nil
         let previous = previousSet(set, in: item)
-        // What the lifter needs while entering reps or weight: the target and last time's set.
-        let note = field == .reps || field == .weight
-            ? [set.plan.repTarget.map { "Target \(displayTarget($0))" }, previous.map { "Last \(setText($0, mode: item.mode, unit: unit, rpe: false))" }].compactMap { $0 }.joined(separator: " · ")
-            : ""
         return field.edit(value: value, context: "\(item.name), set \(setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes))", unit: unit, mode: item.mode,
             previous: adjacentSetID(id, in: item, offset: -1, field: field).map { other in { self.liveEdit(exerciseID: exerciseID, setID: other, field: field) } },
             next: linked || adjacentSetID(id, in: item, offset: 1, field: field) != nil ? { self.nextLiveEdit(after: id, in: exerciseID, field: field, linked: linked) } : nil,
             // Confirming a rep count logs the set.
             confirm: confirms ? { self.completeIfLogged(exerciseID, id) } : nil,
-            note: note.isEmpty ? nil : note,
             plates: field == .weight ? data.plateSet(for: item.exerciseID).map { plates in { plateLine($0, plates: plates) } } : nil,
             counts: field == .reps ? repChoices(set.plan, last: previous?.reps) : [],
             // Grey on the keypad: the target RPE, or the count a range or AMRAP set will be logged with.
@@ -296,7 +291,7 @@ enum SetField: String {
 
     /// `unit` is the app's (Settings), read through `TrainingData.unit(for:)`.
     func edit(value: Double?, context: String, unit: WeightUnit, mode: ExerciseMode, previous: (() -> NumericEdit?)?, next: (() -> NumericEdit?)?,
-              confirm: (() -> NumericEdit?)? = nil, note: String? = nil, plates: ((Double) -> String?)? = nil, counts: [Int] = [], placeholder: String? = nil,
+              confirm: (() -> NumericEdit?)? = nil, plates: ((Double) -> String?)? = nil, counts: [Int] = [], placeholder: String? = nil,
               save: @escaping (Double?) -> Bool) -> NumericEdit {
         let title: String, step: Double, maximum: Double
         var format = NumericEdit.Format.number
@@ -312,7 +307,7 @@ enum SetField: String {
         case .rest: title = "Rest After Set"; step = 15; maximum = 86400; format = .duration
         case .percent: title = "Percent of Working Set"; step = 5; maximum = 1000
         }
-        return NumericEdit(title: title, context: context, note: note, plates: plates, value: value, placeholder: placeholder, step: step, maximum: maximum, integer: self == .reps, format: format,
+        return NumericEdit(title: title, context: context, plates: plates, value: value, placeholder: placeholder, step: step, maximum: maximum, integer: self == .reps, format: format,
                            presets: self == .rest ? restPresets : counts.map(Double.init), previous: previous, next: next, confirm: confirm, onSave: save)
     }
 }

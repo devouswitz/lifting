@@ -5,9 +5,8 @@ struct NumericEdit: Identifiable {
     enum Format { case number, signed, duration }
     let id = UUID()
     let title: String
+    /// The exercise and set, read by VoiceOver; the keypad shows only the value.
     var context: String? = nil
-    /// One quiet line under the context, such as the set's target and last time's set.
-    var note: String? = nil
     /// For a lift loaded on a bar, the plates for the value being entered, as a second quiet line.
     var plates: ((Double) -> String?)? = nil
     let value: Double?
@@ -92,8 +91,6 @@ struct NumberEditor: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 12) {
-                    if let context = edit.context { Text(context).font(.subheadline).foregroundStyle(.secondary) }
-                    if let note = edit.note { Text(note).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(2).multilineTextAlignment(.center).padding(.top, -6) }
                     if let plates = edit.plates, let line = entry.value.flatMap(plates) {
                         Text(line).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(2).multilineTextAlignment(.center).padding(.top, -6)
                             .accessibilityIdentifier("number.plates")
@@ -103,6 +100,7 @@ struct NumberEditor: View {
                                  next: edit.next.map { destination in { advance(destination, confirming: true) } }).disabled(!entry.isValid)
                     }
                     NumericDisplay(entry: $entry, title: edit.title, placeholder: edit.placeholder)
+                        .accessibilityHint(edit.context ?? "")
                     // A count chip is a whole answer: it is entered and confirmed in one tap.
                     NumericKeys(entry: $entry, step: edit.step, presets: edit.presets, choose: edit.format == .duration ? nil : { value in
                         entry.press(.set(value)); finish()
@@ -125,7 +123,7 @@ struct NumberEditor: View {
             let changed = entry.changed
             if commit(), changed { _ = edit.confirm?() }
         }
-        .modifier(KeypadPresentation(height: (edit.presets.isEmpty ? 540 : 590) + (edit.note == nil ? 0 : 20) + (edit.plates == nil ? 0 : 20)))
+        .modifier(KeypadPresentation(height: (edit.presets.isEmpty ? 540 : 590) + (edit.plates == nil ? 0 : 20)))
     }
     private func commit() -> Bool {
         guard entry.isValid else { return false }
@@ -226,7 +224,6 @@ struct RepValuesEditor: View {
         DraftEditor(valid: valid, changed: !edited.hasSameTarget(as: plan), save: commit) {
             ScrollView {
                 VStack(spacing: 12) {
-                    if let context { Text(context).font(.subheadline).foregroundStyle(.secondary) }
                     Picker("Target", selection: $mode) { ForEach(RepTargetMode.allCases) { Text($0.rawValue).tag($0) } }
                         .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("reps.mode")
                         .onChange(of: mode) { _, value in
@@ -252,7 +249,7 @@ struct RepValuesEditor: View {
                     if mode == .range && !valid { Text("Maximum reps must be at least the minimum.").font(.footnote).foregroundStyle(.red) }
                 }.padding(20)
             }.navigationTitle("Rep Target").inlineTitle()
-        }.modifier(KeypadPresentation(height: (mode == .range ? 580 : 500) + (adjacent == nil ? 0 : 44) + (context == nil ? 0 : 24)))
+        }.modifier(KeypadPresentation(height: (mode == .range ? 580 : 500) + (adjacent == nil ? 0 : 44)))
     }
     private func commit() -> Bool {
         guard valid else { return false }

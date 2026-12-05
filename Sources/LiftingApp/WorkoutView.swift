@@ -13,9 +13,9 @@ struct WorkoutView: View {
     @State private var lifted: LiftedRow?
     @State private var rows = RowFrames()
     @State private var adding = false
-    @State private var finishing = false
-    /// When Finish was tapped: the sheet's duration and the saved workout's end, so the two agree.
-    @State private var finishedAt = Date()
+    /// When Finish was tapped, while the finish sheet is open: its duration and the saved workout's end, so the two
+    /// agree. The sheet is handed it, since a time only the sheet reads would reach it stale.
+    @State private var finishing: FinishTime?
     @State private var discard = false
     @State private var cancelling = false
     @State private var sessionNotes = false
@@ -85,7 +85,7 @@ struct WorkoutView: View {
                 weightEntry = store.weightBeforeLogging(exerciseID: request.exerciseID, setID: request.setID)
                 store.weightRequest = nil
             }
-            .sheet(isPresented: $finishing) { finishSheet }
+            .sheet(item: $finishing) { finishSheet(at: $0.date) }
             .alert("Discard this workout?", isPresented: $cancelling) {
                 Button("Discard Workout", role: .destructive) { store.discard() }
                 Button("Keep Workout", role: .cancel) {}
@@ -138,9 +138,9 @@ struct WorkoutView: View {
         } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Workout options").accessibilityIdentifier("workout.options")
     }
     private var finishButton: some View {
-        Button("Finish") { finishedAt = Date(); finishing = true }.fontWeight(.semibold).primaryButtonStyle().accessibilityIdentifier("workout.finish")
+        Button("Finish") { finishing = FinishTime(date: Date()) }.fontWeight(.semibold).primaryButtonStyle().accessibilityIdentifier("workout.finish")
     }
-    var finishSheet: some View {
+    func finishSheet(at finishedAt: Date) -> some View {
         NavigationStack {
             ThemedForm {
                 if let session = store.workoutSession {
@@ -159,17 +159,17 @@ struct WorkoutView: View {
                     Section("Name") { DeferredTextField(title: "Name", value: session.name, accepts: isValidName) { value in store.editActive { $0.name = value } }.accessibilityIdentifier("finish.name") }
                     Section("Workout note") { DeferredTextField(title: "Note", value: session.notes, axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(3...6) }
                     Section {
-                        Button { store.finish(at: finishedAt); finishing = false } label: { Text("Save Workout").frame(maxWidth: .infinity, minHeight: 26) }.buttonStyle(AccentButtonStyle()).disabled(session.completedSets == 0).accessibilityIdentifier("workout.save")
+                        Button { store.finish(at: finishedAt); finishing = nil } label: { Text("Save Workout").frame(maxWidth: .infinity, minHeight: 26) }.buttonStyle(AccentButtonStyle()).disabled(session.completedSets == 0).accessibilityIdentifier("workout.save")
                             .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                     }
                     Section { Button("Discard Workout", role: .destructive) { discard = true }.frame(maxWidth: .infinity) }
                 }
             }.formStyle(.grouped).navigationTitle("Finish Workout").inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { finishing = false } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { finishing = nil } }
             }
             .alert("Discard this workout?", isPresented: $discard) {
-                Button("Discard Workout", role: .destructive) { finishing = false; store.discard() }
+                Button("Discard Workout", role: .destructive) { finishing = nil; store.discard() }
                 Button("Keep Workout", role: .cancel) {}
             } message: { Text("Logged sets in this workout will not be saved.") }
         }.sheetSize()
@@ -518,4 +518,10 @@ struct CardioTimer: View {
             }
         }
     }
+}
+
+/// The moment Finish was tapped, opening the finish sheet.
+private struct FinishTime: Identifiable {
+    let id = UUID()
+    let date: Date
 }
