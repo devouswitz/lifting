@@ -105,6 +105,7 @@ public struct LiftBests: Equatable, Sendable {
     public var volume: LiftBest?
     /// Most reps in one set, for a bodyweight lift, without assistance.
     public var reps: LiftBest?
+    public init() {}
 }
 
 public extension TrainingData {

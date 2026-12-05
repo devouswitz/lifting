@@ -7,6 +7,7 @@ struct ProgressView: View {
     @Environment(\.palette) private var palette
     @State private var search = ""
     @FocusState private var searching: Bool
+    @State private var detailLiftID: UUID?
     // Every choice here is kept on the device until it is changed.
     /// The range of Muscles, Cardio, and Body Weight.
     @AppStorage("progress.range") private var range = ProgressRange.all
@@ -37,13 +38,14 @@ struct ProgressView: View {
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
-                    Picker("View", selection: $view) { ForEach(ProgressMode.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("progress.view")
+                    Picker("View", selection: $view) { ForEach(ProgressMode.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("progress.view")
                     if view == .exercises {
                         exercises(scroller)
                     } else {
                         VStack(alignment: .leading, spacing: 14) {
                             ProgressRangePicker(range: $range)
                             switch view {
+                            case .weeks: TrainingWeeksView(programID: selectedProgramID, since: range.since, days: range.rawValue)
                             case .muscles: MuscleAnalyticsView(programID: selectedProgramID, since: range.since, days: range.rawValue)
                             case .cardio: CardioProgressView(programID: selectedProgramID, since: range.since, days: range.rawValue)
                             default: BodyWeightView(since: range.since)
@@ -57,6 +59,7 @@ struct ProgressView: View {
         }
         .background(palette.background)
         .navigationTitle("Progress")
+        .navigationDestination(item: $detailLiftID) { ExerciseProgress(exerciseID: $0, programID: selectedProgramID) }
         .onChange(of: selectedProgramID) { _, _ in search = "" }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -92,7 +95,8 @@ extension ProgressView {
                     LiftCard(lift: lift, lifts: history.lifts, history: history, unit: store.data.unit(for: lift.id), programID: selectedProgramID,
                              liftID: Binding(get: { lift.id }, set: { savedLiftID = $0.uuidString }),
                              measure: Binding(get: { measure(for: lift, in: history) }, set: { setMeasure($0, for: lift.id) }),
-                             range: $liftRange, compare: { comparing = true })
+                             range: $liftRange, compare: { comparing = true },
+                             allTime: allPrograms.series(lift.id, metric: measure(for: lift, in: history)))
                 }
             }
             .id(Self.liftCard)
@@ -101,6 +105,9 @@ extension ProgressView {
         }
         if !lifts.isEmpty || !hidden.isEmpty { liftList(lifts, hidden: hidden, history: history, scroller: scroller) }
     }
+
+    /// History over every program: records and bests are judged on it, as History's are.
+    private var allPrograms: ProgressHistory { ProgressHistory.current(store.data, includeHidden: false) }
 
     @ViewBuilder private func liftList(_ lifts: [Exercise], hidden: [Exercise], history: ProgressHistory, scroller: ScrollViewProxy) -> some View {
         let searchable = lifts.count > 15
@@ -111,7 +118,10 @@ extension ProgressView {
             ForEach(shown) { lift in
                 Button { show(lift, scroller) } label: { liftRow(lift, history: history) }
                     .buttonStyle(.plain)
-                    .contextMenu { Button("Hide from Progress", systemImage: "eye.slash") { store.setHiddenFromProgress(lift.id, true) } }
+                    .contextMenu {
+                        Button("Show Details", systemImage: "chart.xyaxis.line") { detailLiftID = lift.id }
+                        Button("Hide from Progress", systemImage: "eye.slash") { store.setHiddenFromProgress(lift.id, true) }
+                    }
                 if lift.id != shown.last?.id { Divider() }
             }
             if !hidden.isEmpty {
@@ -139,7 +149,10 @@ extension ProgressView {
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(lift.name).foregroundStyle(Color.primary)
-                Text(latestSet(lift, history: history, unit: unit)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                // A star when the latest workout set a record, as History marks it.
+                let starred = history.latestSession(lift.id).map { allPrograms.recordSessions(lift.id).contains($0.id) } ?? false
+                Text("\(starred ? Text("★ ").foregroundStyle(palette.best) : Text(""))\(latestSet(lift, history: history, unit: unit))")
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(change.map { changeText($0, metric: measure, unit: unit) ?? "same" } ?? "–")
@@ -412,26 +425,41 @@ private struct LiftCard: View {
     @Binding var liftID: UUID
     @Binding var measure: Metric
     @Binding var range: ProgressRange
-    /// Switches the card to several lifts on one chart.
-    let compare: () -> Void
+    /// Switches the card to several lifts on one chart; nil on the lift's own screen.
+    var compare: (() -> Void)? = nil
+    /// One day's plan of the lift; nil is all of them.
+    var variantID: UUID? = nil
+    /// The lift over all programs, which decides its best, as History's records do.
+    var allTime: LiftSeries? = nil
+    /// On the lift's own screen the title is the lift, so the card has no lift menu and no Details.
+    var standalone = false
 
     var body: some View {
-        let series = history.series(lift.id, metric: measure)
+        let series = history.series(lift.id, variantID: variantID, metric: measure)
         let points = series.points(since: range.since)
         VStack(alignment: .leading, spacing: 16) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) { liftMenu(lines: 1); Spacer(minLength: 0); measureMenu }
-                VStack(alignment: .leading, spacing: 8) { liftMenu(lines: nil); measureMenu }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                latest(series)
-                summary(series, points: points).font(.subheadline)
+            if standalone {
+                HStack(alignment: .firstTextBaseline, spacing: 12) { latest(series); Spacer(minLength: 0); measureMenu }
+                summary(series, points: points).font(.subheadline).padding(.top, -12)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) { liftMenu(lines: 1); Spacer(minLength: 0); measureMenu }
+                    VStack(alignment: .leading, spacing: 8) { liftMenu(lines: nil); measureMenu }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    latest(series)
+                    summary(series, points: points).font(.subheadline)
+                }
             }
             LiftChart(lift: lift, series: series, points: points, range: range, unit: unit, sessions: history.data(for: lift.id).sessions)
-                .id(lift.id)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { rangeChips; Spacer(minLength: 8); details }
-                VStack(alignment: .leading, spacing: 12) { FlowLayout(spacing: 8) { rangeChips }; details }
+                .id("\(lift.id)\(variantID?.uuidString ?? "")")
+            if standalone {
+                FlowLayout(spacing: 8) { rangeChips }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { rangeChips; Spacer(minLength: 8); details }
+                    VStack(alignment: .leading, spacing: 12) { FlowLayout(spacing: 8) { rangeChips }; details }
+                }
             }
         }
         .card(padding: 16)
@@ -439,9 +467,11 @@ private struct LiftCard: View {
 
     private func liftMenu(lines: Int?) -> some View {
         Menu {
-            Button("Compare Lifts", systemImage: "chart.line.uptrend.xyaxis", action: compare)
-                .accessibilityIdentifier("progress.compare")
-            Divider()
+            if let compare {
+                Button("Compare Lifts", systemImage: "chart.line.uptrend.xyaxis", action: compare)
+                    .accessibilityIdentifier("progress.compare")
+                Divider()
+            }
             Picker("Lift", selection: $liftID) { ForEach(lifts) { Text($0.name).tag($0.id) } }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -500,8 +530,10 @@ private struct LiftCard: View {
         } else {
             lead = Text(points.count == 1 ? "One session \(phrase)" : "Too few sessions to compare").foregroundStyle(Color.secondary)
         }
-        guard series.latestIsBest else { return lead }
-        return Text("\(lead)\(Text(" · best ever").foregroundStyle(palette.best))")
+        let record = allTime ?? series
+        guard let best = record.best else { return lead }
+        if best.id == series.latest?.id { return Text("\(lead)\(Text(" · best ever").foregroundStyle(palette.best))") }
+        return Text("\(lead)\(Text(" · best \(measureText(best.value, metric: measure, unit: unit))").foregroundStyle(palette.best))")
     }
 
     private var rangeChips: some View { RangeChips(range: $range) }
@@ -741,7 +773,11 @@ struct ExerciseProgress: View {
     let programID: UUID?
     @State private var selectedVariant: UUID?
     @State private var metric = Metric.weight
-    @AppStorage("progress.detailRange") private var range = ProgressRange.all
+    /// A cardio exercise's range. A lift shares the Progress card's measure and range, so its chart here is the
+    /// card's chart.
+    @AppStorage("progress.detailRange") private var cardioRange = ProgressRange.all
+    @AppStorage("progress.liftMeasures") private var savedMeasures = ""
+    @AppStorage("progress.liftRange") private var liftRange = ProgressRange.quarter
     @State private var variantEditor: Variant?
     @State private var editingExercise = false
     @State private var initialized = false
@@ -762,7 +798,27 @@ struct ExerciseProgress: View {
     }
 
     private var exercise: Exercise? { store.data.exercise(exerciseID) }
+    private var isLift: Bool { exercise.map { $0.mode != .cardio } ?? false }
+    private var range: ProgressRange { isLift ? liftRange : cardioRange }
     private var variants: [Variant] { store.data.variants.filter { $0.exerciseID == exerciseID } }
+    /// History over every program, which records and bests are judged on, as History's are.
+    private var allPrograms: ProgressHistory { ProgressHistory.current(store.data) }
+
+    /// The card's measure for this lift, kept with the Progress card's.
+    private func liftMeasure(_ lift: Exercise, in history: ProgressHistory) -> Metric {
+        let saved = Dictionary(savedMeasures.split(separator: ",").compactMap { pair -> (UUID, Metric)? in
+            let parts = pair.split(separator: "=")
+            guard parts.count == 2, let id = UUID(uuidString: String(parts[0])), let metric = Metric(rawValue: String(parts[1])) else { return nil }
+            return (id, metric)
+        }, uniquingKeysWith: { _, last in last })
+        if let kept = saved[lift.id], history.measures(for: lift).contains(kept) { return kept }
+        return history.defaultMeasure(for: lift)
+    }
+    private func setLiftMeasure(_ metric: Metric, for id: UUID) {
+        var pairs = savedMeasures.split(separator: ",").map(String.init).filter { !$0.hasPrefix(id.uuidString) && store.data.exercise(UUID(uuidString: String($0.prefix(36))) ?? UUID()) != nil }
+        pairs.append("\(id.uuidString)=\(metric.rawValue)")
+        savedMeasures = pairs.sorted().joined(separator: ",")
+    }
     /// One lift, so its own unit.
     private var unit: WeightUnit { store.data.unit(for: exerciseID) }
 
@@ -773,6 +829,10 @@ struct ExerciseProgress: View {
         let sessions = resultSessions(history)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                if isLift, let exercise {
+                    liftCard(exercise, history: history)
+                    records(exercise)
+                } else {
                 VStack(alignment: .leading, spacing: 16) {
                     if availableTracks.count > 1 {
                         trackPicker(availableTracks)
@@ -782,7 +842,7 @@ struct ExerciseProgress: View {
                         Spacer()
                         Text(progressUnit(metric, weightUnit: unit)).font(.subheadline).foregroundStyle(.secondary)
                     }
-                    ProgressRangePicker(range: $range)
+                    ProgressRangePicker(range: $cardioRange)
                     ProgressLineChart(tracks: tracks, metric: metric, unit: unit, height: 260, barMetrics: [.volume, .duration, .distance])
                     if !tracks.isEmpty {
                         Divider()
@@ -790,6 +850,7 @@ struct ExerciseProgress: View {
                     }
                 }
                 .card()
+                }
 
                 repRecords(history)
                 cardioBests(history)
@@ -853,25 +914,78 @@ struct ExerciseProgress: View {
         .sheet(item: $variantEditor) { SavedExerciseEditor(variantID: $0.id).environmentObject(store).sheetSize() }
     }
 
-    /// The heaviest weight lifted for at least 1, 3, 5, 8, 10, and 12 reps, up to the most reps logged.
+    /// The Progress card for this lift, without its lift menu, over the chosen day's plan.
+    @ViewBuilder private func liftCard(_ lift: Exercise, history: ProgressHistory) -> some View {
+        let measure = liftMeasure(lift, in: history)
+        let tracks = history.tracks(exerciseID: exerciseID, metric: measure)
+        let track = tracks.contains { $0.id == selectedVariant } ? selectedVariant : nil
+        VStack(alignment: .leading, spacing: 12) {
+            if tracks.count > 1 { trackPicker(tracks) }
+            LiftCard(lift: lift, lifts: [], history: history, unit: unit, programID: programID, liftID: .constant(lift.id),
+                     measure: Binding(get: { measure }, set: { setLiftMeasure($0, for: lift.id) }), range: $liftRange,
+                     variantID: track, allTime: allPrograms.series(lift.id, variantID: track, metric: measure), standalone: true)
+        }
+    }
+
+    /// The lift's bests, as History's records judge them; each opens the workout that set it.
+    @ViewBuilder private func records(_ lift: Exercise) -> some View {
+        let bests = allPrograms.liftBests(exerciseID)
+        let rows: [(title: String, value: String, detail: String, best: LiftBest)] = [
+            bests.estimatedMax.map { ("Est. 1RM", measureText(unit.display($0.value), metric: .estimatedMax, unit: unit), setDetail($0, lift), $0) },
+            bests.weight.map { (lift.mode == .bodyweight ? "Added weight" : "Top weight", "\(number(unit.display($0.value))) \(unit.rawValue)", setDetail($0, lift), $0) },
+            bests.volume.map { ("Volume", "\(grouped(unit.display($0.value))) \(unit.rawValue)", "\($0.setCount) set\($0.setCount == 1 ? "" : "s") · \(shortDate($0.date))", $0) },
+            bests.reps.map { ("Most reps", "\(Int($0.value))", setDetail($0, lift), $0) },
+        ].compactMap { $0 }
+        if !rows.isEmpty {
+            SectionTitle(title: "Records")
+            VStack(spacing: 0) {
+                ForEach(rows, id: \.title) { row in
+                    recordRow(row.title, value: row.value, detail: row.detail, sessionID: row.best.sessionID, best: row.title == "Est. 1RM")
+                    if row.title != rows.last?.title { Divider() }
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            .background(palette.card, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+            .accessibilityIdentifier("progress.records")
+        }
+    }
+
+    private func setDetail(_ best: LiftBest, _ lift: Exercise) -> String {
+        guard let set = best.set else { return shortDate(best.date) }
+        return "\(setText(weight: set.weight, reps: set.reps, mode: lift.mode, unit: unit)) · \(shortDate(best.date))"
+    }
+
+    private func recordRow(_ title: String, value: String, detail: String, sessionID: UUID, best: Bool = false) -> some View {
+        NavigationLink { SessionDetail(sessionID: sessionID) } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).foregroundStyle(Color.primary)
+                    Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+                Spacer(minLength: 8)
+                Text(value).monospacedDigit().foregroundStyle(best ? palette.best : Color.primary)
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 11).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// The heaviest weight lifted for at least 1, 3, 5, 8, 10, and 12 reps, up to the most reps logged; each opens
+    /// its workout.
     @ViewBuilder private func repRecords(_ history: ProgressHistory) -> some View {
         let records = exercise?.mode == .strength ? history.data(for: exerciseID).repRecords(exerciseID: exerciseID, variantID: selectedVariant) : []
         if !records.isEmpty {
             SectionTitle(title: "Rep records")
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+            VStack(spacing: 0) {
                 ForEach(records, id: \.reps) { record in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(record.reps == 1 ? "1 rep" : "\(record.reps) reps").font(.caption).foregroundStyle(.secondary)
-                        Text("\(number(unit.display(record.weight))) \(unit.rawValue)").font(.headline).lineLimit(1).minimumScaleFactor(0.8)
-                        Text(record.date.formatted(Calendar.current.isDate(record.date, equalTo: .now, toGranularity: .year)
-                                                   ? .dateTime.month(.abbreviated).day() : .dateTime.month(.abbreviated).year()))
-                            .font(.caption2).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                    .background(palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .accessibilityElement(children: .combine)
+                    recordRow(record.reps == 1 ? "1 rep" : "\(record.reps) reps", value: "\(number(unit.display(record.weight))) \(unit.rawValue)",
+                              detail: shortDate(record.date), sessionID: record.sessionID)
+                    if record.reps != records.last?.reps { Divider() }
                 }
             }
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            .background(palette.card, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
         }
     }
 
@@ -939,6 +1053,7 @@ struct ExerciseProgress: View {
         let severalTracks = history.tracks(exerciseID: exerciseID, metric: metric).count > 1
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
+                if allPrograms.recordSessions(exerciseID).contains(session.id) { Image(systemName: "star.fill").font(.caption).foregroundStyle(palette.best).accessibilityLabel("Record") }
                 Text(session.startedAt, format: .dateTime.month(.abbreviated).day().year()).font(.headline)
                 Spacer()
                 Text(store.data.title(for: session)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
@@ -1001,8 +1116,10 @@ enum ProgressRange: Int, CaseIterable, Identifiable {
 }
 
 private enum ProgressMode: String, CaseIterable, Identifiable {
-    case exercises = "Exercises", muscles = "Muscles", cardio = "Cardio", body = "Body Weight"
+    case exercises = "Exercises", weeks = "Weeks", muscles = "Muscles", cardio = "Cardio", body = "Body Weight"
     var id: Self { self }
+    /// Five fit in one row with Body short; the stored value keeps its name, so a kept choice survives.
+    var title: String { self == .body ? "Body" : rawValue }
 }
 
 private struct ProgressRangePicker: View {
@@ -1363,6 +1480,7 @@ private struct ProgressStatistics: View {
     private var recentCache: [Exercise]?
     private var lightCache: [LightKey: Set<UUID>] = [:]
     private var liftRecordCache: [UUID: [LiftRecord]] = [:]
+    private var liftBestsCache: [UUID: LiftBests] = [:]
     private var creditCache: [MuscleCredit]?
     private var effortCache: [UUID: [CardioEffort]] = [:]
     private var cardioCache: [CardioKey: [VolumeBucket]] = [:]
@@ -1372,7 +1490,7 @@ private struct ProgressStatistics: View {
         var lifts: [String] = []
         let metric: Metric, range: ProgressRange
     }
-    private struct SeriesKey: Hashable { let exerciseID: UUID, metric: Metric }
+    private struct SeriesKey: Hashable { let exerciseID: UUID, variantID: UUID?, metric: Metric }
     private struct LightKey: Hashable { let exerciseID: UUID, variantID: UUID?, estimates: Bool }
     private struct CardioKey: Hashable { let since: Date, exerciseID: UUID?, distance: Bool, monthly: Bool }
 
@@ -1513,11 +1631,11 @@ private struct ProgressStatistics: View {
     }
 
     /// A lift's values for one measure: a point per workout across all its tracks, in the lift's own unit.
-    func series(_ exerciseID: UUID, metric: Metric) -> LiftSeries {
-        let key = SeriesKey(exerciseID: exerciseID, metric: metric)
+    func series(_ exerciseID: UUID, variantID: UUID? = nil, metric: Metric) -> LiftSeries {
+        let key = SeriesKey(exerciseID: exerciseID, variantID: variantID, metric: metric)
         if let cached = seriesCache[key] { return cached }
-        let series = LiftSeries(metric: metric, points: points(exerciseID: exerciseID, metric: metric, since: .distantPast, unit: data.unit(for: exerciseID)),
-                                light: lightSessions(exerciseID: exerciseID, metric: metric))
+        let series = LiftSeries(metric: metric, points: points(exerciseID: exerciseID, variantID: variantID, metric: metric, since: .distantPast, unit: data.unit(for: exerciseID)),
+                                light: lightSessions(exerciseID: exerciseID, variantID: variantID, metric: metric))
         seriesCache[key] = series
         return series
     }
@@ -1577,6 +1695,19 @@ private struct ProgressStatistics: View {
         let records = mode == .cardio ? [] : TrainingData.liftRecords(own.liftSessions(exerciseID: exerciseID), exerciseID: exerciseID, mode: mode)
         liftRecordCache[exerciseID] = records
         return records
+    }
+
+    /// The workouts that set a record for the lift, the same ones History stars.
+    func recordSessions(_ exerciseID: UUID) -> Set<UUID> { Set(liftRecords(exerciseID).map(\.sessionID)) }
+
+    /// The lift's all-time bests (`TrainingData.liftBests`).
+    func liftBests(_ exerciseID: UUID) -> LiftBests {
+        if let cached = liftBestsCache[exerciseID] { return cached }
+        let own = data(for: exerciseID)
+        let mode = own.exercise(exerciseID)?.mode ?? .strength
+        let bests = mode == .cardio ? LiftBests() : TrainingData.liftBests(own.liftSessions(exerciseID: exerciseID), mode: mode)
+        liftBestsCache[exerciseID] = bests
+        return bests
     }
 
     // MARK: Muscles and cardio
@@ -1691,4 +1822,106 @@ func loggedExerciseSummary(_ exercise: SessionExercise, unit: WeightUnit) -> Str
         }
         return parts.joined(separator: " · ")
     }.joined(separator: "\n")
+}
+
+/// Workouts, sets, volume, or time trained: a bar per week (per month past four months) with the average, the
+/// period in progress shown but left out of it. Tapping or sliding on a bar shows that period.
+struct TrainingWeeksView: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.colorScheme) private var scheme
+    let programID: UUID?
+    let since: Date
+    /// The range in days; 0 is all of history.
+    let days: Int
+    enum Measure: String, CaseIterable, Identifiable {
+        case workouts = "Workouts", sets = "Sets", volume = "Volume", time = "Time"
+        var id: String { rawValue }
+    }
+    @AppStorage("progress.weeksMeasure") private var measure = Measure.workouts
+    @State private var selectedDate: Date?
+    private var unit: WeightUnit { store.data.settings.unit }
+
+    var body: some View {
+        let monthly = days == 0 || days > 120
+        let buckets = store.data.trainingBuckets(programID: programID, since: since, monthly: monthly)
+        let values = buckets.map(value)
+        // The period in progress is shown but left out of the average, and the headline starts on the last full one.
+        let complete = buckets.count > 1 ? Array(values.dropLast()) : values
+        let selected = selectedDate.flatMap { date in buckets.lastIndex { $0.start <= date } } ?? (buckets.count > 1 ? buckets.count - 2 : 0)
+        let span = (buckets.last?.start ?? .now).timeIntervalSince(buckets.first?.start ?? .now)
+        VStack(alignment: .leading, spacing: 16) {
+            Picker("Measure", selection: $measure) { ForEach(Measure.allCases) { Text($0.rawValue).tag($0) } }
+                .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("weeks.measure")
+            if values.allSatisfy({ $0 == 0 }) {
+                EmptyState(symbol: "calendar", text: "No workouts in this range.", compact: true)
+            } else {
+                let average = complete.reduce(0, +) / Double(max(complete.count, 1))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(text(values[selected])).font(.figure(28)).foregroundStyle(.primary)
+                    Text(caption(buckets, values: values, index: selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
+                    Text("Average \(text(average)) a \(monthly ? "month" : "week")").font(.caption).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine).accessibilityIdentifier("weeks.headline")
+                Chart {
+                    ForEach(Array(buckets.enumerated()), id: \.offset) { index, bucket in
+                        BarMark(x: .value(monthly ? "Month" : "Week", bucket.start, unit: monthly ? .month : .weekOfYear), y: .value(measure.rawValue, values[index]))
+                            .foregroundStyle(progressColor(0, scheme: scheme)).opacity(selectedDate == nil || index == selected ? 1 : 0.45).cornerRadius(3)
+                    }
+                    RuleMark(y: .value("Average", average)).foregroundStyle(Color.secondary).lineStyle(StrokeStyle(lineWidth: 1))
+                }
+                .chartOverlay { proxy in GeometryReader { ChartScrub(proxy: proxy, geometry: $0, date: $selectedDate) } }
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { mark in
+                        AxisGridLine().foregroundStyle(.primary.opacity(0.08))
+                        AxisValueLabel { if let amount = mark.as(Double.self) { Text(axis(amount)) } }
+                    }
+                }
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: monthly && span <= 366 * 86_400 ? .dateTime.month(.abbreviated) : axisDateFormat(span: span)) } }
+                .frame(height: 200)
+                .accessibilityLabel("\(measure.rawValue) by \(monthly ? "month" : "week"), average \(text(average))")
+            }
+        }
+        .onChange(of: since) { _, _ in selectedDate = nil }
+        .onChange(of: measure) { _, _ in selectedDate = nil }
+    }
+
+    private func value(_ bucket: TrainingBucket) -> Double {
+        switch measure {
+        case .workouts: return Double(bucket.workouts)
+        case .sets: return Double(bucket.sets)
+        case .volume: return unit.display(bucket.volume)
+        case .time: return bucket.seconds / 3600
+        }
+    }
+    private func text(_ value: Double) -> String {
+        switch measure {
+        case .workouts: return counted(value, "workout")
+        case .sets: return counted(value, "set")
+        case .volume: return "\(weekShort(value)) \(unit.rawValue)"
+        case .time: return durationText(value * 3600)
+        }
+    }
+    private func axis(_ value: Double) -> String {
+        switch measure {
+        case .volume: return weekShort(value)
+        case .time: return "\(number(value, decimals: 1)) h"
+        default: return number(value, decimals: 1)
+        }
+    }
+    private func counted(_ value: Double, _ noun: String) -> String {
+        let shown = number(value, decimals: 1)
+        return "\(shown) \(noun)\(shown == "1" ? "" : "s")"
+    }
+    private func caption(_ buckets: [TrainingBucket], values: [Double], index: Int, monthly: Bool) -> String {
+        if index == buckets.count - 1, buckets.count > 1 { return monthly ? "This month so far" : "This week so far" }
+        let label = monthly ? buckets[index].start.formatted(.dateTime.month(.wide).year()) : "Week of \(buckets[index].start.formatted(.dateTime.month(.abbreviated).day()))"
+        guard index > 0, values[index - 1] > 0 else { return label }
+        let change = (values[index] - values[index - 1]) / values[index - 1] * 100
+        return "\(label) · \(change >= 0 ? "up" : "down") \(number(abs(change), decimals: 0))% on the \(monthly ? "month" : "week") before"
+    }
+}
+
+/// 48k, 4.8k, or 480.
+private func weekShort(_ value: Double) -> String {
+    value >= 10_000 ? "\(number(value / 1000, decimals: 0))k" : value >= 1000 ? "\(number(value / 1000, decimals: 1))k" : number(value, decimals: 0)
 }
