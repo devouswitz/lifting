@@ -110,8 +110,10 @@ final class AppStore: ObservableObject {
         do {
             try change(&next)
             guard next != data else { return true }
-            // Imported or finished workouts take their body weight from the log.
-            if next.sessions.map(\.id) != data.sessions.map(\.id) { next.refreshSessionBodyWeights() }
+            // Imported, finished, or redated workouts take their body weight from the log.
+            if next.sessions.map(\.id) != data.sessions.map(\.id) || next.sessions.map({ $0.endedAt ?? $0.startedAt }) != data.sessions.map({ $0.endedAt ?? $0.startedAt }) {
+                next.refreshSessionBodyWeights()
+            }
             let workoutChanged = next.activeSession != data.activeSession
             if workoutChanged, next.activeSession != nil { next.activeSession?.lastActivityAt = Date() }
             _ = try next.validated()

@@ -7,10 +7,12 @@ struct NumberRow: View {
     var placeholder = "None"
     var factor: Double = 1
     var integer = false
+    /// Takes a minus sign, for an assisted set's negative added weight.
+    var signed = false
     @State private var focused = false
 
-    init(_ title: String, value: Binding<Double?>, placeholder: String = "None", factor: Double = 1, integer: Bool = false) {
-        self.title = title; _value = value; self.placeholder = placeholder; self.factor = factor; self.integer = integer
+    init(_ title: String, value: Binding<Double?>, placeholder: String = "None", factor: Double = 1, integer: Bool = false, signed: Bool = false) {
+        self.title = title; _value = value; self.placeholder = placeholder; self.factor = factor; self.integer = integer; self.signed = signed
     }
     init(_ title: String, value: Binding<Double>, factor: Double = 1) {
         self.init(title, value: Binding(get: { value.wrappedValue }, set: { if let valueToSave = $0 { value.wrappedValue = valueToSave } }), placeholder: "0", factor: factor)
@@ -21,7 +23,7 @@ struct NumberRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(title).frame(maxWidth: .infinity, alignment: .leading)
-            NumberField(title: title, value: $value, placeholder: placeholder, factor: factor, integer: integer, focused: $focused)
+            NumberField(title: title, value: $value, placeholder: placeholder, factor: factor, integer: integer, signed: signed, focused: $focused)
                 .frame(minWidth: 88, maxWidth: 140)
         }.frame(minHeight: 44).contentShape(Rectangle()).onTapGesture { focused = true }
     }
@@ -33,11 +35,12 @@ struct NumberField: View {
     var placeholder = "None"
     var factor: Double = 1
     var integer = false
+    var signed = false
     @Binding var focused: Bool
     @State private var text = ""
 
     var body: some View {
-        NativeNumberInput(text: $text, focused: $focused, title: title, placeholder: placeholder, integer: integer)
+        NativeNumberInput(text: $text, focused: $focused, title: title, placeholder: placeholder, integer: integer, signed: signed)
             .frame(minHeight: 44)
             .onAppear { sync() }
             .onChange(of: value) { _, _ in if !focused { sync() } }
@@ -45,7 +48,7 @@ struct NumberField: View {
                 if new == (value.map { number($0 / factor, decimals: 3) } ?? "") { return }
                 if new.isEmpty { value = nil }
                 else if let parsed = Double(new.replacingOccurrences(of: ",", with: ".")), parsed.isFinite,
-                        parsed >= 0, (parsed * factor).isFinite, !integer || parsed.rounded() == parsed {
+                        signed || parsed >= 0, (parsed * factor).isFinite, !integer || parsed.rounded() == parsed {
                     value = parsed * factor
                 }
             }
@@ -63,6 +66,7 @@ struct NativeNumberInput: UIViewRepresentable {
     let title: String
     let placeholder: String
     let integer: Bool
+    var signed = false
     var large = false
 
     func makeUIView(context: Context) -> UITextField {
@@ -71,7 +75,8 @@ struct NativeNumberInput: UIViewRepresentable {
         field.textAlignment = .right
         field.font = .preferredFont(forTextStyle: large ? .largeTitle : .body)
         field.adjustsFontForContentSizeCategory = true
-        field.keyboardType = integer ? .numberPad : .decimalPad
+        // The number pads have no minus key.
+        field.keyboardType = signed ? .numbersAndPunctuation : integer ? .numberPad : .decimalPad
         field.clearButtonMode = .whileEditing
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
@@ -103,7 +108,7 @@ struct NativeNumberInput: UIViewRepresentable {
         func textField(_ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString replacement: String) -> Bool {
             guard let range = Range(range, in: field.text ?? "") else { return false }
             let proposed = (field.text ?? "").replacingCharacters(in: range, with: replacement)
-            return validNumericText(proposed, integer: parent.integer)
+            return validNumericText(proposed, integer: parent.integer, signed: parent.signed)
         }
     }
 }
@@ -116,6 +121,7 @@ struct NativeNumberInput: NSViewRepresentable {
     let title: String
     let placeholder: String
     let integer: Bool
+    var signed = false
     var large = false
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField()
@@ -144,7 +150,7 @@ struct NativeNumberInput: NSViewRepresentable {
         }
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
-            if validNumericText(field.stringValue, integer: parent.integer) { parent.text = field.stringValue }
+            if validNumericText(field.stringValue, integer: parent.integer, signed: parent.signed) { parent.text = field.stringValue }
             else { field.stringValue = parent.text }
         }
         func controlTextDidEndEditing(_ notification: Notification) { parent.focused = false }
@@ -152,7 +158,9 @@ struct NativeNumberInput: NSViewRepresentable {
 }
 #endif
 
-private func validNumericText(_ text: String, integer: Bool) -> Bool {
-    text.count <= 14 && text.allSatisfy { "0123456789".contains($0) || (!integer && ".,".contains($0)) }
-        && text.filter { ".,".contains($0) }.count <= 1
+/// Digits, one decimal separator unless whole numbers, and for a signed field one leading minus.
+private func validNumericText(_ text: String, integer: Bool, signed: Bool = false) -> Bool {
+    let digits = signed && text.hasPrefix("-") ? String(text.dropFirst()) : text
+    return text.count <= 14 && digits.allSatisfy { "0123456789".contains($0) || (!integer && ".,".contains($0)) }
+        && digits.filter { ".,".contains($0) }.count <= 1
 }
