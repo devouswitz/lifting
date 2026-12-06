@@ -588,7 +588,8 @@ private struct LiftChart: View {
     private var valueDomain: ClosedRange<Double> {
         let values = points.map(\.value)
         let low = values.min() ?? 0, high = values.max() ?? 1
-        let padding = max((high - low) * 0.2, max(abs(high) * 0.05, 1))
+        // At least a pound, kilogram, or rep of room either side; a body weight ratio moves in hundredths.
+        let padding = max((high - low) * 0.2, max(abs(high) * 0.05, series.metric == .bodyWeightRatio ? 0.05 : 1))
         // Assisted bodyweight loads go below zero.
         return (low < 0 ? low - padding : max(0, low - padding))...(high + padding)
     }
@@ -1221,9 +1222,11 @@ private struct ProgressLineChart: View {
         if bars { return 0...max((values.max() ?? 1) * 1.1, 1) }
         let low = values.min() ?? 0
         let high = values.max() ?? 1
-        let padding = max((high - low) * 0.15, max(abs(high) * 0.05, 1))
+        // A body weight ratio moves in hundredths, so it takes its room in hundredths too.
+        let ratio = metric == .bodyWeightRatio
+        let padding = max((high - low) * 0.15, max(abs(high) * 0.05, ratio ? 0.05 : 1))
         // Assisted bodyweight loads go below zero.
-        return (low < 0 ? low - padding : max(0, low - padding))...max(high + padding, 1)
+        return (low < 0 ? low - padding : max(0, low - padding))...(ratio ? high + padding : max(high + padding, 1))
     }
     private var domainLength: TimeInterval { dateDomain.upperBound.timeIntervalSince(dateDomain.lowerBound) }
     /// Times of day only when every point falls within one day; otherwise days, or months once past a year.
