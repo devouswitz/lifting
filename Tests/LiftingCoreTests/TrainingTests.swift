@@ -3026,12 +3026,15 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(records.map(\.weight), [100, 90, 80])
         XCTAssertEqual(data.topSets(exerciseID: item.exerciseID).map(\.weight), [100])
 
-        // Weekly volume keeps empty weeks and adds up to the muscle totals.
-        let weeks = data.volumeBuckets(since: start.addingTimeInterval(-14 * 86_400), until: start.addingTimeInterval(7 * 86_400), monthly: false)
+        // Weekly volume adds up to the muscle totals and keeps empty weeks after the first workout, but starts at
+        // the first workout's week rather than at a range that reaches back before it.
+        let weeks = data.volumeBuckets(since: start.addingTimeInterval(-14 * 86_400), until: start.addingTimeInterval(15 * 86_400), monthly: false)
+        XCTAssertEqual(weeks.first?.start, Calendar.current.dateInterval(of: .weekOfYear, for: start)?.start)
         XCTAssertTrue(weeks.count >= 3)
         let logged: Double = 100 * 3 + 90 * 6 + 80 * 9
         XCTAssertEqual(weeks.reduce(0) { $0 + $1.volume }, logged, accuracy: 0.001)
-        XCTAssertTrue(weeks.contains { $0.volume == 0 })
+        XCTAssertTrue(weeks.dropFirst().contains { $0.volume == 0 })
+        XCTAssertEqual(data.volumeBuckets(since: start.addingTimeInterval(-400 * 86_400), until: start.addingTimeInterval(86_400), monthly: true).count, 1)
 
         // The body-weight trend averages the week up to each weigh-in.
         data.bodyWeights = [80, 82, 81].enumerated().map { BodyWeightEntry(date: start.addingTimeInterval(Double($0.offset) * 86_400), kilograms: $0.element) }

@@ -242,11 +242,13 @@ public extension Array where Element == MuscleCredit {
         return result.values.sorted { $0.directSets == $1.directSets ? $0.name < $1.name : $0.directSets > $1.directSets }
     }
 
-    /// Calendar weeks, or months when `monthly`, from the one holding `since` (or the first credit) to the one
-    /// in progress at `until`. Each counts its whole length, so the first bar is never a partial week. Empty
-    /// periods are kept so gaps show. `muscle` nil is every muscle.
+    /// Calendar weeks, or months when `monthly`, from the one holding `since` or the first credit, whichever is
+    /// later, to the one in progress at `until`. Each counts its whole length, so the first bar is never a partial
+    /// week. Empty periods between workouts are kept so gaps show; none come before the first workout, so a year's
+    /// range for a lifter who started in October holds no empty months to pull the average down. `muscle` nil is
+    /// every muscle.
     func buckets(muscle: String?, since: Date, until: Date, monthly: Bool, calendar: Calendar) -> [MuscleBucket] {
-        let first = since == .distantPast ? self.first?.date ?? until : since
+        let first = Swift.max(since, self.first?.date ?? until)
         let unit: Calendar.Component = monthly ? .month : .weekOfYear
         guard var start = calendar.dateInterval(of: unit, for: first)?.start else { return [] }
         var buckets: [MuscleBucket] = []

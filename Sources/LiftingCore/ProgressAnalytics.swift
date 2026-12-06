@@ -126,7 +126,8 @@ public extension TrainingData {
                 .flatMap(\.sets).filter { $0.completedAt != nil && $0.plan.kind != .warmup }
                 .reduce(0.0) { $0 + ((distance ? $1.meters : $1.seconds) ?? 0) })
         }.filter { $0.amount > 0 }
-        let first = since == .distantPast ? cardio.map(\.date).min() ?? until : since
+        // No empty periods before the first cardio, as with muscle volume.
+        let first = max(since, cardio.map(\.date).min() ?? until)
         let unit: Calendar.Component = monthly ? .month : .weekOfYear
         guard var start = calendar.dateInterval(of: unit, for: first)?.start else { return [] }
         var buckets: [VolumeBucket] = []

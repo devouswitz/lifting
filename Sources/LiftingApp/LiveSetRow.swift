@@ -188,16 +188,14 @@ extension AppStore {
         }
         let confirms = field == .reps && data.settings.completesSetOnReps
         let linked = confirms && data.activeSession?.linkTitle(for: exerciseID) != nil
-        let previous = previousSet(set, in: item)
         return field.edit(value: value, context: "\(item.name), set \(setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes))", unit: unit, mode: item.mode,
             previous: adjacentSetID(id, in: item, offset: -1, field: field).map { other in { self.liveEdit(exerciseID: exerciseID, setID: other, field: field) } },
             next: linked || adjacentSetID(id, in: item, offset: 1, field: field) != nil ? { self.nextLiveEdit(after: id, in: exerciseID, field: field, linked: linked) } : nil,
             // Confirming a rep count logs the set.
             confirm: confirms ? { self.completeIfLogged(exerciseID, id) } : nil,
             plates: field == .weight ? data.plateSet(for: item.exerciseID).map { plates in { plateLine($0, plates: plates) } } : nil,
-            counts: field == .reps ? repChoices(set.plan, last: previous?.reps) : [],
             // Grey on the keypad: the target RPE, or the count a range or AMRAP set will be logged with.
-            placeholder: field == .rpe ? set.plan.rpe.map { number($0) } : field == .reps ? fillCount(set, in: item).map(String.init) : nil
+            base: field == .rpe ? set.plan.rpe : field == .reps ? fillCount(set, in: item).map(Double.init) : nil
         ) { newValue in
             self.perform { data in
                 switch field {
@@ -251,8 +249,6 @@ extension AppStore {
     }
 }
 
-/// One-tap counts on the reps keypad: each count in a range (six at most, around last time's count), or for
-/// AMRAP the goal, or last time's count without one, and the three above it. None for an exact target.
 /// The plates on each side for a weight on the keypad, in the display unit: "45 + 10 + 5 per side", "Bar only", or
 /// what the plates make when they cannot make it, "25 per side makes 95 lb, not 97.5". Nothing under the bar.
 func plateLine(_ value: Double, plates: PlateSet) -> String? {
@@ -260,16 +256,6 @@ func plateLine(_ value: Double, plates: PlateSet) -> String? {
     let side = loading.plates.isEmpty ? "Bar only" : loading.plates.map { number($0, decimals: 2) }.joined(separator: " + ") + " per side"
     if loading.exact { return side }
     return "\(side) makes \(number(value - loading.short, decimals: 2)) \(plates.unit.rawValue), not \(number(value, decimals: 2))"
-}
-
-func repChoices(_ plan: SetPlan, last: Int?) -> [Int] {
-    if let range = plan.repRange {
-        guard range.count > 6 else { return Array(range) }
-        let start = min(max(range.lowerBound, (last ?? range.lowerBound) - 2), range.upperBound - 5)
-        return Array(start...(start + 5))
-    }
-    guard plan.amrap, let base = plan.reps ?? last else { return [] }
-    return Array(base...(base + 3))
 }
 
 /// A value in a set row. Workouts and saved days share each field's keypad.
@@ -291,7 +277,7 @@ enum SetField: String {
 
     /// `unit` is the app's (Settings), read through `TrainingData.unit(for:)`.
     func edit(value: Double?, context: String, unit: WeightUnit, mode: ExerciseMode, previous: (() -> NumericEdit?)?, next: (() -> NumericEdit?)?,
-              confirm: (() -> NumericEdit?)? = nil, plates: ((Double) -> String?)? = nil, counts: [Int] = [], placeholder: String? = nil,
+              confirm: (() -> NumericEdit?)? = nil, plates: ((Double) -> String?)? = nil, base: Double? = nil,
               save: @escaping (Double?) -> Bool) -> NumericEdit {
         let title: String, step: Double, maximum: Double
         var format = NumericEdit.Format.number
@@ -307,8 +293,8 @@ enum SetField: String {
         case .rest: title = "Rest After Set"; step = 15; maximum = 86400; format = .duration
         case .percent: title = "Percent of Working Set"; step = 5; maximum = 1000
         }
-        return NumericEdit(title: title, context: context, plates: plates, value: value, placeholder: placeholder, step: step, maximum: maximum, integer: self == .reps, format: format,
-                           presets: self == .rest ? restPresets : counts.map(Double.init), previous: previous, next: next, confirm: confirm, onSave: save)
+        return NumericEdit(title: title, context: context, plates: plates, value: value, base: base, step: step, maximum: maximum, integer: self == .reps, format: format,
+                           presets: self == .rest ? restPresets : [], previous: previous, next: next, confirm: confirm, onSave: save)
     }
 }
 

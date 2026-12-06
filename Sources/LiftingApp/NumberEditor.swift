@@ -10,17 +10,17 @@ struct NumericEdit: Identifiable {
     /// For a lift loaded on a bar, the plates for the value being entered, as a second quiet line.
     var plates: ((Double) -> String?)? = nil
     let value: Double?
-    /// Shown in grey while the value is empty, such as a target RPE.
-    var placeholder: String? = nil
+    /// Shown in grey while the value is empty, such as a target RPE; a step key starts from it.
+    var base: Double? = nil
     let step: Double
     let maximum: Double
     var integer = false
     var format = Format.number
-    /// One-tap choices: durations in seconds, or counts.
+    /// One-tap durations, in seconds.
     var presets: [Double] = []
     var previous: (() -> NumericEdit?)? = nil
     var next: (() -> NumericEdit?)? = nil
-    /// Runs after an entry is confirmed: the checkmark, a count chip, Next Set, or a changed value dismissed by swipe.
+    /// Runs after an entry is confirmed: the checkmark, Next Set, or a changed value dismissed by swipe.
     /// It can return a keypad to go on to, such as the weight a set still needs before it is logged.
     var confirm: (() -> NumericEdit?)? = nil
     let onSave: (Double?) -> Bool
@@ -99,12 +99,9 @@ struct NumberEditor: View {
                         SetSteps(previous: edit.previous.map { destination in { advance(destination, confirming: false) } },
                                  next: edit.next.map { destination in { advance(destination, confirming: true) } }).disabled(!entry.isValid)
                     }
-                    NumericDisplay(entry: $entry, title: edit.title, placeholder: edit.placeholder)
+                    NumericDisplay(entry: $entry, title: edit.title, placeholder: edit.base.map { number($0) })
                         .accessibilityHint(edit.context ?? "")
-                    // A count chip is a whole answer: it is entered and confirmed in one tap.
-                    NumericKeys(entry: $entry, step: edit.step, presets: edit.presets, choose: edit.format == .duration ? nil : { value in
-                        entry.press(.set(value)); finish()
-                    })
+                    NumericKeys(entry: $entry, step: edit.step, presets: edit.presets, base: edit.base)
                 }.padding(20)
             }.navigationTitle(edit.title).inlineTitle()
                 .toolbar {
@@ -319,7 +316,7 @@ struct LoadRuleEditor: View {
                     case .fixed: NumericDisplay(entry: $entry, title: "Weight (\(unit.rawValue))")
                     case .none: EmptyView()
                     }
-                    if plan.load != .none { NumericKeys(entry: $entry, step: plan.load == .percent || unit == .lb ? 5 : 2.5) }
+                    if plan.load != .none { NumericKeys(entry: $entry, step: plan.load == .percent || unit == .lb ? 5 : 2.5, base: plan.load == .working ? suggestedWeight.map { unit.display($0) } : nil) }
                 }.padding(20)
             }.navigationTitle("Weight Settings").inlineTitle()
         }
@@ -363,19 +360,18 @@ private struct NumericKeys: View {
     @Binding var entry: KeypadValue
     let step: Double
     var presets: [Double] = []
-    /// Takes a preset as the answer, instead of only filling it in.
-    var choose: ((Double) -> Void)? = nil
+    /// The grey value shown while the entry is empty: a step key starts from it, so −1 on a grey 12 enters 11.
+    var base: Double? = nil
     private var duration: Bool { if case .duration = entry { return true }; return false }
     var body: some View {
         VStack(spacing: 10) {
             if !presets.isEmpty {
-                // Durations in the Rest color; counts in the Action color, like the step keys.
-                let role: ColorRole = duration ? .rest : .action
+                let role: ColorRole = .rest
                 HStack(spacing: 6) {
                     ForEach(presets, id: \.self) { value in
                         // The value on the display is the chosen one, filled.
                         let chosen = entry.value.map { abs($0 - value) < 0.001 } ?? false
-                        Button { if let choose { choose(value) } else { entry.press(.set(value)) } } label: {
+                        Button { entry.press(.set(value)) } label: {
                             Text(duration ? clockText(value) : number(value))
                                 .font(.subheadline.weight(.semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
                                 .foregroundStyle(chosen ? palette.on(role) : palette.color(role))
@@ -386,7 +382,9 @@ private struct NumericKeys: View {
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 2 : 4), spacing: 8) {
                 ForEach([-2.0, -1, 1, 2], id: \.self) { multiplier in
-                    Button { entry.press(.adjust(step * multiplier)) } label: {
+                    Button {
+                        if entry.text.isEmpty, let base { entry.press(.set(base + step * multiplier)) } else { entry.press(.adjust(step * multiplier)) }
+                    } label: {
                         Text("\(multiplier > 0 ? "+" : "−")\(duration ? clockText(step * abs(multiplier)) : number(step * abs(multiplier)))")
                             .font(.subheadline.weight(.semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
                             .frame(maxWidth: .infinity, minHeight: 44)
