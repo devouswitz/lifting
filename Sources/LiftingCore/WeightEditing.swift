@@ -170,7 +170,8 @@ public extension TrainingData {
     /// and rest. Inherited weights stay inherited, so later edits to the first set still flow down.
     /// The day the workout came from takes the exercise too: one swapped in replaces the planned exercise in the
     /// day, as a swap for future sessions does, and one added today joins the day after the planned exercises
-    /// before it.
+    /// before it. A planned exercise taken out of the workout and added again is already in the day: it takes its
+    /// own place back rather than a second one.
     mutating func saveSessionPlan(_ exerciseID: UUID) throws {
         guard let item = activeSession?.exercises.first(where: { $0.id == exerciseID }),
               let index = variants.firstIndex(where: { $0.id == item.variantID }) else {
@@ -182,10 +183,22 @@ public extension TrainingData {
             } else {
                 let exercises = activeSession!.exercises
                 let position = exercises.firstIndex { $0.id == exerciseID } ?? exercises.count
-                let before = exercises.prefix(position).compactMap(\.slotID).last.flatMap { id in routines[r].slots.firstIndex { $0.id == id } }
-                let slot = RoutineSlot(variantID: item.variantID)
-                routines[r].slots.insert(slot, at: before.map { $0 + 1 } ?? 0)
-                if let e = activeSession!.exercises.firstIndex(where: { $0.id == exerciseID }) { activeSession!.exercises[e].slotID = slot.id }
+                let held = Set(exercises.compactMap(\.slotID))
+                let slotID: UUID
+                if let own = routines[r].slots.first(where: { $0.variantID == item.variantID && !held.contains($0.id) }) {
+                    slotID = own.id
+                    // Back in the workout, so History no longer lists it as left out.
+                    if let listed = activeSession!.removedExercises?.lastIndex(of: item.name) {
+                        activeSession!.removedExercises!.remove(at: listed)
+                        if activeSession!.removedExercises!.isEmpty { activeSession!.removedExercises = nil }
+                    }
+                } else {
+                    let before = exercises.prefix(position).compactMap(\.slotID).last.flatMap { id in routines[r].slots.firstIndex { $0.id == id } }
+                    let slot = RoutineSlot(variantID: item.variantID)
+                    routines[r].slots.insert(slot, at: before.map { $0 + 1 } ?? 0)
+                    slotID = slot.id
+                }
+                if position < exercises.count { activeSession!.exercises[position].slotID = slotID }
             }
         }
         variants[index].sets = item.sets.map { set in

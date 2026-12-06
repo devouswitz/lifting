@@ -4716,4 +4716,34 @@ extension TrainingTests {
         XCTAssertEqual(after.dayTemplates.map(\.id), merged.dayTemplates.map(\.id).filter { $0 != removed })
         XCTAssertEqual(left.records, right.records)
     }
+
+    func testSaveToPlanDoesNotRepeatAPlannedExerciseTakenOutAndAddedAgain() throws {
+        var data = TrainingData.starter()
+        let dayID = data.activeProgram!.dayIDs[0]
+        try data.start(routineID: dayID)
+        let planned = data.routine(dayID)!.slots
+        let first = data.activeSession!.exercises[0]
+        // The day's first exercise is removed, then added again from the picker; it comes back on the day's plan.
+        data.removeSessionExercise(first.id)
+        try data.addExerciseToSession(first.exerciseID)
+        let again = data.activeSession!.exercises.last!
+        XCTAssertEqual(again.variantID, first.variantID)
+        try data.setLoggedWeight(70, exerciseID: again.id, setID: again.sets.first { $0.plan.kind != .warmup }!.id)
+        try data.saveSessionPlan(again.id)
+        // The day still has it once, in its place, with today's weight.
+        let day = data.routine(dayID)!
+        XCTAssertEqual(day.slots.map(\.id), planned.map(\.id))
+        XCTAssertEqual(day.slots.map(\.variantID), planned.map(\.variantID))
+        XCTAssertEqual(data.variant(first.variantID)?.workingWeight, 70)
+        // It is the planned exercise again, so History lists it as neither added nor left out.
+        XCTAssertEqual(data.activeSession!.exercises.last!.slotID, planned[0].id)
+        XCTAssertTrue(data.activeSession!.planChanges.added.isEmpty)
+        XCTAssertTrue(data.activeSession!.planChanges.removed.isEmpty)
+        // Done a second time in the workout while the first is still there, it is a second exercise in the day.
+        try data.addExerciseToSession(first.exerciseID)
+        let second = data.activeSession!.exercises.last!
+        try data.saveSessionPlan(second.id)
+        XCTAssertEqual(data.routine(dayID)!.slots.count, planned.count + 1)
+        XCTAssertNoThrow(try data.validated())
+    }
 }
