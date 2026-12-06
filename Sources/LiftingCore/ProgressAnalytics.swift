@@ -119,14 +119,20 @@ public extension TrainingData {
 
     /// Cardio time in seconds, or distance in meters, per week (or month), from completed sets of cardio
     /// exercises. Each period counts its whole length, so the first bar is never a partial week. Empty
-    /// periods are kept so gaps show. `exerciseID` limits it to one exercise.
+    /// periods are kept so gaps show. `exerciseID` limits the amounts to one exercise; the periods are the
+    /// same for every exercise, so one exercise's bars stack on another's.
     func cardioBuckets(programID: UUID? = nil, since: Date, until: Date = .now, exerciseID: UUID? = nil, distance: Bool, monthly: Bool, calendar: Calendar = .current) -> [VolumeBucket] {
-        let cardio = sessions(inProgram: programID).filter { $0.skipped != true }.map { session in
-            (date: session.startedAt, amount: session.exercises.filter { $0.mode == .cardio && (exerciseID == nil || $0.exerciseID == exerciseID) }
-                .flatMap(\.sets).filter { $0.completedAt != nil && $0.plan.kind != .warmup }
-                .reduce(0.0) { $0 + ((distance ? $1.meters : $1.seconds) ?? 0) })
-        }.filter { $0.amount > 0 }
-        // No empty periods before the first cardio, as with muscle volume.
+        let cardio = sessions(inProgram: programID).filter { $0.skipped != true }.map { session -> (date: Date, all: Double, amount: Double) in
+            var all = 0.0, amount = 0.0
+            for item in session.exercises where item.mode == .cardio {
+                let logged = item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.reduce(0.0) { $0 + ((distance ? $1.meters : $1.seconds) ?? 0) }
+                all += logged
+                if exerciseID == nil || item.exerciseID == exerciseID { amount += logged }
+            }
+            return (session.startedAt, all, amount)
+        }.filter { $0.all > 0 }
+        // No empty periods before the first cardio of any exercise, as muscle volume starts at the first workout
+        // whichever muscle is shown.
         let first = max(since, cardio.map(\.date).min() ?? until)
         let unit: Calendar.Component = monthly ? .month : .weekOfYear
         guard var start = calendar.dateInterval(of: unit, for: first)?.start else { return [] }

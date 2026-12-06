@@ -4654,4 +4654,32 @@ extension TrainingTests {
         XCTAssertTrue(fresh.exercises.allSatisfy { $0.unit == nil })
         XCTAssertEqual(fresh.variants.first { fresh.exercise($0.exerciseID)?.name == data.exercise(rowID)!.name }?.rounding, WeightUnit.lb.defaultRounding)
     }
+
+    func testCardioBarsOfEachExerciseStartOnTheSamePeriod() throws {
+        // Run from the first week, Row first done three weeks later.
+        var data = TrainingData()
+        let run = Exercise(name: "Run", mode: .cardio), row = Exercise(name: "Row", mode: .cardio)
+        data.exercises = [run, row]
+        data.variants = [run, row].map { Variant.standard(for: $0, label: "Cardio") }
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func log(_ index: Int, day: Int, meters: Double) {
+            var item = SessionExercise(variant: data.variants[index], exercise: data.exercises[index])
+            let at = start.addingTimeInterval(Double(day) * 86_400)
+            item.sets[0].meters = meters; item.sets[0].completedAt = at
+            data.sessions.append(Session(name: "Cardio", startedAt: at, endedAt: at.addingTimeInterval(1800), exercises: [item]))
+        }
+        log(0, day: 0, meters: 5000); log(0, day: 7, meters: 6000); log(1, day: 21, meters: 2000); log(0, day: 28, meters: 7000)
+        XCTAssertNoThrow(try data.validated())
+        let until = start.addingTimeInterval(29 * 86_400)
+        for (since, monthly) in [(Date.distantPast, false), (start.addingTimeInterval(-60 * 86_400), false), (Date.distantPast, true)] {
+            func buckets(_ id: UUID?) -> [VolumeBucket] { data.cardioBuckets(since: since, until: until, exerciseID: id, distance: true, monthly: monthly) }
+            let all = buckets(nil), runs = buckets(run.id), rows = buckets(row.id)
+            // Progress stacks one exercise's bars on another's, period by period, so each starts where all cardio does.
+            XCTAssertEqual(runs.map(\.start), all.map(\.start))
+            XCTAssertEqual(rows.map(\.start), all.map(\.start))
+            XCTAssertEqual(zip(runs, rows).map { $0.volume + $1.volume }, all.map(\.volume))
+            XCTAssertEqual(all.first?.start, Calendar.current.dateInterval(of: monthly ? .month : .weekOfYear, for: start)?.start)
+            XCTAssertEqual(rows.reduce(0) { $0 + $1.volume }, 2000)
+        }
+    }
 }
