@@ -4682,4 +4682,38 @@ extension TrainingTests {
             XCTAssertEqual(rows.reduce(0) { $0 + $1.volume }, 2000)
         }
     }
+
+    func testSyncKeepsThisDevicesOrderOfProgramsAndSavedDays() throws {
+        // Programs and saved days are listed in the order the lifter put them in.
+        var a = TrainingData.starter()
+        for name in ["Strength", "Hypertrophy", "Deload", "Travel"] { try a.createProgram(name: name) }
+        a.programs.reverse()
+        try a.reorderTemplates(a.dayTemplates.map(\.id).reversed())
+        a.warmupPresets = ["Heavy", "Light", "Quick", "Long"].map { WarmupPreset(name: $0, sets: WarmupPreset.standard.sets.map { plan in var copy = plan; copy.id = UUID(); return copy }) }
+        for name in ["Back-off", "Pause", "Tempo", "Cluster"] { try a.saveSetType(CustomSetType(name: name, badge: String(name.prefix(1)))) }
+        var left = DeviceSyncState()
+        try left.capture(a)
+        // A sync with nothing new from other devices changes nothing here.
+        XCTAssertEqual(try left.merge([], into: a), a)
+        // Another device adds a program and a saved day; here they follow the ones already listed.
+        var b = TrainingData(), right = DeviceSyncState()
+        b = try right.merge([left], into: b)
+        let added = try b.createProgram(name: "From the other phone")
+        b.routines.append(Routine(name: "Other phone's day"))
+        try right.capture(b)
+        let merged = try left.merge([right], into: a)
+        XCTAssertEqual(merged.programs.map(\.id), a.programs.map(\.id) + [added])
+        XCTAssertEqual(merged.dayTemplates.dropLast().map(\.id), a.dayTemplates.map(\.id))
+        XCTAssertEqual(merged.dayTemplates.last?.name, "Other phone's day")
+        XCTAssertEqual(merged.exercises.map(\.id), a.exercises.map(\.id))
+        XCTAssertEqual(merged.variants.map(\.id), a.variants.map(\.id))
+        XCTAssertEqual(merged.warmupPresets.map(\.id), a.warmupPresets.map(\.id))
+        XCTAssertEqual(merged.customSetTypes.map(\.id), a.customSetTypes.map(\.id))
+        // A day deleted on the other device goes, and the rest keep their places.
+        let removed = a.dayTemplates[1].id
+        b.removeDay(removed); try right.capture(b)
+        let after = try left.merge([right], into: merged)
+        XCTAssertEqual(after.dayTemplates.map(\.id), merged.dayTemplates.map(\.id).filter { $0 != removed })
+        XCTAssertEqual(left.records, right.records)
+    }
 }

@@ -108,8 +108,24 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         // atomically instead of discarding a workout or silently repairing history.
         do { result = try result.validated() }
         catch { throw TrainingError.invalid("Sync needs review because devices edited related records. All device copies and local data were preserved.") }
+        // Records are read in key order, so every device settles the steps above the same way. The lists then
+        // go back to this device's order, which is the order the lifter arranged programs and saved days in;
+        // records new to this device follow.
+        result.exercises = Self.ordered(result.exercises, like: local.exercises, by: \.id)
+        result.variants = Self.ordered(result.variants, like: local.variants, by: \.id)
+        result.routines = Self.ordered(result.routines, like: local.routines, by: \.id)
+        result.programs = Self.ordered(result.programs, like: local.programs, by: \.id)
+        result.warmupPresets = Self.ordered(result.warmupPresets, like: local.warmupPresets, by: \.id)
+        result.customSetTypes = Self.ordered(result.customSetTypes, like: local.customSetTypes, by: \.id)
+        result.historyImports = Self.ordered(result.historyImports, like: local.historyImports, by: \.sourceVariantID)
         self = next
         return result
+    }
+    /// `merged` with the records `local` has in `local`'s order, and the rest after them in the order they came.
+    private static func ordered<T>(_ merged: [T], like local: [T], by id: (T) -> UUID) -> [T] {
+        let place = Dictionary(local.enumerated().map { (id($0.element), $0.offset) }, uniquingKeysWith: { first, _ in first })
+        let known = merged.filter { place[id($0)] != nil }.sorted { place[id($0)]! < place[id($1)]! }
+        return known + merged.filter { place[id($0)] == nil }
     }
     /// A replica larger than other devices read is refused here, before it is written.
     public func encoded(limit: Int = LocalRepository.sizeLimit) throws -> Data {
