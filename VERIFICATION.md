@@ -2,6 +2,18 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Headline after a week off, bars from the first workout, and the reps keypad, build 34 (December 5, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/best-pass`.
+
+- Spencer's Muscles volume card read "0 lb, Week of Nov 22, down 100% on the week before": the headline started on the last full week, and he had not trained that week. Muscles' volume and Cardio now start on the latest week (or month) with any volume or cardio, and the caption names the period ("This week so far", "Week of Nov 15") without a percent change, which read a week off as a collapse. The average still leaves out the period in progress.
+- A UI run imported workouts three and two weeks back and this week, none last week: the card read 6.2k lb, This week so far.
+- Spencer suspected the same on months. The monthly bars (1Y, All) and weekly bars started at the range's start, so a year's range for a lifter who began in October held months of zeros before the first workout, pulling the monthly average down. Muscle volume and cardio bars now start at the first workout's week or month. A core test checks a range reaching a year back before the first workout gives one month, and that empty weeks after the first workout stay.
+- Spencer: the one-tap counts on the reps keypad did not really work and were not needed; they are removed. On a grey value (a range set's count, a target RPE, a day's suggested weight), a step key now starts from it and enters the result solid. A UI run opened a range set's reps showing a grey 6, tapped −1, and the display read a solid 5.
+- Tests: 210 core tests pass under `./scripts/check.sh`; the full UI suite, 17 tests, passes.
+
+Not verified: a physical iPhone.
+
 ## Body weight ratio, and Weeks removed, build 33 (December 5, 2026)
 
 iPhone 17 simulator (iOS 27.0), showcase library, dark mode. Branch `claude/best-pass`.
