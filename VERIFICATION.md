@@ -2,6 +2,24 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Bug sweep, build 35 (December 5, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/best-pass`.
+
+A read-only-then-fixing review of the changes since build 28, workout logging end to end, and data safety. Each core fix began as a failing test.
+
+- Cardio, All: with two cardio exercises first done in different weeks, the later one's bars were drawn at the start of the chart, so the headline and average read wrong totals. Build 34 started each exercise's weeks at its own first session while the chart stacks them by position; every exercise's weeks now start at the first cardio of any.
+- Sync: every merge returned programs, saved days, warm-up presets, and set types in internal order, undoing the lifter's order, and the changed order made most local edits rewrite the library and a Recovery copy. A merge now keeps this device's order, with records new to it after. Order is not shared between devices.
+- Save to Plan: a planned exercise removed from a workout and added back was put in the day twice. It now takes its own place back, and History no longer lists it as left out.
+- Body weight ratio chart: at least 1 of room either side drew 1.50 to 1.65 on a 0.5 to 2.65 scale. The room is now at least 0.05 for the ratio, on the card, the lift screen, and Compare. Screenshot of the card.
+- History, Edit: an assisted set's negative added weight rejected every keystroke and could only be retyped positive. The field takes one leading minus, on a keyboard with a minus key.
+- History: moving a workout's date kept the body weight of its old date until the next workout or weigh-in; a changed date now refreshes it.
+- README's paragraph on stored weights described per-lift units from builds 27 and 28; it now matches one unit from Settings.
+- Checked and found sound: the finish sheet's duration, the unit migration, set types from rules, bests and rep records, the ratio and the Progress cache key, muscle areas for every catalog and default muscle name, the body weight chart, the keypad's grey base, running-workout records, save and restore, and CSV import.
+- Tests: 213 core tests pass under `./scripts/check.sh`; the full UI suite, 17 tests, passes.
+
+Not verified: a physical iPhone, and sync between two real devices.
+
 ## Headline after a week off, bars from the first workout, and the reps keypad, build 34 (December 5, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/best-pass`.
