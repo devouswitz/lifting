@@ -3501,6 +3501,35 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.muscles(of: item).primary, "Chest")
     }
 
+    func testTheNextWorkoutStartsAtTheWeightLastLifted() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
+        data.variants[v].workingWeight = 100
+        data.variants[v].progression.mode = .double
+        data.variants[v].sets = [SetPlan(reps: 6, repCeiling: 8), SetPlan(reps: 6, repCeiling: 8)]
+        func workout(weight: Double?, reps: Int) throws {
+            try data.start(routineID: day.id)
+            let item = data.activeSession!.exercises[0]
+            if let weight { try data.setLoggedWeight(weight, exerciseID: item.id, setID: item.sets[0].id) }
+            for set in data.activeSession!.exercises[0].sets {
+                let s = data.activeSession!.exercises[0].sets.firstIndex { $0.id == set.id }!
+                data.activeSession!.exercises[0].sets[s].reps = reps
+                try data.toggleSet(exerciseID: item.id, setID: set.id)
+            }
+            try data.finish()
+        }
+        // Lifted 110 where 100 was planned: the next workout starts at 110.
+        try workout(weight: 110, reps: 6)
+        XCTAssertEqual(data.variants[v].workingWeight, 110)
+        try data.start(routineID: day.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [110, 110])
+        data.activeSession = nil
+        // At the planned weight, progression still decides: the top of the range adds the increment.
+        try workout(weight: nil, reps: 8)
+        XCTAssertEqual(data.variants[v].workingWeight, 110 + data.variants[v].progression.increment, accuracy: 0.0001)
+    }
+
     func testBodyWeightRatioDividesEstimatesByTheWeighInAtEachWorkout() throws {
         var data = TrainingData.starter()
         let squat = try XCTUnwrap(data.exercises.first { $0.name == "Squat" })

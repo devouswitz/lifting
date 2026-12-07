@@ -108,6 +108,7 @@ public extension TrainingData {
         // One decision per plan. A plan done twice in a workout is judged on all of its sets together,
         // so the outcome does not depend on which copy comes first.
         let eligible = session.exercises.filter(\.progressionEligible)
+        var progressed = Set<UUID>()
         for variantID in eligible.map(\.variantID).reduce(into: [UUID](), { if !$0.contains($1) { $0.append($1) } }) {
             guard let v = variants.firstIndex(where: { $0.id == variantID }), variants[v].progression.mode != .manual else { continue }
             let reference = variants[v].referenceWeight
@@ -123,6 +124,7 @@ public extension TrainingData {
             if passed {
                 variants[v].progressWeight(to: reference + variants[v].progression.increment)
                 variants[v].progression.failures = 0
+                progressed.insert(variantID)
             } else {
                 // Double progression is successful within its rep range, but does not add weight yet.
                 // An AMRAP set fails only when a logged count falls short of its goal.
@@ -133,8 +135,20 @@ public extension TrainingData {
                 if limit > 0 && variants[v].progression.failures >= limit {
                     variants[v].progressWeight(to: roundDown(reference * (1 - variants[v].progression.deloadPercent / 100), to: variants[v].rounding))
                     variants[v].progression.failures = 0
+                    progressed.insert(variantID)
                 }
             }
+        }
+        // Progression judges only sets done at the planned weight. Working sets done at another weight move the
+        // plan to the weight lifted, so the next workout starts where this one left off, as the Previous column
+        // shows it.
+        for item in session.exercises where item.mode != .bodyweight && !progressed.contains(item.variantID) {
+            guard let v = variants.firstIndex(where: { $0.id == item.variantID }),
+                  variants[v].sets.first(where: { $0.kind != .warmup && $0.load != .none })?.load == .working,
+                  let lifted = item.sets.first(where: { $0.completedAt != nil && $0.plan.kind != .warmup && $0.plan.load == .working })?.weight,
+                  lifted > 0, !sameWeight(lifted, variants[v].referenceWeight) else { continue }
+            variants[v].progressWeight(to: lifted)
+            progressed.insert(item.variantID)
         }
         session.bodyWeight = bodyWeight(at: session.endedAt!)
         sessions.append(session)
