@@ -3613,6 +3613,41 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.variants[v].resolvedWeights, [110, 110, 110])
     }
 
+    func testEachDayKeepsItsOwnWeightsAndSetsForTheSameExercise() throws {
+        var data = TrainingData.starter()
+        let dayA = data.dayTemplates[0]
+        let a = data.variants.firstIndex { $0.id == dayA.slots[0].variantID }!
+        data.variants[a].workingWeight = 100
+        data.variants[a].sets = [SetPlan(reps: 5, repCeiling: nil), SetPlan(reps: 5, repCeiling: nil), SetPlan(reps: 5, repCeiling: nil)]
+        // Day B does the same exercise on its own plan: lighter, for 10s, with two sets.
+        let planB = data.copyPlan(data.variants[a], label: "Day B") { plan in
+            plan.workingWeight = 70; plan.sets = [SetPlan(reps: 10, repCeiling: nil), SetPlan(reps: 10, repCeiling: nil)]
+        }
+        var dayB = Routine(name: "Day B"); dayB.slots = [RoutineSlot(variantID: planB)]
+        data.routines.append(dayB)
+        // Day A is done heavier.
+        try data.start(routineID: dayA.id)
+        let item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(110, exerciseID: item.id, setID: item.sets[0].id)
+        for set in data.activeSession!.exercises[0].sets {
+            let s = data.activeSession!.exercises[0].sets.firstIndex { $0.id == set.id }!
+            data.activeSession!.exercises[0].sets[s].reps = 5
+            try data.toggleSet(exerciseID: item.id, setID: set.id)
+        }
+        try data.finish()
+        // Day A starts at what it lifted; Day B keeps its own weight, reps, and set count.
+        try data.start(routineID: dayA.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [110, 110, 110])
+        data.activeSession = nil
+        try data.start(routineID: dayB.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [70, 70])
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.reps), [10, 10])
+        XCTAssertEqual(data.variant(planB)?.workingWeight, 70)
+        // Day A's sets and targets are its own and unchanged by the carry-over.
+        XCTAssertEqual(data.variants[a].sets.map(\.reps), [5, 5, 5])
+        XCTAssertNotEqual(data.variants[a].id, planB)
+    }
+
     func testRampedSetsFixedLoadsAndAddedWeightStartWhereTheyWereLifted() throws {
         var data = TrainingData.starter()
         let day = data.dayTemplates[0]

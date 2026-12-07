@@ -2,6 +2,19 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Range sets without an assumed count, weights as last lifted, Save All to Plan, and a review, build 36 (December 6, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/best-pass`.
+
+- Spencer: a 6–10 set with no exact count showed a grey 6 over 6–10 and logged 6 when checked, which Build 25 never did. Filling a count on check arrived in Build 26 and fell back to the bottom of the range, or an AMRAP goal, whenever last time's count did not apply, as after a weight increase. It now fills only last time's count at the same or a lighter weight; otherwise the reps box shows the target in grey and the check logs the set without a count. Core tests updated to match.
+- Spencer: pounds should match the last session; Previous showed the weights last lifted, but the next workout started at older ones. Progression judged only working sets done at the planned weight and otherwise left the plan alone. A finished workout now leaves each set's plan at the weight it was lifted, storing a set's own weight only where it differs from the set before it, so a weight typed on the first set still flows down; the working weight moves to the first working set done when that set follows it, and sets entered at the old working weight move with it; at the planned weight, progression still decides. Core tests: 110 lifted where 100 was planned starts next at 110; a ramp of 100, 105, 110 with the first as planned starts next at 100, 105, 110; a fixed set and a bodyweight lift's added weight carry over; a back-off done after a skipped top set leaves the plan alone; sets entered at 100 each, done at 110, 100, 100, start next at 110, 100, 100. Spencer asked that each day keep its own weights and sets for an exercise: no two days share a plan, and a core test does the same exercise on two days with different weights, reps, and set counts, finishes one day heavier, and the other day still starts at its own weight, reps, and two sets.
+- Save All to Plan in the workout menu does Save to Plan for every exercise at once, in workout order, all or nothing. A core test changes a weight, swaps an exercise, and adds one, then saves: the day holds the swap and the added exercise at the end, and the weight. Screenshot of the menu and the notice.
+- A Fable review of builds 35 and 36 found and fixed: a back-off done after a skipped top set became the working weight; sets entered at their own weight all jumped to the first set's new weight; the `--demo` library compounded its weekly weight rise once plans moved; README and DESIGN still described assuming the bottom of a range; and History's Added Weight field still refused a minus where the region writes it as "−" (Swedish, Norwegian, Finnish) or adds a direction mark (Hebrew). Each core fix began as a failing test.
+- Spencer suspected the rest ring did not move evenly. A UI run logged a warm-up with a 1:00 rest and captured the ring at 1, 15, 30, 45, 60, 90, and 120 seconds: nearly full at 0:58, three quarters at 0:45, half at 0:30, a quarter at 0:15, solid at Rest done. Every in-app path that logs a set (check, reps keypad, weight keypad, Lock Screen Complete Set) sets the rest's start the ring measures from. Not reproduced.
+- Tests: 219 core tests pass under `./scripts/check.sh`; the full UI suite, 17 tests, passes.
+
+Not verified: a physical iPhone, and the Lock Screen and Dynamic Island ring on a device.
+
 ## Bug sweep, build 35 (December 5, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/best-pass`.
