@@ -152,7 +152,14 @@ public extension TrainingData {
             let reference = variants[v].referenceWeight
             let planned = variants[v].sets.firstIndex(where: { $0.id == first.plan.id }).flatMap { variants[v].resolvedWeights[$0] } ?? reference
             guard sameWeight(planned, reference), !sameWeight(lifted, reference) else { continue }
+            let followers = variants[v].sets.indices.filter { variants[v].sets[$0].load == .working && variants[v].sets[$0].weightOverride.map { sameWeight($0, reference) } == true }
             variants[v].progressWeight(to: lifted)
+            // Sets entered at the old working weight move with it, but one done today keeps the weight it was done at.
+            for index in followers {
+                let done = item.sets.first { $0.plan.id == variants[v].sets[index].id && $0.completedAt != nil && $0.plan.load == .working }
+                if let own = done?.weight, own > 0 { variants[v].sets[index].weightOverride = own }
+            }
+            if let entered = variants[v].sets.first(where: { $0.kind != .warmup && $0.load == .working })?.weightOverride { variants[v].workingWeight = entered }
             progressed.insert(item.variantID)
         }
         session.bodyWeight = bodyWeight(at: session.endedAt!)

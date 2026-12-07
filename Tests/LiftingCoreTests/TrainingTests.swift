@@ -3561,6 +3561,30 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.variants[v].resolvedWeights, [110, 110])
     }
 
+    func testSetsWithTheirOwnWeightKeepTheWeightTheyWereDoneAt() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
+        func plan() { data.variants[v].workingWeight = 100; data.variants[v].sets = (0..<3).map { _ in var set = SetPlan(reps: 8, repCeiling: nil); set.weightOverride = 100; return set } }
+        // Each set has its own 100. The first is done at 110 and the others at 100, as they were entered.
+        plan()
+        try data.start(routineID: day.id)
+        var item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(110, exerciseID: item.id, setID: item.sets[0].id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [110, 100, 100])
+        for set in item.sets { try data.toggleSet(exerciseID: item.id, setID: set.id) }
+        try data.finish()
+        XCTAssertEqual(data.variants[v].resolvedWeights, [110, 100, 100])
+        // Sets not done today follow the working weight, as they did.
+        plan()
+        try data.start(routineID: day.id)
+        item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(110, exerciseID: item.id, setID: item.sets[0].id)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.finish()
+        XCTAssertEqual(data.variants[v].resolvedWeights, [110, 110, 110])
+    }
+
     func testBodyWeightRatioDividesEstimatesByTheWeighInAtEachWorkout() throws {
         var data = TrainingData.starter()
         let squat = try XCTUnwrap(data.exercises.first { $0.name == "Squat" })
