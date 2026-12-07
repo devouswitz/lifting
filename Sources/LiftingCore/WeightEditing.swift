@@ -224,6 +224,15 @@ public extension TrainingData {
         activeSession!.exercises[exerciseIndex].setWeight(weight, at: setIndex, fallback: variant.workingWeight, plates: plateSet(for: activeSession!.exercises[exerciseIndex].exerciseID))
     }
 
+    /// Save to Plan for every exercise in the workout, in workout order, so an exercise added after another one
+    /// lands after it in the day. All or nothing: one that cannot be saved leaves the plan as it was.
+    mutating func saveSessionPlans() throws {
+        guard let session = activeSession, !session.exercises.isEmpty else { throw TrainingError.invalid("Add an exercise first.") }
+        var next = self
+        for item in session.exercises { try next.saveSessionPlan(item.id) }
+        self = next
+    }
+
     /// Makes today's version of an exercise its saved prescription: its sets, types, targets, entered loads,
     /// and rest. Inherited weights stay inherited, so later edits to the first set still flow down.
     /// The day the workout came from takes the exercise too: one swapped in replaces the planned exercise in the

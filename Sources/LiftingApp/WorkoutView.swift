@@ -130,6 +130,9 @@ struct WorkoutView: View {
             Button(store.data.activeSession?.pausedAt == nil ? "Pause Workout" : "Resume Workout", systemImage: store.data.activeSession?.pausedAt == nil ? "pause" : "play") { store.pauseWorkout(store.data.activeSession?.pausedAt == nil) }
             Button("Name and Note", systemImage: "note.text") { sessionNotes = true }.accessibilityIdentifier("workout.note")
             Button("Warm-ups…", systemImage: "flame") { warmups = true }
+            Button("Save All to Plan", systemImage: "square.and.arrow.down.on.square") {
+                if store.perform({ try $0.saveSessionPlans() }) { store.announce("Saved \(store.data.activeSession?.name ?? "the workout") to the plan") }
+            }.disabled(store.data.activeSession?.exercises.isEmpty != false).accessibilityIdentifier("workout.saveAll")
             Divider()
             Button("Collapse All", systemImage: "chevron.up") { store.perform { $0.setAllExercisesExpanded(false) } }.accessibilityIdentifier("workout.collapseAll")
             Button("Expand All", systemImage: "chevron.down") { store.perform { $0.setAllExercisesExpanded(true) } }.accessibilityIdentifier("workout.expandAll")

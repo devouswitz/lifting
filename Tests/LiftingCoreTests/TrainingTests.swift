@@ -3504,6 +3504,31 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.muscles(of: item).primary, "Chest")
     }
 
+    func testSaveAllToPlanSavesEveryExerciseInTheDay() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        try data.start(routineID: day.id)
+        let first = data.activeSession!.exercises[0], second = data.activeSession!.exercises[1]
+        // Today: a heavier first set, a swap for the second exercise, and an exercise added at the end.
+        let working = try XCTUnwrap(first.sets.first { $0.plan.kind == .working && $0.plan.load == .working })
+        try data.setLoggedWeight(77, exerciseID: first.id, setID: working.id)
+        let swapIn = try XCTUnwrap(data.exercises.first { $0.mode == second.mode && $0.id != second.exerciseID && !data.activeSession!.exercises.map(\.exerciseID).contains($0.id) })
+        try data.substitute(sessionExerciseID: second.id, with: swapIn.id, future: false)
+        let extra = try XCTUnwrap(data.exercises.first { $0.mode == .strength && !data.activeSession!.exercises.map(\.exerciseID).contains($0.id) })
+        try data.addExerciseToSession(extra.id)
+        let slots = data.routines.first { $0.id == day.id }!.slots.count
+        try data.saveSessionPlans()
+        let saved = data.routines.first { $0.id == day.id }!
+        let planned = saved.slots.compactMap { data.variant($0.variantID)?.exerciseID }
+        XCTAssertEqual(saved.slots.count, slots + 1)
+        XCTAssertEqual(planned.last, extra.id)
+        XCTAssertTrue(planned.contains(swapIn.id))
+        XCTAssertFalse(planned.contains(second.exerciseID))
+        XCTAssertEqual(data.variant(first.variantID)?.sets.first { $0.id == working.plan.id }?.weightOverride ?? data.variant(first.variantID)?.workingWeight, 77)
+        // Every exercise in the workout now points at a slot of the day.
+        XCTAssertTrue(data.activeSession!.exercises.allSatisfy { item in saved.slots.contains { $0.id == item.slotID } })
+    }
+
     func testTheNextWorkoutStartsAtTheWeightLastLifted() throws {
         var data = TrainingData.starter()
         let day = data.dayTemplates[0]
