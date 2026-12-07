@@ -1648,14 +1648,15 @@ final class TrainingTests: XCTestCase {
         var last = item.sets[0]; last.weight = 100; last.reps = 7; last.completedAt = Date()
         var heavier = last; heavier.weight = 90
         func reps(_ index: Int) -> Int? { data.activeSession!.exercises[0].sets[index].reps }
-        // Last time's count at the same weight; the bottom of the range when today is heavier than last time.
+        // Last time's count at the same weight; no count when today is heavier than last time, rather than the
+        // bottom of the range.
         try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, previous: last)
         XCTAssertEqual(reps(0), 7)
         try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, previous: heavier)
-        XCTAssertEqual(reps(1), 6)
-        // An AMRAP set takes its goal with nothing to go on, and stays empty without a goal.
+        XCTAssertNil(reps(1))
+        // An AMRAP set with nothing to go on is logged without a count, with a goal or without.
         try data.toggleSet(exerciseID: item.id, setID: item.sets[2].id)
-        XCTAssertEqual(reps(2), 5)
+        XCTAssertNil(reps(2))
         try data.toggleSet(exerciseID: item.id, setID: item.sets[3].id)
         XCTAssertNil(reps(3))
         // A lighter day takes last time's count, even above the range.
@@ -1665,7 +1666,7 @@ final class TrainingTests: XCTestCase {
         XCTAssertNil(item.sets[4].filledReps(previous: last))
         var typed = item.sets[0]; typed.reps = 8
         XCTAssertNil(typed.filledReps(previous: last))
-        // Off, a range set is logged without a count, as before.
+        // Off, a range set is logged without a count even with last time's to go on.
         try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id)
         data.settings.fillsRepsOnCheck = false
         data.activeSession!.exercises[0].sets[1].reps = nil
@@ -3193,14 +3194,17 @@ final class TrainingTests: XCTestCase {
         // A set removed in the app is not logged either.
         data.removeSessionExercise(next.exercise.id)
         XCTAssertNil(data.activeSession?.pendingSet(exerciseID: next.exercise.id, setID: next.set.id))
-        // A range set logged from the Lock Screen fills its count as the check does.
+        // A range set logged from the Lock Screen fills its count as the check does: last time's, and no count
+        // with nothing to go on.
         let row = data.activeSession!.exercises[0]
         var range = row.sets[0]
         range.plan.reps = 8; range.plan.repCeiling = 12; range.reps = nil
         data.activeSession!.exercises[0].sets[0] = range
-        XCTAssertEqual(data.activeSession?.pendingSet(exerciseID: row.id, setID: range.id)?.filledReps(previous: nil), 8)
+        XCTAssertNil(data.activeSession?.pendingSet(exerciseID: row.id, setID: range.id)?.filledReps(previous: nil))
+        var last = range; last.reps = 11; last.weight = range.weight; last.completedAt = Date()
+        XCTAssertEqual(data.activeSession?.pendingSet(exerciseID: row.id, setID: range.id)?.filledReps(previous: last), 11)
         try data.toggleSet(exerciseID: row.id, setID: range.id)
-        XCTAssertEqual(data.activeSession?.exercises[0].sets[0].reps, 8)
+        XCTAssertNil(data.activeSession?.exercises[0].sets[0].reps)
     }
 
     func testStartNextWorkoutStartsTheLoadedProgramsNextDayOrOpensTheRunningOne() throws {

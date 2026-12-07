@@ -225,12 +225,13 @@ public struct LoggedSet: Identifiable, Codable, Equatable, Sendable {
         reps = plan.initialReps; seconds = plan.seconds; meters = plan.meters
     }
     /// The count a range or AMRAP set is logged with when it is checked without one: last time's reps for
-    /// this set when today's weight is the same or lighter, otherwise the bottom of the range or the AMRAP goal.
-    /// Nil when the set has a count or another target, and for an AMRAP set with no goal and nothing to go on.
+    /// this set when today's weight is the same or lighter. Nil when the set has a count or another target, or
+    /// there is no such count to go on; the bottom of a range or an AMRAP goal is never assumed, so the set is
+    /// then logged without a count, as it was before counts were filled.
     public func filledReps(previous: LoggedSet?) -> Int? {
         guard reps == nil, plan.repRange != nil || plan.amrap else { return nil }
         if let previous, let count = previous.reps, (weight ?? 0) <= (previous.weight ?? 0) + 0.0001 { return count }
-        return plan.reps
+        return nil
     }
 }
 
