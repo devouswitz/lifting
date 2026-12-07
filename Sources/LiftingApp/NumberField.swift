@@ -45,7 +45,7 @@ struct NumberField: View {
             .onAppear { sync() }
             .onChange(of: value) { _, _ in if !focused { sync() } }
             .onChange(of: text) { _, new in
-                if new == (value.map { number($0 / factor, decimals: 3) } ?? "") { return }
+                if new == shown { return }
                 if new.isEmpty { value = nil }
                 else if let parsed = Double(new.replacingOccurrences(of: ",", with: ".")), parsed.isFinite,
                         signed || parsed >= 0, (parsed * factor).isFinite, !integer || parsed.rounded() == parsed {
@@ -54,7 +54,12 @@ struct NumberField: View {
             }
             .onChange(of: focused) { _, active in if !active { sync() } }
     }
-    private func sync() { text = value.map { number($0 / factor, decimals: 3) } ?? "" }
+    private func sync() { text = shown }
+    /// The value as the field shows it and takes it back. The minus is the keyboard's "-": Swedish, Norwegian and
+    /// Finnish number formats write "−", and Hebrew puts a direction mark before it, neither of which can be typed.
+    private var shown: String {
+        value.map { number($0 / factor, decimals: 3).replacingOccurrences(of: "\u{2212}", with: "-").replacingOccurrences(of: "\u{200E}", with: "") } ?? ""
+    }
 }
 
 #if os(iOS)
