@@ -30,6 +30,64 @@ public extension Variant {
         return resolvedWeights[index]
     }
 
+    /// Moves the plan to the weights a finished workout lifted, set by set, matched by plan, so the next workout
+    /// starts as the Previous column reads. The working weight moves to the first working set done when that set
+    /// follows the working weight (its plan's first working set, or a set after skipped ones that all follow it),
+    /// and sets entered at the old working weight move with it, as progression moves them; a back-off with its own
+    /// weight done after a skipped top set is not taken for the working weight. Then each working set done takes
+    /// its own weight only where it differs from the set before it, so a weight typed on the first set still flows
+    /// down next time, and a set not done keeps what it had. Fixed loads take the weight lifted, and a bodyweight
+    /// set its added or assisted load. Percentages follow the working weight.
+    mutating func takeWeightsLifted(in item: SessionExercise) {
+        var lifted: [UUID: Double?] = [:]
+        for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup { lifted[set.plan.id] = set.weight }
+        guard !lifted.isEmpty else { return }
+        let old = referenceWeight
+        if item.mode != .bodyweight {
+            let working = sets.indices.filter { sets[$0].kind != .warmup && sets[$0].load == .working }
+            // The working weight is the first loaded set's only when that set is a working set, not a percentage or fixed.
+            let led = sets.first(where: { $0.kind != .warmup && $0.load != .none })?.load == .working
+            let lead = led ? working.first : nil
+            func follows(_ index: Int) -> Bool { sets[index].weightOverride.map { sameWeight($0, old) } ?? true }
+            if led, let first = working.first(where: { (lifted[sets[$0].id] ?? nil).map { $0 > 0 } == true }),
+               first == working.first || working.prefix(while: { $0 != first }).allSatisfy(follows) && follows(first),
+               let weight = lifted[sets[first].id] ?? nil, !sameWeight(weight, old) {
+                progressWeight(to: weight)
+            }
+            var inherited = workingWeight
+            for index in working {
+                guard let weight = lifted[sets[index].id] ?? nil, weight > 0 else {
+                    // Not done today: it keeps what it had, and the sets after it inherit from it as before.
+                    inherited = sets[index].weightOverride ?? inherited
+                    continue
+                }
+                if let own = sets[index].weightOverride, sameWeight(own, weight) {
+                    // Already held at the weight lifted.
+                } else if index == lead, sets[index].weightOverride == nil, sameWeight(weight, workingWeight) {
+                    // Follows the working weight, which is the weight lifted.
+                } else {
+                    sets[index].weightOverride = sameWeight(weight, inherited) && index != lead ? nil : weight
+                    if index == lead { workingWeight = weight }
+                }
+                inherited = weight
+            }
+        }
+        for index in sets.indices where sets[index].kind != .warmup {
+            guard let done = lifted[sets[index].id] else { continue }
+            switch (item.mode, sets[index].load) {
+            case (.bodyweight, .fixed), (.bodyweight, .none):
+                // Added weight, or assistance below zero; none is bodyweight only.
+                if let added = done, added != 0 {
+                    if sets[index].load != .fixed || !sameWeight(added, sets[index].fixedWeight) { sets[index].load = .fixed; sets[index].fixedWeight = added }
+                } else if sets[index].load == .fixed { sets[index].load = .none; sets[index].fixedWeight = 0 }
+            case (_, .fixed):
+                if let weight = done, weight > 0, !sameWeight(weight, sets[index].fixedWeight) { sets[index].fixedWeight = weight }
+            default:
+                continue
+            }
+        }
+    }
+
     mutating func setWeight(_ weight: Double, for setID: UUID) {
         guard let index = sets.firstIndex(where: { $0.id == setID }) else { return }
         if sets[index].load == .working {

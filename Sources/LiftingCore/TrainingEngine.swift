@@ -139,28 +139,11 @@ public extension TrainingData {
                 }
             }
         }
-        // Progression judges only sets done at the planned weight. Working sets done at another weight move the
-        // plan to the weight lifted, so the next workout starts where this one left off, as the Previous column
-        // shows it. The first working set done speaks for the working weight only when the plan has that set at
-        // the working weight: a back-off with its own weight, done after a top set that was skipped or taken out,
-        // is not the working weight. A set the plan does not hold, as after a swap, counts as planned at it.
-        for item in session.exercises where item.mode != .bodyweight && !progressed.contains(item.variantID) {
-            guard let v = variants.firstIndex(where: { $0.id == item.variantID }),
-                  variants[v].sets.first(where: { $0.kind != .warmup && $0.load != .none })?.load == .working,
-                  let first = item.sets.first(where: { $0.completedAt != nil && $0.plan.kind != .warmup && $0.plan.load == .working }),
-                  let lifted = first.weight, lifted > 0 else { continue }
-            let reference = variants[v].referenceWeight
-            let planned = variants[v].sets.firstIndex(where: { $0.id == first.plan.id }).flatMap { variants[v].resolvedWeights[$0] } ?? reference
-            guard sameWeight(planned, reference), !sameWeight(lifted, reference) else { continue }
-            let followers = variants[v].sets.indices.filter { variants[v].sets[$0].load == .working && variants[v].sets[$0].weightOverride.map { sameWeight($0, reference) } == true }
-            variants[v].progressWeight(to: lifted)
-            // Sets entered at the old working weight move with it, but one done today keeps the weight it was done at.
-            for index in followers {
-                let done = item.sets.first { $0.plan.id == variants[v].sets[index].id && $0.completedAt != nil && $0.plan.load == .working }
-                if let own = done?.weight, own > 0 { variants[v].sets[index].weightOverride = own }
-            }
-            if let entered = variants[v].sets.first(where: { $0.kind != .warmup && $0.load == .working })?.weightOverride { variants[v].workingWeight = entered }
-            progressed.insert(item.variantID)
+        // Progression judges only sets done at the planned weight and leaves the rest alone. Every other plan takes
+        // the weights lifted today, set by set, so the next workout starts as the Previous column reads.
+        for item in session.exercises where !progressed.contains(item.variantID) {
+            guard let v = variants.firstIndex(where: { $0.id == item.variantID }) else { continue }
+            variants[v].takeWeightsLifted(in: item)
         }
         session.bodyWeight = bodyWeight(at: session.endedAt!)
         sessions.append(session)

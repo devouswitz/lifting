@@ -3588,6 +3588,44 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.variants[v].resolvedWeights, [110, 110, 110])
     }
 
+    func testRampedSetsFixedLoadsAndAddedWeightStartWhereTheyWereLifted() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
+        data.variants[v].workingWeight = 100
+        var fixed = SetPlan(load: .fixed, reps: 10, repCeiling: nil); fixed.fixedWeight = 60
+        data.variants[v].sets = [SetPlan(reps: 5, repCeiling: nil), SetPlan(reps: 5, repCeiling: nil), SetPlan(reps: 5, repCeiling: nil), fixed]
+        // Ramped 100, 105, 110 with the first as planned, and the fixed set done at 65.
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(105, exerciseID: item.id, setID: item.sets[1].id)
+        try data.setLoggedWeight(110, exerciseID: item.id, setID: item.sets[2].id)
+        try data.setLoggedWeight(65, exerciseID: item.id, setID: item.sets[3].id)
+        for set in data.activeSession!.exercises[0].sets { try data.toggleSet(exerciseID: item.id, setID: set.id) }
+        try data.finish()
+        XCTAssertEqual(data.variants[v].resolvedWeights, [100, 105, 110, 65])
+        try data.start(routineID: day.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [100, 105, 110, 65])
+        // A weight typed on the first set next time still flows down to the sets that followed it.
+        XCTAssertNil(data.variants[v].sets[0].weightOverride)
+        data.activeSession = nil
+        // A bodyweight lift done with 10 added starts with 10 added.
+        let dip = try XCTUnwrap(data.exercises.first { $0.mode == .bodyweight })
+        data.activeSession = Session(name: "Dips", startedAt: Date())
+        try data.addExerciseToSession(dip.id)
+        let dips = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(10, exerciseID: dips.id, setID: dips.sets[0].id)
+        for set in data.activeSession!.exercises[0].sets {
+            let s = data.activeSession!.exercises[0].sets.firstIndex { $0.id == set.id }!
+            data.activeSession!.exercises[0].sets[s].reps = 8
+            try data.toggleSet(exerciseID: dips.id, setID: set.id)
+        }
+        try data.finish()
+        let plan = try XCTUnwrap(data.variant(dips.variantID))
+        XCTAssertEqual(plan.sets.first?.load, .fixed)
+        XCTAssertEqual(plan.sets.first?.fixedWeight ?? 0, 10, accuracy: 0.0001)
+    }
+
     func testBodyWeightRatioDividesEstimatesByTheWeighInAtEachWorkout() throws {
         var data = TrainingData.starter()
         let squat = try XCTUnwrap(data.exercises.first { $0.name == "Squat" })
