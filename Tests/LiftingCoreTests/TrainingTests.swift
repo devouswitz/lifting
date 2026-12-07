@@ -1771,6 +1771,9 @@ final class TrainingTests: XCTestCase {
         let variantID = data.sessions.flatMap(\.exercises).first { $0.exerciseID == exercise.id }!.variantID
         XCTAssertEqual(data.points(exerciseID: exercise.id, metric: .weight).count, 20)
         XCTAssertEqual(data.points(exerciseID: exercise.id, variantID: variantID, metric: .weight).count, 10)
+        // Each week is two pounds on the week before: ten weeks take the 10 lb raise to 28, not to 100.
+        let raises = data.points(exerciseID: exercise.id, variantID: variantID, metric: .weight).map { WeightUnit.lb.display($0.value) }
+        XCTAssertEqual(raises.first ?? 0, 10, accuracy: 0.001); XCTAssertEqual(raises.last ?? 0, 28, accuracy: 0.001)
         XCTAssertEqual(data.sessions(inProgram: data.activeProgramID).count, 30)
         let bytes = try LocalRepository.encode(data)
         XCTAssertEqual(try LocalRepository.decode(bytes).sessions.count, 30)

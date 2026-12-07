@@ -39,7 +39,8 @@ public extension TrainingData {
                         for s in session.exercises[e].sets.indices {
                             session.exercises[e].sets[s].completedAt = date.addingTimeInterval(Double(s * 90))
                             session.exercises[e].sets[s].reps = session.exercises[e].sets[s].plan.repCeiling ?? session.exercises[e].sets[s].plan.reps
-                            if let weight = session.exercises[e].sets[s].weight, session.exercises[e].sets[s].plan.kind != .warmup { session.exercises[e].sets[s].weight = weight + WeightUnit.lb.kilograms(Double(week * 2)) }
+                            // Two pounds on last week: a finished workout leaves its plan at the weight lifted.
+                            if let weight = session.exercises[e].sets[s].weight, session.exercises[e].sets[s].plan.kind != .warmup { session.exercises[e].sets[s].weight = weight + WeightUnit.lb.kilograms(week == 0 ? 0 : 2) }
                         }
                     }
                     data.activeSession = session; try? data.finish(now: date.addingTimeInterval(2400))
