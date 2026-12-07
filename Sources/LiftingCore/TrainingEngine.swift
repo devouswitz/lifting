@@ -141,12 +141,17 @@ public extension TrainingData {
         }
         // Progression judges only sets done at the planned weight. Working sets done at another weight move the
         // plan to the weight lifted, so the next workout starts where this one left off, as the Previous column
-        // shows it.
+        // shows it. The first working set done speaks for the working weight only when the plan has that set at
+        // the working weight: a back-off with its own weight, done after a top set that was skipped or taken out,
+        // is not the working weight. A set the plan does not hold, as after a swap, counts as planned at it.
         for item in session.exercises where item.mode != .bodyweight && !progressed.contains(item.variantID) {
             guard let v = variants.firstIndex(where: { $0.id == item.variantID }),
                   variants[v].sets.first(where: { $0.kind != .warmup && $0.load != .none })?.load == .working,
-                  let lifted = item.sets.first(where: { $0.completedAt != nil && $0.plan.kind != .warmup && $0.plan.load == .working })?.weight,
-                  lifted > 0, !sameWeight(lifted, variants[v].referenceWeight) else { continue }
+                  let first = item.sets.first(where: { $0.completedAt != nil && $0.plan.kind != .warmup && $0.plan.load == .working }),
+                  let lifted = first.weight, lifted > 0 else { continue }
+            let reference = variants[v].referenceWeight
+            let planned = variants[v].sets.firstIndex(where: { $0.id == first.plan.id }).flatMap { variants[v].resolvedWeights[$0] } ?? reference
+            guard sameWeight(planned, reference), !sameWeight(lifted, reference) else { continue }
             variants[v].progressWeight(to: lifted)
             progressed.insert(item.variantID)
         }

@@ -3530,6 +3530,37 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.variants[v].workingWeight, 110 + data.variants[v].progression.increment, accuracy: 0.0001)
     }
 
+    func testABackOffDoneAfterASkippedTopSetLeavesThePlansWeightsAlone() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
+        var top = SetPlan(reps: 5, repCeiling: nil); top.weightOverride = 100
+        var backOff = SetPlan(reps: 8, repCeiling: nil); backOff.weightOverride = 80
+        data.variants[v].workingWeight = 100
+        data.variants[v].sets = [top, backOff, SetPlan(reps: 8, repCeiling: nil)]
+        func complete(_ sets: [LoggedSet]) throws {
+            for set in sets { try data.toggleSet(exerciseID: data.activeSession!.exercises[0].id, setID: set.id) }
+            try data.finish()
+        }
+        // The top set is left unchecked and the back-offs are done as planned: 80 is not the working weight.
+        try data.start(routineID: day.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [100, 80, 80])
+        try complete(Array(data.activeSession!.exercises[0].sets.dropFirst()))
+        XCTAssertEqual(data.variants[v].resolvedWeights, [100, 80, 80])
+        // The same with the top set taken out of today's workout.
+        try data.start(routineID: day.id)
+        data.activeSession!.exercises[0].sets.removeFirst()
+        try complete(data.activeSession!.exercises[0].sets)
+        XCTAssertEqual(data.variants[v].resolvedWeights, [100, 80, 80])
+        // A set that follows the working weight still moves it when the first set was skipped.
+        data.variants[v].sets = [SetPlan(reps: 8, repCeiling: nil), SetPlan(reps: 8, repCeiling: nil)]
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(110, exerciseID: item.id, setID: item.sets[1].id)
+        try complete([item.sets[1]])
+        XCTAssertEqual(data.variants[v].resolvedWeights, [110, 110])
+    }
+
     func testBodyWeightRatioDividesEstimatesByTheWeighInAtEachWorkout() throws {
         var data = TrainingData.starter()
         let squat = try XCTUnwrap(data.exercises.first { $0.name == "Squat" })
