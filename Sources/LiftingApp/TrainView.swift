@@ -145,29 +145,51 @@ struct DayRoute: Hashable { let id: UUID }
 /// The workout just saved, shown on Train when it finishes.
 struct SessionRoute: Hashable { let id: UUID }
 
-/// The program's next day: the Start control, then its exercises with targets and working weights.
+/// The program's next day: the Start control, then its exercises with targets and working weights. A swipe left
+/// shows Skip beside the card.
 struct NextDayCard: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
     let day: Routine
     let program: TrainingProgram
+    /// The day in progress can't be skipped, as in the menu.
+    private var canSkip: Bool { store.data.activeSession?.routineID != day.id }
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                NavigationLink(value: DayRoute(id: day.id)) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(day.name).font(.title2.weight(.bold)).foregroundStyle(.primary)
-                        if let index = program.dayIDs.firstIndex(of: day.id) {
-                            Text(["Day \(index + 1) of \(program.dayIDs.count)", lastDone].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                DayMenu(day: day, program: program, onTrain: true)
+        SkipReveal(enabled: canSkip, skip: skip) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    NavigationLink(value: DayRoute(id: day.id)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(day.name).font(.title2.weight(.bold)).foregroundStyle(.primary)
+                            if let index = program.dayIDs.firstIndex(of: day.id) {
+                                Text(["Day \(index + 1) of \(program.dayIDs.count)", lastDone].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).modifier(SkipAccessibilityAction(enabled: canSkip, skip: skip))
+                    DayMenu(day: day, program: program, onTrain: true)
+                }
+                // Start sits under the title, as on the day's own screen, so it shows without scrolling.
+                StartDayButton(day: day)
+                if !day.slots.isEmpty { ExerciseTargets(day: day) }
+            }.card(padding: 16)
+        }
+        // Skipping brings the following day into the card, which starts closed.
+        .id(day.id)
+    }
+    /// Skips the day at once. The menu's Skip Workout asks first; here the swipe and the tap on Skip are the two
+    /// steps, and the notice offers Undo, which takes the skipped workout back out of History and makes the day next again.
+    private func skip() {
+        guard canSkip, let place = store.data.program(program.id)?.nextDayIndex else { return }
+        let known = Set(store.data.sessions.map(\.id))
+        let programID = program.id
+        guard store.perform({ try $0.skipNextDay(in: programID) }) else { return }
+        let added = Set(store.data.sessions.map(\.id)).subtracting(known)
+        store.announce("Skipped \(day.name)", symbol: "forward.fill", role: .rest) { [weak store] in
+            store?.perform { data in
+                data.sessions.removeAll { added.contains($0.id) }
+                if let index = data.programs.firstIndex(where: { $0.id == programID }), data.programs[index].dayIDs.indices.contains(place) { data.programs[index].nextDayIndex = place }
             }
-            // Start sits under the title, as on the day's own screen, so it shows without scrolling.
-            StartDayButton(day: day)
-            if !day.slots.isEmpty { ExerciseTargets(day: day) }
-        }.card(padding: 16)
+        }
     }
     /// When this day was last trained: "Last done today", "3 days ago", or its date once it is two weeks back,
     /// with the year when it was another year.
@@ -347,4 +369,77 @@ struct DayMenu: View {
         }
         .modifier(CSVExportModifier(request: $export))
     }
+}
+
+/// VoiceOver's route to Skip, on the next day's title.
+private struct SkipAccessibilityAction: ViewModifier {
+    let enabled: Bool
+    let skip: () -> Void
+    func body(content: Content) -> some View {
+        if enabled { content.accessibilityAction(named: "Skip Workout", skip) } else { content }
+    }
+}
+
+/// A left swipe slides the card aside and shows a labelled Skip in the room it leaves; tapping Skip skips the day.
+/// Swiping further only stretches: skipping moves the program on, so the swipe alone never does it. A tap on the
+/// card, or a swipe back, closes it.
+private struct SkipReveal<Content: View>: View {
+    @EnvironmentObject private var store: AppStore
+    let enabled: Bool
+    let skip: () -> Void
+    @ViewBuilder let content: Content
+    @State private var offset: CGFloat = 0
+    @State private var origin: CGFloat = 0
+    @State private var axis: Axis?
+    /// How far the card rests to the left with Skip showing, and the gap between the two.
+    private let open: CGFloat = 96, gap: CGFloat = 8
+
+    var body: some View {
+        content
+            // Not disabled: that would dim Start while the card moves.
+            .allowsHitTesting(axis != .horizontal && offset == 0)
+            .overlay { if offset < 0 { Color.clear.contentShape(Rectangle()).onTapGesture { close() } } }
+            .offset(x: offset)
+            // Behind the card and as tall as it, in the room the card leaves on its trailing side.
+            .background(alignment: .trailing) {
+                if offset < 0 {
+                    Button { close(); skip() } label: {
+                        // The label keeps its size as the strip widens, so it is never squeezed or cut short.
+                        VStack(spacing: 6) {
+                            Image(systemName: "forward.fill").font(.title3)
+                            Text("Skip").font(.subheadline.weight(.semibold))
+                        }
+                        .fixedSize().foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.gray, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(width: max(0, -offset - gap)).clipped().opacity(min(1, Double(-offset / open)))
+                    .accessibilityLabel("Skip Workout").accessibilityIdentifier("train.skip")
+                }
+            }
+            .modifier(HorizontalSwipe(changed: { _, translation in changed(translation) }, ended: ended))
+    }
+
+    /// The first direction decides, so scrolling Train never nudges the card sideways.
+    private func changed(_ translation: CGSize) {
+        guard enabled else { return }
+        if axis == nil {
+            let x = abs(translation.width), y = abs(translation.height)
+            if x > y * 1.5 { axis = .horizontal }
+            else if y > x * 1.5 { axis = .vertical }
+        }
+        guard axis == .horizontal else { return }
+        let target = min(0, origin + translation.width)
+        // Past the resting point the card follows a quarter as far, so it reads as held rather than committing.
+        offset = target < -open ? -open + (target + open) / 4 : target
+    }
+    private func ended() {
+        defer { axis = nil }
+        guard axis == .horizontal else { return }
+        let opens = offset < -open / 2
+        if opens && origin == 0 { store.haptic() }
+        withAnimation(.snappy) { offset = opens ? -open : 0; origin = offset }
+    }
+    private func close() { withAnimation(.snappy) { offset = 0; origin = 0 } }
 }
