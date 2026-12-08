@@ -252,6 +252,12 @@ final class AppStore: ObservableObject {
         guard !previous.isEmpty else { return }
         undoable("Filled from Previous", feel: .light) { try $0.fillSessionSets(exerciseID: exerciseID, from: previous) }
     }
+    /// Adds a copy of a set's plan right below it, still to do; the undo pill takes it away.
+    func duplicateSet(_ exerciseID: UUID, _ setID: UUID) {
+        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
+        let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
+        undoable("Duplicated set \(label)", feel: .light) { _ = try $0.duplicateSessionSet(exerciseID: exerciseID, setID: setID) }
+    }
     /// Deletes a set from the workout at once; the undo pill puts it back.
     func removeSet(_ exerciseID: UUID, _ setID: UUID) {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }

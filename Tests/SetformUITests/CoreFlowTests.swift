@@ -157,6 +157,21 @@ final class CoreFlowTests: XCTestCase {
         expect("Working set 1, Reps, not set")
     }
 
+    func testSwipeRightDuplicatesASetAndUndoTakesTheCopyAway() {
+        launch()
+        startWorkout(collapsed: false)
+        // A short swipe right shows Duplicate, named; tapping it adds a copy below.
+        drag(expect("change set type"), by: 110)
+        tap("Duplicate set")
+        expect("0 of 20")
+        expect("Warm-up, set W3")
+        tap("notice.undo")
+        expect("0 of 19")
+        // A long swipe right duplicates outright.
+        drag(expect("change set type"), by: 270)
+        expect("0 of 20")
+    }
+
     func testCheckingASetWithNoWeightAsksForTheWeightFirst() {
         launch()
         startWorkout()

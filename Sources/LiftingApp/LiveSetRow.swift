@@ -20,8 +20,10 @@ struct LiveSetRow: View {
             let columns = SetTableColumns(item: item)
             let unit = store.data.unit(for: item.exerciseID)
             let previous = self.previous
-            // A logged set is never deleted by a long swipe alone: the swipe stops at Delete and waits for a tap.
-            SwipeToDelete(fullSwipe: set.completedAt == nil, action: removeSet) {
+            // Right: Duplicate, named on the strip, and a long swipe duplicates outright. Left: Delete. A logged set is
+            // never deleted by a long swipe alone: the swipe stops at Delete and waits for a tap.
+            SwipeToDelete(leading: [SwipeAction(title: "Duplicate set", symbol: "plus.square.on.square", label: "Duplicate", run: duplicate)], leadingCommits: true,
+                          fullSwipe: set.completedAt == nil, action: removeSet) {
             VStack(alignment: .leading, spacing: 3) {
                 if typeSize.isAccessibilitySize {
                     // At accessibility sizes, two lines: the badge with last time's set, then the values and a larger check.
@@ -75,7 +77,7 @@ struct LiveSetRow: View {
                 store.perform { try $0.replaceSetPlan(exerciseID: exerciseID, setID: setID, plan: plan) }
             }, convert: { technique in
                 store.perform { try $0.convertSessionSet(exerciseID: exerciseID, setID: setID, to: technique) }
-            }, details: { present(.details(setID)) }, delete: removeSet, spokenName: "\(palette.title(set.plan)), set \(setLabel(item))") {
+            }, details: { present(.details(setID)) }, duplicate: duplicate, delete: removeSet, spokenName: "\(palette.title(set.plan)), set \(setLabel(item))") {
                 SetBadge(text: setLabel(item), plan: set.plan)
             }
             if set.plan.load == .percent {
@@ -160,6 +162,7 @@ struct LiveSetRow: View {
     }
     func copy() { store.fillFromPrevious(exerciseID, setID: setID) }
     func removeSet() { store.removeSet(exerciseID, setID) }
+    func duplicate() { store.duplicateSet(exerciseID, setID) }
     func open(_ field: SetField) {
         if let edit = store.liveEdit(exerciseID: exerciseID, setID: setID, field: field) { present(.keypad(edit)) }
     }
