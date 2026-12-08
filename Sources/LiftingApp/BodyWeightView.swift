@@ -20,7 +20,20 @@ struct BodyWeightView: View {
             if let latest = history.entries.last {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text("\(number(unit.display(latest.kilograms))) \(unit.rawValue)").font(.figure(28))
+                        // The weight is the way in to today's weigh-in: the one logged today, or a new one.
+                        let today = history.entries.last { Calendar.current.isDateInToday($0.date) }
+                        Button { editing = today ?? BodyWeightEntry(date: .now, kilograms: latest.kilograms) } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text("\(number(unit.display(latest.kilograms))) \(unit.rawValue)").font(.figure(28)).foregroundStyle(Color.primary)
+                                Image(systemName: today == nil ? "plus.circle.fill" : "pencil.circle.fill").font(.title3).foregroundStyle(palette.action)
+                            }
+                            // At least 44 points to tap, taking no extra room.
+                            .padding(.vertical, 6).contentShape(Rectangle()).padding(.vertical, -6)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(today == nil ? "Log Body Weight" : "Edit Today's Weigh-in")
+                        .accessibilityValue("\(number(unit.display(latest.kilograms))) \(unit.rawValue)")
+                        .accessibilityIdentifier("bodyweight.latest")
                         Spacer()
                         Text(latest.date, format: .dateTime.month(.abbreviated).day().year()).font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -58,9 +71,12 @@ struct BodyWeightView: View {
                     }.font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Button { editing = BodyWeightEntry(date: .now, kilograms: history.entries.last?.kilograms ?? 0) } label: {
-                Label("Log Body Weight", systemImage: "plus")
-            }.buttonStyle(FieldButtonStyle()).accessibilityIdentifier("bodyweight.log")
+            // With a weigh-in logged, the weight above opens today's; until then this is the way to log the first.
+            if history.entries.isEmpty {
+                Button { editing = BodyWeightEntry(date: .now, kilograms: 0) } label: {
+                    Label("Log Body Weight", systemImage: "plus")
+                }.buttonStyle(FieldButtonStyle()).accessibilityIdentifier("bodyweight.log")
+            }
             VStack(spacing: 0) {
                 ForEach(Array(entries.reversed().enumerated()), id: \.element.id) { index, entry in
                     if index > 0 { Divider() }

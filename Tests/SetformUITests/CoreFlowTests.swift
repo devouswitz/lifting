@@ -385,6 +385,16 @@ final class CoreFlowTests: XCTestCase {
         app.buttons["Exercises"].firstMatch.tap()
     }
 
+    func testTheBodyWeightFigureOpensTodaysWeighIn() {
+        launch()
+        app.tabBars.buttons["Progress"].tap()
+        app.buttons["Body"].firstMatch.tap()
+        // The showcase has a weigh-in today, so the weight opens that one rather than a new one.
+        XCTAssertFalse(element("bodyweight.log").exists, "Log Body Weight shows only before the first weigh-in")
+        tap("bodyweight.latest")
+        XCTAssertTrue(app.buttons["Delete Weigh-in"].waitForExistence(timeout: 5), "Expected today's weigh-in open for editing")
+    }
+
     func testASetTypeBuiltFromItsRulesAddsItsSetsInOneTap() {
         launch()
         app.tabBars.buttons["Settings"].tap()
