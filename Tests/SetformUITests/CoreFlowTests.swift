@@ -188,6 +188,29 @@ final class CoreFlowTests: XCTestCase {
         app.buttons["Cancel"].firstMatch.tap()
     }
 
+    func testThisWeekIsSwitchedInSettingsAndItsHeadingChoosesWhatItShows() {
+        launch()
+        // The heading chooses between training days and volume; switching the card off is not one of its choices.
+        tap("train.summary")
+        XCTAssertTrue(app.buttons["Volume"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Off"].exists)
+        app.buttons["Volume"].tap()
+        expect("This week, showing Volume")
+
+        // Settings has the switch for the card, and switching it back on shows what it showed before.
+        let toggle = app.switches["settings.thisWeek"]
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        app.tabBars.buttons["Train"].tap()
+        expect("train.start")
+        expectGone("train.summary")
+        app.tabBars.buttons["Settings"].tap()
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        app.tabBars.buttons["Train"].tap()
+        expect("This week, showing Volume")
+    }
+
     func testProgramImportAddsLoadsAndConfirms() {
         let csv = ["program,day,exercise", "Imported Block,Day A,Bench press", "Imported Block,Day A,Squat", "Imported Block,Day B,Deadlift"].joined(separator: "\n")
         launch(environment: ["SETFORM_IMPORT_CSV": csv])

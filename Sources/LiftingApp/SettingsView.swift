@@ -23,6 +23,8 @@ struct SettingsView: View {
     @State private var notificationStatus = ""
     @State private var choosingSyncFolder = false
     @State private var choosingMacFolder = false
+    /// What This Week showed when it was switched off, so switching it on brings that back.
+    @AppStorage("train.summaryWhenHidden") private var hiddenSummary = TrainSummary.days.rawValue
     func setting<T>(_ key: WritableKeyPath<LiftingCore.Settings, T>) -> Binding<T> { Binding(get: { store.data.settings[keyPath: key] }, set: { value in store.perform { $0.settings[keyPath: key] = value } }) }
     var body: some View {
         ThemedForm {
@@ -38,9 +40,15 @@ struct SettingsView: View {
                 } label: { TileLabel(title: "Distance Unit", symbol: "figure.run", role: .rest) }
                 Picker(selection: setting(\.theme)) { Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark") } label: { TileLabel(title: "Appearance", symbol: "circle.lefthalf.filled", color: .indigo) }
                 NavigationLink { ColorSettingsView() } label: { HStack { TileLabel(title: "Colors", symbol: "paintpalette.fill", role: .technique); Spacer(); ColorSwatches() } }.accessibilityIdentifier("settings.colors")
-                Picker(selection: Binding(get: { store.data.settings.trainSummary ?? .days }, set: { value in store.perform { $0.settings.trainSummary = value == .days ? nil : value } })) {
-                    ForEach(TrainSummary.allCases) { Text($0.title).tag($0) }
-                } label: { TileLabel(title: "This Week on Train", symbol: "calendar", role: .completed) }
+                // Whether the card shows. What it shows, training days or volume, is chosen in its heading on Train
+                // and comes back as it was when the card is switched on again.
+                Toggle(isOn: Binding(get: { store.data.settings.trainSummary != .off }, set: { on in
+                    let showing = store.data.settings.trainSummary ?? .days
+                    guard on != (showing != .off) else { return }
+                    if !on { hiddenSummary = showing.rawValue }
+                    let restored = TrainSummary(rawValue: hiddenSummary) ?? .days
+                    store.perform { $0.settings.trainSummary = on ? (restored == .volume ? .volume : nil) : .off }
+                })) { TileLabel(title: "This Week on Train", symbol: "calendar", role: .completed) }.accessibilityIdentifier("settings.thisWeek")
             }
             Section {
                 NavigationLink { WarmupPresetLibrary() } label: { TileLabel(title: "Warm-up Presets", symbol: "flame.fill", role: .warmup) }.accessibilityIdentifier("settings.warmups")

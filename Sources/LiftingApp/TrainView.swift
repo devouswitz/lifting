@@ -75,8 +75,8 @@ struct TrainView: View {
 }
 
 /// The card at the top of Train: this week's days as the History calendar draws them, or the week's volume
-/// day by day. A trained day opens its workout. The heading is a menu that changes what the card shows or
-/// turns it off; Settings turns it back on.
+/// day by day. A trained day opens its workout. The heading is a menu that chooses between the two; whether the
+/// card shows at all is a switch in Settings.
 struct WeekSummary: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
@@ -98,7 +98,7 @@ struct WeekSummary: View {
                 HStack(alignment: .firstTextBaseline) {
                     Menu {
                         Picker("This week shows", selection: Binding(get: { mode }, set: { value in store.perform { $0.settings.trainSummary = value == .days ? nil : value } })) {
-                            ForEach(TrainSummary.allCases) { Text($0.title).tag($0) }
+                            ForEach([TrainSummary.days, .volume]) { Text($0.title).tag($0) }
                         }
                     } label: {
                         HStack(spacing: 5) {
