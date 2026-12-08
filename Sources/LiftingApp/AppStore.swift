@@ -198,7 +198,7 @@ final class AppStore: ObservableObject {
     func undo() {
         guard let step = undoStep else { return }
         undoStep = nil
-        step.run()
+        withAnimation(.snappy) { step.run() }
         Haptic.light.play()
         AccessibilityNotification.Announcement("Undone").post()
     }
@@ -242,7 +242,7 @@ final class AppStore: ObservableObject {
     /// Takes an exercise out of the workout at once; the undo pill puts it back.
     func removeExercise(_ id: UUID) {
         guard let name = data.activeSession?.exercises.first(where: { $0.id == id })?.name else { return }
-        undoable("Removed \(name)") { $0.removeSessionExercise(id) }
+        withAnimation(.snappy) { _ = undoable("Removed \(name)") { $0.removeSessionExercise(id) } }
     }
     /// Copies last time's values into one set still to do, or, given no set, into every such set of the exercise.
     /// A logged set is never overwritten. The undo pill puts the sets back as they were.
@@ -251,24 +251,24 @@ final class AppStore: ObservableObject {
         let previous = Dictionary(item.sets.filter { $0.completedAt == nil && (setID == nil || $0.id == setID) }
             .compactMap { set in previousSet(set, in: item).map { (set.id, $0) } }, uniquingKeysWith: { first, _ in first })
         guard !previous.isEmpty else { return }
-        undoable("Filled from Previous", feel: .light) { try $0.fillSessionSets(exerciseID: exerciseID, from: previous) }
+        withAnimation(.snappy) { _ = undoable("Filled from Previous", feel: .light) { try $0.fillSessionSets(exerciseID: exerciseID, from: previous) } }
     }
     /// Links an exercise with the one above it for this workout: a new superset, or one more in that exercise's
     /// superset or circuit. The undo pill unlinks it.
     func linkToAbove(_ id: UUID) {
         guard let exercises = data.activeSession?.exercises, let index = exercises.firstIndex(where: { $0.id == id }), index > 0 else { return }
-        undoable("Linked with \(exercises[index - 1].name)", feel: .light) { try $0.linkSessionExerciseToAbove(id) }
+        withAnimation(.snappy) { _ = undoable("Linked with \(exercises[index - 1].name)", feel: .light) { try $0.linkSessionExerciseToAbove(id) } }
     }
     /// Takes an exercise out of its superset or circuit for this workout; the undo pill links it again.
     func unlink(_ id: UUID) {
         guard let name = data.activeSession?.exercises.first(where: { $0.id == id })?.name else { return }
-        undoable("Unlinked \(name)", feel: .light) { $0.unlinkSessionExercise(id) }
+        withAnimation(.snappy) { _ = undoable("Unlinked \(name)", feel: .light) { $0.unlinkSessionExercise(id) } }
     }
     /// Adds a copy of a set's plan right below it, still to do; the undo pill takes it away.
     func duplicateSet(_ exerciseID: UUID, _ setID: UUID) {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
         let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
-        undoable("Duplicated set \(label)", feel: .light) { _ = try $0.duplicateSessionSet(exerciseID: exerciseID, setID: setID) }
+        withAnimation(.snappy) { _ = undoable("Duplicated set \(label)", feel: .light) { _ = try $0.duplicateSessionSet(exerciseID: exerciseID, setID: setID) } }
     }
     /// Deletes a set from the workout at once; the undo pill puts it back.
     func removeSet(_ exerciseID: UUID, _ setID: UUID) {

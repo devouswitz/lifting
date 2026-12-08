@@ -109,7 +109,8 @@ private struct ReorderHandle: ViewModifier {
     func body(content: Content) -> some View {
         if enabled {
             holdToDrag(content)
-                .sensoryFeedback(.impact(weight: .medium), trigger: reordering.lifted?.id == id) { _, lifted in lifted }
+                // A light tap as the row lifts, silent when Settings turns haptics off.
+                .onChange(of: reordering.lifted?.id == id) { _, lifted in if lifted { Haptic.light.play() } }
                 .accessibilityHint("Hold and drag to reorder")
         } else { content }
     }

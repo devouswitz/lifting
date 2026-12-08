@@ -58,14 +58,15 @@ struct GestureHintRow: View {
                     Image(systemName: hint.symbol).foregroundStyle(palette.action).frame(width: 22).accessibilityHidden(true)
                     Text(hint.text).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    // Drawn in its 36 points; the hit area is 44.
                     Button { store.learn(hint) } label: {
-                        Image(systemName: "xmark").font(.caption.weight(.semibold)).frame(width: 36, height: 36).contentShape(Rectangle())
-                    }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Hide this hint").accessibilityIdentifier("hint.close")
+                        Image(systemName: "xmark").font(.caption.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).padding(-4).foregroundStyle(.secondary).accessibilityLabel("Hide this hint").accessibilityIdentifier("hint.close")
                 }
                 .padding(.leading, 6)
                 .accessibilityElement(children: .contain).accessibilityIdentifier("hint.\(hint.rawValue)")
                 .id(hint).transition(.opacity)
             }
-        }.animation(.default, value: hint)
+        }.animation(.snappy, value: hint)
     }
 }

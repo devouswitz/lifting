@@ -106,13 +106,7 @@ struct NoticeBanner: ViewModifier {
         .onChange(of: store.notice) { _, value in if enabled, let value { AccessibilityNotification.Announcement(value.text).post() } }
     }
     /// Room for the tab bar, and for the minimized workout above it.
-    private var tabBarClearance: CGFloat {
-        #if os(iOS)
-        return 64 + (store.data.activeSession != nil ? 56 : 0)
-        #else
-        return 0
-        #endif
-    }
+    private var tabBarClearance: CGFloat { 64 + (store.data.activeSession != nil ? 56 : 0) }
 }
 
 /// Asks what to do with a workout left running: finish it at the moment it was last touched, carry on

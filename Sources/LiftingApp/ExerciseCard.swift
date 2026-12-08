@@ -217,6 +217,8 @@ struct SetValueCell: View {
                 if labeled { Text(title).font(.caption2).foregroundStyle(.secondary) }
                 Text(value).font(labeled ? .title3.monospacedDigit() : .system(size: min(valueSize, 24), weight: .semibold).monospacedDigit())
                     .foregroundStyle(dimmed ? .secondary : .primary).lineLimit(1).minimumScaleFactor(0.7)
+                    // Digits roll when a value is filled in or put back, rather than switching.
+                    .contentTransition(.numericText())
                 if let caption { Text(caption).font(.caption2).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7) }
             }.frame(maxWidth: .infinity, minHeight: 44)
                 .background(filled ? palette.field : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
