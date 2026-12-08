@@ -133,7 +133,7 @@ struct WeekSummary: View {
                         .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
                         .accessibilityValue(skip != nil ? "Skipped" : session == nil ? "No workout" : mode == .volume ? "\(grouped(unit.display(volumes[index]))) \(unit.rawValue)" : "Workout logged")
                     }
-                }.card(padding: 12)
+                }.card(padding: 12).animation(.snappy, value: mode)
             }
         }
     }

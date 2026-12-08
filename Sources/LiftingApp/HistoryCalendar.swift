@@ -246,7 +246,8 @@ private struct MonthPager: View {
         let hasWorkout = workoutDays[date] != nil
         let skipped = !hasWorkout && skippedDays.contains(date)
         let selected = selectedDay.map { calendar.isDate($0, inSameDayAs: date) } ?? false
-        return Button { selectedDay = selected ? nil : date } label: {
+        // The day's workouts come in under the calendar rather than appearing at once.
+        return Button { withAnimation(.snappy(duration: 0.25)) { selectedDay = selected ? nil : date } } label: {
             CalendarDay(date: date, trained: hasWorkout, skipped: skipped, selected: selected)
                 .frame(maxWidth: .infinity, minHeight: 36)
                 .contentShape(Rectangle())
