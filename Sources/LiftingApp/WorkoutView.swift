@@ -21,6 +21,9 @@ struct WorkoutView: View {
     @State private var sessionNotes = false
     /// The weight keypad Enter Weight on the Lock Screen asked for.
     @State private var weightEntry: NumericEdit?
+    /// How far the screen has followed a pull on its top bar, and whether the pull is far enough to minimize.
+    @State private var pull: CGFloat = 0
+    @State private var pullReady = false
     var body: some View {
         NavigationStack {
             ScrollViewReader { reader in
@@ -99,6 +102,12 @@ struct WorkoutView: View {
                 }.sheetSize()
             }
         }.tint(palette.action)
+        #if os(iOS)
+        .offset(y: pull)
+        .overlay(alignment: .top) { pullStrip }
+        // What a pull uncovers above the bar is the screen's own background.
+        .presentationBackground(palette.background)
+        #endif
         .modifier(ForgottenWorkoutPrompt())
         .storeErrorAlert()
         .onAppear {
@@ -122,6 +131,32 @@ struct WorkoutView: View {
             store.perform { $0.moveSessionExercise(source, relativeTo: target, after: after) }
         }
     }
+    #if os(iOS)
+    /// The top bar between its buttons. Pulled down, the screen follows the finger part of the way, ticks once the
+    /// pull is far enough, and minimizes the workout when let go there; let go sooner, it springs back. The chevron
+    /// does the same with a tap, for VoiceOver and gloves.
+    private var pullStrip: some View {
+        let far: CGFloat = 64
+        return Color.clear.contentShape(Rectangle()).frame(height: 44)
+            .padding(.leading, 64).padding(.trailing, 164)
+            .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                .onChanged { value in
+                    let down = max(0, value.translation.height)
+                    pull = reduceMotion ? 0 : min(96, down * 0.45)
+                    let ready = down >= far
+                    if ready != pullReady {
+                        pullReady = ready
+                        if ready { Haptic.light.play() }
+                    }
+                }
+                .onEnded { value in
+                    pullReady = false
+                    if value.translation.height >= far || value.predictedEndTranslation.height >= 240 { store.workoutPresented = false }
+                    else { withAnimation(.snappy) { pull = 0 } }
+                })
+            .accessibilityHidden(true)
+    }
+    #endif
     private var minimizeButton: some View {
         Button { store.workoutPresented = false } label: { Image(systemName: "chevron.down") }.accessibilityLabel("Minimize workout")
     }

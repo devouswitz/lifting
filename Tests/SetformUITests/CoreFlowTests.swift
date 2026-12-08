@@ -142,6 +142,20 @@ final class CoreFlowTests: XCTestCase {
         expect("rest.skip")
     }
 
+    func testPullingTheTopBarDownMinimizesTheWorkout() {
+        launch()
+        startWorkout()
+        // Between the chevron and the menu, the bar pulls down; let go far enough, the workout minimizes.
+        let bar = app.navigationBars.firstMatch
+        let start = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 170)))
+        expect("workout.resume")
+        // The chevron is still there for a tap.
+        tap("workout.resume")
+        tap("Minimize workout")
+        expect("workout.resume")
+    }
+
     func testSkippedRestComesBackWithUndo() {
         launch()
         startWorkout(collapsed: false)
