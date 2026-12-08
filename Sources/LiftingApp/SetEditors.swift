@@ -29,7 +29,7 @@ struct PlanSettingsEditor: View {
                 }
                 Section {
                     NumberRow("Round % weights down to (\(unit.rawValue))", value: $variant.rounding, factor: unit.kilograms(1))
-                    LabeledContent("Track") { TextField("Track name", text: $variant.label).multilineTextAlignment(.trailing) }
+                    LabeledContent("Plan") { TextField("Plan name", text: $variant.label).multilineTextAlignment(.trailing) }
                 }
             }.navigationTitle("Plan Settings").inlineTitle()
         }

@@ -889,7 +889,7 @@ struct ExerciseProgress: View {
                 if exercise?.hiddenFromProgress == true { Button("Show in Progress", systemImage: "eye") { store.setHiddenFromProgress(exerciseID, false) } }
                 else { Button("Hide from Progress", systemImage: "eye.slash") { store.setHiddenFromProgress(exerciseID, true) } }
                 if !variants.isEmpty {
-                    Menu("Prescriptions") {
+                    Menu("Plans") {
                         ForEach(variants) { variant in
                             Button(history.trackLabel(variant.id, fallback: variant.label)) { variantEditor = variant }
                         }
@@ -1021,17 +1021,18 @@ struct ExerciseProgress: View {
         }
     }
 
+    /// The day's plan charted, or all of them. A lift's plans are named in Plan Settings.
     @ViewBuilder private func trackPicker(_ tracks: [ProgressTrack]) -> some View {
         if tracks.count <= 2 {
-            Picker("Track", selection: chosenTrack) {
+            Picker("Plan", selection: chosenTrack) {
                 Text("All").tag(UUID?.none)
                 ForEach(tracks) { track in Text(track.shortLabel).tag(Optional(track.id)) }
             }
             .pickerStyle(.segmented).labelsHidden()
             .accessibilityIdentifier("progress.track")
         } else {
-            Picker("Track", selection: chosenTrack) {
-                Text("All tracks").tag(UUID?.none)
+            Picker("Plan", selection: chosenTrack) {
+                Text("All plans").tag(UUID?.none)
                 ForEach(tracks) { track in Text(track.shortLabel).tag(Optional(track.id)) }
             }
             .pickerStyle(.menu)
@@ -1373,7 +1374,7 @@ private struct ProgressLineChart: View {
     private func lineMark(_ point: ProgressChartDatum) -> some ChartContent {
         let date: PlottableValue<Date> = .value("Date", point.date)
         let value: PlottableValue<Double> = .value(metric.title, point.value)
-        let track: PlottableValue<String> = .value("Track", point.trackID.uuidString)
+        let track: PlottableValue<String> = .value("Series", point.trackID.uuidString)
         return LineMark(x: date, y: value, series: track)
             .foregroundStyle(by: track)
             .lineStyle(StrokeStyle(lineWidth: 2))
@@ -1383,7 +1384,7 @@ private struct ProgressLineChart: View {
     private func pointMark(_ point: ProgressChartDatum, selected: Bool) -> some ChartContent {
         let date: PlottableValue<Date> = .value("Date", point.date)
         let value: PlottableValue<Double> = .value(metric.title, point.value)
-        let track: PlottableValue<String> = .value("Track", point.trackID.uuidString)
+        let track: PlottableValue<String> = .value("Series", point.trackID.uuidString)
         let size: CGFloat = selected ? 60 : 22
         return PointMark(x: date, y: value)
             .foregroundStyle(by: track)
@@ -1402,7 +1403,7 @@ private struct ProgressLineChart: View {
 
     private func barMark(_ point: ProgressChartDatum) -> some ChartContent {
         BarMark(x: .value("Date", point.date, unit: .day), y: .value(metric.title, point.value), width: .fixed(tracks.count > 1 ? 6 : 10))
-            .foregroundStyle(by: .value("Track", point.trackID.uuidString))
+            .foregroundStyle(by: .value("Series", point.trackID.uuidString))
             .opacity(point.light ? 0.35 : 1)
             .cornerRadius(3)
     }
@@ -1431,7 +1432,7 @@ private struct ProgressStatistics: View {
         } else {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
                 GridRow {
-                    Text("Track")
+                    Text("Plan")
                     Text("Latest")
                     Text(metric == .rpe ? "Peak" : "Best")
                     Text("Change")
