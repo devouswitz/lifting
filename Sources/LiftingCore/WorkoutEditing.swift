@@ -115,6 +115,129 @@ public extension TrainingData {
 
 }
 
+public extension TrainingData {
+    /// Takes back one change to the running workout. `before` is the workout as it stood and `after` as the change
+    /// left it. A workout nobody has touched since goes back exactly. Otherwise only what the change did goes back:
+    /// exercises and sets it removed return to their places, those it added go, and sets and links it altered read
+    /// as before, so a weight typed somewhere else in the meantime stays.
+    mutating func undoSessionChange(from before: Session, to after: Session) {
+        guard var session = activeSession, session.id == before.id else { return }
+        if session == after { activeSession = before; return }
+        session.exercises = Self.takingBack(session.exercises, before: before.exercises, after: after.exercises) { current, was, became in
+            var item = current
+            if was.group != became.group { item.group = was.group }
+            if was.groupRestSeconds != became.groupRestSeconds { item.groupRestSeconds = was.groupRestSeconds }
+            if was.transitionSeconds != became.transitionSeconds { item.transitionSeconds = was.transitionSeconds }
+            if was.workingWeight != became.workingWeight { item.workingWeight = was.workingWeight }
+            if was.roundingIncrement != became.roundingIncrement { item.roundingIncrement = was.roundingIncrement }
+            if was.removedMiniSets != became.removedMiniSets { item.removedMiniSets = was.removedMiniSets }
+            item.sets = Self.takingBack(current.sets, before: was.sets, after: became.sets) { _, was, _ in was }
+            return item
+        }
+        if before.removedExercises != after.removedExercises { session.removedExercises = before.removedExercises }
+        activeSession = session
+    }
+
+    /// `current` with one change taken back: what the change added is dropped, what it altered is handed to `restore`,
+    /// and what it removed returns after the nearest item that stood above it and is still there.
+    private static func takingBack<T: Identifiable & Equatable>(_ current: [T], before: [T], after: [T], restore: (_ current: T, _ was: T, _ became: T) -> T) -> [T] where T.ID == UUID {
+        let was = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let became = Dictionary(after.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var result = current.filter { was[$0.id] != nil || became[$0.id] == nil }.map { item -> T in
+            guard let old = was[item.id], let new = became[item.id], old != new else { return item }
+            return restore(item, old, new)
+        }
+        for (index, item) in before.enumerated() where became[item.id] == nil && !result.contains(where: { $0.id == item.id }) {
+            let above = before[..<index].last { earlier in result.contains { $0.id == earlier.id } }
+            let place = above.flatMap { above in result.firstIndex { $0.id == above.id } }.map { $0 + 1 } ?? 0
+            result.insert(item, at: place)
+        }
+        return result
+    }
+
+    /// Takes a set out of the workout.
+    mutating func removeSessionSet(exerciseID: UUID, setID: UUID) {
+        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        activeSession!.exercises[e].sets.removeAll { $0.id == setID }
+    }
+
+    /// Copies last time's set into a set still to do: its weight, as typing it would, and its reps, time, distance
+    /// and RPE. A logged set keeps what was logged.
+    mutating func fillSessionSet(exerciseID: UUID, setID: UUID, from previous: LoggedSet) throws {
+        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
+              let s = activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { throw TrainingError.invalid("Set unavailable.") }
+        guard activeSession!.exercises[e].sets[s].completedAt == nil else { return }
+        try setLoggedWeight(previous.weight, exerciseID: exerciseID, setID: setID)
+        activeSession!.exercises[e].sets[s].reps = previous.reps
+        activeSession!.exercises[e].sets[s].seconds = previous.seconds
+        activeSession!.exercises[e].sets[s].meters = previous.meters
+        activeSession!.exercises[e].sets[s].rpe = previous.rpe
+    }
+
+    /// Fills every set still to do from last time's set in the same place, top to bottom. `previous` holds
+    /// last time's set by the id of the set it fills. Returns how many sets were filled.
+    @discardableResult mutating func fillSessionSets(exerciseID: UUID, from previous: [UUID: LoggedSet]) throws -> Int {
+        guard let item = activeSession?.exercises.first(where: { $0.id == exerciseID }) else { throw TrainingError.invalid("Exercise unavailable.") }
+        var filled = 0
+        for set in item.sets where set.completedAt == nil {
+            guard let last = previous[set.id] else { continue }
+            try fillSessionSet(exerciseID: exerciseID, setID: set.id, from: last)
+            filled += 1
+        }
+        return filled
+    }
+
+    /// Adds a copy of a set right below it, still to do: the set's plan and weight, and none of what was logged.
+    /// Like an added set, the copy follows a weight typed above it. A copied MYO activation goes after its
+    /// mini-sets, and the rests around a drop or a mini-set stay where they belong. Returns the copy's id.
+    @discardableResult mutating func duplicateSessionSet(exerciseID: UUID, setID: UUID) throws -> UUID {
+        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
+              let s = activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { throw TrainingError.invalid("Set unavailable.") }
+        let sets = activeSession!.exercises[e].sets, source = sets[s]
+        var copy = source
+        copy.id = UUID(); copy.plan.id = UUID(); copy.completedAt = nil; copy.sourceFields = nil
+        copy.weightIsEdited = false; copy.plan.weightOverride = nil
+        copy.reps = copy.plan.initialReps; copy.seconds = copy.plan.seconds; copy.meters = copy.plan.meters; copy.rpe = nil
+        var place = s + 1
+        switch source.plan.kind {
+        case .myoActivation:
+            while place < sets.count, sets[place].plan.kind == .myoMini { place += 1 }
+            copy.plan.restSeconds = nil
+        case .myoMini where source.plan.restSeconds == nil:
+            // The last mini-set of a cluster has no rest of its own; with a copy after it, it rests as the others do.
+            activeSession!.exercises[e].sets[s].plan.restSeconds = sets.prefix(s).last(where: { $0.plan.kind == .myoActivation || $0.plan.kind == .myoMini })?.plan.restSeconds ?? 20
+        default:
+            // A set with no rest before its drop: the copy now comes before the drop, and the set rests as usual.
+            if source.plan.kind != .drop, source.plan.restSeconds == 0, sets.indices.contains(s + 1), sets[s + 1].plan.kind == .drop {
+                activeSession!.exercises[e].sets[s].plan.restSeconds = nil
+            }
+        }
+        activeSession!.exercises[e].sets.insert(copy, at: place)
+        return copy.id
+    }
+
+    /// Moves a set to just before or after another set of the same exercise. Warm-ups stay among the warm-ups
+    /// and the work among the work, as the table shows them.
+    mutating func moveSessionSet(exerciseID: UUID, setID: UUID, relativeTo targetID: UUID, after: Bool) {
+        guard setID != targetID, let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        var sets = activeSession!.exercises[e].sets
+        guard let from = sets.firstIndex(where: { $0.id == setID }), let target = sets.first(where: { $0.id == targetID }),
+              (sets[from].plan.kind == .warmup) == (target.plan.kind == .warmup) else { return }
+        let set = sets.remove(at: from)
+        guard let to = sets.firstIndex(where: { $0.id == targetID }) else { return }
+        sets.insert(set, at: to + (after ? 1 : 0))
+        activeSession!.exercises[e].sets = sets
+    }
+
+    /// Moves a set up or down past the next set of its group, warm-ups or work.
+    mutating func moveSessionSet(exerciseID: UUID, setID: UUID, offset: Int) {
+        guard let item = activeSession?.exercises.first(where: { $0.id == exerciseID }), let set = item.sets.first(where: { $0.id == setID }) else { return }
+        let group = item.sets.filter { ($0.plan.kind == .warmup) == (set.plan.kind == .warmup) }.map(\.id)
+        guard let index = group.firstIndex(of: setID), group.indices.contains(index + offset) else { return }
+        moveSessionSet(exerciseID: exerciseID, setID: setID, relativeTo: group[index + offset], after: offset > 0)
+    }
+}
+
 public extension Variant {
     /// The saved-day version of a rep target change; later sets that shared the old target follow it.
     mutating func setRepTarget(_ plan: SetPlan) {

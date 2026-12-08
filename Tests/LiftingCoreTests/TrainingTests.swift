@@ -4935,4 +4935,193 @@ extension TrainingTests {
         XCTAssertEqual(data.routine(dayID)!.slots.count, planned.count + 1)
         XCTAssertNoThrow(try data.validated())
     }
+
+    func testUndoPutsADeletedSetBackWhereItWas() throws {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let item = data.activeSession!.exercises[0]
+        XCTAssertTrue(item.sets.count >= 3)
+        let before = data.activeSession!
+        data.removeSessionSet(exerciseID: item.id, setID: item.sets[1].id)
+        let after = data.activeSession!
+        XCTAssertEqual(after.exercises[0].sets.count, item.sets.count - 1)
+        // Nothing touched since: the workout goes back exactly.
+        data.undoSessionChange(from: before, to: after)
+        XCTAssertEqual(data.activeSession, before)
+
+        // A weight typed on another exercise in the meantime stays, and the set still returns to its place.
+        data.activeSession = after
+        let other = data.activeSession!.exercises[1]
+        let typed = other.sets.first { $0.plan.kind != .warmup }!
+        try data.setLoggedWeight(77, exerciseID: other.id, setID: typed.id)
+        data.undoSessionChange(from: before, to: after)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets, item.sets)
+        XCTAssertEqual(data.activeSession!.exercises[1].sets.first { $0.id == typed.id }?.weight, 77)
+        // Taking back a change to a workout that has ended does nothing.
+        data.activeSession = nil
+        data.undoSessionChange(from: before, to: after)
+        XCTAssertNil(data.activeSession)
+    }
+
+    func testUndoKeepsSetsAddedSinceAndRestoresARemovedExerciseAndALink() throws {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let first = data.activeSession!.exercises[0], second = data.activeSession!.exercises[1]
+        // A deleted first set returns to the top although a set was added below since.
+        var before = data.activeSession!
+        data.removeSessionSet(exerciseID: first.id, setID: first.sets[0].id)
+        var after = data.activeSession!
+        let added = try data.addSessionSet(to: first.id)
+        data.undoSessionChange(from: before, to: after)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.id), first.sets.map(\.id) + [added])
+
+        // A removed exercise returns to its place, and History no longer lists it as left out.
+        before = data.activeSession!
+        data.removeSessionExercise(second.id)
+        after = data.activeSession!
+        XCTAssertEqual(after.removedExercises, [second.name])
+        try data.setLoggedWeight(50, exerciseID: first.id, setID: added)
+        data.undoSessionChange(from: before, to: after)
+        XCTAssertEqual(data.activeSession!.exercises.map(\.id), before.exercises.map(\.id))
+        XCTAssertNil(data.activeSession!.removedExercises)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.last?.weight, 50)
+
+        // Linking to the exercise above makes a superset with the standard rests; undo unlinks both.
+        before = data.activeSession!
+        try data.linkSessionExerciseToAbove(second.id)
+        after = data.activeSession!
+        XCTAssertEqual(after.linkTitle(for: first.id), "Superset")
+        XCTAssertEqual(after.exercises[1].groupRestSeconds, TrainingData.quickLinkRest)
+        XCTAssertEqual(after.exercises[1].transitionSeconds, 0)
+        data.activeSession!.exercises[1].notes = "wide grip"
+        data.undoSessionChange(from: before, to: after)
+        XCTAssertNil(data.activeSession!.linkTitle(for: first.id))
+        XCTAssertNil(data.activeSession!.exercises[1].group)
+        XCTAssertNil(data.activeSession!.exercises[1].groupRestSeconds)
+        XCTAssertEqual(data.activeSession!.exercises[1].notes, "wide grip")
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testLinkToAboveJoinsItsGroupAndUnlinkLeavesNoLoneMember() throws {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let ids = data.activeSession!.exercises.map(\.id)
+        XCTAssertTrue(ids.count >= 3)
+        // The first exercise has nothing above it.
+        XCTAssertThrowsError(try data.linkSessionExerciseToAbove(ids[0]))
+        try data.linkSessionExercises([ids[0], ids[1]], rest: 120, transition: 10)
+        // The third joins the superset above it and takes its rests: a circuit.
+        try data.linkSessionExerciseToAbove(ids[2])
+        XCTAssertEqual(data.activeSession!.linkTitle(for: ids[2]), "Circuit")
+        XCTAssertEqual(data.activeSession!.exercises[2].groupRestSeconds, 120)
+        XCTAssertEqual(data.activeSession!.exercises[2].transitionSeconds, 10)
+        // One member leaves; the other two stay a superset.
+        data.unlinkSessionExercise(ids[2])
+        XCTAssertNil(data.activeSession!.exercises[2].group)
+        XCTAssertEqual(data.activeSession!.linkTitle(for: ids[0]), "Superset")
+        // With one of two gone, neither is left carrying a group.
+        data.unlinkSessionExercise(ids[1])
+        XCTAssertNil(data.activeSession!.exercises[0].group)
+        XCTAssertNil(data.activeSession!.exercises[0].groupRestSeconds)
+        XCTAssertNil(data.activeSession!.exercises[1].group)
+    }
+
+    func testFillFromPreviousSkipsLoggedSetsAndUndoRestoresThem() throws {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let item = data.activeSession!.exercises[0]
+        let work = item.sets.filter { $0.plan.kind != .warmup }
+        XCTAssertTrue(work.count >= 3)
+        var last = work[0]; last.weight = 60; last.reps = 9; last.rpe = 8; last.completedAt = Date()
+        // A logged set keeps what was logged.
+        try data.setLoggedWeight(40, exerciseID: item.id, setID: work[0].id)
+        try data.toggleSet(exerciseID: item.id, setID: work[0].id)
+        let logged = data.activeSession!.exercises[0].sets.first { $0.id == work[0].id }!
+        try data.fillSessionSet(exerciseID: item.id, setID: work[0].id, from: last)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.first { $0.id == work[0].id }, logged)
+
+        // Every set still to do with a set from last time is filled; the rest are left alone.
+        let before = data.activeSession!
+        let filled = try data.fillSessionSets(exerciseID: item.id, from: [work[0].id: last, work[1].id: last, work[2].id: last])
+        XCTAssertEqual(filled, 2)
+        let sets = data.activeSession!.exercises[0].sets
+        XCTAssertEqual(sets.first { $0.id == work[0].id }, logged)
+        for id in [work[1].id, work[2].id] {
+            let set = sets.first { $0.id == id }!
+            XCTAssertEqual(set.weight, 60); XCTAssertEqual(set.reps, 9); XCTAssertEqual(set.rpe, 8)
+            XCTAssertNil(set.completedAt)
+        }
+        // Undo puts the sets back as they were, the logged one untouched.
+        let after = data.activeSession!
+        data.undoSessionChange(from: before, to: after)
+        XCTAssertEqual(data.activeSession, before)
+    }
+
+    func testDuplicateSetCopiesThePlanBelowWithoutWhatWasLogged() throws {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let item = data.activeSession!.exercises[0]
+        let work = item.sets.filter { $0.plan.kind != .warmup }
+        let index = item.sets.firstIndex { $0.id == work[0].id }!
+        try data.setLoggedWeight(55, exerciseID: item.id, setID: work[0].id)
+        data.activeSession!.exercises[0].sets[index].reps = 6
+        data.activeSession!.exercises[0].sets[index].rpe = 9
+        try data.toggleSet(exerciseID: item.id, setID: work[0].id)
+        let before = data.activeSession!
+        let copyID = try data.duplicateSessionSet(exerciseID: item.id, setID: work[0].id)
+        let sets = data.activeSession!.exercises[0].sets
+        // The copy sits right below, still to do, at the set's weight and with its plan, not its logged reps or RPE.
+        XCTAssertEqual(sets.count, item.sets.count + 1)
+        let copy = sets[index + 1], source = sets[index]
+        XCTAssertEqual(copy.id, copyID)
+        XCTAssertNotEqual(copy.plan.id, source.plan.id)
+        XCTAssertNil(copy.completedAt); XCTAssertNil(copy.rpe)
+        XCTAssertEqual(copy.weight, 55)
+        XCTAssertEqual(copy.reps, source.plan.initialReps)
+        XCTAssertEqual(copy.plan.kind, source.plan.kind)
+        XCTAssertEqual(copy.plan.repTarget, source.plan.repTarget)
+        XCTAssertNotNil(source.completedAt); XCTAssertEqual(source.reps, 6)
+        XCTAssertNoThrow(try data.validated())
+        // Undo takes the copy away and leaves the logged set.
+        let after = data.activeSession!
+        data.undoSessionChange(from: before, to: after)
+        XCTAssertEqual(data.activeSession, before)
+
+        // The set before a drop has no rest; its copy takes that place and the set rests as usual.
+        try data.applyTechnique(to: item.id, plans: data.techniqueDefaults(for: item.exerciseID).plans(.drop), isDrop: true, replaceRemaining: false, saveFuture: false)
+        var chain = data.activeSession!.exercises[0].sets
+        let lead = chain.lastIndex { $0.plan.kind != .drop }!
+        XCTAssertEqual(chain[lead].plan.restSeconds, 0)
+        try data.duplicateSessionSet(exerciseID: item.id, setID: chain[lead].id)
+        chain = data.activeSession!.exercises[0].sets
+        XCTAssertNil(chain[lead].plan.restSeconds)
+        XCTAssertEqual(chain[lead + 1].plan.restSeconds, 0)
+        XCTAssertEqual(chain[lead + 2].plan.kind, .drop)
+    }
+
+    func testMovingASetInAWorkoutKeepsWarmupsAndWorkApart() throws {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let item = data.activeSession!.exercises[0]
+        try data.addSessionSet(to: item.id, warmup: true)
+        let sets = data.activeSession!.exercises[0].sets
+        let warmups = sets.filter { $0.plan.kind == .warmup }.map(\.id), work = sets.filter { $0.plan.kind != .warmup }.map(\.id)
+        XCTAssertTrue(warmups.count >= 2 && work.count >= 3)
+        let order = { data.activeSession!.exercises[0].sets.map(\.id) }
+        // A working set dropped after the last one goes there.
+        data.moveSessionSet(exerciseID: item.id, setID: work[0], relativeTo: work[2], after: true)
+        XCTAssertEqual(order(), warmups + [work[1], work[2], work[0]] + work.dropFirst(3))
+        // Dropped on a warm-up, it stays where it is.
+        data.moveSessionSet(exerciseID: item.id, setID: work[0], relativeTo: warmups[0], after: false)
+        XCTAssertEqual(order(), warmups + [work[1], work[2], work[0]] + work.dropFirst(3))
+        // Move Up and Move Down step within the group and stop at its ends.
+        data.moveSessionSet(exerciseID: item.id, setID: work[0], offset: -1)
+        XCTAssertEqual(order(), warmups + [work[1], work[0], work[2]] + work.dropFirst(3))
+        data.moveSessionSet(exerciseID: item.id, setID: warmups[1], offset: -1)
+        XCTAssertEqual(Array(order().prefix(2)), [warmups[1], warmups[0]])
+        data.moveSessionSet(exerciseID: item.id, setID: warmups[1], offset: -1)
+        XCTAssertEqual(Array(order().prefix(2)), [warmups[1], warmups[0]])
+        data.moveSessionSet(exerciseID: item.id, setID: work[1], offset: -1)
+        XCTAssertEqual(order()[warmups.count], work[1])
+    }
 }

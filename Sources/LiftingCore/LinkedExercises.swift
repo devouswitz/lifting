@@ -58,6 +58,34 @@ public extension TrainingData {
             }
         }
     }
+    /// The rests a superset made without opening its settings starts with: 90 seconds between rounds, none between exercises.
+    static let quickLinkRest = 90
+
+    /// Links an exercise with the one above it for this workout: into that one's superset or circuit when it has
+    /// one, keeping its rests, else as a new superset.
+    mutating func linkSessionExerciseToAbove(_ id: UUID) throws {
+        guard let session = activeSession, let index = session.exercises.firstIndex(where: { $0.id == id }), index > 0 else {
+            throw TrainingError.invalid("There is no exercise above to link with.")
+        }
+        let above = session.exercises[index - 1]
+        if let key = above.group, !key.isEmpty, session.linkTitle(for: above.id) != nil {
+            activeSession!.exercises[index].group = key
+            activeSession!.exercises[index].groupRestSeconds = above.groupRestSeconds
+            activeSession!.exercises[index].transitionSeconds = above.transitionSeconds
+        } else {
+            try linkSessionExercises([above.id, id], rest: Self.quickLinkRest)
+        }
+    }
+
+    /// Takes one exercise out of its superset or circuit for this workout. A partner left on its own is unlinked too.
+    mutating func unlinkSessionExercise(_ id: UUID) {
+        guard let index = activeSession?.exercises.firstIndex(where: { $0.id == id }), let key = activeSession!.exercises[index].group, !key.isEmpty else { return }
+        let left = activeSession!.exercises.indices.filter { $0 != index && activeSession!.exercises[$0].group == key }
+        for i in [index] + (left.count == 1 ? left : []) {
+            activeSession!.exercises[i].group = nil; activeSession!.exercises[i].groupRestSeconds = nil; activeSession!.exercises[i].transitionSeconds = nil
+        }
+    }
+
     mutating func advanceLinkedFlow(after exerciseID: UUID, setID: UUID, now: Date) {
         guard let session = activeSession, let current = session.exercises.first(where: { $0.id == exerciseID }),
               let logged = current.sets.first(where: { $0.id == setID }), session.linkTitle(for: exerciseID) != nil else { return }
