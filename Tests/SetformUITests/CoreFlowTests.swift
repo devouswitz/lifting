@@ -162,6 +162,35 @@ final class CoreFlowTests: XCTestCase {
         expect("Day A")
     }
 
+    /// Waits for an element's accessibility value to become, or stop being, the text.
+    private func expectValue(_ element: XCUIElement, _ value: String, differs: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+        let waiting = XCTNSPredicateExpectation(predicate: NSPredicate(format: differs ? "value != %@" : "value == %@", value), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [waiting], timeout: 5), .completed, "Expected a value \(differs ? "other than " : "")\"\(value)\"", file: file, line: line)
+    }
+
+    func testHistoryCalendarSwipesBetweenMonthsAndTheTitleReturns() throws {
+        launch()
+        app.tabBars.buttons["History"].tap()
+        // The view is kept between launches, so an earlier run may have left the log showing.
+        app.buttons["Calendar"].firstMatch.tap()
+        let month = expect("history.month")
+        let thisMonth = try XCTUnwrap(month.value as? String)
+        XCTAssertFalse(element("history.previousMonth").exists, "The month changes by swiping; the arrows are gone")
+
+        // A swipe right on the days shows the month before, and a swipe left comes back.
+        expect("history.day.").swipeRight()
+        expectValue(month, thisMonth, differs: true)
+        expect("history.day.").swipeLeft()
+        expectValue(month, thisMonth)
+
+        // From another month, a tap on the title returns to this one.
+        expect("history.day.").swipeRight()
+        expect("history.day.").swipeRight()
+        expectValue(month, thisMonth, differs: true)
+        month.tap()
+        expectValue(month, thisMonth)
+    }
+
     func testHoldAndDragReordersExercises() {
         launch()
         startWorkout()
