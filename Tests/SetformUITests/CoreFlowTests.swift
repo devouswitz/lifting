@@ -490,17 +490,20 @@ final class CoreFlowTests: XCTestCase {
         tap("editor.save")
         expect("Cluster")
 
-        // On the first quick-add button, one tap adds all five sets.
-        tap("First button")
-        // The type's own row reads "C, Cluster"; the menu's item is "Cluster".
-        app.buttons["Cluster"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["First button, Cluster"].waitForExistence(timeout: 5))
+        // Set Types no longer assigns the quick-add buttons; a button is changed by holding it.
+        XCTAssertFalse(element("First button").exists)
         app.tabBars.buttons["Train"].tap()
         startWorkout()
         tap("Expand Bench press")
         // The Mac running these can be slow; the card's buttons appear once it has opened.
         let quickAdd = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH %@", ".addDrop")).firstMatch
         XCTAssertTrue(quickAdd.waitForExistence(timeout: 15))
+        quickAdd.press(forDuration: 1)
+        // Its menu lists the set types to change it to. Working is not one: Add Set adds a working set.
+        XCTAssertTrue(app.buttons["Cluster"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Working"].exists)
+        app.buttons["Cluster"].firstMatch.tap()
+        // On the first quick-add button, one tap adds all five sets.
         quickAdd.tap()
         expect("Cluster, set C1", timeout: 20)
         expect("Cluster, set C5")

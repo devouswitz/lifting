@@ -31,7 +31,9 @@ enum QuickAdd: Hashable {
             return value
         }
     }
-    static func options(_ data: TrainingData) -> [QuickAdd] { [.drop, .myo, .warmup, .failure, .working] + data.customSetTypes.map { .custom($0.id) } }
+    /// What a button can be changed to. Working is not offered, since Add Set adds a working set; a button already
+    /// set to it keeps working until it is changed.
+    static func options(_ data: TrainingData) -> [QuickAdd] { [.drop, .myo, .warmup, .failure] + data.customSetTypes.map { .custom($0.id) } }
     func isAvailable(in data: TrainingData) -> Bool { if case .custom(let id) = self { return data.setType(id) != nil }; return true }
     func title(_ data: TrainingData) -> String {
         switch self { case .drop: return "Drop"; case .myo: return "MYO"; case .warmup: return "Warm-up"; case .failure: return "Failure"; case .working: return "Working"; case .custom(let id): return data.setType(id)?.name ?? "Set" }
@@ -51,7 +53,7 @@ extension SetPlan {
     init(customTypeID: UUID?) { self.init(); self.customTypeID = customTypeID }
 }
 
-/// Built-in and custom set types, and which two appear as quick-add buttons in workouts.
+/// Built-in and custom set types. Which two are the quick-add buttons is chosen by holding a button in a workout or a day.
 struct SetTypesView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
@@ -79,13 +81,6 @@ struct SetTypesView: View {
                 }
                 AddRow(title: "New Set Type") { editing = CustomSetType(name: "", badge: "", countsAs: .working) }.accessibilityIdentifier("settypes.new")
             } header: { Text("Custom") }
-            Section {
-                ForEach(0..<2, id: \.self) { index in
-                    Picker(index == 0 ? "First button" : "Second button", selection: slotBinding(index)) {
-                        ForEach(QuickAdd.options(store.data), id: \.self) { Text($0.title(store.data)).tag($0) }
-                    }
-                }
-            } header: { Text("Quick-add buttons") }
         }
         .formStyle(.grouped).navigationTitle("Set Types").inlineTitle()
         .sheet(item: $editing) { SetTypeEditor(type: $0).environmentObject(store).sheetSize() }
@@ -103,11 +98,6 @@ struct SetTypesView: View {
             SetBadge(text: badge, plan: plan).frame(minWidth: 34)
             Text(name).foregroundStyle(Color.primary)
         }
-    }
-    private func slotBinding(_ index: Int) -> Binding<QuickAdd> {
-        Binding(get: { QuickAdd.slots(store.data)[index] }, set: { value in
-            store.perform { d in var slots = QuickAdd.slots(d).map(\.raw); slots[index] = value.raw; d.settings.quickAdd = slots }
-        })
     }
 }
 
