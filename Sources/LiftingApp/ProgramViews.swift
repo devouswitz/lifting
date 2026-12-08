@@ -66,7 +66,8 @@ struct ProgramsView: View {
             #endif
         }
         .navigationDestination(item: $detail) { ProgramEditor(programID: $0) }
-        .sheet(isPresented: $creatingProgram) { NewProgramView().environmentObject(store).sheetSize() }
+        // A new program has no days yet, so it opens on its own screen, where Add Day and Copy Day are.
+        .sheet(isPresented: $creatingProgram) { NewProgramView { detail = $0 }.environmentObject(store).sheetSize() }
         .alert("Delete \(deleting?.name ?? "program") and its days?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Cancel", role: .cancel) { deleting = nil }
             Button("Delete Program", role: .destructive) { if let deleting { store.perform { $0.removeProgram(deleting.id) } }; deleting = nil }
@@ -119,35 +120,26 @@ struct ExerciseLibraryView: View {
     }
 }
 
+/// A new program starts as a name; its days come from Add Day and Copy Day on its own screen.
 struct NewProgramView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.palette) var palette
-    @Environment(\.dismiss) var dismiss
+    /// Called with the new program once it exists.
+    var created: (UUID) -> Void = { _ in }
     @State private var name = ""
-    @State private var selected: Set<UUID> = []
     var clean: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     var body: some View {
-        DraftEditor(valid: !clean.isEmpty && clean.count <= 200, changed: !name.isEmpty || !selected.isEmpty, saveID: "program.create", confirmation: "Create", save: {
-            store.perform { data in
-                let id = try data.createProgram(name: clean, templateIDs: data.dayTemplates.filter { selected.contains($0.id) }.map(\.id))
-                try data.loadProgram(id)
-            }
+        DraftEditor(valid: !clean.isEmpty && clean.count <= 200, changed: !name.isEmpty, saveID: "program.create", confirmation: "Create", save: {
+            var id: UUID?
+            guard store.perform({ data in
+                let new = try data.createProgram(name: clean)
+                try data.loadProgram(new)
+                id = new
+            }), let id else { return false }
+            created(id)
+            return true
         }) {
             ThemedForm {
                 Section { TextField("Program name", text: $name).accessibilityIdentifier("program.name") }
-                if !store.data.dayTemplates.isEmpty {
-                    Section {
-                        DisclosureGroup("Start with Saved Days") {
-                            ForEach(store.data.dayTemplates) { day in
-                                Button {
-                                    if selected.contains(day.id) { selected.remove(day.id) } else { selected.insert(day.id) }
-                                } label: {
-                                    HStack { Text(day.name).foregroundStyle(.primary); Spacer(); if selected.contains(day.id) { Image(systemName: "checkmark") } }.contentShape(Rectangle())
-                                }.buttonStyle(.plain).accessibilityAddTraits(selected.contains(day.id) ? .isSelected : [])
-                            }
-                        }
-                    }
-                }
             }.formStyle(.grouped).navigationTitle("New Program").inlineTitle()
         }
     }
