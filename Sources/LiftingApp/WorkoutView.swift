@@ -214,20 +214,27 @@ struct TightLabelStyle: LabelStyle {
 
 /// The rest timer above the bottom edge. When rest runs out it turns solid in the rest color, with one firm
 /// vibration, and stays until Done, the next set, or a minute later (`AppStore.restDoneShown`).
+/// Dragging across the time adds or takes away rest a step at a time, as − and + do, and is written once, when
+/// the finger lifts.
 struct RestBar: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
     @State private var total: Double = 1
     /// The rest that last ran out. Each rest has its own end, so each one vibrates.
     @State private var ended: Date?
+    /// Seconds a drag across the time has added or taken so far.
+    @State private var dragged: Double = 0
     /// The time and the buttons follow Dynamic Type; WorkoutView stops them at the first accessibility size.
     @ScaledMetric(relativeTo: .title2) private var timeSize: CGFloat = 22
     @ScaledMetric(relativeTo: .subheadline) private var buttonHeight: CGFloat = 36
     var body: some View {
         if let deadline = store.data.restDeadline {
             TimelineView(.periodic(from: .now, by: 0.25)) { context in
-                let remaining = deadline.timeIntervalSince(context.date)
+                let remaining = max(0, deadline.timeIntervalSince(context.date)) + dragged
                 let over = remaining <= 0
+                // Whether the rest itself has run out, whatever a drag is showing.
+                let ran = deadline <= context.date
+                let step = store.data.settings.restAdjustment
                 let ink = over ? palette.on(.rest) : palette.rest
                 HStack(spacing: 12) {
                     ZStack {
@@ -236,8 +243,26 @@ struct RestBar: View {
                     }.frame(width: 30, height: 30).accessibilityHidden(true)
                     Text(over ? "Rest done" : clockText(remaining)).font(.system(size: timeSize, weight: .bold).monospacedDigit()).foregroundStyle(over ? palette.on(.rest) : Color.primary)
                         .lineLimit(1).minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel(over ? "Rest complete" : "Rest, \(clockText(remaining)) left")
-                    let step = store.data.settings.restAdjustment
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        // The drag takes the bar's height, not only the digits'.
+                        .padding(.vertical, 10).contentShape(Rectangle()).padding(.vertical, -10)
+                        .modifier(HorizontalSwipe(changed: { _, translation in
+                            let next = (translation.width / 24).rounded(.towardZero) * Double(step)
+                            if next != dragged { dragged = next; Haptic.step.play() }
+                        }, ended: {
+                            let change = dragged
+                            dragged = 0
+                            // A rest that has run out has nothing to take away.
+                            if change > 0 || (change < 0 && deadline > Date()) { store.adjustRest(change) }
+                        }))
+                        .accessibilityLabel(over ? "Rest complete" : "Rest, \(clockText(remaining)) left")
+                        .accessibilityAdjustableAction { direction in
+                            switch direction {
+                            case .increment: store.adjustRest(Double(step))
+                            case .decrement: if deadline > Date() { store.adjustRest(-Double(step)) }
+                            @unknown default: break
+                            }
+                        }
                     Group {
                         // A rest that has run out has nothing to take away.
                         if !over { capsuleButton("−\(stepText(step))", ink: ink, fill: ink.opacity(palette.dark ? 0.2 : 0.12), width: 48) { store.adjustRest(-Double(step)) }.accessibilityLabel("Subtract \(step) seconds") }
@@ -252,7 +277,7 @@ struct RestBar: View {
                 .padding(.horizontal, 12).padding(.bottom, 8)
                 .animation(.snappy, value: over)
                 // Only a rest running out now vibrates, not one that ran out while the app was away; the alert covered that.
-                .onChange(of: over) { _, value in if value, Date().timeIntervalSince(deadline) < 2 { ended = deadline } }
+                .onChange(of: ran) { _, value in if value, Date().timeIntervalSince(deadline) < 2 { ended = deadline } }
             }
             .sensoryFeedback(.warning, trigger: ended) { _, new in new != nil && store.data.settings.haptics }
             .task(id: deadline) {

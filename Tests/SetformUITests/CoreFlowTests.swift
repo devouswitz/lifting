@@ -121,6 +121,27 @@ final class CoreFlowTests: XCTestCase {
         expectGone("notice.undo")
     }
 
+    func testDraggingAcrossTheRestTimeAddsRest() throws {
+        launch()
+        startWorkout(collapsed: false)
+        // A warm-up rests for a minute.
+        tap(".complete")
+        let rest = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Rest, ")).firstMatch
+        XCTAssertTrue(rest.waitForExistence(timeout: 5))
+        func seconds() throws -> Int {
+            let clock = try XCTUnwrap(rest.label.split(separator: " ").dropFirst().first).split(separator: ":").compactMap { Int($0) }
+            return clock.reduce(0) { $0 * 60 + $1 }
+        }
+        XCTAssertLessThan(try seconds(), 61)
+        // Three steps of travel to the right add three of the rest step, 15 seconds each.
+        drag(rest, by: 80)
+        XCTAssertGreaterThan(try seconds(), 85)
+        // The − and + buttons and Skip are still there.
+        expect("Subtract 15 seconds")
+        expect("Add 15 seconds")
+        expect("rest.skip")
+    }
+
     func testSkippedRestComesBackWithUndo() {
         launch()
         startWorkout(collapsed: false)
