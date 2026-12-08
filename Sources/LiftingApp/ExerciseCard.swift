@@ -19,6 +19,8 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.palette) private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     let name: String
     var link: String? = nil
     /// Shown under the name while collapsed.
@@ -43,7 +45,10 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             if let remove {
                 let swapping = swap.map { SwipeAction(title: "Swap \(name)", symbol: "arrow.triangle.2.circlepath", label: "Swap", run: $0) }
-                SwipeToDelete(deleteLabel: "Remove \(name)", covers: true, used: { store.learn(.swipe) }, leading: [swapping, linking].compactMap { $0 }, action: remove) { headerRow }
+                // The first exercise's name shows its swipes once, by sliding open and shut.
+                let teaches = !order.canMoveUp && !reduceMotion && !voiceOver && store.teachesSwipe(.swipe)
+                SwipeToDelete(deleteLabel: "Remove \(name)", covers: true, used: { store.learn(.swipe) }, leading: [swapping, linking].compactMap { $0 },
+                              lesson: teaches ? { store.learn(.swipe) } : nil, action: remove) { headerRow }
             } else { headerRow }
             if expanded { content().transition(.opacity) }
         }.card(padding: 16).reorderRow(order.id, order.reordering)

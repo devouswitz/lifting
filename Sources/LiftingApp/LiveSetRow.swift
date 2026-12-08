@@ -5,6 +5,8 @@ struct LiveSetRow: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
     @Environment(\.dynamicTypeSize) var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     let exerciseID: UUID
     let setID: UUID
     let index: Int
@@ -24,8 +26,10 @@ struct LiveSetRow: View {
             let previous = self.previous
             // Right: Duplicate, named on the strip, and a long swipe duplicates outright. Left: Delete. A logged set is
             // never deleted by a long swipe alone: the swipe stops at Delete and waits for a tap.
-            SwipeToDelete(leading: [SwipeAction(title: "Duplicate set", symbol: "plus.square.on.square", label: "Duplicate", run: duplicate)], leadingCommits: true,
-                          fullSwipe: set.completedAt == nil, action: removeSet) {
+            // An exercise's first set shows its swipes once, by sliding open and shut, after the exercise's name has.
+            let teaches = index == 0 && !reduceMotion && !voiceOver && store.teachesSwipe(.sets)
+            SwipeToDelete(used: { store.learn(.sets) }, leading: [SwipeAction(title: "Duplicate set", symbol: "plus.square.on.square", label: "Duplicate", run: duplicate)], leadingCommits: true,
+                          fullSwipe: set.completedAt == nil, lesson: teaches ? { store.learn(.sets) } : nil, action: removeSet) {
             VStack(alignment: .leading, spacing: 3) {
                 if typeSize.isAccessibilitySize {
                     // At accessibility sizes, two lines: the badge with last time's set, then the values and a larger check.

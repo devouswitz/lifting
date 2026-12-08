@@ -28,7 +28,7 @@ struct SwipeToDelete<Content: View>: View {
     var leadingCommits = false
     /// False where a swipe must stop at Delete and wait for a tap, as on a logged set.
     var fullSwipe = true
-    /// Given, the row slides open a little and shut once to show its swipes are there, then calls this.
+    /// Given, the row slides open and shut once, to each side it has, to show its swipes are there, then calls this.
     var lesson: (() -> Void)? = nil
     let action: () -> Void
     @ViewBuilder let content: Content
@@ -38,6 +38,8 @@ struct SwipeToDelete<Content: View>: View {
     @State private var width: CGFloat = 320
     /// True while the swipe is past the point where letting go acts.
     @State private var armed = false
+    /// True while the lesson moves the row. The row still takes touches then.
+    @State private var teaching = false
     private let slot: CGFloat = 76
     /// Where the row rests with its actions showing, and how far a swipe must go to act outright.
     private var open: CGFloat { secondary == nil ? slot : slot * 2 }
@@ -47,8 +49,8 @@ struct SwipeToDelete<Content: View>: View {
 
     var body: some View {
         content
-            .disabled(axis == .horizontal || offset != 0)
-            .overlay { if offset != 0 { Color.clear.contentShape(Rectangle()).onTapGesture { close() } } }
+            .disabled(axis == .horizontal || (offset != 0 && !teaching))
+            .overlay { if offset != 0, !teaching { Color.clear.contentShape(Rectangle()).onTapGesture { close() } } }
             // Swiped right, the row always moves, so its name is never covered.
             .offset(x: covers && offset < 0 ? 0 : offset)
             .background(alignment: .trailing) { if !covers { trailingStrip } }
@@ -119,6 +121,7 @@ struct SwipeToDelete<Content: View>: View {
             else if y > x * 1.5 { axis = .vertical }
         }
         guard axis == .horizontal else { return }
+        teaching = false
         let raw = origin + translation.width
         // A side that will not act on a longer swipe gives a little past its strip and no more.
         let low = fullSwipe ? -width : -open, high = leading.isEmpty ? 0 : leadingCommits ? width : leadingOpen
@@ -156,24 +159,25 @@ struct SwipeToDelete<Content: View>: View {
         withAnimation(.snappy) { action(); offset = 0; origin = 0 }
     }
 
-    /// Shows the swipes by motion: the row slides a little way open to each side it has, and shuts.
+    /// Shows the swipes by motion: the row slides open to each side it has, far enough to read what is there, and
+    /// shuts. A finger on the row ends it.
     private func teach() async {
         guard let lesson else { return }
-        let peek: CGFloat = 46
         do {
             try await Task.sleep(for: .milliseconds(900))
             guard offset == 0, axis == nil else { return }
+            teaching = true
             Haptic.light.play()
-            withAnimation(.snappy(duration: 0.35)) { offset = -peek }
-            try await Task.sleep(for: .milliseconds(700))
-            if !leading.isEmpty, axis == nil {
-                withAnimation(.snappy(duration: 0.4)) { offset = peek }
-                try await Task.sleep(for: .milliseconds(700))
+            withAnimation(.snappy(duration: 0.4)) { offset = -slot }
+            try await Task.sleep(for: .milliseconds(800))
+            if !leading.isEmpty, teaching {
+                withAnimation(.snappy(duration: 0.5)) { offset = leadingOpen }
+                try await Task.sleep(for: .milliseconds(900))
             }
-            if axis == nil { close() }
+            if teaching { close(); teaching = false }
             lesson()
         } catch {
-            if axis == nil { offset = 0; origin = 0 }
+            if teaching { teaching = false; offset = 0; origin = 0 }
         }
     }
 }

@@ -1,13 +1,16 @@
 import SwiftUI
 import LiftingCore
 
-/// A gesture with no control to show it is there. Each is taught by one line at the top of a workout or
-/// day until the lifter uses the gesture or closes the line; then it never shows again.
+/// A gesture with no control to show it is there. A hold is taught by one line at the top of a workout or day
+/// until the lifter uses the gesture or closes the line; then it never shows again. A swipe is taught once by
+/// motion instead: the row slides open and shut (`SwipeToDelete.lesson`). With Reduce Motion or VoiceOver on,
+/// where that motion is not shown or not seen, a swipe has a line like the holds.
 enum GestureHint: String, CaseIterable {
-    case swipe, reps, weight, badge, quick, rest
+    case swipe, sets, reps, weight, badge, quick, rest
     var text: String {
         switch self {
         case .swipe: return "Swipe an exercise's name left to remove it, right to swap or link it."
+        case .sets: return "Swipe a set left to delete it, right to duplicate it."
         case .reps: return "Hold a reps box to set a target or a range."
         case .weight: return "Hold a weight to make it fixed or a percentage."
         case .badge: return "Hold a set's number for its details."
@@ -15,11 +18,12 @@ enum GestureHint: String, CaseIterable {
         case .rest: return "Hold Rest for warm-up and missed-target rest."
         }
     }
-    var symbol: String { self == .swipe ? "hand.draw" : "hand.tap" }
+    var isSwipe: Bool { self == .swipe || self == .sets }
+    var symbol: String { isSwipe ? "hand.draw" : "hand.tap" }
     /// The gestures a workout has, in the order they are taught. Cardio has no weights, reps, or quick-add buttons.
-    static func workout(lifts: Bool) -> [GestureHint] { lifts ? allCases : [.swipe, .badge, .rest] }
-    /// A day sets rep targets with a tap, so it has no hold on reps.
-    static func day(lifts: Bool) -> [GestureHint] { workout(lifts: lifts).filter { $0 != .reps } }
+    static func workout(lifts: Bool) -> [GestureHint] { lifts ? allCases : [.swipe, .sets, .badge, .rest] }
+    /// A day sets rep targets with a tap, so it has no hold on reps, and a swipe on its sets only deletes.
+    static func day(lifts: Bool) -> [GestureHint] { workout(lifts: lifts).filter { $0 != .reps && $0 != .sets } }
 }
 
 extension AppStore {
@@ -29,7 +33,10 @@ extension AppStore {
         let learned = Set(data.settings.learnedGestures ?? [])
         return hints.first { !learned.contains($0.rawValue) }
     }
-    /// Records that a gesture was used, or its hint closed, so the hint is not shown again.
+    /// Whether a swipe is due its lesson by motion: hints are on and it is the first swipe not yet learned, so the
+    /// exercise's name shows its swipes first and a set after it.
+    func teachesSwipe(_ hint: GestureHint) -> Bool { nextHint(among: [.swipe, .sets]) == hint }
+    /// Records that a gesture was used, shown by motion, or its hint closed, so the hint is not shown again.
     func learn(_ hint: GestureHint) {
         guard !storageBlocked, data.settings.learnedGestures?.contains(hint.rawValue) != true else { return }
         perform { $0.settings.learnedGestures = ($0.settings.learnedGestures ?? []) + [hint.rawValue] }
@@ -39,9 +46,12 @@ extension AppStore {
 struct GestureHintRow: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     let hints: [GestureHint]
     var body: some View {
-        let hint = store.nextHint(among: hints)
+        // Swipes are shown by motion; their lines are for when motion is off or not seen.
+        let hint = store.nextHint(among: reduceMotion || voiceOver ? hints : hints.filter { !$0.isSwipe })
         Group {
             if let hint {
                 HStack(spacing: 10) {

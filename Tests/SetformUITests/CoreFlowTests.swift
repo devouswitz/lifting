@@ -356,15 +356,21 @@ final class CoreFlowTests: XCTestCase {
     func testGestureHintsRetireWhenTheGestureIsUsedOrClosed() {
         launch()
         startWorkout()
-        // One hint shows at a time. Swiping a header retires the swipe hint and the next takes its place.
-        expect("hint.swipe")
-        expect("Expand Overhead press").swipeLeft()
-        expectGone("hint.swipe")
+        // Swipes are taught by motion, so they have no line; one line for a hold shows at a time.
         expect("hint.reps")
-        // Closing a hint retires it too.
+        XCTAssertFalse(element("hint.swipe").exists)
+        XCTAssertFalse(element("hint.sets").exists)
+        // Closing a line retires it and the next takes its place.
         tap("hint.close")
         expectGone("hint.reps")
         expect("hint.weight")
+        // Using the hold retires its line too: holding a weight opens its settings.
+        tap("Expand Bench press")
+        expect(".weight").press(forDuration: 1.2)
+        expect("load.rule")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("hint.weight")
+        expect("hint.badge")
     }
 
     func testRestShowsOnTheLockScreenAndClearsWhenTheWorkoutEnds() {
