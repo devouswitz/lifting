@@ -99,6 +99,8 @@ struct WorkoutView: View {
                         Section("Name") { DeferredTextField(title: "Name", value: store.data.activeSession?.name ?? "", accepts: isValidName) { value in store.editActive { $0.name = value } } }
                         Section("Note") { DeferredTextField(title: "Workout note", value: store.data.activeSession?.notes ?? "", axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(5...12) }
                     }.formStyle(.grouped).navigationTitle("Workout").inlineTitle()
+                        // Both fields save as they are typed; Done closes the sheet, as a swipe down does.
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton().accessibilityIdentifier("workout.note.done") } }
                 }.sheetSize()
             }
         }.tint(palette.action)
