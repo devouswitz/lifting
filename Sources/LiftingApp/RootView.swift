@@ -40,6 +40,7 @@ struct RootView: View {
         .modifier(ForgottenWorkoutPrompt(enabled: !store.workoutPresented))
         .storeErrorAlert()
         .onChange(of: store.trainRevision) { selected = 0 }
+        .onChange(of: selected) { store.screenChanged() }
         .environment(\.palette, resolved)
     }
     #if os(iOS)
@@ -71,22 +72,21 @@ struct RootView: View {
     #endif
 }
 
-/// The store's notice, dropped in from the top edge over whatever is on screen. Tap it to dismiss.
+/// The store's notice, dropped in from the top edge over whatever is on screen. Tap it to dismiss. A change that can be
+/// taken back shows as the undo pill at the bottom instead, above the tab bar and the minimized workout.
 struct NoticeBanner: ViewModifier {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
     /// False on a screen the workout covers, so a notice is shown, felt, and announced once.
     var enabled = true
+    /// False on the workout screen, which places the pill itself, above its rest bar.
+    var undo = true
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
             if enabled, let notice = store.notice {
                 HStack(spacing: 10) {
                     Image(systemName: notice.symbol).foregroundStyle(palette.color(notice.role))
                     Text(notice.text).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(2).accessibilityIdentifier("notice")
-                    if let undo = notice.undo {
-                        Button("Undo") { undo(); store.notice = nil }.font(.subheadline.weight(.semibold)).foregroundStyle(palette.action)
-                            .padding(.leading, 6).frame(minHeight: 32).contentShape(Rectangle()).accessibilityIdentifier("notice.undo")
-                    }
                 }
                 .padding(.horizontal, 18).padding(.vertical, 10)
                 .floatingCapsule()
@@ -97,9 +97,21 @@ struct NoticeBanner: ViewModifier {
                 .id(notice.id)
             }
         }
+        .overlay(alignment: .bottom) {
+            if enabled, undo { UndoPill(workout: false).padding(.bottom, tabBarClearance) }
+        }
         .animation(.snappy, value: store.notice)
-        .sensoryFeedback(.success, trigger: store.notice) { _, new in enabled && new != nil && store.data.settings.haptics }
+        // A record's set has already been felt as it was logged.
+        .sensoryFeedback(.success, trigger: store.notice) { _, new in enabled && new != nil && new?.role != .best && store.data.settings.haptics }
         .onChange(of: store.notice) { _, value in if enabled, let value { AccessibilityNotification.Announcement(value.text).post() } }
+    }
+    /// Room for the tab bar, and for the minimized workout above it.
+    private var tabBarClearance: CGFloat {
+        #if os(iOS)
+        return 64 + (store.data.activeSession != nil ? 56 : 0)
+        #else
+        return 0
+        #endif
     }
 }
 

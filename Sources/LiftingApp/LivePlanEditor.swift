@@ -23,7 +23,7 @@ struct LivePlanEditor: View {
             if plan.kind == .warmup, let item = store.data.activeSession?.exercises.first(where: { $0.id == exerciseID }) {
                 WarmupSetEditor(plan: $plan, badge: item.sets.firstIndex { $0.id == setID }.map { setBadge(item.sets.map(\.plan), index: $0, types: store.data.customSetTypes) },
                                 name: item.name, unit: store.data.unit(for: item.exerciseID), weight: loggedSet?.wrappedValue.weight, loggedSet: loggedSet,
-                                remove: { removed = true; store.editExercise(exerciseID) { $0.sets.removeAll { $0.id == setID } } })
+                                remove: { removed = true; store.removeSet(exerciseID, setID) })
             } else {
                 PlanEditor(plan: $plan, unit: unit, suggestedWeight: loggedSet?.wrappedValue.weight, ownsDraft: false, loggedSet: loggedSet)
             }

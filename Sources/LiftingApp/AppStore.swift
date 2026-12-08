@@ -28,6 +28,9 @@ final class AppStore: ObservableObject {
     private var runningRecords: (session: Session, records: [UUID: RecordKind])?
     /// A short confirmation shown at the top of the screen, then cleared.
     @Published var notice: Notice?
+    /// The one change that can be taken back, shown as a pill above the bottom edge. It stays until it is used or
+    /// closed, a set is logged, or another change that can be taken back replaces it.
+    @Published var undoStep: UndoStep?
     @Published var error: String?
     /// Screens able to show `error`, in the order they appeared; the last one shows it (StoreErrorAlert).
     private(set) var errorPresenters: [UUID] = []
@@ -49,7 +52,7 @@ final class AppStore: ObservableObject {
     /// Bumped when a workout ends, so Train returns to its first screen.
     @Published var trainRevision = 0
     /// Screens pushed on Train. Cleared when a workout ends.
-    @Published var trainPath = NavigationPath()
+    @Published var trainPath = NavigationPath() { didSet { screenChanged() } }
     /// Bumped when a backup is restored, so Train drops screens for days and workouts the backup may not have.
     @Published var restoreRevision = 0
     @Published var syncConfiguration = FolderSyncConfiguration()
@@ -173,23 +176,78 @@ final class AppStore: ObservableObject {
         if error != nil { objectWillChange.send() }
     }
 
-    /// Shows a short confirmation, with an Undo when one is given, and clears it after a few seconds.
+    /// Shows a short confirmation at the top of the screen and clears it after a moment. Given a way to take the
+    /// change back, it is offered as the undo pill at the bottom instead (`offerUndo`).
     func announce(_ text: String, symbol: String = "checkmark.circle.fill", role: ColorRole = .completed, undo: (() -> Void)? = nil) {
-        let notice = Notice(text: text, symbol: symbol, role: role, undo: undo)
+        if let undo { offerUndo(text, workout: false, run: undo); return }
+        let notice = Notice(text: text, symbol: symbol, role: role)
         self.notice = notice
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(undo == nil ? 2.5 : 8))
+            try? await Task.sleep(for: .seconds(2.5))
             if self?.notice?.id == notice.id { self?.notice = nil }
         }
     }
 
-    /// Takes an exercise out of the workout at once; the notice offers Undo.
-    func removeExercise(_ id: UUID) {
-        var removed: (item: SessionExercise, index: Int)?
-        guard perform({ removed = $0.removeSessionExercise(id) }), let removed else { return }
-        announce("Removed \(removed.item.name)", symbol: "trash.fill", role: .failure) { [weak self] in
-            self?.perform { $0.restoreSessionExercise(removed.item, at: removed.index) }
+    /// Offers one change to take back, in place of any offered before. `workout` is true for a change to the
+    /// running workout, whose pill shows on the workout screen; the rest show on the app's other screens.
+    func offerUndo(_ text: String, workout: Bool, run: @escaping () -> Void) {
+        undoStep = UndoStep(text: text, workout: workout, run: run)
+        AccessibilityNotification.Announcement("\(text). Undo available.").post()
+    }
+    /// Takes back the offered change.
+    func undo() {
+        guard let step = undoStep else { return }
+        undoStep = nil
+        step.run()
+        Haptic.light.play()
+        AccessibilityNotification.Announcement("Undone").post()
+    }
+    /// Leaving the screen a change was made on keeps its undo for a few seconds more, as the notice it replaces did.
+    /// The running workout's undo is not tied to a screen.
+    func screenChanged() {
+        guard let step = undoStep, !step.workout else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if self?.undoStep?.id == step.id { self?.undoStep = nil }
         }
+    }
+    private func clearWorkoutUndo() { if undoStep?.workout == true { undoStep = nil } }
+
+    /// Makes a change to the running workout that the undo pill can take back. Undo restores the sets, their order,
+    /// and the rest timer with its start as they were (`TrainingData.undoSessionChange`). Returns false when the
+    /// change failed or changed nothing.
+    @discardableResult func undoable(_ text: String, feel: Haptic? = nil, _ change: (inout TrainingData) throws -> Void) -> Bool {
+        guard let before = data.activeSession else { return false }
+        let restBefore = data.restDeadline, startBefore = restStartedAt
+        guard perform(change), let after = data.activeSession, after.id == before.id, after != before || data.restDeadline != restBefore else { return false }
+        let restAfter = data.restDeadline
+        feel?.play()
+        offerUndo(text, workout: true) { [weak self] in
+            guard let self else { return }
+            self.perform { data in
+                data.undoSessionChange(from: before, to: after)
+                // The rest comes back only if the change ended or moved it and no newer rest has started since.
+                if restBefore != restAfter, data.restDeadline == restAfter { data.restDeadline = restBefore }
+            }
+            if restBefore != restAfter, self.data.restDeadline == restBefore { self.restStartedAt = startBefore }
+            // An exercise that returns is scrolled to, so the undo is seen.
+            if let back = before.exercises.first(where: { item in !after.exercises.contains { $0.id == item.id } }) {
+                self.autoFocusedExerciseID = back.id; self.autoFocusRevision += 1
+            }
+        }
+        return true
+    }
+
+    /// Takes an exercise out of the workout at once; the undo pill puts it back.
+    func removeExercise(_ id: UUID) {
+        guard let name = data.activeSession?.exercises.first(where: { $0.id == id })?.name else { return }
+        undoable("Removed \(name)", feel: .warning) { $0.removeSessionExercise(id) }
+    }
+    /// Deletes a set from the workout at once; the undo pill puts it back.
+    func removeSet(_ exerciseID: UUID, _ setID: UUID) {
+        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
+        let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
+        undoable("Deleted set \(label)", feel: .warning) { $0.removeSessionSet(exerciseID: exerciseID, setID: setID) }
     }
 
     func start(_ routine: Routine) { perform { try $0.start(routineID: routine.id) }; if data.activeSession != nil { closingSession = nil; workoutPresented = true } }
@@ -203,11 +261,9 @@ final class AppStore: ObservableObject {
         let lastSet = data.activeSession?.exercises.flatMap(\.sets).compactMap(\.completedAt).max() ?? .distantPast
         let now = max(end ?? Date(), lastSet)
         guard let id = data.activeSession?.id, perform({ try forgotten ? $0.finishForgotten() : $0.finish(now: now) }) else { return }
-        closingSession = ending
+        closingSession = ending; undoStep = nil
         workoutPresented = false; trainPath = NavigationPath([SessionRoute(id: id)]); trainRevision += 1; scheduleHealthCheck()
-        #if os(iOS)
-        if data.settings.haptics { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-        #endif
+        Haptic.success.play()
     }
     /// Deletes a workout from history, and the copy Lifting saved to Apple Health for it.
     func deleteSession(_ id: UUID) {
@@ -218,7 +274,7 @@ final class AppStore: ObservableObject {
         let ending = workoutPresented ? data.activeSession : nil
         guard perform({ $0.activeSession = nil; $0.restDeadline = nil }) else { return }
         pendingText = [:]
-        closingSession = ending
+        closingSession = ending; undoStep = nil
         workoutPresented = false; trainPath = NavigationPath(); trainRevision += 1
     }
     /// The workout screen has gone, so the workout it was closing on can go too.
@@ -281,7 +337,9 @@ final class AppStore: ObservableObject {
             if data.restDeadline != previousDeadline { restStartedAt = data.restDeadline == nil ? nil : undo?.startedAt }
         } else if data.restDeadline != previousDeadline { restStartedAt = nil }
         if logged {
-            haptic()
+            // A logged set ends the chance to take back the change before it.
+            clearWorkoutUndo()
+            Haptic.success.play()
             // Weight and estimated 1RM records are announced; a reps record gets its outline star on the set only.
             if let item = data.activeSession?.exercises.first(where: { $0.sets.contains { $0.id == setID } }), let set = item.sets.first(where: { $0.id == setID }),
                let kind = recordKind(set), kind != .reps {
@@ -303,7 +361,12 @@ final class AppStore: ObservableObject {
         perform { d in if let deadline = d.restDeadline { d.restDeadline = max(now, deadline).addingTimeInterval(seconds) } }
         if expired, data.restDeadline != nil { restStartedAt = now }
     }
-    func skipRest() { perform { $0.restDeadline = nil } }
+    /// Ends the rest. Skipping one still running can be taken back, which brings it back with the time it had left.
+    func skipRest() {
+        guard let deadline = data.restDeadline else { return }
+        if deadline > Date() { undoable("Skipped rest") { $0.restDeadline = nil } }
+        else { perform { $0.restDeadline = nil } }
+    }
     /// How long "Rest done" stays before the rest clears itself, on the rest bar, the minimized bar, and the Lock Screen.
     static let restDoneShown: TimeInterval = 60
     private var restDoneClear: Task<Void, Never>?
@@ -399,16 +462,12 @@ final class AppStore: ObservableObject {
                 try raw.write(to: repository.url.appendingPathExtension("before-import"), options: .atomic)
             }
             try saver?.write(next)
-            data = next; storageBlocked = false; error = nil; workoutPresented = false; refreshWorkoutReminders(); watchForForgottenWorkout()
+            data = next; storageBlocked = false; error = nil; workoutPresented = false; undoStep = nil; refreshWorkoutReminders(); watchForForgottenWorkout()
             trainPath = NavigationPath(); restoreRevision += 1
             scheduleFolderSync()
         } catch { self.error = "Import failed. \(error.localizedDescription)" }
     }
-    func haptic() {
-        #if os(iOS)
-        if data.settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-        #endif
-    }
+    func haptic() { Haptic.light.play() }
     func collapseCompleted(_ id: UUID) {
         var nextID: UUID?
         if perform({ nextID = $0.collapseCompletedExercise(id) }), let nextID { autoFocusedExerciseID = nextID; autoFocusRevision += 1 }
@@ -468,14 +527,23 @@ struct SetAddress: Equatable {
     let setID: UUID
 }
 
-/// A short confirmation of something that just happened, optionally with a way to take it back.
+/// A short confirmation of something that just happened.
 struct Notice: Identifiable, Equatable {
     let id = UUID()
     let text: String
     let symbol: String
     let role: ColorRole
-    var undo: (() -> Void)?
     static func == (a: Notice, b: Notice) -> Bool { a.id == b.id }
+}
+
+/// A change that can be taken back: what happened, in a few words, and how to undo it.
+struct UndoStep: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+    /// A change to the running workout, shown on the workout screen.
+    let workout: Bool
+    let run: () -> Void
+    static func == (a: UndoStep, b: UndoStep) -> Bool { a.id == b.id }
 }
 
 final class RestAlerts: @unchecked Sendable {

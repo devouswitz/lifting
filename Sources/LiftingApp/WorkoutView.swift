@@ -40,7 +40,7 @@ struct WorkoutView: View {
                 }
             }.reorderingScroll().background(palette.background)
             // Under the top bar, so a notice never covers Finish.
-            .modifier(NoticeBanner())
+            .modifier(NoticeBanner(undo: false))
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: store.autoFocusRevision) { _, _ in
                 guard let id = store.autoFocusedExerciseID else { return }
@@ -59,6 +59,8 @@ struct WorkoutView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
+                    // The one undo, above the rest bar and within reach of a thumb.
+                    UndoPill(workout: true)
                     RestBar().animation(.snappy, value: store.data.restDeadline).dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     #if os(macOS)
                     HStack { minimizeButton; workoutMenu; Spacer(); finishButton }.padding(12).background(.bar)

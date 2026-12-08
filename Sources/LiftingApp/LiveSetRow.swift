@@ -161,7 +161,7 @@ struct LiveSetRow: View {
             data.activeSession!.exercises[e].sets[s].rpe = previous.rpe
         }
     }
-    func removeSet() { store.editExercise(exerciseID) { $0.sets.removeAll { $0.id == setID } } }
+    func removeSet() { store.removeSet(exerciseID, setID) }
     func open(_ field: SetField) {
         if let edit = store.liveEdit(exerciseID: exerciseID, setID: setID, field: field) { present(.keypad(edit)) }
     }

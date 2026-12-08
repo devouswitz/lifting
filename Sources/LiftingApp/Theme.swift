@@ -1,5 +1,59 @@
 import SwiftUI
 import LiftingCore
+#if os(iOS)
+import UIKit
+#endif
+
+/// The app's haptics, each with one meaning: a tick for each step of a value, a light tap when a swipe shows its
+/// actions or reaches the point where letting go acts, success for a logged set, and a warning only when something
+/// is deleted or removed. Silent when Settings turns haptics off.
+enum Haptic {
+    case step, light, success, warning
+    @MainActor func play() {
+        #if os(iOS)
+        guard AppStore.shared.data.settings.haptics else { return }
+        switch self {
+        case .step: UISelectionFeedbackGenerator().selectionChanged()
+        case .light: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .success: UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case .warning: UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        }
+        #endif
+    }
+}
+
+/// The change that can be taken back, as a pill above the bottom edge within reach of a thumb: what happened and
+/// Undo, which the whole pill is, and a button that closes it.
+struct UndoPill: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.palette) private var palette
+    /// True on the workout screen, which shows the running workout's undo; the app's other screens show the rest.
+    let workout: Bool
+    var body: some View {
+        ZStack {
+            if let step = store.undoStep, step.workout == workout {
+                HStack(spacing: 0) {
+                    Button { store.undo() } label: {
+                        HStack(spacing: 10) {
+                            Text(step.text).font(.subheadline.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1).minimumScaleFactor(0.8)
+                            Label("Undo", systemImage: "arrow.uturn.backward").labelStyle(TightLabelStyle())
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(palette.action).fixedSize()
+                        }.padding(.leading, 18).frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("Undo, \(step.text)").accessibilityIdentifier("notice.undo")
+                    Button { store.undoStep = nil } label: {
+                        Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("Dismiss undo").accessibilityIdentifier("notice.dismiss")
+                }
+                .floatingCapsule()
+                .shadow(color: .black.opacity(palette.dark ? 0.5 : 0.12), radius: 16, y: 4)
+                .padding(.horizontal, 12).padding(.bottom, 8)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .id(step.id)
+            }
+        }.animation(.snappy, value: store.undoStep)
+    }
+}
 
 /// Resolved color roles for the current appearance. Each role means one thing everywhere;
 /// values come from Settings > Colors, falling back to tuned Apple system colors.
