@@ -162,7 +162,7 @@ struct NextDayCard: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                DayMenu(day: day, program: program)
+                DayMenu(day: day, program: program, onTrain: true)
             }
             // Start sits under the title, as on the day's own screen, so it shows without scrolling.
             StartDayButton(day: day)
@@ -235,7 +235,8 @@ struct ExerciseTargets: View {
     }
 }
 
-/// Start, Resume, or add exercises, depending on the day and any active workout.
+/// Start, Resume, or add exercises, depending on the day and any active workout. Resume shows only on the day in
+/// progress; on any other day Start waits, disabled, until that workout ends. The Resume bar opens it from anywhere.
 struct StartDayButton: View {
     @EnvironmentObject var store: AppStore
     let day: Routine
@@ -245,11 +246,12 @@ struct StartDayButton: View {
             Button { adding = true } label: { Label("Add Exercises", systemImage: "plus").frame(maxWidth: .infinity) }
                 .buttonStyle(AccentButtonStyle())
                 .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { store.add($0, to: day.id) }).sheetSize() }
-        } else if let session = store.data.activeSession {
-            Button { store.workoutPresented = true } label: { Text(session.routineID == day.id ? "Resume Workout" : "Resume \(session.name)").frame(maxWidth: .infinity) }
+        } else if store.data.activeSession?.routineID == day.id {
+            Button { store.workoutPresented = true } label: { Text("Resume Workout").frame(maxWidth: .infinity) }
                 .buttonStyle(AccentButtonStyle()).accessibilityIdentifier("train.resume")
         } else {
-            Button { store.start(day) } label: { Text("Start Workout").frame(maxWidth: .infinity) }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("train.start")
+            Button { store.start(day) } label: { Text("Start Workout").frame(maxWidth: .infinity) }.buttonStyle(AccentButtonStyle())
+                .disabled(store.data.activeSession != nil).accessibilityIdentifier("train.start")
         }
     }
 }
@@ -275,7 +277,7 @@ struct DayList: View {
                             if !showsMenu { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
                         }.padding(.vertical, 12).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("train.day.\(day.id)")
-                    if showsMenu { DayMenu(day: day, program: program) }
+                    if showsMenu { DayMenu(day: day, program: program, onTrain: true) }
                 }.padding(.leading, 16).padding(.trailing, showsMenu ? 8 : 16)
                 if index < days.count - 1 { Divider().padding(.leading, 16) }
             }
@@ -283,11 +285,13 @@ struct DayList: View {
     }
 }
 
-/// Every action for a day or template, in one menu.
+/// A day's actions in one menu. On the day's own screen it holds all of them. On Train's cards it holds only
+/// what belongs to today: Skip Workout on the next day, Start Workout and Make Next Workout on a later one.
 struct DayMenu: View {
     @EnvironmentObject var store: AppStore
     let day: Routine
     let program: TrainingProgram?
+    var onTrain = false
     var onDelete: (() -> Void)? = nil
     var onRename: (() -> Void)? = nil
     var onWarmups: (() -> Void)? = nil
@@ -305,25 +309,32 @@ struct DayMenu: View {
                 if isNext {
                     Button("Skip Workout", systemImage: "forward") { skipping = true }.disabled(store.data.activeSession?.routineID == day.id)
                 } else {
+                    // A later day's row on Train has no Start button of its own.
+                    if onTrain { Button("Start Workout", systemImage: "play") { store.start(day) }.disabled(store.data.activeSession != nil || day.slots.isEmpty) }
                     // Only the day's place in its program changes, as with Make Next in the program editor;
                     // Train keeps the program it shows.
                     Button("Make Next Workout", systemImage: "arrow.right.circle") { store.perform { try $0.selectNextDay(day.id, in: program.id) } }
                         .disabled(place == 0)
                 }
-                Divider()
-                Button("Duplicate Day", systemImage: "plus.square.on.square") { store.perform { _ = try $0.addDay(to: program.id, templateID: day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.routines.map(\.name))) } }
-                Button("Save Day Copy", systemImage: "square.and.arrow.down.on.square") {
-                    if store.perform({ _ = try $0.saveDayAsTemplate(day.id) }) { store.announce("Saved \(day.name) to Saved Days") }
-                }
-            } else {
-                if !store.data.programs.isEmpty {
-                    Menu { ForEach(store.data.programs) { target in Button(target.name) { if store.perform({ _ = try $0.addDay(to: target.id, templateID: day.id) }) { store.announce("Added \(day.name) to \(target.name)") } } } } label: { Label("Add to Program", systemImage: "plus.rectangle.on.rectangle") }
-                }
-                Button("Duplicate Saved Day", systemImage: "plus.square.on.square") { store.perform { _ = try $0.saveDayAsTemplate(day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.dayTemplates.map(\.name))) } }
             }
-            Button("Export CSV", systemImage: "square.and.arrow.up") { do { export = try .day(day.id, in: store.data) } catch { store.error = error.localizedDescription } }
-            Divider()
-            Button(program == nil ? "Delete Saved Day" : "Delete Day", systemImage: "trash", role: .destructive) { deleting = true }
+            // Copying, exporting and deleting a day are on the day's own screen.
+            if !onTrain {
+                if let program {
+                    Divider()
+                    Button("Duplicate Day", systemImage: "plus.square.on.square") { store.perform { _ = try $0.addDay(to: program.id, templateID: day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.routines.map(\.name))) } }
+                    Button("Save Day Copy", systemImage: "square.and.arrow.down.on.square") {
+                        if store.perform({ _ = try $0.saveDayAsTemplate(day.id) }) { store.announce("Saved \(day.name) to Saved Days") }
+                    }
+                } else {
+                    if !store.data.programs.isEmpty {
+                        Menu { ForEach(store.data.programs) { target in Button(target.name) { if store.perform({ _ = try $0.addDay(to: target.id, templateID: day.id) }) { store.announce("Added \(day.name) to \(target.name)") } } } } label: { Label("Add to Program", systemImage: "plus.rectangle.on.rectangle") }
+                    }
+                    Button("Duplicate Saved Day", systemImage: "plus.square.on.square") { store.perform { _ = try $0.saveDayAsTemplate(day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.dayTemplates.map(\.name))) } }
+                }
+                Button("Export CSV", systemImage: "square.and.arrow.up") { do { export = try .day(day.id, in: store.data) } catch { store.error = error.localizedDescription } }
+                Divider()
+                Button(program == nil ? "Delete Saved Day" : "Delete Day", systemImage: "trash", role: .destructive) { deleting = true }
+            }
         } label: { Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }
         .compactMenu().fixedSize().foregroundStyle(.secondary).accessibilityLabel("Options for \(day.name)")
         .alert("Delete \(day.name)?", isPresented: $deleting) {
