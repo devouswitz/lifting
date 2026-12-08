@@ -397,6 +397,7 @@ private struct CompareCard: View {
 
 /// One lift at a time: its latest value, the change over the range, and its chart.
 private struct LiftCard: View {
+    @EnvironmentObject private var store: AppStore
     @Environment(\.palette) private var palette
     let lift: Exercise
     /// The lifts in the menu, A to Z.
@@ -424,12 +425,10 @@ private struct LiftCard: View {
                 HStack(alignment: .firstTextBaseline, spacing: 12) { latest(series); Spacer(minLength: 0); measureMenu }
                 summary(series, points: points).font(.subheadline).padding(.top, -12)
             } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) { liftMenu(lines: 1); Spacer(minLength: 0); measureMenu }
-                    VStack(alignment: .leading, spacing: 8) { liftMenu(lines: nil); measureMenu }
-                }
+                liftMenu(lines: nil)
                 VStack(alignment: .leading, spacing: 4) {
-                    latest(series)
+                    // The measure's name sits beside the figure it names; tapping the figure moves to the next measure.
+                    HStack(alignment: .firstTextBaseline, spacing: 12) { latest(series); Spacer(minLength: 0); measureMenu }
                     summary(series, points: points).font(.subheadline)
                 }
             }
@@ -478,18 +477,35 @@ private struct LiftCard: View {
         }
     }
 
-    /// The latest regular session's value: "234 lb", "12 reps".
+    /// The latest regular session's value: "234 lb", "12 reps". With more than one measure to show, a tap moves to
+    /// the next one; the measure menu beside it names the measure and chooses one directly.
     @ViewBuilder private func latest(_ series: LiftSeries) -> some View {
-        if let latest = series.latest {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(measureFigure(latest.value, metric: measure)).font(.figure(34)).foregroundStyle(Color.primary)
+        let measures = history.measures(for: lift)
+        let value = series.latest.map { measureText($0.value, metric: measure, unit: unit) } ?? "None"
+        let figure = HStack(alignment: .firstTextBaseline, spacing: 5) {
+            if let latest = series.latest {
+                Text(measureFigure(latest.value, metric: measure)).font(.figure(34)).foregroundStyle(Color.primary).contentTransition(.numericText())
                 Text(measureUnit(latest.value, metric: measure, unit: unit)).font(.title3.weight(.semibold)).foregroundStyle(.secondary)
+            } else {
+                Text("–").font(.figure(34)).foregroundStyle(.secondary)
             }
-            .lineLimit(1).minimumScaleFactor(0.6)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Latest \(measure.title)").accessibilityValue(measureText(latest.value, metric: measure, unit: unit))
+        }
+        .lineLimit(1).minimumScaleFactor(0.6)
+        if measures.count > 1 {
+            Button {
+                let index = measures.firstIndex(of: measure) ?? -1
+                withAnimation(.snappy) { measure = measures[(index + 1) % measures.count] }
+            } label: {
+                // At least 44 points to tap, taking no extra room.
+                figure.padding(.vertical, 4).contentShape(Rectangle()).padding(.vertical, -4)
+            }
+            .buttonStyle(.plain)
+            .sensoryFeedback(.selection, trigger: measure) { _, _ in store.data.settings.haptics }
+            .accessibilityLabel("Latest \(measure.title)").accessibilityValue(value)
+            .accessibilityHint("Shows the next measure").accessibilityIdentifier("progress.latest")
         } else {
-            Text("–").font(.figure(34)).foregroundStyle(.secondary)
+            figure.accessibilityElement(children: .ignore)
+                .accessibilityLabel("Latest \(measure.title)").accessibilityValue(value)
         }
     }
 

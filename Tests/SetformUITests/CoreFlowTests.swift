@@ -352,6 +352,39 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertFalse(lifts.exists)
     }
 
+    func testProgressHasOneRangeMenuAndTheLatestFigureCyclesTheMeasure() throws {
+        launch()
+        app.tabBars.buttons["Progress"].tap()
+        app.buttons["Exercises"].firstMatch.tap()
+        // Compare is kept between launches, so an earlier run may have left it on.
+        let lifts = app.buttons["progress.lifts"]
+        if lifts.waitForExistence(timeout: 3) { lifts.tap(); app.buttons["One Lift at a Time"].tap() }
+
+        // The range control shows the range and opens the four choices.
+        let range = app.buttons["progress.range"]
+        XCTAssertTrue(range.waitForExistence(timeout: 5), "Expected the range menu on the lift card")
+        range.tap()
+        app.buttons["1Y"].firstMatch.tap()
+        expectValue(range, "1 year")
+        range.tap()
+        app.buttons["3M"].firstMatch.tap()
+        expectValue(range, "3 months")
+
+        // Tapping the latest figure moves to the lift's next measure, named beside it.
+        let measure = app.buttons["progress.measure"]
+        XCTAssertTrue(measure.waitForExistence(timeout: 5))
+        let before = try XCTUnwrap(measure.value as? String)
+        tap("progress.latest")
+        expectValue(measure, before, differs: true)
+
+        // The other views use the same control.
+        for view in ["Muscles", "Cardio", "Body"] {
+            app.buttons[view].firstMatch.tap()
+            XCTAssertTrue(range.waitForExistence(timeout: 5), "Expected the range menu on \(view)")
+        }
+        app.buttons["Exercises"].firstMatch.tap()
+    }
+
     func testASetTypeBuiltFromItsRulesAddsItsSetsInOneTap() {
         launch()
         app.tabBars.buttons["Settings"].tap()
