@@ -43,7 +43,7 @@ struct ProgressView: View {
                         exercises(scroller)
                     } else {
                         VStack(alignment: .leading, spacing: 14) {
-                            ProgressRangePicker(range: $range)
+                            RangeMenu(range: $range)
                             switch view {
                             case .muscles: MuscleAnalyticsView(programID: selectedProgramID, since: range.since, days: range.rawValue)
                             case .cardio: CardioProgressView(programID: selectedProgramID, since: range.since, days: range.rawValue)
@@ -323,10 +323,7 @@ private struct CompareCard: View {
             }
             ProgressLineChart(tracks: tracks, metric: measure, unit: unit, height: 270, showsLegend: false, labelsLineEnds: true, emptyText: emptyText)
             legend
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { RangeChips(range: $range) }
-                FlowLayout(spacing: 8) { RangeChips(range: $range) }
-            }
+            RangeMenu(range: $range)
         }
         .card(padding: 16)
     }
@@ -398,20 +395,6 @@ private struct CompareCard: View {
     }
 }
 
-/// 1M, 3M, 1Y, All as chips, shared by the one-lift and compare cards.
-private struct RangeChips: View {
-    @Binding var range: ProgressRange
-    var body: some View {
-        ForEach(ProgressRange.allCases) { choice in
-            Button(choice.title) { range = choice }
-                .buttonStyle(ChipStyle(selected: range == choice, onCard: true))
-                .accessibilityLabel(choice.spokenTitle)
-                .accessibilityAddTraits(range == choice ? .isSelected : [])
-                .accessibilityIdentifier("progress.range.\(choice.title)")
-        }
-    }
-}
-
 /// One lift at a time: its latest value, the change over the range, and its chart.
 private struct LiftCard: View {
     @Environment(\.palette) private var palette
@@ -452,13 +435,10 @@ private struct LiftCard: View {
             }
             LiftChart(lift: lift, series: series, points: points, range: range, unit: unit, sessions: history.data(for: lift.id).sessions)
                 .id("\(lift.id)\(variantID?.uuidString ?? "")")
-            if standalone {
-                FlowLayout(spacing: 8) { rangeChips }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { rangeChips; Spacer(minLength: 8); details }
-                    VStack(alignment: .leading, spacing: 12) { FlowLayout(spacing: 8) { rangeChips }; details }
-                }
+            HStack(spacing: 8) {
+                RangeMenu(range: $range)
+                Spacer(minLength: 8)
+                if !standalone { details }
             }
         }
         .card(padding: 16)
@@ -534,8 +514,6 @@ private struct LiftCard: View {
         if best.id == series.latest?.id { return Text("\(lead)\(Text(" · best ever").foregroundStyle(palette.best))") }
         return Text("\(lead)\(Text(" · best \(measureText(best.value, metric: measure, unit: unit))").foregroundStyle(palette.best))")
     }
-
-    private var rangeChips: some View { RangeChips(range: $range) }
 
     private var details: some View {
         NavigationLink { ExerciseProgress(exerciseID: lift.id, programID: programID) } label: {
@@ -844,7 +822,7 @@ struct ExerciseProgress: View {
                         Spacer()
                         Text(progressUnit(metric, weightUnit: unit)).font(.subheadline).foregroundStyle(.secondary)
                     }
-                    ProgressRangePicker(range: $cardioRange)
+                    RangeMenu(range: $cardioRange)
                     ProgressLineChart(tracks: tracks, metric: metric, unit: unit, height: 260, barMetrics: [.volume, .duration, .distance])
                     if !tracks.isEmpty {
                         Divider()
@@ -1133,14 +1111,25 @@ private enum ProgressMode: String, CaseIterable, Identifiable {
     var title: String { self == .body ? "Body" : rawValue }
 }
 
-private struct ProgressRangePicker: View {
+/// The range of a Progress chart, the same control on every card: the range showing, opening 1M, 3M, 1Y, and All.
+/// Each card keeps its own range.
+struct RangeMenu: View {
+    @Environment(\.palette) private var palette
     @Binding var range: ProgressRange
     var body: some View {
-        Picker("Range", selection: $range) {
-            ForEach(ProgressRange.allCases) { Text($0.title).tag($0) }
+        Menu {
+            Picker("Range", selection: $range) { ForEach(ProgressRange.allCases) { Text($0.title).tag($0) } }
+        } label: {
+            HStack(spacing: 5) {
+                Text(range.title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Color.secondary)
+            }
+            .padding(.horizontal, 14).frame(minWidth: 64, minHeight: 36).background(palette.field, in: Capsule())
+            // A 44-point hit area around the 36-point capsule, taking no extra room.
+            .padding(.vertical, 4).contentShape(Rectangle()).padding(.vertical, -4)
         }
-        .pickerStyle(.segmented).labelsHidden()
-        .accessibilityIdentifier("progress.range")
+        .compactMenu()
+        .accessibilityLabel("Range").accessibilityValue(range.spokenTitle).accessibilityIdentifier("progress.range")
     }
 }
 
