@@ -55,7 +55,8 @@ private struct PressRecognizer: UIGestureRecognizerRepresentable {
 
 /// The set badge. Tap to change the set's type, hold for Set Details. Drop and MYO convert the set
 /// into a working drop or MYO activation set, with the lifter's Drop and MYO setup.
-/// Given a reordering, holding and dragging the badge moves the set; a hold without moving still opens Set Details.
+/// Given a reordering, in a workout or a day, holding and dragging the badge moves the set; a hold without moving
+/// still opens Set Details.
 struct SetTypeButton<Label: View>: View {
     @EnvironmentObject private var store: AppStore
     let plan: SetPlan

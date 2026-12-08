@@ -322,6 +322,10 @@ struct WorkoutExerciseCard: View {
     let reordering: Reordering
     @State private var sheet: ExerciseSheet?
     @State private var noteFocused = false
+    /// The set being held and dragged to a new place, and where the warm-up rows and the work rows sit.
+    @State private var liftedSet: LiftedRow?
+    @State private var warmupRows = RowFrames()
+    @State private var workRows = RowFrames()
     var item: SessionExercise? { store.workoutSession?.exercises.first { $0.id == exerciseID } }
     var body: some View {
         if let item {
@@ -477,16 +481,23 @@ struct WorkoutExerciseCard: View {
             }
             if !warmups.isEmpty {
                 SetGroupLabel(title: "Warm-up", color: palette.warmup) { sheet = .warmups }
-                ForEach(warmups, id: \.element.id) { index, set in row(set, index: index) }
+                ForEach(warmups, id: \.element.id) { index, set in row(set, index: index, among: warmups.map(\.element.id)) }
             }
             if !work.isEmpty {
                 if !warmups.isEmpty { SetGroupLabel(title: item.mode == .cardio ? "Intervals" : "Working sets", color: .secondary).padding(.top, 6) }
-                ForEach(work, id: \.element.id) { index, set in row(set, index: index) }
+                ForEach(work, id: \.element.id) { index, set in row(set, index: index, among: work.map(\.element.id)) }
             }
-        }
+        }.reorderingStack("sets.\(exerciseID)")
     }
-    private func row(_ set: LoggedSet, index: Int) -> some View {
-        LiveSetRow(exerciseID: exerciseID, setID: set.id, index: index) { sheet = $0 }
+    /// A set row. Holding its number and dragging moves it among its group, as in a day; warm-ups and work each
+    /// keep their own rows, so a set is only ever dropped among its own kind.
+    private func row(_ set: LoggedSet, index: Int, among group: [UUID]) -> some View {
+        let reordering = Reordering(space: "sets.\(exerciseID)", lifted: $liftedSet, rows: set.plan.kind == .warmup ? warmupRows : workRows) { source, target, after in
+            store.perform { $0.moveSessionSet(exerciseID: exerciseID, setID: source, relativeTo: target, after: after) }
+        }
+        return LiveSetRow(exerciseID: exerciseID, setID: set.id, index: index,
+                          reorder: (reordering, group.first != set.id, group.last != set.id)) { sheet = $0 }
+            .reorderRow(set.id, reordering)
     }
     private func addWarmup() {
         store.perform { data in

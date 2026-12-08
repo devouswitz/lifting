@@ -306,6 +306,18 @@ final class CoreFlowTests: XCTestCase {
         expectGone("Warm-up, set 1, change set type")
     }
 
+    func testHoldAndDragReordersSetsInAWorkout() {
+        launch()
+        startWorkout(collapsed: false)
+        // Log the first working set so it can be told from the others, then drag its number onto the third.
+        tap("Complete working set 1")
+        expect("Undo working set 1")
+        expect("Working, set 1, change set type").press(forDuration: 0.8, thenDragTo: expect("Working, set 3, change set type"))
+        // The logged set is now the third working set, and the first is one still to do.
+        expect("Undo working set 3")
+        expect("Complete working set 1")
+    }
+
     func testGestureHintsRetireWhenTheGestureIsUsedOrClosed() {
         launch()
         startWorkout()

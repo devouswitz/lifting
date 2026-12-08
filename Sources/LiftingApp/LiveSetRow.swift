@@ -8,6 +8,8 @@ struct LiveSetRow: View {
     let exerciseID: UUID
     let setID: UUID
     let index: Int
+    /// Holding the set's number and dragging moves the set among its group, warm-ups or work.
+    var reorder: (reordering: Reordering, canMoveUp: Bool, canMoveDown: Bool)? = nil
     let present: (ExerciseSheet) -> Void
     var item: SessionExercise? { store.workoutSession?.exercises.first { $0.id == exerciseID } }
     var set: LoggedSet? { item?.sets.first { $0.id == setID } }
@@ -77,9 +79,13 @@ struct LiveSetRow: View {
                 store.perform { try $0.replaceSetPlan(exerciseID: exerciseID, setID: setID, plan: plan) }
             }, convert: { technique in
                 store.perform { try $0.convertSessionSet(exerciseID: exerciseID, setID: setID, to: technique) }
-            }, details: { present(.details(setID)) }, duplicate: duplicate, delete: removeSet, spokenName: "\(palette.title(set.plan)), set \(setLabel(item))") {
+            }, details: { present(.details(setID)) }, duplicate: duplicate, delete: removeSet, spokenName: "\(palette.title(set.plan)), set \(setLabel(item))",
+                reorder: reorder.map { (setID, $0.reordering, $0.canMoveUp || $0.canMoveDown) }) {
                 SetBadge(text: setLabel(item), plan: set.plan)
             }
+            .modifier(ReorderActions(canMoveUp: reorder?.canMoveUp ?? false, canMoveDown: reorder?.canMoveDown ?? false) { offset in
+                store.perform { $0.moveSessionSet(exerciseID: exerciseID, setID: setID, offset: offset) }
+            })
             if set.plan.load == .percent {
                 Button("\(number(set.plan.percent))%") { open(.percent) }
                     .font(.caption).frame(minWidth: 44, minHeight: 20)
