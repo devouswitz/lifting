@@ -35,7 +35,7 @@ struct WarmupsSheet: View {
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     private enum Scope { case day(UUID), variant(UUID), workout, sessionExercise(UUID), preset }
-    private enum Source: Hashable { case current, preset(UUID), new }
+    private enum Source: Hashable { case current, last, preset(UUID), new }
     private struct Item: Identifiable { var id: UUID; var name: String; var warmups: [SetPlan] }
     private enum RowSheet: Identifiable {
         case keypad(NumericEdit), reps(UUID), details(UUID)
@@ -105,6 +105,7 @@ struct WarmupsSheet: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 if focusWarmups?.isEmpty == false { chip("Current", .current) }
+                if let lastRows { chip(lastRows.name, .last) }
                 ForEach(presets) { chip($0.name, .preset($0.id)) }
                 Button { pick(.new) } label: { Label("New", systemImage: "plus") }.buttonStyle(ChipStyle(selected: source == .new, role: .action))
             }.padding(.horizontal, 2)
@@ -257,9 +258,15 @@ struct WarmupsSheet: View {
         return "\(focus.name) · \(load) \(unit.rawValue) working"
     }
 
+    /// The warm-ups applied last, when they are not one of the presets: rows edited before applying.
+    private var lastRows: WarmupPreset? {
+        guard let last = store.data.settings.lastWarmups, !presets.contains(where: { $0.id == last.id }) else { return nil }
+        return last
+    }
     private func sourceRows(_ source: Source) -> [SetPlan] {
         switch source {
         case .current: return focusWarmups ?? []
+        case .last: return lastRows?.sets ?? []
         case .preset(let id): return presets.first { $0.id == id }?.sets ?? []
         case .new: return [Self.newRow()]
         }
@@ -294,15 +301,16 @@ struct WarmupsSheet: View {
         case .variant(let id), .sessionExercise(let id): selected = [id]
         default: selected = Set(items.map(\.id))
         }
+        // The sheet opens on the warm-ups applied last, so Apply repeats them in one tap.
         let last = store.data.settings.lastWarmups
-        pick(last.flatMap { last in presets.contains { $0.id == last.id } ? .preset(last.id) : nil } ?? .preset(WarmupPreset.standard.id))
+        pick(last.flatMap { last in presets.contains { $0.id == last.id } ? .preset(last.id) : nil } ?? (lastRows == nil ? .preset(WarmupPreset.standard.id) : .last))
     }
     private func pick(_ value: Source) { source = value; rows = sourceRows(value) }
     private func replace(_ plan: SetPlan) { if let index = rows.firstIndex(where: { $0.id == plan.id }) { rows[index] = plan } }
 
     private func apply() {
         let plans = rows
-        // The menu's one-tap repeat offers exactly what was applied.
+        // Remembered as applied, so the sheet opens on exactly these next time.
         let last = !edited && sourceName != nil ? WarmupPreset(id: presetIDForSource ?? UUID(), name: sourceName!, sets: plans) : WarmupPreset(name: "Last Warm-ups", sets: plans)
         let ids = selected, replacing = replacing
         let live = isLive
@@ -352,16 +360,4 @@ struct WarmupsSheet: View {
 struct DoneButton: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View { Button("Done", systemImage: "checkmark") { dismiss() }.labelStyle(.iconOnly) }
-}
-
-/// Repeats the most recently applied warm-ups in one tap, from an exercise's menu.
-struct RepeatWarmupsButton: View {
-    let last: WarmupPreset
-    let apply: () -> Void
-    var body: some View {
-        Button(action: apply) {
-            Label("Apply \(last.name)", systemImage: "flame.fill")
-            if last.sets.allSatisfy({ $0.load == .percent }) { Text(last.sets.map { "\(number($0.percent))%" }.joined(separator: ", ")) }
-        }
-    }
 }

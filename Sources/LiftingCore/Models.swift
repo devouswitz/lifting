@@ -400,7 +400,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var ordersExercisesAsLogged: Bool { get { autoOrder ?? true } set { autoOrder = newValue } }
     /// Shows warm-up volume next to total volume. Warm-ups never count toward volume.
     public var showsWarmupVolume: Bool?
-    /// The warm-up preset applied most recently, offered again in each exercise's menu.
+    /// The warm-ups applied most recently, which the Warm-ups sheet opens on so they can be applied again in one tap.
     public var lastWarmups: WarmupPreset?
     public var health: HealthSettings?
     /// Confirming a rep count on the keypad also completes the set. Nil is on.

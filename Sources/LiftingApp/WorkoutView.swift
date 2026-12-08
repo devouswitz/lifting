@@ -319,14 +319,13 @@ struct RestStepPicker: View {
 /// Everything a live exercise card can present. One sheet at a time, owned by the card, so auto-collapse
 /// waits while any of them is open and a row leaving the table never takes its keypad with it.
 enum ExerciseSheet: Identifiable {
-    case substitute, technique(Technique), savedPlan(UUID), plates, link, warmups, rest
+    case substitute, technique(Technique), savedPlan(UUID), link, warmups, rest
     case keypad(NumericEdit), load(UUID), details(UUID), reps(UUID)
     var id: String {
         switch self {
         case .substitute: return "substitute"
         case .technique(let t): return "technique.\(t.rawValue)"
         case .savedPlan: return "saved"
-        case .plates: return "plates"
         case .link: return "link"
         case .warmups: return "warmups"
         case .rest: return "rest"
@@ -420,18 +419,16 @@ struct WorkoutExerciseCard: View {
         return SwipeAction(title: "Link \(item.name) with \(above.name)", symbol: "link", label: "Link", role: .technique) { store.linkToAbove(exerciseID) }
     }
     @ViewBuilder private func menuItems(_ item: SessionExercise) -> some View {
-        Button("Swap Exercise", systemImage: "arrow.triangle.2.circlepath") { sheet = .substitute }.accessibilityIdentifier("workout.\(item.id).substitute")
+        // With every set logged there is nothing left to swap.
+        Button("Swap Exercise", systemImage: "arrow.triangle.2.circlepath") { sheet = .substitute }.disabled(completed).accessibilityIdentifier("workout.\(item.id).substitute")
         Button("Superset / Circuit", systemImage: "link") { sheet = .link }
         Divider()
-        if let last = store.data.settings.lastWarmups, item.mode != .cardio {
-            RepeatWarmupsButton(last: last) { store.perform { try $0.applyWarmups(last.sets, toSessionExercises: [exerciseID]) } }
-        }
+        // One row for warm-ups: the sheet opens on the warm-ups applied last, ready to apply.
         Button("Warm-ups…", systemImage: "flame") { sheet = .warmups }.disabled(item.mode == .cardio)
         Button("Edit Saved Plan", systemImage: "slider.horizontal.3") { sheet = .savedPlan(item.variantID) }
         Button("Save to Plan", systemImage: "square.and.arrow.down") {
             if store.perform({ try $0.saveSessionPlan(exerciseID) }) { store.announce("Saved \(item.name) to the plan") }
         }
-        Button("Plate Calculator", systemImage: "circle.grid.2x1") { sheet = .plates }.disabled(item.mode != .strength)
         Divider()
         DestructiveMenuButton(title: "Remove Exercise", systemImage: "trash") { store.removeExercise(exerciseID) }
     }
@@ -458,7 +455,6 @@ struct WorkoutExerciseCard: View {
                 store.perform { try $0.applyTechnique(to: exerciseID, plans: plans, isDrop: technique == .drop, replaceRemaining: replace, saveFuture: future) }
             }.sheetSize()
         case .savedPlan(let id): SavedExerciseEditor(variantID: id).sheetSize()
-        case .plates: PlateView(initialWeight: unit.display(item.sets.last?.weight ?? 0), unit: unit).sheetSize()
         case .link: LinkedExerciseEditor(exerciseID: exerciseID).sheetSize()
         case .warmups: WarmupsSheet(exerciseID: exerciseID).sheetSize()
         case .rest:

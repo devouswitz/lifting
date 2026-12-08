@@ -98,12 +98,7 @@ struct TemplateExerciseCard: View {
         if let substitute { Button("Swap Exercise", systemImage: "arrow.triangle.2.circlepath", action: substitute) }
         Button("Plan Settings", systemImage: "slider.horizontal.3") { sheet = .settings }
         if let link { Button("Superset / Circuit", systemImage: "link", action: link) }
-        if mode != .cardio {
-            if let last = store.data.settings.lastWarmups {
-                RepeatWarmupsButton(last: last) { store.perform { try $0.applyWarmups(last.sets, toVariants: [variant.id]) } }
-            }
-            Button("Warm-ups…", systemImage: "flame") { sheet = .warmups }
-        }
+        if mode != .cardio { Button("Warm-ups…", systemImage: "flame") { sheet = .warmups } }
         if let remove {
             Divider()
             DestructiveMenuButton(title: "Remove Exercise", systemImage: "trash", action: remove)
