@@ -319,23 +319,6 @@ struct AccentButtonStyle: ButtonStyle {
 /// A name can't be blank or longer than 200 characters.
 func isValidName(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.count <= 200 }
 
-struct SavedNameField: View {
-    var name: String
-    var onSave: (String) -> Void
-    @State private var text = ""
-    @FocusState private var focused: Bool
-    var body: some View {
-        TextField("Name", text: $text).focused($focused)
-            .onAppear { text = name }
-            .onChange(of: text) { _, value in
-                if isValidName(value), value != name { onSave(value) }
-            }
-            .onChange(of: name) { _, value in if !focused { text = value } }
-            .onChange(of: focused) { _, active in if !active { text = name } }
-            .onSubmit { focused = false }
-    }
-}
-
 /// A text field for a saved note or name. Typing stays in the field and is saved after a short pause, when
 /// editing ends, when the field leaves the screen, and when the app leaves the foreground, so a keystroke never
 /// revalidates and saves the whole library. Text not saved yet is also held by the store, which saves it before

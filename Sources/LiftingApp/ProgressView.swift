@@ -1841,6 +1841,3 @@ func loggedExerciseSummary(_ exercise: SessionExercise, unit: WeightUnit) -> Str
         return parts.joined(separator: " · ")
     }.joined(separator: "\n")
 }
-
-/// Workouts, sets, volume, or time trained: a bar per week (per month for All) with the average, the
-/// period in progress shown but left out of it. Tapping or sliding on a bar shows that period.
