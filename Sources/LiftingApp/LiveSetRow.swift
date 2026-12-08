@@ -62,6 +62,7 @@ struct LiveSetRow: View {
             .background(set.completedAt != nil ? palette.wash(.completed) : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
             .accessibilityAction(named: "Set Details") { present(.details(setID)) }
+            .accessibilityAction(named: "Fill All Sets from Previous") { store.fillFromPrevious(exerciseID) }
             .accessibilityAction(named: "Log Time") { open(.time) }
             .accessibilityAction(named: "Log Distance") { open(.distance) }
             .accessibilityAction(named: "Rest After Set") { open(.rest) }
@@ -84,15 +85,20 @@ struct LiveSetRow: View {
             }
         }
     }
-    /// Last time's set, which copies into this one: in its column, or written out where there is room.
+    /// Last time's set: in its column, or written out where there is room. Tapping it fills a set still to do;
+    /// on a logged set it only reads, so a tap never overwrites what was logged.
     @ViewBuilder private func copyPrevious(_ previous: LoggedSet, item: SessionExercise, unit: WeightUnit, inline: Bool) -> some View {
         let summary = setText(previous, mode: item.mode, unit: unit, rpe: false)
+        let logged = set?.completedAt != nil
         if inline {
             // The column header names the unit, so the column leaves it out.
-            Button { copy(previous) } label: { Text(setText(previous, mode: item.mode, unit: unit, rpe: false, unitLabel: false)).font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(width: 64, height: 44) }
-                .buttonStyle(.plain).accessibilityLabel("Copy previous: \(summary)")
+            let text = Text(setText(previous, mode: item.mode, unit: unit, rpe: false, unitLabel: false)).font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(width: 64, height: 44)
+            if logged { text.accessibilityLabel("Previous: \(summary)") }
+            else { Button { copy() } label: { text }.buttonStyle(.plain).accessibilityLabel("Copy previous: \(summary)") }
+        } else if logged {
+            Text("Previous: \(summary)").font(.footnote).foregroundStyle(.secondary)
         } else {
-            Button("Copy previous: \(summary)") { copy(previous) }.font(.footnote).buttonStyle(.plain)
+            Button("Copy previous: \(summary)") { copy() }.font(.footnote).buttonStyle(.plain)
         }
     }
     /// The set's value cells: weight, reps, time, distance, and RPE, as the exercise uses them.
@@ -152,16 +158,7 @@ struct LiveSetRow: View {
                             dimmed: value == nil || (field == .weight && set?.weightIsEdited != true && set?.completedAt == nil), caption: caption) { open(field) }
             .accessibilityLabel("\(name), \(field.spokenTitle(mode: item?.mode)), \(value ?? "not set")\(spoken.map { ", \($0)" } ?? "")").accessibilityIdentifier("workout.\(exerciseID).\(setID).\(field.rawValue)")
     }
-    func copy(_ previous: LoggedSet) {
-        store.perform { data in
-            try data.setLoggedWeight(previous.weight, exerciseID: exerciseID, setID: setID)
-            guard let e = data.activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }), let s = data.activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { return }
-            data.activeSession!.exercises[e].sets[s].reps = previous.reps
-            data.activeSession!.exercises[e].sets[s].seconds = previous.seconds
-            data.activeSession!.exercises[e].sets[s].meters = previous.meters
-            data.activeSession!.exercises[e].sets[s].rpe = previous.rpe
-        }
-    }
+    func copy() { store.fillFromPrevious(exerciseID, setID: setID) }
     func removeSet() { store.removeSet(exerciseID, setID) }
     func open(_ field: SetField) {
         if let edit = store.liveEdit(exerciseID: exerciseID, setID: setID, field: field) { present(.keypad(edit)) }

@@ -451,7 +451,12 @@ struct WorkoutExerciseCard: View {
             if !typeSize.isAccessibilitySize {
                 HStack(spacing: 6) {
                     Text("Set").frame(width: 44)
-                    Text("Previous").frame(width: 64)
+                    // Tapping the heading fills every set still to do from last time.
+                    let fills = item.sets.contains { $0.completedAt == nil && store.previousSet($0, in: item) != nil }
+                    Button { store.fillFromPrevious(exerciseID) } label: {
+                        Text("Previous").foregroundStyle(fills ? palette.action : Color.secondary).frame(width: 64).padding(.vertical, 14).contentShape(Rectangle())
+                    }.buttonStyle(.plain).padding(.vertical, -14).disabled(!fills)
+                        .accessibilityLabel("Fill all sets from Previous").accessibilityIdentifier("workout.\(exerciseID).fillPrevious")
                     if columns.weight { Text(item.mode == .bodyweight ? "+\(unit)" : unit).frame(maxWidth: .infinity) }
                     if columns.reps { Text("Reps").frame(maxWidth: .infinity) }
                     if columns.time { Text("Time").frame(maxWidth: .infinity) }

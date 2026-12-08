@@ -144,6 +144,19 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertEqual(Double(number.value as? String ?? ""), before)
     }
 
+    func testPreviousHeadingFillsEverySetStillToDoAndUndoEmptiesThem() {
+        launch()
+        startWorkout(collapsed: false)
+        // A range set starts with no count.
+        expect("Working set 1, Reps, not set")
+        tap(".fillPrevious")
+        expect("Filled from Previous")
+        expectGone("Working set 1, Reps, not set")
+        expectGone("Working set 4, Reps, not set")
+        tap("notice.undo")
+        expect("Working set 1, Reps, not set")
+    }
+
     func testCheckingASetWithNoWeightAsksForTheWeightFirst() {
         launch()
         startWorkout()

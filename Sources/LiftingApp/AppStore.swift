@@ -243,6 +243,15 @@ final class AppStore: ObservableObject {
         guard let name = data.activeSession?.exercises.first(where: { $0.id == id })?.name else { return }
         undoable("Removed \(name)") { $0.removeSessionExercise(id) }
     }
+    /// Copies last time's values into one set still to do, or, given no set, into every such set of the exercise.
+    /// A logged set is never overwritten. The undo pill puts the sets back as they were.
+    func fillFromPrevious(_ exerciseID: UUID, setID: UUID? = nil) {
+        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }) else { return }
+        let previous = Dictionary(item.sets.filter { $0.completedAt == nil && (setID == nil || $0.id == setID) }
+            .compactMap { set in previousSet(set, in: item).map { (set.id, $0) } }, uniquingKeysWith: { first, _ in first })
+        guard !previous.isEmpty else { return }
+        undoable("Filled from Previous", feel: .light) { try $0.fillSessionSets(exerciseID: exerciseID, from: previous) }
+    }
     /// Deletes a set from the workout at once; the undo pill puts it back.
     func removeSet(_ exerciseID: UUID, _ setID: UUID) {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
