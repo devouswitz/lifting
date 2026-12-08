@@ -241,13 +241,13 @@ final class AppStore: ObservableObject {
     /// Takes an exercise out of the workout at once; the undo pill puts it back.
     func removeExercise(_ id: UUID) {
         guard let name = data.activeSession?.exercises.first(where: { $0.id == id })?.name else { return }
-        undoable("Removed \(name)", feel: .warning) { $0.removeSessionExercise(id) }
+        undoable("Removed \(name)") { $0.removeSessionExercise(id) }
     }
     /// Deletes a set from the workout at once; the undo pill puts it back.
     func removeSet(_ exerciseID: UUID, _ setID: UUID) {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
         let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
-        undoable("Deleted set \(label)", feel: .warning) { $0.removeSessionSet(exerciseID: exerciseID, setID: setID) }
+        undoable("Deleted set \(label)") { $0.removeSessionSet(exerciseID: exerciseID, setID: setID) }
     }
 
     func start(_ routine: Routine) { perform { try $0.start(routineID: routine.id) }; if data.activeSession != nil { closingSession = nil; workoutPresented = true } }

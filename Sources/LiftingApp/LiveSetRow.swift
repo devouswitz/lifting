@@ -20,7 +20,8 @@ struct LiveSetRow: View {
             let columns = SetTableColumns(item: item)
             let unit = store.data.unit(for: item.exerciseID)
             let previous = self.previous
-            SwipeToDelete(action: removeSet) {
+            // A logged set is never deleted by a long swipe alone: the swipe stops at Delete and waits for a tap.
+            SwipeToDelete(fullSwipe: set.completedAt == nil, action: removeSet) {
             VStack(alignment: .leading, spacing: 3) {
                 if typeSize.isAccessibilitySize {
                     // At accessibility sizes, two lines: the badge with last time's set, then the values and a larger check.

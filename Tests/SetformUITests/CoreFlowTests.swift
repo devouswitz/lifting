@@ -36,6 +36,11 @@ final class CoreFlowTests: XCTestCase {
         let target = first.isHittable ? first : matches(text).allElementsBoundByIndex.prefix(8).first { $0.isHittable } ?? first
         target.tap()
     }
+    /// Drags sideways from the middle of an element by a number of points: a swipe that stops, not a flick.
+    private func drag(_ element: XCUIElement, by distance: CGFloat) {
+        let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: distance, dy: 0)))
+    }
     private func startWorkout(collapsed: Bool = true) {
         tap("train.start")
         expect("workout.finish")
@@ -84,6 +89,46 @@ final class CoreFlowTests: XCTestCase {
         app.tabBars.buttons["History"].tap()
         tap("Log")
         expect("1 change from the plan")
+    }
+
+    func testDeletingASetCanBeUndoneAndALoggedSetNeedsATap() {
+        launch()
+        startWorkout(collapsed: false)
+        // A long swipe left deletes a set that is not logged. The pill at the bottom puts it back.
+        drag(expect(".complete"), by: -260)
+        expect("0 of 18")
+        expect("Deleted set")
+        tap("notice.undo")
+        expect("0 of 19")
+        expectGone("notice.undo")
+
+        // The same swipe on a logged set stops at Delete, which then takes a tap.
+        tap(".complete")
+        expect("1 of 19")
+        drag(expect(".complete"), by: -260)
+        XCTAssertFalse(element("0 of 18").exists, "Expected a long swipe to leave a logged set in place")
+        tap("Delete set")
+        expect("0 of 18")
+        // Undo brings the set back still logged.
+        tap("notice.undo")
+        expect("1 of 19")
+
+        // Logging a set ends the chance to take back the change before it.
+        drag(expect("Complete working set 2"), by: -260)
+        expect("notice.undo")
+        tap("Complete working set 2")
+        expectGone("notice.undo")
+    }
+
+    func testSkippedRestComesBackWithUndo() {
+        launch()
+        startWorkout(collapsed: false)
+        tap(".complete")
+        tap("rest.skip")
+        expectGone("rest.skip")
+        expect("Skipped rest")
+        tap("notice.undo")
+        expect("rest.skip")
     }
 
     func testCheckingASetWithNoWeightAsksForTheWeightFirst() {
