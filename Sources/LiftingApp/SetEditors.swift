@@ -36,7 +36,7 @@ struct PlanSettingsEditor: View {
     }
 }
 
-/// The same saved-plan card remains available during a workout, with an explicit scope.
+/// Plan Settings in a workout: the day's saved plan for the exercise, on the same card the day shows.
 struct SavedExerciseEditor: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -60,7 +60,7 @@ struct SavedExerciseEditor: View {
                         )
                     }.padding(16)
                 }
-            }.reorderingScroll().navigationTitle("Saved Plan").inlineTitle()
+            }.reorderingScroll().navigationTitle("Plan Settings").inlineTitle()
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.labelStyle(.iconOnly) } }
                 .sheet(isPresented: $linking) { LinkedExerciseEditor(routineID: day?.id, exerciseID: slot?.id).sheetSize() }
         }

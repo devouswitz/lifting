@@ -462,7 +462,7 @@ struct WorkoutExerciseCard: View {
         Divider()
         // One row for warm-ups: the sheet opens on the warm-ups applied last, ready to apply.
         Button("Warm-ups…", systemImage: "flame") { sheet = .warmups }.disabled(item.mode == .cardio)
-        Button("Edit Saved Plan", systemImage: "slider.horizontal.3") { sheet = .savedPlan(item.variantID) }
+        Button("Plan Settings", systemImage: "slider.horizontal.3") { sheet = .savedPlan(item.variantID) }
         Button("Save to Plan", systemImage: "square.and.arrow.down") {
             if store.perform({ try $0.saveSessionPlan(exerciseID) }) { store.announce("Saved \(item.name) to the plan") }
         }
