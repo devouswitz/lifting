@@ -75,6 +75,11 @@ enum KeypadValue: Equatable {
         }
     }
     mutating func select() { if case .number(var e) = self { e.select(); self = .number(e) } }
+    /// Steps the value, as a step key or a drag across the number does. An empty entry steps from `base`, the grey
+    /// value shown in its place, so −1 on a grey 12 enters 11.
+    mutating func nudge(by delta: Double, base: Double?) {
+        if text.isEmpty, let base { press(.set(base + delta)) } else { press(.adjust(delta)) }
+    }
 }
 
 /// A keypad stays open while moving through sets. Only edited values become overrides.
@@ -99,7 +104,7 @@ struct NumberEditor: View {
                         SetSteps(previous: edit.previous.map { destination in { advance(destination, confirming: false) } },
                                  next: edit.next.map { destination in { advance(destination, confirming: true) } }).disabled(!entry.isValid)
                     }
-                    NumericDisplay(entry: $entry, title: edit.title, placeholder: edit.base.map { number($0) })
+                    NumericDisplay(entry: $entry, title: edit.title, placeholder: edit.base.map { number($0) }, step: edit.step, base: edit.base)
                         .accessibilityHint(edit.context ?? "")
                     NumericKeys(entry: $entry, step: edit.step, presets: edit.presets, base: edit.base)
                 }.padding(20)
@@ -233,8 +238,8 @@ struct RepValuesEditor: View {
                     }
                     switch mode {
                     case .none: EmptyView()
-                    case .exact: NumericDisplay(entry: $lower, title: "Target reps")
-                    case .amrap: NumericDisplay(entry: $lower, title: "Goal")
+                    case .exact: NumericDisplay(entry: $lower, title: "Target reps", step: 1)
+                    case .amrap: NumericDisplay(entry: $lower, title: "Goal", step: 1)
                     case .range:
                         HStack(spacing: 12) {
                             field("Minimum", entry: $lower, bound: .lower)
@@ -308,15 +313,17 @@ struct LoadRuleEditor: View {
                         Text("Working").tag(LoadRule.working); Text("Percent").tag(LoadRule.percent)
                         Text("Fixed").tag(LoadRule.fixed); Text(mode == .bodyweight ? "BW" : "None").tag(LoadRule.none)
                     }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("load.rule")
+                    let step: Double = plan.load == .percent || unit == .lb ? 5 : 2.5
+                    let base = plan.load == .working ? suggestedWeight.map { unit.display($0) } : nil
                     switch plan.load {
                     case .working:
                         // Empty follows the earlier sets; their weight shows dimmed.
-                        NumericDisplay(entry: $entry, title: "Weight (\(unit.rawValue))", placeholder: suggestedWeight.map { number(unit.display($0)) })
-                    case .percent: NumericDisplay(entry: $entry, title: "Percent of working set")
-                    case .fixed: NumericDisplay(entry: $entry, title: "Weight (\(unit.rawValue))")
+                        NumericDisplay(entry: $entry, title: "Weight (\(unit.rawValue))", placeholder: base.map { number($0) }, step: step, base: base)
+                    case .percent: NumericDisplay(entry: $entry, title: "Percent of working set", step: step)
+                    case .fixed: NumericDisplay(entry: $entry, title: "Weight (\(unit.rawValue))", step: step)
                     case .none: EmptyView()
                     }
-                    if plan.load != .none { NumericKeys(entry: $entry, step: plan.load == .percent || unit == .lb ? 5 : 2.5, base: plan.load == .working ? suggestedWeight.map { unit.display($0) } : nil) }
+                    if plan.load != .none { NumericKeys(entry: $entry, step: step, base: base) }
                 }.padding(20)
             }.navigationTitle("Weight Settings").inlineTitle()
         }
@@ -334,22 +341,65 @@ struct LoadRuleEditor: View {
     }
 }
 
+/// The keypad's big number. Dragging across it steps the value, by the keypad's step: one tick and one step for
+/// every stretch of the drag. Nothing is saved until the keypad is confirmed or closed, as with typed digits.
 private struct NumericDisplay: View {
     @Binding var entry: KeypadValue
     let title: String
     var placeholder: String? = nil
+    /// How much one step of a drag, or one VoiceOver adjustment, changes the value. Nil leaves the number still.
+    var step: Double? = nil
+    /// The grey value an empty entry steps from.
+    var base: Double? = nil
+    /// Steps this drag has made so far.
+    @State private var taken = 0
+    /// Points of sideways travel for one step.
+    private let travel: CGFloat = 22
     var body: some View {
         // The value stays centered; the side buttons sit over equal margins instead of pushing it over.
         Text(entry.text.isEmpty ? placeholder ?? "–" : entry.text).font(.system(size: 44, weight: .semibold, design: .rounded).monospacedDigit())
             .foregroundStyle(entry.text.isEmpty && placeholder != nil ? .secondary : .primary)
+            .contentTransition(.numericText()).animation(.snappy(duration: 0.18), value: entry.text)
             .lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity, minHeight: 56).padding(.horizontal, 64)
-            .accessibilityLabel("\(title), \(entry.text.isEmpty ? "not set" : entry.text)").accessibilityIdentifier("number.value")
+            .contentShape(Rectangle())
+            .modifier(Nudge(enabled: step != nil, dragged: { translation in
+                let steps = Int((translation / travel).rounded(.towardZero))
+                if steps != taken { nudge(steps - taken); taken = steps }
+            }, ended: { taken = 0 }, adjust: nudge))
+            .accessibilityLabel(title).accessibilityValue(entry.text.isEmpty ? "not set" : entry.text).accessibilityIdentifier("number.value")
             .overlay(alignment: .leading) {
                 if entry.allowsSign {
                     Button("±") { entry.press(.sign) }.font(.title2.weight(.medium)).frame(minWidth: 44, minHeight: 44).accessibilityLabel("Change sign")
                 }
             }
             .overlay(alignment: .trailing) { Button("Clear") { entry.press(.clear) }.frame(minWidth: 44, minHeight: 44) }
+    }
+    /// Steps the value, with a tick when it moved; none at zero or the maximum, where it has nowhere to go.
+    private func nudge(_ steps: Int) {
+        guard let step else { return }
+        let before = entry.value
+        entry.nudge(by: step * Double(steps), base: base)
+        if entry.value != before { Haptic.step.play() }
+    }
+
+    /// The sideways drag, and VoiceOver's swipe up and down on the number, which step it the same way.
+    private struct Nudge: ViewModifier {
+        let enabled: Bool
+        let dragged: (CGFloat) -> Void
+        let ended: () -> Void
+        let adjust: (Int) -> Void
+        func body(content: Content) -> some View {
+            if enabled {
+                content.modifier(HorizontalSwipe(changed: { _, translation in dragged(translation.width) }, ended: ended))
+                    .accessibilityAdjustableAction { direction in
+                        switch direction {
+                        case .increment: adjust(1)
+                        case .decrement: adjust(-1)
+                        @unknown default: break
+                        }
+                    }
+            } else { content }
+        }
     }
 }
 
@@ -382,9 +432,7 @@ private struct NumericKeys: View {
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 2 : 4), spacing: 8) {
                 ForEach([-2.0, -1, 1, 2], id: \.self) { multiplier in
-                    Button {
-                        if entry.text.isEmpty, let base { entry.press(.set(base + step * multiplier)) } else { entry.press(.adjust(step * multiplier)) }
-                    } label: {
+                    Button { entry.nudge(by: step * multiplier, base: base) } label: {
                         Text("\(multiplier > 0 ? "+" : "−")\(duration ? clockText(step * abs(multiplier)) : number(step * abs(multiplier)))")
                             .font(.subheadline.weight(.semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
                             .frame(maxWidth: .infinity, minHeight: 44)

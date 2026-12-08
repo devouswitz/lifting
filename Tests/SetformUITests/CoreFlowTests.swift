@@ -131,6 +131,19 @@ final class CoreFlowTests: XCTestCase {
         expect("rest.skip")
     }
 
+    func testDraggingAcrossTheKeypadNumberStepsTheWeight() throws {
+        launch()
+        startWorkout(collapsed: false)
+        tap(".weight")
+        let number = expect("number.value")
+        let before = try XCTUnwrap(Double(number.value as? String ?? ""))
+        // Three steps of travel to the right add three of the keypad's 5 lb steps; back to the left takes them off.
+        drag(number, by: 80)
+        XCTAssertEqual(Double(number.value as? String ?? ""), before + 15)
+        drag(number, by: -80)
+        XCTAssertEqual(Double(number.value as? String ?? ""), before)
+    }
+
     func testCheckingASetWithNoWeightAsksForTheWeightFirst() {
         launch()
         startWorkout()
