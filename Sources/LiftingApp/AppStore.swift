@@ -215,11 +215,12 @@ final class AppStore: ObservableObject {
 
     /// Makes a change to the running workout that the undo pill can take back. Undo restores the sets, their order,
     /// and the rest timer with its start as they were (`TrainingData.undoSessionChange`). Returns false when the
-    /// change failed or changed nothing.
+    /// change failed. A change that left the workout as it was offers nothing to undo.
     @discardableResult func undoable(_ text: String, feel: Haptic? = nil, _ change: (inout TrainingData) throws -> Void) -> Bool {
         guard let before = data.activeSession else { return false }
         let restBefore = data.restDeadline, startBefore = restStartedAt
-        guard perform(change), let after = data.activeSession, after.id == before.id, after != before || data.restDeadline != restBefore else { return false }
+        guard perform(change) else { return false }
+        guard let after = data.activeSession, after.id == before.id, after != before || data.restDeadline != restBefore else { return true }
         let restAfter = data.restDeadline
         feel?.play()
         offerUndo(text, workout: true) { [weak self] in
@@ -251,6 +252,17 @@ final class AppStore: ObservableObject {
             .compactMap { set in previousSet(set, in: item).map { (set.id, $0) } }, uniquingKeysWith: { first, _ in first })
         guard !previous.isEmpty else { return }
         undoable("Filled from Previous", feel: .light) { try $0.fillSessionSets(exerciseID: exerciseID, from: previous) }
+    }
+    /// Links an exercise with the one above it for this workout: a new superset, or one more in that exercise's
+    /// superset or circuit. The undo pill unlinks it.
+    func linkToAbove(_ id: UUID) {
+        guard let exercises = data.activeSession?.exercises, let index = exercises.firstIndex(where: { $0.id == id }), index > 0 else { return }
+        undoable("Linked with \(exercises[index - 1].name)", feel: .light) { try $0.linkSessionExerciseToAbove(id) }
+    }
+    /// Takes an exercise out of its superset or circuit for this workout; the undo pill links it again.
+    func unlink(_ id: UUID) {
+        guard let name = data.activeSession?.exercises.first(where: { $0.id == id })?.name else { return }
+        undoable("Unlinked \(name)", feel: .light) { $0.unlinkSessionExercise(id) }
     }
     /// Adds a copy of a set's plan right below it, still to do; the undo pill takes it away.
     func duplicateSet(_ exerciseID: UUID, _ setID: UUID) {

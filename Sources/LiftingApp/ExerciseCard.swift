@@ -27,9 +27,12 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
     let toggle: () -> Void
     let order: CardOrder
     var accessibilityValue = ""
-    /// Swiping the header left removes the exercise, with Swap beside it when one is given.
+    /// Swiping the header left removes the exercise, and nothing else. Swiping it right shows Swap, when one is
+    /// given, and `linking`, each named on the strip.
     var remove: (() -> Void)? = nil
     var swap: (() -> Void)? = nil
+    /// Link or Unlink, beside Swap.
+    var linking: SwipeAction? = nil
     /// Prefix for UI-test identifiers on the header and menu.
     var identifier: String? = nil
     @ViewBuilder let status: () -> Status
@@ -39,7 +42,8 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let remove {
-                SwipeToDelete(deleteLabel: "Remove \(name)", secondary: swap.map { SwipeAction(title: "Swap \(name)", symbol: "arrow.triangle.2.circlepath", run: $0) }, covers: true, used: { store.learn(.swipe) }, action: remove) { headerRow }
+                let swapping = swap.map { SwipeAction(title: "Swap \(name)", symbol: "arrow.triangle.2.circlepath", label: "Swap", run: $0) }
+                SwipeToDelete(deleteLabel: "Remove \(name)", covers: true, used: { store.learn(.swipe) }, leading: [swapping, linking].compactMap { $0 }, action: remove) { headerRow }
             } else { headerRow }
             if expanded { content().transition(.opacity) }
         }.card(padding: 16).reorderRow(order.id, order.reordering)
@@ -53,7 +57,7 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
                 .reorderHandle(order.id, order.reordering, enabled: order.canMoveUp || order.canMoveDown)
                 .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction(.default, toggle)
                 .modifier(ReorderActions(canMoveUp: order.canMoveUp, canMoveDown: order.canMoveDown, move: order.move))
-                .accessibilityLabel("\(expanded ? "Collapse" : "Expand") \(name)").accessibilityValue(accessibilityValue)
+                .accessibilityLabel("\(expanded ? "Collapse" : "Expand") \(name)").accessibilityValue([link, accessibilityValue.isEmpty ? nil : accessibilityValue].compactMap { $0 }.joined(separator: ", "))
                 .accessibilityIdentifier(identifier.map { "\($0).collapse" } ?? "")
             Menu(content: menu) {
                 // Drawn where it always was, at the trailing edge; the hit area is 44 points wide.

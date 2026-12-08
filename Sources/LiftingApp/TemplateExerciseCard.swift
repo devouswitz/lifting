@@ -48,7 +48,8 @@ struct TemplateExerciseCard: View {
         let plates = store.data.plateSet(for: variant.exerciseID)
         let weights = variant.resolvedWeights(plates: plates)
         ExerciseCard(name: exercise?.name ?? "Exercise", link: groupTitle, summary: planSummary(variant, unit: unit, plates: plates), expanded: expanded, toggle: toggle,
-                     order: CardOrder(id: slotID, canMoveUp: canMoveUp, canMoveDown: canMoveDown, reordering: reordering, move: move), remove: remove, swap: substitute) {
+                     order: CardOrder(id: slotID, canMoveUp: canMoveUp, canMoveDown: canMoveDown, reordering: reordering, move: move), remove: remove, swap: substitute,
+                     linking: link.map { SwipeAction(title: "Superset or circuit with \(exercise?.name ?? "exercise")", symbol: "link", label: "Link", role: .technique, run: $0) }) {
             EmptyView()
         } menu: { menuItems } content: {
             ExerciseInfoRow(exerciseID: variant.exerciseID, swap: swap, load: workingLoadSummary(variant.sets, weights: weights, mode: mode, unit: unit),

@@ -340,6 +340,7 @@ struct WorkoutExerciseCard: View {
                          },
                          accessibilityValue: "\(item.collapsed == true ? "Collapsed" : "Expanded"), \(done) of \(item.sets.count) sets",
                          remove: { store.removeExercise(exerciseID) }, swap: completed ? nil : { sheet = .substitute },
+                         linking: linking(item, above: exercises.prefix { $0.id != exerciseID }.last),
                          identifier: "workout.\(exerciseID)") {
                 if completed { Image(systemName: "checkmark.circle.fill").font(.system(size: min(doneSize, 30))).foregroundStyle(palette.completed).transition(.scale.combined(with: .opacity)) }
                 else { Text("\(done) of \(item.sets.count)").font(.system(size: min(statusSize, 20), weight: .medium).monospacedDigit()).foregroundStyle(.secondary).contentTransition(.numericText()) }
@@ -378,6 +379,15 @@ struct WorkoutExerciseCard: View {
         guard let session = store.data.activeSession, let title = session.linkTitle(for: exerciseID) else { return nil }
         let partners = session.linkedExercises(for: exerciseID).filter { $0.id != exerciseID }.map(\.name).formatted(.list(type: .and))
         return "\(title) with \(partners)"
+    }
+    /// The header's swipe-right action beside Swap: Unlink for an exercise in a superset or circuit, else Link with
+    /// the exercise above, when there is one. Rests and circuits are set from the menu's Superset / Circuit.
+    private func linking(_ item: SessionExercise, above: SessionExercise?) -> SwipeAction? {
+        if store.data.activeSession?.linkTitle(for: exerciseID) != nil {
+            return SwipeAction(title: "Unlink \(item.name)", symbol: "link", label: "Unlink", role: .technique) { store.unlink(exerciseID) }
+        }
+        guard let above else { return nil }
+        return SwipeAction(title: "Link \(item.name) with \(above.name)", symbol: "link", label: "Link", role: .technique) { store.linkToAbove(exerciseID) }
     }
     @ViewBuilder private func menuItems(_ item: SessionExercise) -> some View {
         Button("Swap Exercise", systemImage: "arrow.triangle.2.circlepath") { sheet = .substitute }.accessibilityIdentifier("workout.\(item.id).substitute")

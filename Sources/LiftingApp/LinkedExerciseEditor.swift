@@ -29,7 +29,11 @@ struct LinkedExerciseEditor: View {
     }
     var body: some View {
         DraftEditor(valid: selection.count >= 2 && (0...86400).contains(rest) && (0...86400).contains(transition), changed: loaded && !unlinked && (selection != initialSelection || rest != initialRest || transition != initialTransition || future), saveID: "link.save", confirmation: originalGroup == nil ? "Link" : nil, save: {
-            store.perform { data in
+            // A link made for this workout alone can be taken back from the undo pill; one saved to the day is kept.
+            if routineID == nil, !future {
+                return store.undoable(originalGroup == nil ? "Linked exercises" : "Changed \(selection.count > 2 ? "circuit" : "superset")") { try $0.linkSessionExercises(selection, rest: rest, transition: transition) }
+            }
+            return store.perform { data in
                 if let routineID { try data.linkRoutineExercises(routineID: routineID, slots: selection, rest: rest, transition: transition) }
                 else { try data.linkSessionExercises(selection, rest: rest, transition: transition, saveFuture: future) }
             }
@@ -53,10 +57,13 @@ struct LinkedExerciseEditor: View {
                 if routineID == nil, store.data.activeSession?.routineID != nil { Toggle("Save to this day", isOn: $future) }
                 if let originalGroup {
                     Button("Unlink Exercises", role: .destructive) {
-                        if store.perform({ d in
-                            if let routineID { d.unlinkRoutineGroup(routineID: routineID, group: originalGroup) }
-                            else { d.unlinkSessionGroup(originalGroup, saveFuture: future) }
-                    }) { unlinked = true; dismiss() }
+                        let done = routineID == nil && !future
+                            ? store.undoable("Unlinked exercises") { $0.unlinkSessionGroup(originalGroup) }
+                            : store.perform { d in
+                                if let routineID { d.unlinkRoutineGroup(routineID: routineID, group: originalGroup) }
+                                else { d.unlinkSessionGroup(originalGroup, saveFuture: future) }
+                            }
+                        if done { unlinked = true; dismiss() }
                     }
                 }
             }.formStyle(.grouped).navigationTitle(selection.count > 2 ? "Circuit" : "Superset").inlineTitle()

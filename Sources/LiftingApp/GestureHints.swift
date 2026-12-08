@@ -7,7 +7,7 @@ enum GestureHint: String, CaseIterable {
     case swipe, reps, weight, badge, quick, rest
     var text: String {
         switch self {
-        case .swipe: return "Swipe an exercise's name left to swap or remove it."
+        case .swipe: return "Swipe an exercise's name left to remove it, right to swap or link it."
         case .reps: return "Hold a reps box to set a target or a range."
         case .weight: return "Hold a weight to make it fixed or a percentage."
         case .badge: return "Hold a set's number for its details."

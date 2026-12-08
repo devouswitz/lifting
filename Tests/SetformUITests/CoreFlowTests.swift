@@ -51,16 +51,17 @@ final class CoreFlowTests: XCTestCase {
         launch()
         startWorkout()
 
-        // A short swipe on a header shows Swap and Remove. Remove takes the exercise out; Undo puts it back.
+        // A short swipe left on a header shows Remove alone. It takes the exercise out; Undo puts it back.
         expect("Expand Overhead press").swipeLeft()
+        XCTAssertFalse(element("Swap Overhead press").exists, "Expected a swipe left to offer only Remove")
         tap("Remove Overhead press")
         expect("Removed Overhead press")
         expectGone("Expand Overhead press")
         tap("notice.undo")
         expect("Expand Overhead press")
 
-        // Swap it for another exercise, today only.
-        expect("Expand Overhead press").swipeLeft()
+        // A swipe right shows Swap, named. Swap it for another exercise, today only.
+        expect("Expand Overhead press").swipeRight()
         tap("Swap Overhead press")
         tap("exercise.search")
         app.typeText("Seated dumbbell")
@@ -176,7 +177,7 @@ final class CoreFlowTests: XCTestCase {
         launch()
         startWorkout()
         // An exercise swapped in that has never been done has no weight yet.
-        expect("Expand Overhead press").swipeLeft()
+        expect("Expand Overhead press").swipeRight()
         tap("Swap Overhead press")
         tap("exercise.search")
         app.typeText("Seated dumbbell")
@@ -199,7 +200,7 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertFalse(element("Seated dumbbell press").exists, "Expected no day on Train to list it yet")
         startWorkout()
         // Swap Overhead press for today only, then save today's version to the plan.
-        expect("Expand Overhead press").swipeLeft()
+        expect("Expand Overhead press").swipeRight()
         tap("Swap Overhead press")
         tap("exercise.search")
         app.typeText("Seated dumbbell")
@@ -214,6 +215,25 @@ final class CoreFlowTests: XCTestCase {
         expect("Seated dumbbell press")
     }
 
+    func testHeaderSwipeRightLinksWithTheExerciseAboveAndUndoUnlinks() {
+        launch()
+        startWorkout()
+        // Link Overhead press with Bench press above it: the two are a superset, and the strip now offers Unlink.
+        expect("Expand Overhead press").swipeRight()
+        tap("Link Overhead press with Bench press")
+        expect("Linked with Bench press")
+        expect("Expand Overhead press").swipeRight()
+        expect("Unlink Overhead press")
+        // Undo, from the pill, leaves it unlinked again.
+        tap("notice.undo")
+        expect("Expand Overhead press").swipeRight()
+        expect("Link Overhead press with Bench press")
+        // The first exercise has nothing above it to link with.
+        expect("Expand Bench press").swipeRight()
+        expect("Swap Bench press")
+        XCTAssertFalse(element("Link Bench press").exists)
+    }
+
     func testSavedDaySwipeSwapsAndRemovesWithUndo() {
         launch()
         app.swipeUp()
@@ -221,7 +241,7 @@ final class CoreFlowTests: XCTestCase {
         let header = expect("Collapse Barbell row")
         XCTAssertLessThan(expect("train.start").frame.minY, header.frame.minY, "Start Workout sits above the day's exercises")
 
-        header.swipeLeft()
+        header.swipeRight()
         tap("Swap Barbell row")
         tap("exercise.search")
         app.typeText("Seated cable")
