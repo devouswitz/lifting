@@ -155,17 +155,12 @@ final class CoreFlowTests: XCTestCase {
         launch()
         expect("train.start")
         let menus = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Options for "))
+        func nextIs(_ label: String) -> Bool {
+            let waiting = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: menus.element(boundBy: 0))
+            return XCTWaiter().wait(for: [waiting], timeout: 5) == .completed
+        }
         let next = menus.element(boundBy: 0).label, later = menus.element(boundBy: 1).label
-
-        // A later day's menu on Train starts it or makes it next; copying, exporting and deleting are on the day's screen.
-        menus.element(boundBy: 1).tap()
-        XCTAssertTrue(app.buttons["Make Next Workout"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Delete Day"].exists)
-        XCTAssertFalse(app.buttons["Export CSV"].exists)
-        XCTAssertFalse(app.buttons["Duplicate Day"].exists)
-        app.buttons["Make Next Workout"].tap()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", later)).firstMatch.waitForExistence(timeout: 5))
-        XCTAssertEqual(menus.element(boundBy: 0).label, later)
+        XCTAssertNotEqual(next, later)
 
         // A swipe left on the next workout's card shows Skip, however far it goes; nothing is skipped until Skip is tapped.
         expect("train.start").swipeLeft(velocity: .fast)
@@ -173,19 +168,26 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertFalse(element("Skipped ").exists, "A swipe alone skips nothing")
         tap("train.skip")
         expect("Skipped ")
-        XCTAssertNotEqual(menus.element(boundBy: 0).label, later)
+        XCTAssertTrue(nextIs(later), "Expected the following day to be next after a skip")
         // Undo makes the skipped day next again.
         tap("notice.undo")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", later)).firstMatch.waitForExistence(timeout: 5))
-        XCTAssertEqual(menus.element(boundBy: 0).label, later)
-        XCTAssertNotEqual(next, later)
+        XCTAssertTrue(nextIs(next), "Expected Undo to make the skipped day next again")
 
-        // Its menu on Train holds Skip Workout alone.
+        // The next day's menu on Train holds Skip Workout, which asks first.
         menus.element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["Skip Workout"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Delete Day"].exists)
-        app.buttons["Skip Workout"].tap()
+        app.buttons["Skip Workout"].firstMatch.tap()
         app.buttons["Cancel"].firstMatch.tap()
+
+        // A later day's menu starts it or makes it next; copying, exporting and deleting are on the day's own screen.
+        menus.element(boundBy: 1).tap()
+        XCTAssertTrue(app.buttons["Make Next Workout"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Delete Day"].exists)
+        XCTAssertFalse(app.buttons["Export CSV"].exists)
+        XCTAssertFalse(app.buttons["Duplicate Day"].exists)
+        app.buttons["Make Next Workout"].tap()
+        XCTAssertTrue(nextIs(later), "Expected the later day to be next")
     }
 
     func testThisWeekIsSwitchedInSettingsAndItsHeadingChoosesWhatItShows() {

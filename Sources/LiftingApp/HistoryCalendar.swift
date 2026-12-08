@@ -199,8 +199,8 @@ private struct MonthPager: View {
                     .id(monthStart).transition(slide)
                 }
                 .offset(x: drag)
-                // Room for the ring around a selected day in the last week, inside the clip.
-                .padding(.vertical, 4).clipped().padding(.vertical, -4)
+                // Clipped at the card's edges, with room for the ring around a selected day in the last week.
+                .padding(.horizontal, 16).padding(.vertical, 4).clipped().padding(.horizontal, -16).padding(.vertical, -4)
             }
         }
         .contentShape(Rectangle())
