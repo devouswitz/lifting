@@ -28,7 +28,8 @@ struct WarmupPresetLibrary: View {
 }
 
 /// Warm-ups in one place: preset chips, the rows as the card shows them (editable), the exercises they go to,
-/// and saving the rows as a preset. Opened from an exercise, a day, the workout, or a preset in Settings.
+/// and saving the rows as a preset. Opened from an exercise, a day, or a preset in Settings; from an exercise in a
+/// workout it can tick every exercise in the workout.
 struct WarmupsSheet: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.palette) private var palette

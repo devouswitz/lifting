@@ -19,7 +19,6 @@ struct WorkoutView: View {
     @State private var discard = false
     @State private var cancelling = false
     @State private var sessionNotes = false
-    @State private var warmups = false
     /// The weight keypad Enter Weight on the Lock Screen asked for.
     @State private var weightEntry: NumericEdit?
     var body: some View {
@@ -76,7 +75,6 @@ struct WorkoutView: View {
             }
             #endif
             .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in store.perform { data in for exercise in exercises { try data.addExerciseToSession(exercise.id) } } }).environmentObject(store).sheetSize() }
-            .sheet(isPresented: $warmups) { WarmupsSheet().environmentObject(store).sheetSize() }
             .sheet(item: $weightEntry) { NumberEditor(edit: $0).environmentObject(store) }
             .task(id: store.weightRequest) {
                 guard let request = store.weightRequest else { return }
@@ -131,13 +129,16 @@ struct WorkoutView: View {
         Menu {
             Button(store.data.activeSession?.pausedAt == nil ? "Pause Workout" : "Resume Workout", systemImage: store.data.activeSession?.pausedAt == nil ? "pause" : "play") { store.pauseWorkout(store.data.activeSession?.pausedAt == nil) }
             Button("Name and Note", systemImage: "note.text") { sessionNotes = true }.accessibilityIdentifier("workout.note")
-            Button("Warm-ups…", systemImage: "flame") { warmups = true }
             Button("Save All to Plan", systemImage: "square.and.arrow.down.on.square") {
                 if store.perform({ try $0.saveSessionPlans() }) { store.announce("Saved \(store.data.activeSession?.name ?? "the workout") to the plan") }
             }.disabled(store.data.activeSession?.exercises.isEmpty != false).accessibilityIdentifier("workout.saveAll")
             Divider()
-            Button("Collapse All", systemImage: "chevron.up") { store.perform { $0.setAllExercisesExpanded(false) } }.accessibilityIdentifier("workout.collapseAll")
-            Button("Expand All", systemImage: "chevron.down") { store.perform { $0.setAllExercisesExpanded(true) } }.accessibilityIdentifier("workout.expandAll")
+            // One row: it closes every card while any is open, and opens them all otherwise.
+            if store.data.activeSession?.exercises.contains(where: { $0.collapsed != true }) != false {
+                Button("Collapse All", systemImage: "chevron.up") { withAnimation(.snappy) { _ = store.perform { $0.setAllExercisesExpanded(false) } } }.accessibilityIdentifier("workout.collapseAll")
+            } else {
+                Button("Expand All", systemImage: "chevron.down") { withAnimation(.snappy) { _ = store.perform { $0.setAllExercisesExpanded(true) } } }.accessibilityIdentifier("workout.expandAll")
+            }
             Divider()
             DestructiveMenuButton(title: "Discard Workout", systemImage: "trash") { cancelling = true }.accessibilityIdentifier("workout.cancel")
         } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Workout options").accessibilityIdentifier("workout.options")
