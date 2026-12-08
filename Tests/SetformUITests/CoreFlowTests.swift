@@ -228,6 +228,22 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [waiting], timeout: 5), .completed, "Expected a value \(differs ? "other than " : "")\"\(value)\"", file: file, line: line)
     }
 
+    func testDeleteWorkoutIsInEditAndNotOnTheReadScreen() {
+        launch()
+        app.tabBars.buttons["History"].tap()
+        tap("Log")
+        tap("history.workout.")
+        expect("history.edit")
+        // To the end of the read screen, where the button used to be.
+        for _ in 0..<6 { app.swipeUp(velocity: .fast) }
+        XCTAssertFalse(app.buttons["Delete Workout"].exists)
+        // Edit ends with it.
+        tap("history.edit")
+        let delete = app.buttons["Delete Workout"]
+        for _ in 0..<12 where !delete.exists { app.swipeUp(velocity: .fast) }
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), "Expected Delete Workout at the end of Edit")
+    }
+
     func testHistoryCalendarSwipesBetweenMonthsAndTheTitleReturns() throws {
         launch()
         app.tabBars.buttons["History"].tap()
@@ -505,6 +521,26 @@ final class CoreFlowTests: XCTestCase {
         expect("Delete Pull?")
         app.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 5))
+    }
+
+    func testNewProgramAsksForANameAndItsDaysComeFromCopyDay() {
+        launch()
+        tap("train.program")
+        expect("programs.new")
+        XCTAssertFalse(app.buttons["Import from CSV"].exists, "Files are imported from Settings")
+        tap("programs.new")
+        tap("program.name")
+        app.typeText("Block B")
+        XCTAssertFalse(element("Start with Saved Days").exists, "A new program is a name only")
+        tap("program.create")
+
+        // The new program opens on its own screen, where Copy Day lists the other programs' days.
+        expect("program.addDay")
+        tap("program.copyDay")
+        XCTAssertTrue(app.navigationBars["Copy Day"].waitForExistence(timeout: 5))
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Legs")).firstMatch.tap()
+        app.buttons["Add (1)"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Legs"].waitForExistence(timeout: 5), "Expected the copied day in the new program")
     }
 
     func testProgramsBuiltTwiceFromImportedHistoryKeepTheirOwnDays() {

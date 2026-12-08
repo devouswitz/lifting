@@ -336,7 +336,6 @@ struct SessionDetail: View {
                         if !exercise.notes.isEmpty { Text(exercise.notes).font(.subheadline).textSelection(.enabled) }
                     }.card(padding: 16)
                 }
-                Button("Delete Workout", role: .destructive) { deleting = true }.font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
             }.padding(16).padding(.bottom, tabBarRoom).readableWidth()
         }.background(palette.background)
     }
