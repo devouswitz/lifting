@@ -15,6 +15,16 @@ struct TemplatePlanEditor: View {
         if save(edited) { variant = edited }
     }
 
+    /// Drop or MYO chosen in the Type row. The set is converted in the day at once, as its number's list does,
+    /// since converting can add mini-sets after it; what else was changed in the sheet is saved with it.
+    private func convert(_ technique: Technique) {
+        guard plan.isValid, var edited = store.data.variant(variant.id), let index = edited.sets.firstIndex(where: { $0.id == plan.id }) else { return }
+        edited.sets[index] = plan
+        edited.convertSet(plan.id, to: technique, defaults: store.data.techniqueDefaults(for: variant.exerciseID))
+        guard save(edited), let converted = edited.sets.first(where: { $0.id == plan.id }) else { return }
+        variant = edited; plan = converted
+    }
+
     var body: some View {
         DraftEditor(valid: plan.isValid, changed: variant.sets.first { $0.id == plan.id } != plan, save: {
             guard variant.sets.contains(where: { $0.id == plan.id }) else { return false }
@@ -25,9 +35,9 @@ struct TemplatePlanEditor: View {
         }) {
             if plan.kind == .warmup {
                 WarmupSetEditor(plan: $plan, badge: variant.sets.firstIndex { $0.id == plan.id }.map { setBadge(variant.sets, index: $0, types: store.data.customSetTypes) },
-                                name: store.data.exercise(variant.exerciseID)?.name, unit: store.data.unit(for: variant.exerciseID), weight: variant.weight(for: plan), remove: remove)
+                                name: store.data.exercise(variant.exerciseID)?.name, unit: store.data.unit(for: variant.exerciseID), weight: variant.weight(for: plan), remove: remove, convert: convert)
             } else {
-                PlanEditor(plan: $plan, unit: store.data.unit(for: variant.exerciseID), suggestedWeight: variant.weight(for: plan), ownsDraft: false)
+                PlanEditor(plan: $plan, unit: store.data.unit(for: variant.exerciseID), suggestedWeight: variant.weight(for: plan), ownsDraft: false, convert: convert)
             }
         }
     }

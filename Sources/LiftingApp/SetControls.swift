@@ -63,8 +63,8 @@ struct SetTypeButton<Label: View>: View {
     let change: (SetPlan) -> Void
     let convert: (Technique) -> Void
     let details: () -> Void
+    /// Duplicate Set and Delete Set end the list, in a workout and in a day; swiping the row does the same.
     var duplicate: (() -> Void)? = nil
-    /// Offered at the end of the list, for a set in a workout; swiping the row does the same.
     var delete: (() -> Void)? = nil
     /// The set as VoiceOver names it, "Working, set 2"; the type alone when not given.
     var spokenName: String? = nil

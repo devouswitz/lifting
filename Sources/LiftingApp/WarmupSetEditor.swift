@@ -16,6 +16,8 @@ struct WarmupSetEditor: View {
     var weight: Double? = nil
     var loggedSet: Binding<LoggedSet>? = nil
     var remove: (() -> Void)? = nil
+    /// Converts the set to a drop or MYO set with the lifter's setup, as its number's list does.
+    var convert: ((Technique) -> Void)? = nil
     @State private var editing: Edit?
     @State private var more = false
     private enum Edit: Identifiable {
@@ -42,10 +44,7 @@ struct WarmupSetEditor: View {
             }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             Section {
                 DurationRow("Rest after", seconds: $plan.restSeconds, placeholder: "Warm-up default").accessibilityIdentifier("plan.rest")
-                Picker("Type", selection: setTypeChoice($plan, types: palette.setTypes)) {
-                    ForEach(SetKind.allCases) { Text($0.title).tag(SetTypeChoice.kind($0)) }
-                    ForEach(palette.setTypes) { Text($0.name).tag(SetTypeChoice.custom($0.id)) }
-                }
+                SetTypePicker(plan: $plan, convert: convert)
             }
             Section {
                 DisclosureGroup(isExpanded: $more) {

@@ -75,15 +75,12 @@ struct PlanEditor: View {
     var suggestedWeight: Double? = nil
     var ownsDraft = true
     var loggedSet: Binding<LoggedSet>? = nil
+    /// Converts the set to a drop or MYO set with the lifter's setup, as its number's list does.
+    var convert: ((Technique) -> Void)? = nil
     @State private var original: SetPlan?
     var body: some View {
         ThemedForm {
-            Section("Set") {
-                Picker("Type", selection: setTypeChoice($plan, types: palette.setTypes)) {
-                    ForEach(SetKind.allCases) { Text($0.title).tag(SetTypeChoice.kind($0)) }
-                    ForEach(palette.setTypes) { Text($0.name).tag(SetTypeChoice.custom($0.id)) }
-                }
-            }
+            Section("Set") { SetTypePicker(plan: $plan, convert: convert) }
             SetLoadFields(plan: $plan, unit: unit, suggestedWeight: suggestedWeight)
             Section("Targets") {
                 SetTargetFields(plan: $plan)
@@ -116,6 +113,34 @@ struct PlanEditor: View {
 
 /// A built-in kind or a custom type, as one picker value.
 enum SetTypeChoice: Hashable { case kind(SetKind), custom(UUID) }
+
+/// The Type row of a set's details: the choices the set number's list offers, behaving the same way. Given
+/// `convert`, Drop and MYO convert the set with the lifter's Drop and MYO setup, adding a MYO set's mini-sets;
+/// without it, on a row that belongs to no exercise, they only name the set.
+struct SetTypePicker: View {
+    @Environment(\.palette) private var palette
+    @Binding var plan: SetPlan
+    var convert: ((Technique) -> Void)? = nil
+    var body: some View {
+        Picker("Type", selection: choice) {
+            Text("Working").tag(SetTypeChoice.kind(.working))
+            Text("Warm-up").tag(SetTypeChoice.kind(.warmup))
+            Text("Drop").tag(SetTypeChoice.kind(.drop))
+            Text("MYO").tag(SetTypeChoice.kind(.myoActivation))
+            Text("Failure").tag(SetTypeChoice.kind(.failure))
+            ForEach(palette.setTypes) { Text($0.name).tag(SetTypeChoice.custom($0.id)) }
+        }.accessibilityIdentifier("plan.type")
+    }
+    private var choice: Binding<SetTypeChoice> {
+        let named = setTypeChoice($plan, types: palette.setTypes)
+        // A mini-set reads as MYO, as it does in the set number's list.
+        return Binding(get: { named.wrappedValue == .kind(.myoMini) ? .kind(.myoActivation) : named.wrappedValue }, set: { value in
+            if let convert, value == .kind(.drop) { convert(.drop) }
+            else if let convert, value == .kind(.myoActivation) { convert(.myo) }
+            else { named.wrappedValue = value }
+        })
+    }
+}
 
 struct RepTargetFields: View {
     @Binding var plan: SetPlan

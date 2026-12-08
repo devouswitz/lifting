@@ -131,7 +131,7 @@ struct TemplateExerciseCard: View {
                 // Hold the badge and drag to move the set; hold without moving for Set Details.
                 SetTypeButton(plan: plan, change: { edited in update(plan.id) { $0 = edited } }, convert: { technique in
                     var edited = variant; edited.convertSet(plan.id, to: technique, defaults: store.data.techniqueDefaults(for: variant.exerciseID)); variant = edited
-                }, details: { sheet = .details(plan) }, duplicate: { duplicate(plan) },
+                }, details: { sheet = .details(plan) }, duplicate: { duplicate(plan) }, delete: { variant.sets.removeAll { $0.id == plan.id } },
                     reorder: (plan.id, setReordering, variant.sets.count > 1)) {
                     SetBadge(text: setBadge(variant.sets, index: index, types: store.data.customSetTypes), plan: plan)
                 }.accessibilityLabel("\(palette.title(plan)), set \(index + 1), change set type")
