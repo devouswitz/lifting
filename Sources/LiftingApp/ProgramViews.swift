@@ -16,7 +16,6 @@ struct ProgramsView: View {
         #endif
     }
     @State private var creatingProgram = false
-    @State private var importing = false
     @State private var detail: UUID?
     @State private var deleting: TrainingProgram?
     var body: some View {
@@ -53,7 +52,6 @@ struct ProgramsView: View {
                 NavigationLink { ExerciseLibraryView() } label: {
                     HStack { Label("Exercises", systemImage: "dumbbell"); Spacer(); Text("\(store.data.exercises.count)").foregroundStyle(.secondary).monospacedDigit() }
                 }.accessibilityIdentifier("programs.exercises")
-                AddRow(title: "Import from CSV", symbol: "square.and.arrow.down") { importing = true }
             }
         }
         .formStyle(.grouped).navigationTitle("Programs")
@@ -72,7 +70,6 @@ struct ProgramsView: View {
             Button("Cancel", role: .cancel) { deleting = nil }
             Button("Delete Program", role: .destructive) { if let deleting { store.perform { $0.removeProgram(deleting.id) } }; deleting = nil }
         }
-        .modifier(CSVImportModifier(isPresented: $importing))
     }
 }
 
@@ -154,7 +151,7 @@ struct ProgramEditor: View {
     #endif
     let programID: UUID
     @State private var addingBlank = false
-    @State private var importingDay = false
+    @State private var copyingDay = false
     @State private var newDay: UUID?
     @State private var dayName = ""
     @State private var deleting = false
@@ -191,7 +188,7 @@ struct ProgramEditor: View {
                     }
                     .onMove { source, target in var ids = program.dayIDs; ids.move(fromOffsets: source, toOffset: target); store.perform { try $0.reorderDays(ids, in: programID) } }
                     AddRow(title: "Add Day") { dayName = ""; addingBlank = true }.accessibilityIdentifier("program.addDay")
-                    AddRow(title: "Import Day", symbol: "square.and.arrow.down") { importingDay = true }.accessibilityIdentifier("program.importDay")
+                    AddRow(title: "Copy Day", symbol: "doc.on.doc") { copyingDay = true }.accessibilityIdentifier("program.copyDay")
                 } header: { Text("Days") }
                 Section("Notes") {
                     DeferredTextField(title: "Notes", value: program.notes, axis: .vertical) { value in update { $0.notes = value } }
@@ -214,7 +211,7 @@ struct ProgramEditor: View {
         }
         #endif
         .navigationDestination(item: $newDay) { RoutineEditor(routineID: $0) }
-        .sheet(isPresented: $importingDay) { DayImportPicker(programID: programID).sheetSize() }
+        .sheet(isPresented: $copyingDay) { DayImportPicker(programID: programID).sheetSize() }
         .alert("New Day", isPresented: $addingBlank) {
             TextField("Name", text: $dayName)
             Button("Create") { store.perform { newDay = try $0.addDay(to: programID, name: dayName.trimmingCharacters(in: .whitespacesAndNewlines)) } }
