@@ -2,6 +2,18 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Skip and notes, on branch claude/gestures after build 37 (December 9, 2026)
+
+Branch `claude/gestures`. Core tests and type-checks only; the UI suite was not run for this entry.
+
+- Spencer: Build 37 is a "MASSIVE improvement"; this round adds Skip and better notes.
+- Skip: a set carries a skipped mark and Finish gives it to every set still unchecked. Swipe a set right for Skip and Duplicate, a long swipe skips, the forward glyph where the check was restores; an exercise's name swipes right for Skip, Swap, and Link or Unlink, and a long swipe skips every set still to do. Skipped sets leave the counts, are never the next set in the app, on a keypad, in a superset, or on the Lock Screen, start no rest, and count toward nothing. Every skip and restore goes through the undo pill.
+- Notes: last time's note under today's (tap copies, hold pins); hold today's note to pin it under the plan's pinned note; hold the pinned line to edit it in place; a setup line per exercise for every day; the day's note read from the day at the top of its workout, no longer copied into the workout's note; History search reads pinned notes and setup lines; a lift's Results can show only workouts with a note.
+- Core tests, 235 under `./scripts/check.sh`, 10 of them new: a skipped set leaving the count and never being the next set; an exercise finished with a set skipped, and one skipped whole with its logged set kept; a superset passing over a skipped partner; Finish storing unchecked sets as skipped with volume, the lift's history, estimated 1RM, and the CSV counting only the set done, and the mark surviving a backup and a sync; progression not judging a day with a skipped working set while skipped warm-ups change nothing; a skipped set's plan keeping its weight; the workout note starting empty; last time's note coming from the plan's last workout only; a pin adding a line and never replacing; setup surviving a backup and a sync and decoding from a save without it.
+- The app type-checks for the iOS simulator. UI tests written and type-checked, not run: a long swipe right skipping a set, its counts, Undo, Restore, and the glyph; a header's long swipe right skipping an exercise; last time's note copied with a tap; today's note pinned with a hold; a setup line whose hold opens its editor. The test of a swipe right duplicating a set now long-swipes a logged set.
+
+Not verified: the UI suite on a simulator, a physical iPhone, the Lock Screen with a skipped set, VoiceOver, sync of a skipped set between two real devices, and how the holds on a note and on the setup row feel beside the text field's own gestures.
+
 ## Gesture-first pass, build 37 on branch claude/gestures (December 8, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`, for Spencer to try before it joins `claude/best-pass`.
