@@ -2,6 +2,30 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Muscles follow their lift, RPE column, targets, bar on the plates line, rename muscles, picker hold, app icons, cardio track, build 40 on branch claude/gestures (December 9, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`, private to Spencer on TestFlight.
+
+- Spencer chose these from the customizability report:
+  - past workouts follow an exercise's current muscle;
+  - the RPE column only when wanted;
+  - a weekly target for each muscle;
+  - hold an exercise in the picker to edit it;
+  - Drop and MYO counting, to explore;
+  - a bar for each bar lift, after he asked whether every lift assumed a 45 lb bar (it did). He then asked for it in the plate calculator rather than in Setup and Edit Exercise, to avoid bloat;
+  - renaming and merging muscles.
+- Past workouts: a logged exercise counts toward the exercise's muscles as they are now. Relabeling Lat pulldown from Back to Lats moves its whole history to one Lats row. A workout whose exercise was deleted keeps what it recorded.
+- RPE column: a hold on the column names above an exercise's sets offers Show Only When Used or Always Show (`Settings.rpeOnlyWhenUsed`). With it on, an exercise with no planned or logged RPE has no RPE column. RPE can still be entered in Set Details. The day editor always shows the column. A tenth gesture hint teaches the hold; a day leaves it out.
+- Muscle targets: holding a muscle opens its lifts with a Weekly Set Target section above them: Low, High, No Target, and Use Default for a main muscle that has its own. The fields keep what is typed and save the two ends in order, so typing 14 into High never drags Low down through 1. Setting a target turns the bands on. Settings has Default Low and Default High under Weekly Set Targets.
+- Drop and MYO: Settings > Drop and MYO Sets: Each a Set (default), Each Half a Set, or Once per Cluster (`Settings.clusterSets`). Muscle set counts are now fractional. A drop whose top set was skipped is its cluster's one set.
+- Bar: a barbell or Smith machine lift can have its own bar (`Exercise.bar`, kilograms). Holding the plates line on its weight keypad offers the Settings bar or 0 to 60 lb (0 to 25 kg); the line then ends with the bar, as in "45 + 10 per side, 35 lb bar". It changes only plates per side and percentage rounding, never the weight logged. A change reworks the open workout's untyped percentage sets on that lift. Setup and Edit Exercise have no bar row. An eleventh gesture hint teaches the hold; a day leaves it out, as a day's keypad has no plates line.
+- Rename muscles: swipe a muscle right for Rename inside Move. Every exercise naming it, primary or secondary, takes the new name, so its history follows; its area and target go with it. A name already in use merges the two into that muscle, which keeps its own area and target, and a duplicate secondary muscle is dropped. A chart narrowed to the muscle stays on it. The undo pill puts back the exercises, areas, and targets exactly.
+- App icon: Spencer kept the barbell and dropped the green. It is now white on deep blue, with a blue bar on black as the dark-mode icon. Settings > App Icon offers all 20 colors from the comparison sheet as alternate icons (`ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS`). `scripts/icons/make.sh` draws every icon from `AppIcons.swift`, and the Settings tiles are drawn from the same list, so the two cannot disagree. `scripts/make-icon.swift` is replaced.
+- Cardio track: Spencer asked to try a running track as Distance's hero, as the ring is for Muscles. Settings > Cardio Track offers Lap (default), Split, Lanes, or Off; Off is the screen as it was. Prototyped by an agent on `claude/track` (6d8cc67, 6bb5654, not pushed) and brought in as a patch, with the Settings row placed after Drop and MYO Sets. Not checked: VoiceOver in use, iPad, km, more than three cardio exercises.
+- Exercise picker: a hold on a row opens Edit Exercise; a built-in exercise not yet in the library joins it when saved. A tap still picks.
+- README: corrected "a percentage under the bar is the bar" to what the code does, which is to keep its own weight.
+- Checks: `./scripts/check.sh` 245 test cases, 0 failures. UI suite 49 passed, 0 failed (`-collect-test-diagnostics never`). New UI tests: RPE column hold, plates-line bar, muscle rename and undo, picker hold, muscle target, app icon choice, cardio track tap. The built app lists 19 alternate icons beside AppIcon.
+
 ## Build 38 feedback and motion, build 39 on branch claude/gestures (December 9, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`, private to Spencer on TestFlight.

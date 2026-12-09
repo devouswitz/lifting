@@ -20,6 +20,8 @@ struct CardioProgressView: View {
         nonmutating set { savedExercise = newValue?.uuidString ?? "" }
     }
     @State private var selectedDate: Date?
+    /// Settings > Cardio Track: distance's figures in a running track, or over the bars.
+    @AppStorage(CardioTrackStyle.key) private var trackStyle = CardioTrackStyle.standard
 
     private struct Summary: Identifiable {
         let exercise: Exercise
@@ -85,7 +87,9 @@ struct CardioProgressView: View {
                 if values.allSatisfy({ $0 == 0 }) {
                     EmptyState(symbol: "figure.run", text: distance ? "No distance logged in this range." : "No time logged in this range.", compact: true)
                 } else {
-                    chart(buckets, values: values, segments: segments, rows: shown, monthly: monthly)
+                    let tracked = distance && trackStyle != .off
+                    if tracked { track(history, all: all, first: first, buckets: buckets, values: values, exerciseID: exerciseID, monthly: monthly) }
+                    chart(buckets, values: values, segments: segments, rows: shown, monthly: monthly, figures: !tracked)
                 }
                 VStack(spacing: 0) {
                     ForEach(all) { row in
@@ -100,17 +104,26 @@ struct CardioProgressView: View {
         .onChange(of: savedExercise) { _, _ in selectedDate = nil }
     }
 
-    @ViewBuilder private func chart(_ buckets: [VolumeBucket], values: [Double], segments: [Segment], rows: [Summary], monthly: Bool) -> some View {
-        // The period in progress is shown but left out of the average. The headline starts on the latest period
-        // with any cardio, so a week off never reads as 0.
+    /// The average of the complete periods, and the period the figure is of. The period in progress is shown but
+    /// left out of the average. The figure starts on the latest period with any cardio, so a week off never reads as 0.
+    private func figures(_ buckets: [VolumeBucket], values: [Double]) -> (average: Double, selected: Int) {
         let complete = buckets.count > 1 ? Array(values.dropLast()) : values
         let average = complete.reduce(0, +) / Double(max(complete.count, 1))
         let selected = selectedDate.flatMap { date in buckets.lastIndex { $0.start <= date } } ?? (values.lastIndex { $0 > 0 } ?? max(buckets.count - 1, 0))
+        return (average, selected)
+    }
+
+    /// The bars, with the figures over them unless a track holds them.
+    @ViewBuilder private func chart(_ buckets: [VolumeBucket], values: [Double], segments: [Segment], rows: [Summary], monthly: Bool, figures shown: Bool) -> some View {
+        let figures = figures(buckets, values: values)
+        let average = figures.average, selected = figures.selected
         let span = (buckets.last?.start ?? .now).timeIntervalSince(buckets.first?.start ?? .now)
-        VStack(alignment: .leading, spacing: 2) {
-            Text(amount(values[selected])).font(.figure(28)).foregroundStyle(.primary).contentTransition(.numericText())
-            Text(caption(buckets, index: selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
-            Text("Average \(amount(average)) a \(monthly ? "month" : "week")").font(.caption).foregroundStyle(.secondary).contentTransition(.numericText())
+        if shown {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(amount(values[selected])).font(.figure(28)).foregroundStyle(.primary).contentTransition(.numericText())
+                Text(caption(buckets, index: selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
+                Text("Average \(amount(average)) a \(monthly ? "month" : "week")").font(.caption).foregroundStyle(.secondary).contentTransition(.numericText())
+            }
         }
         Chart {
             ForEach(segments) { segment in
@@ -133,6 +146,33 @@ struct CardioProgressView: View {
         .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: monthly && span <= 366 * 86_400 ? .dateTime.month(.abbreviated) : axisDateFormat(span: span)) } }
         .frame(height: 200)
         .accessibilityLabel("\(monthly ? "Monthly" : "Weekly") cardio \(distance ? "distance" : "time"), average \(amount(average))")
+    }
+
+    /// Distance in a running track, with the figures in its infield (Settings > Cardio Track). Each exercise's part
+    /// of the track chooses it as its chip does, and the chosen one again shows all cardio.
+    private func track(_ history: ProgressHistory, all: [Summary], first: Date, buckets: [VolumeBucket], values: [Double], exerciseID: UUID?, monthly: Bool) -> some View {
+        let figures = figures(buckets, values: values)
+        let average = figures.average, selected = figures.selected
+        let complete = buckets.count > 1 ? buckets.count - 1 : buckets.count
+        let parts = all.filter { $0.meters > 0 }.sorted { $0.meters > $1.meters }.map { row in
+            let amounts = history.cardioBuckets(since: first, exerciseID: row.id, distance: true, monthly: monthly).map { DistanceDisplay.value($0.volume) }
+            let value = amounts.indices.contains(selected) ? amounts[selected] : 0
+            let own = amounts.prefix(complete).reduce(0, +) / Double(max(complete, 1))
+            return CardioTrackPart(id: row.id, name: row.exercise.name, color: progressColor(row.colorIndex, scheme: scheme), value: value,
+                                   average: own, figure: amount(value), averageFigure: "\(amount(own)) a \(monthly ? "month" : "week")")
+        }
+        return CardioTrack(style: trackStyle, parts: parts, chosen: exerciseID, average: average, picked: selectedDate.flatMap { date in buckets.lastIndex { $0.start <= date } } != nil, choosable: all.count > 1, choose: { id in
+            withAnimation(.snappy(duration: 0.35)) { self.exerciseID = exerciseID == id ? nil : id }
+        }, clear: { selectedDate = nil }) {
+            VStack(spacing: 2) {
+                Text(amount(values[selected])).font(.figure(28)).foregroundStyle(.primary).contentTransition(.numericText())
+                Text(caption(buckets, index: selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
+                Text("Average \(amount(average)) a \(monthly ? "month" : "week")").font(.caption).foregroundStyle(.secondary).contentTransition(.numericText())
+            }
+        }
+        // A choice made from a chip or the track, or a new range, moves the track's colors rather than swapping them.
+        .animation(.snappy(duration: 0.35), value: savedExercise)
+        .animation(.snappy(duration: 0.35), value: since)
     }
 
     private func summaryRow(_ row: Summary, dot: Bool) -> some View {

@@ -36,6 +36,9 @@ struct MuscleAnalyticsView: View {
     @State private var liftToOpen: UUID?
     /// The muscle whose area is being changed, from a swipe on its row.
     @State private var moving: MovingMuscle?
+    /// The muscle being renamed, from the same swipe, and the name typed for it.
+    @State private var renaming: String?
+    @State private var newName = ""
 
     private var unit: WeightUnit { store.data.settings.unit }
     private var history: ProgressHistory { ProgressHistory.current(store.data, programID: programID) }
@@ -67,6 +70,11 @@ struct MuscleAnalyticsView: View {
         .sheet(item: $moving) { muscle in
             MuscleMoveSheet(muscle: muscle, color: areaColor) { area in move(muscle.name, to: area) }
         }
+        .alert("Rename \(renaming ?? "")", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $newName).accessibilityIdentifier("muscles.rename.field")
+            Button("Rename") { if let muscle = renaming { rename(muscle, to: newName) } }.accessibilityIdentifier("muscles.rename.save")
+            Button("Cancel", role: .cancel) {}
+        }
         .sheet(item: $lifts, onDismiss: {
             guard let id = liftToOpen else { return }
             liftToOpen = nil
@@ -86,7 +94,9 @@ struct MuscleAnalyticsView: View {
         let rows = history.credits.lifts(in: selection, since: first.start, until: last.end, measure: measure, areas: placement).map { lift in
             MuscleLifts.Lift(id: lift.exerciseID, name: liftName(lift.exerciseID), figure: amount(shown(lift.amount.value(measure)) / weeks, rate: rate))
         }
-        lifts = MuscleLifts(id: selection.saved, title: selection.name,
+        var muscle: String?
+        if case .muscle(let name) = selection { muscle = name }
+        lifts = MuscleLifts(id: selection.saved, title: selection.name, muscle: muscle,
                             period: board.picked.map { periodCaption(board.periods, index: $0) } ?? "Average", lifts: rows)
     }
 
@@ -400,6 +410,20 @@ struct MuscleAnalyticsView: View {
         store.offerUndo("Moved \(muscle) to \(area)", workout: false) { [store] in store.perform { $0.moveMuscle(muscle, to: before) } }
     }
 
+    /// Gives a muscle another name on every exercise that names it; a name already in use merges the two. The undo pill
+    /// puts back the exercises, areas, and targets as they were.
+    private func rename(_ muscle: String, to name: String) {
+        var result: MuscleRename?
+        withAnimation(.smooth(duration: 0.35)) { _ = store.perform { result = $0.renameMuscle(muscle, to: name) } }
+        guard let result else { return }
+        // A chart narrowed to the muscle stays on it under its new name.
+        if chosen == MuscleSelection.muscle(result.old).saved { chosen = MuscleSelection.muscle(result.new).saved; savedSelection = chosen }
+        Haptic.light.play()
+        store.offerUndo(result.merged ? "Merged \(result.old) into \(result.new)" : "Renamed \(result.old) to \(result.new)", workout: false) { [store] in
+            store.perform { $0.undoRename(result) }
+        }
+    }
+
     /// Each area as a row with its color, and under it, indented, the muscles that make it up, each with a bar
     /// drawn to the list's one scale. A tap on a row shows it alone in the chart, a hold lists the lifts behind it,
     /// and the chevron folds an area's muscles away. An area that is one muscle of the same name has no row under it. Sets rows carry their share
@@ -486,12 +510,14 @@ struct MuscleAnalyticsView: View {
     }
 
     /// A muscle under its area: name and figure, over a bar in the area's color drawn to the list's scale. A swipe
-    /// right offers Move, which puts the muscle in another area; a long swipe opens it outright.
+    /// right offers Move, which puts the muscle in another area, at the outer edge, so a long swipe opens it outright,
+    /// and Rename inside it.
     private func muscleRow(_ row: Row, board: Board, total: Double, color: Color) -> some View {
         let move = SwipeAction(title: "Move \(row.name)", symbol: "folder", label: "Move") {
             moving = MovingMuscle(name: row.name, area: placement.area(of: row.name))
         }
-        return SwipeToDelete(leading: [move], leadingCommits: true) { muscleButton(row, board: board, total: total, color: color) }
+        let rename = SwipeAction(title: "Rename \(row.name)", symbol: "pencil", label: "Rename") { newName = row.name; renaming = row.name }
+        return SwipeToDelete(leading: [move, rename], leadingCommits: true) { muscleButton(row, board: board, total: total, color: color) }
             .matchedGeometryEffect(id: row.name, in: rows)
     }
 
@@ -538,7 +564,7 @@ struct MuscleAnalyticsView: View {
         .accessibilityHint(chosen ? "Shows every muscle in the chart" : "Shows only \(row.name) in the chart")
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("muscles.muscle.\(row.name)")
-        .longPress("Show Lifts") { showLifts(.muscle(row.name), board: board) }
+        .longPress("Show Lifts and Target") { showLifts(.muscle(row.name), board: board) }
     }
 }
 
@@ -547,20 +573,27 @@ private struct MuscleLifts: Identifiable {
     struct Lift: Identifiable { let id: UUID; let name: String; let figure: String }
     let id: String
     let title: String
+    /// The muscle held, whose weekly target the sheet sets; nil for an area.
+    let muscle: String?
     /// "Average", or the picked week or month.
     let period: String
     /// The most first.
     let lifts: [Lift]
 }
 
-/// Each lift with its sets or volume, the most first. A tap opens the lift's own Progress screen.
+/// A held muscle's weekly set target, then each lift with its sets or volume, the most first. A tap on a lift opens
+/// its own Progress screen.
 private struct MuscleLiftsSheet: View {
+    @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    /// Settings > Weekly Set Targets. Setting a target turns the bands on, so it shows.
+    @AppStorage("muscles.targets") private var showsTargets = false
     let list: MuscleLifts
     let open: (UUID) -> Void
     var body: some View {
         NavigationStack {
             ThemedForm {
+                if let muscle = list.muscle { targetSection(muscle) }
                 Section(list.period) {
                     if list.lifts.isEmpty { Text("No lifts logged.").foregroundStyle(.secondary) }
                     ForEach(list.lifts) { lift in
@@ -582,6 +615,56 @@ private struct MuscleLiftsSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton().accessibilityIdentifier("muscles.lifts.done") } }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    /// Low and High in sets a week. Both empty, or No Target, leaves the muscle without one.
+    private func targetSection(_ muscle: String) -> some View {
+        let settings = store.data.settings
+        let target = settings.muscleTarget(for: muscle)
+        let standard = settings.defaultMuscleTarget
+        let takesDefault = MuscleGroups.targeted.contains(muscle) && !standard.isNone
+        return Section("Weekly Set Target") {
+            TargetRows(target: target, identifier: "muscles.target") { set($0, for: muscle) }
+            if target != nil {
+                Button("No Target") { set(nil, for: muscle) }.accessibilityIdentifier("muscles.target.none")
+            }
+            if takesDefault && settings.hasOwnMuscleTarget(muscle) && target != standard {
+                Button("Use Default, \(number(standard.low)) to \(number(standard.high))") {
+                    withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.settings.useDefaultMuscleTarget(for: muscle) } }
+                }.accessibilityIdentifier("muscles.target.default")
+            }
+        }
+    }
+
+    private func set(_ target: MuscleTarget?, for muscle: String) {
+        withAnimation(.snappy(duration: 0.35)) {
+            guard store.perform({ $0.settings.setMuscleTarget(target, for: muscle) }), target != nil else { return }
+            showsTargets = true
+        }
+    }
+}
+
+/// A weekly set target's two ends as typed. The fields keep what is typed while what is saved stays in order, so
+/// typing 14 into High never passes through 1 and drags Low down with it.
+struct TargetRows: View {
+    let target: MuscleTarget?
+    var low = "Low", high = "High"
+    let identifier: String
+    let save: (MuscleTarget?) -> Void
+    @State private var typedLow: Double?
+    @State private var typedHigh: Double?
+    var body: some View {
+        Group {
+            NumberRow(low, value: Binding(get: { typedLow }, set: { typedLow = $0; save(MuscleTarget(typedLow: $0, typedHigh: typedHigh)) }), integer: true)
+                .accessibilityIdentifier("\(identifier).low")
+            NumberRow(high, value: Binding(get: { typedHigh }, set: { typedHigh = $0; save(MuscleTarget(typedLow: typedLow, typedHigh: $0)) }), integer: true)
+                .accessibilityIdentifier("\(identifier).high")
+        }
+        // A change from elsewhere (No Target, Use Default) shows here; the fields' own saves already match.
+        .onChange(of: target, initial: true) { _, new in
+            guard new != MuscleTarget(typedLow: typedLow, typedHigh: typedHigh) else { return }
+            typedLow = new?.low; typedHigh = new?.high
+        }
     }
 }
 

@@ -122,6 +122,34 @@ final class CoreFlowTests: XCTestCase {
         waitForExpectations(timeout: 5)
     }
 
+    private func openCardioDistance(track style: String) {
+        app.terminate()
+        launch(["--showcase", "-cardio.track", style])
+        app.tabBars.buttons["Progress"].tap()
+        app.segmentedControls.buttons["Cardio"].firstMatch.tap()
+        app.segmentedControls.buttons["Distance"].firstMatch.tap()
+    }
+
+    func testATapOnTheTrackChoosesItsExerciseAndASecondClearsIt() {
+        for style in ["split", "lap", "lanes"] {
+            openCardioDistance(track: style)
+            let parts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'cardio.track.' AND identifier != 'cardio.track.figure'"))
+            XCTAssertTrue(parts.firstMatch.waitForExistence(timeout: 5), "Expected the \(style) track's exercises")
+            // All cardio to start with: a choice kept from before is cleared from its chip.
+            app.buttons["All cardio"].firstMatch.tap()
+            let part = app.descendants(matching: .any)[parts.firstMatch.identifier]
+            XCTAssertFalse(part.isSelected)
+            // The tap lands on the track itself, which finds the exercise from where it falls.
+            part.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: part)
+            waitForExpectations(timeout: 5)
+            // The chosen exercise again shows all cardio.
+            part.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            expectation(for: NSPredicate(format: "isSelected == false"), evaluatedWith: part)
+            waitForExpectations(timeout: 5)
+        }
+    }
+
     func testAMuscleSwipedRightMovesToAnotherAreaAndUndoPutsItBack() {
         launch()
         openMuscleSets()
@@ -509,6 +537,131 @@ final class CoreFlowTests: XCTestCase {
         expect("Rest between sets, 1:00").press(forDuration: 1.2)
         expect("Between sets")
         XCTAssertFalse(element("setup.field").exists)
+    }
+
+    func testHoldingTheColumnNamesShowsRPEOnlyWhereASetHasOne() {
+        launch()
+        startWorkout(collapsed: false)
+        // Bench press plans no RPE. Its column shows until the hold chooses Only When Used.
+        let heading = expect(".columns")
+        XCTAssertTrue(heading.staticTexts["RPE"].exists)
+        heading.press(forDuration: 1.2)
+        tap("Show Only When Used")
+        XCTAssertTrue(heading.staticTexts["RPE"].waitForNonExistence(timeout: 5), "Expected Bench press's RPE column to go")
+        // The same hold brings it back.
+        heading.press(forDuration: 1.2)
+        tap("Always Show")
+        XCTAssertTrue(heading.staticTexts["RPE"].waitForExistence(timeout: 5), "Expected Bench press's RPE column back")
+    }
+
+    func testHoldingThePlatesChoosesALiftsBar() {
+        launch()
+        startWorkout(collapsed: false)
+        // Bench press's first set on the weight keypad: plates per side on the 45 lb bar in Settings.
+        tap(".weight")
+        let plates = expect("number.plates")
+        expectLabel(plates, holds: "per side")
+        expectLabel(plates, holds: " bar", false)
+        // Holding the plates picks the lift's own bar, which the line then names.
+        plates.press(forDuration: 1.2)
+        app.buttons["35 lb"].tap()
+        expectLabel(plates, holds: "35 lb bar")
+        plates.press(forDuration: 1.2)
+        app.buttons["Settings Bar, 45 lb"].tap()
+        expectLabel(plates, holds: " bar", false)
+    }
+
+    func testRenamingAMuscleRelabelsItAndUndoPutsItBack() {
+        launch()
+        openMuscleSets()
+        let row = element("muscles.muscle.Biceps")
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        // A swipe right shows Rename inside Move.
+        drag(row, by: 110, from: 0.2)
+        tap("Rename Biceps")
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + "Biceps brachii")
+        // iOS lists an alert's buttons twice in its accessibility tree.
+        app.alerts.buttons["Rename"].firstMatch.tap()
+        expect("muscles.muscle.Biceps Brachii")
+        expect("Renamed Biceps to Biceps Brachii")
+        tap("notice.undo")
+        expectGone("Biceps Brachii")
+        expect("muscles.muscle.Biceps")
+    }
+
+    func testHoldingAnExerciseInThePickerEditsIt() {
+        launch()
+        startWorkout()
+        expect("Expand Overhead press").swipeRight()
+        tap("Swap Overhead press")
+        tap("exercise.search")
+        app.typeText("Seated dumbbell")
+        // A hold opens the exercise's editor over the picker; a tap still picks.
+        expect("Seated dumbbell press").press(forDuration: 1.2)
+        let editor = app.navigationBars["Edit Exercise"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        // An existing exercise's editor keeps its edits and closes with Done.
+        editor.buttons["Done"].tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+        tap("Seated dumbbell press")
+        expect("Collapse Seated dumbbell press")
+    }
+
+    func testHoldingAMuscleSetsItsOwnWeeklyTarget() {
+        launch()
+        openMuscleSets()
+        let row = element("muscles.muscle.Biceps")
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        row.press(forDuration: 1.2)
+        // Biceps starts at the default, 10 to 20 sets a week.
+        let low = app.textFields["Low"], high = app.textFields["High"]
+        XCTAssertTrue(low.waitForExistence(timeout: 5))
+        XCTAssertEqual(low.value as? String, "10"); XCTAssertEqual(high.value as? String, "20")
+        // Typing 14 into High passes through 1 without moving Low.
+        low.tap(); low.typeText("6")
+        high.tap(); high.typeText("14")
+        XCTAssertEqual(low.value as? String, "6"); XCTAssertEqual(high.value as? String, "14")
+        tap("muscles.lifts.done")
+        // Setting a target turns the bands on, and the row reads it.
+        let reads = { (text: String, holds: Bool) in
+            let waiting = XCTNSPredicateExpectation(predicate: NSPredicate(format: holds ? "value CONTAINS %@" : "NOT (value CONTAINS %@)", text), object: row)
+            XCTAssertEqual(XCTWaiter().wait(for: [waiting], timeout: 5), .completed, "Expected Biceps \(holds ? "to read" : "not to read") \"\(text)\"")
+        }
+        reads("target 6 to 14 sets a week", true)
+        // No Target clears it.
+        row.press(forDuration: 1.2)
+        tap("muscles.target.none")
+        XCTAssertEqual(low.value as? String, "None")
+        tap("muscles.lifts.done")
+        reads("target", false)
+    }
+
+    func testSettingsChoosesTheAppIcon() {
+        launch()
+        app.tabBars.buttons["Settings"].tap()
+        tap("settings.appIcon")
+        let standard = expect("appIcon.DeepBlue"), navy = expect("appIcon.Navy")
+        let selected = { (icon: XCUIElement, holds: Bool) in
+            let waiting = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == %@", NSNumber(value: holds)), object: icon)
+            XCTAssertEqual(XCTWaiter().wait(for: [waiting], timeout: 8), .completed, "Expected \(icon) \(holds ? "" : "not ")to be selected")
+        }
+        selected(standard, true)
+        navy.tap()
+        // iOS says the icon changed in an alert of its own.
+        dismissIconAlert()
+        selected(navy, true); selected(standard, false)
+        standard.tap()
+        dismissIconAlert()
+        selected(standard, true)
+    }
+
+    private func dismissIconAlert() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for alerts in [app.alerts, springboard.alerts] where alerts.buttons["OK"].firstMatch.waitForExistence(timeout: 3) {
+            alerts.buttons["OK"].firstMatch.tap(); return
+        }
     }
 
     func testSavedDaySwipeSwapsAndRemovesWithUndo() {

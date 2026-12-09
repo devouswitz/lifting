@@ -49,6 +49,9 @@ public struct Exercise: Identifiable, Codable, Equatable, Sendable {
     public var unit: WeightUnit?
     /// How the lifter sets the exercise up, on every day it is done: seat height, pin hole, grip. Nil is none.
     public var setup: String?
+    /// The bar a barbell or Smith machine lift is loaded on, in kilograms: an EZ bar, a trap bar, a Smith machine's
+    /// own. Nil is the bar in Settings.
+    public var bar: Double?
     public init(id: UUID = UUID(), name: String, muscle: String = "Other", equipment: String = "", mode: ExerciseMode = .strength) {
         self.id = id; self.name = name; self.muscle = muscle; self.equipment = equipment; self.mode = mode
     }
@@ -442,6 +445,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var muscleAreas: [String: String]?
     /// Secondary muscles count as half a set. Nil is on.
     public var countsSecondary: Bool?
+    /// The set table's RPE column shows only on an exercise with a planned or logged RPE. Nil shows it always.
+    public var rpeOnlyWhenUsed: Bool?
+    /// How drop sets and MYO mini-sets count toward a muscle's weekly sets. Nil counts each as a set.
+    public var clusterSets: ClusterCount?
     /// 1 once the starter exercises have their specific muscles.
     public var muscleRevision: Int?
     public init() {}

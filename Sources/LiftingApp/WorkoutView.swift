@@ -398,6 +398,7 @@ struct WorkoutExerciseCard: View {
     @State private var noteFocus = 0
     /// True while the pinned line is a field.
     @State private var pinEditing = false
+    @State private var rpeColumn = false
     /// The set being held and dragged to a new place, and where the warm-up rows and the work rows sit.
     @State private var liftedSet: LiftedRow?
     @State private var warmupRows = RowFrames()
@@ -568,7 +569,7 @@ struct WorkoutExerciseCard: View {
     }
     /// One column header for the exercise, then warm-ups and working sets under small group labels.
     func setTable(_ item: SessionExercise) -> some View {
-        let columns = SetTableColumns(item: item)
+        let columns = SetTableColumns(item: item, settings: store.data.settings, typeSize: typeSize)
         let warmups = Array(item.sets.enumerated()).filter { $0.element.plan.kind == .warmup }
         let work = Array(item.sets.enumerated()).filter { $0.element.plan.kind != .warmup }
         let unit = store.data.unit(for: item.exerciseID).rawValue
@@ -587,9 +588,20 @@ struct WorkoutExerciseCard: View {
                     if columns.reps { Text("Reps").frame(maxWidth: .infinity) }
                     if columns.time { Text("Time").frame(maxWidth: .infinity) }
                     if columns.distance { Text(DistanceDisplay.unit.rawValue).frame(maxWidth: .infinity) }
-                    Text("RPE").frame(maxWidth: columns.hasMeasurements ? 44 : .infinity)
+                    if columns.rpe { Text("RPE").frame(maxWidth: columns.hasMeasurements ? 44 : .infinity) }
                     Color.clear.frame(width: 40, height: 1)
                 }.font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 2)
+                // Holding the column names chooses whether RPE shows on every exercise or only where a set has one.
+                .contentShape(Rectangle())
+                .longPress("RPE column", teaches: .columns) { rpeColumn = true }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("workout.\(exerciseID).columns")
+                .confirmationDialog("RPE Column", isPresented: $rpeColumn, titleVisibility: .visible) {
+                    let onlyWhenUsed = store.data.settings.rpeOnlyWhenUsed == true
+                    Button(onlyWhenUsed ? "Always Show" : "Show Only When Used") {
+                        withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.settings.rpeOnlyWhenUsed = onlyWhenUsed ? nil : true } }
+                    }
+                }
             }
             if !warmups.isEmpty {
                 SetGroupLabel(title: "Warm-up", color: palette.warmup) { sheet = .warmups }

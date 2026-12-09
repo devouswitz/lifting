@@ -1547,6 +1547,8 @@ private struct ProgressStatistics: View {
 
     private struct Source: Equatable {
         let sessions: [Session], exercises: [Exercise], variants: [Variant], programs: [TrainingProgram], unit: WeightUnit, distance: DistanceUnit
+        /// How drop and MYO mini-sets count toward muscles.
+        let clusterSets: ClusterCount?
         /// The body weight ratio divides by weigh-ins, including ones logged after every workout.
         let bodyWeights: [BodyWeightEntry]
         /// Ranges run back from today, so a new day starts fresh.
@@ -1561,7 +1563,7 @@ private struct ProgressStatistics: View {
     /// include them.
     static func current(_ data: TrainingData, programID: UUID? = nil, includeHidden: Bool = true) -> ProgressHistory {
         let source = Source(sessions: data.sessions, exercises: data.exercises, variants: data.variants, programs: data.programs, unit: data.settings.unit,
-                            distance: DistanceDisplay.unit, bodyWeights: data.bodyWeights, day: Calendar.current.startOfDay(for: .now))
+                            distance: DistanceDisplay.unit, clusterSets: data.settings.clusterSets, bodyWeights: data.bodyWeights, day: Calendar.current.startOfDay(for: .now))
         if cache?.source != source { cache = (source, [:]) }
         let scope = Scope(programID: programID, includeHidden: includeHidden)
         if let history = cache?.histories[scope] { return history }

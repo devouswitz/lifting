@@ -119,6 +119,7 @@ final class AppStore: ObservableObject {
             if next.sessions.map(\.id) != data.sessions.map(\.id) || next.sessions.map({ $0.endedAt ?? $0.startedAt }) != data.sessions.map({ $0.endedAt ?? $0.startedAt }) {
                 next.refreshSessionBodyWeights()
             }
+            next.refreshBars(since: data)
             let workoutChanged = next.activeSession != data.activeSession
             if workoutChanged, next.activeSession != nil { next.activeSession?.lastActivityAt = Date() }
             _ = try next.validated()

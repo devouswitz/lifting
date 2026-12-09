@@ -158,7 +158,7 @@ public extension SessionExercise {
         }
     }
 
-    /// Percentage loads still to do that nobody typed, worked out again after the rounding or plates changed:
+    /// Percentage loads still to do that nobody typed, worked out again after the rounding, plates, or bar changed:
     /// warm-ups from the working load, other sets from the working set before them.
     fileprivate mutating func resolvePendingPercentages(fallback: Double, plates: PlateSet?) {
         for index in sets.indices where sets[index].completedAt == nil && sets[index].plan.load == .percent && sets[index].weightIsEdited != true {
@@ -287,5 +287,26 @@ public extension TrainingData {
         variants[index].restSeconds = item.restSeconds
         variants[index].warmupRestSeconds = item.warmupRestSeconds
         variants[index].failRestSeconds = item.failRestSeconds
+    }
+}
+
+public extension TrainingData {
+    /// Gives a bar lift a bar of its own, in kilograms, or nil for the bar in Settings.
+    mutating func setExerciseBar(_ kilograms: Double?, exerciseID: UUID) {
+        guard let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        exercises[index].bar = kilograms.map { Swift.min(500, Swift.max(0, $0)) }
+    }
+
+    /// After lifts' bars change, by any route, the open workout's untyped percentage sets on those lifts are worked
+    /// out again on the new bar.
+    mutating func refreshBars(since old: TrainingData) {
+        guard activeSession != nil, exercises != old.exercises else { return }
+        let before = Dictionary(old.exercises.map { ($0.id, $0.bar) }, uniquingKeysWith: { first, _ in first })
+        let changed = Set(exercises.filter { exercise in before[exercise.id].map { $0 != exercise.bar } ?? false }.map(\.id))
+        guard !changed.isEmpty else { return }
+        for e in activeSession!.exercises.indices where changed.contains(activeSession!.exercises[e].exerciseID) {
+            let item = activeSession!.exercises[e]
+            activeSession!.exercises[e].resolvePendingPercentages(fallback: variant(item.variantID)?.workingWeight ?? 0, plates: plateSet(for: item.exerciseID))
+        }
     }
 }

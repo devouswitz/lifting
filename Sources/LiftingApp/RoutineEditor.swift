@@ -132,6 +132,8 @@ struct ExercisePicker: View {
     @State private var search = ""
     @State private var future = false
     @State private var creating = false
+    /// The exercise held to edit its name, muscles, or equipment without leaving the picker.
+    @State private var editing: Exercise?
     @State private var committed = false
     @State private var discarding = false
     @State private var lists = PickerLists()
@@ -211,6 +213,15 @@ struct ExercisePicker: View {
                     return true
                 }.sheetSize()
             }
+            .sheet(item: $editing) { exercise in
+                // A built-in exercise not yet in the library joins it, with its own id, when saved.
+                ExerciseEditor(initialExercise: exercise) { value in
+                    store.perform { data in
+                        if let index = data.exercises.firstIndex(where: { $0.id == value.id }) { data.exercises[index] = value }
+                        else { data.exercises.append(value) }
+                    }
+                }.sheetSize()
+            }
         }
         .presentationBackground(palette.card)
         .onChange(of: store.data.exercises, initial: true) { lists = PickerLists(store.data) }
@@ -263,6 +274,7 @@ private extension ExercisePicker {
                 if exercise.muscle == similarMuscle { Image(systemName: "arrow.left.arrow.right").foregroundStyle(.secondary) }
             }.padding(.vertical, 6).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected.contains(exercise.id) ? .isSelected : []).accessibilityIdentifier(identifier)
+        .longPress("Edit Exercise") { editing = exercise }
         .listRowBackground(Color.clear)
     }
 }

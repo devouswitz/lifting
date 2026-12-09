@@ -83,7 +83,7 @@ public extension TrainingData {
         let unit = settings.unit
         let plates = settings.plates(in: unit)
         guard plates.contains(where: { $0 > 0 }) else { return nil }
-        return PlateSet(bar: settings.bar(in: unit), plates: plates, unit: unit)
+        return PlateSet(bar: exercise.bar ?? settings.bar(in: unit), plates: plates, unit: unit)
     }
 
     /// Barbell and Smith machine lifts are loaded with plates on a bar.

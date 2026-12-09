@@ -3,12 +3,45 @@ import Foundation
 public struct MuscleSummary: Identifiable, Equatable, Sendable {
     public var id: String { name }
     public var name: String
-    public var directSets: Int = 0
-    public var secondarySets: Int = 0
+    /// Fractional when drop and MYO mini-sets count as half (`ClusterCount`).
+    public var directSets: Double = 0
+    public var secondarySets: Double = 0
     public var volume: Double = 0
     public var reps: Int = 0
     public var sessions: Set<UUID> = []
-    public func setCount(includeSecondary: Bool) -> Double { Double(directSets) + (includeSecondary ? Double(secondarySets) * 0.5 : 0) }
+    public func setCount(includeSecondary: Bool) -> Double { directSets + (includeSecondary ? secondarySets * 0.5 : 0) }
+}
+
+/// How drop sets and MYO mini-sets count toward a muscle's weekly sets.
+public enum ClusterCount: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// Each is a set.
+    case each
+    /// Each is half a set.
+    case half
+    /// Each adds nothing to the set it follows, so a top set and its drops, or a MYO activation and its minis, count once.
+    case cluster
+    public var id: String { rawValue }
+    public var title: String {
+        switch self { case .each: return "Each a Set"; case .half: return "Each Half a Set"; case .cluster: return "Once per Cluster" }
+    }
+}
+
+public extension Array where Element == LoggedSet {
+    /// What these completed work sets, in order, count as toward a muscle's weekly sets. Under `cluster`, a drop or
+    /// mini-set with no set before it (its top set skipped) counts as the cluster's one.
+    func countedSets(_ rule: ClusterCount) -> Double {
+        var total = 0.0, counted = false
+        for set in self {
+            let follows = set.plan.kind == .drop || set.plan.kind == .myoMini
+            switch rule {
+            case .each: total += 1
+            case .half: total += follows ? 0.5 : 1
+            case .cluster: total += follows && counted ? 0 : 1
+            }
+            counted = true
+        }
+        return total
+    }
 }
 
 public enum MuscleGroups {
@@ -83,10 +116,35 @@ public struct MuscleTarget: Codable, Equatable, Sendable {
     public static let noTarget = MuscleTarget(low: 0, high: 0)
     public var isNone: Bool { low == 0 && high == 0 }
     public var isValid: Bool { low.isFinite && high.isFinite && 0 <= low && low <= high && high <= 100 }
+    /// A target from two typed ends, each within 0 to 100 and put in order. Only a low end is that many sets; only a
+    /// high end is up to that many. Nil when both are empty or zero.
+    public init?(typedLow low: Double?, typedHigh high: Double?) {
+        let ends = [low, high].map { $0.map { Swift.min(100, Swift.max(0, $0)) } }
+        switch (ends[0], ends[1]) {
+        case (nil, nil): return nil
+        case let (low?, nil): self.init(low: low, high: low)
+        case let (nil, high?): self.init(low: 0, high: high)
+        case let (low?, high?): self.init(low: Swift.min(low, high), high: Swift.max(low, high))
+        }
+        if isNone { return nil }
+    }
     /// Under below the range, over above it, with 0.05 of slack for a value shown to one decimal.
     public func status(_ value: Double) -> MuscleStatus {
         value < low - 0.05 ? .under : value > high + 0.05 ? .over : .within
     }
+}
+
+/// What renaming a muscle changed, so it can be put back.
+public struct MuscleRename: Sendable {
+    public struct Muscles: Sendable { public var primary: String; public var secondary: [String]? }
+    public let old: String
+    public let new: String
+    /// The new name was already in use, so two muscles became one.
+    public let merged: Bool
+    /// The exercises that named the muscle, by id, as they were.
+    let exercises: [UUID: Muscles]
+    let targets: [String: MuscleTarget]?
+    let areas: [String: String]?
 }
 
 public enum MuscleStatus: Sendable { case under, within, over }
@@ -100,6 +158,23 @@ public extension Settings {
         guard MuscleGroups.targeted.contains(muscle), !defaultMuscleTarget.isNone else { return nil }
         return defaultMuscleTarget
     }
+    /// Gives a muscle its own weekly target, or none. A muscle that would otherwise take the default keeps an
+    /// explicit none, so clearing it sticks.
+    mutating func setMuscleTarget(_ target: MuscleTarget?, for muscle: String) {
+        var targets = muscleTargets ?? [:]
+        let key = ExerciseCategory.key(muscle)
+        if let target, !target.isNone { targets[key] = target }
+        else if MuscleGroups.targeted.contains(muscle) && !defaultMuscleTarget.isNone { targets[key] = .noTarget }
+        else { targets[key] = nil }
+        muscleTargets = targets.isEmpty ? nil : targets
+    }
+    /// A muscle's own target, if it has one, so it takes the default again.
+    mutating func useDefaultMuscleTarget(for muscle: String) {
+        muscleTargets?[ExerciseCategory.key(muscle)] = nil
+        if muscleTargets?.isEmpty == true { muscleTargets = nil }
+    }
+    /// True when the muscle has a target of its own, a none included.
+    func hasOwnMuscleTarget(_ muscle: String) -> Bool { muscleTargets?[ExerciseCategory.key(muscle)] != nil }
     /// Secondary muscles get half a set. On unless turned off.
     var countsSecondaryMuscles: Bool { get { countsSecondary ?? true } set { countsSecondary = newValue ? nil : false } }
     var muscleTargetsAreValid: Bool {
@@ -121,8 +196,8 @@ public struct MuscleCredit: Equatable, Sendable {
     public var exerciseID: UUID
     public var primary: String
     public var secondary: [String]
-    /// Completed, not warm-up.
-    public var sets: Int
+    /// Completed, not warm-up, as `Settings.clusterSets` counts them.
+    public var sets: Double
     public var reps: Int
     /// Known loads only.
     public var volume: Double
@@ -248,18 +323,68 @@ public extension TrainingData {
         settings.muscleAreas = moved.isEmpty ? nil : moved
     }
 
-    /// The muscles a logged exercise counts toward. A workout logged under a broad group (Legs) counts toward
-    /// the exercise's current muscle when that is inside the group, so refining an exercise refines its history.
+    /// Renames a muscle on every exercise that names it, primary or secondary; logged workouts follow, as they count
+    /// toward their exercise's muscles as they are now. A name already in use merges the two, keeping that muscle's
+    /// area and target; a new name takes the old one's area and target. Returns what changed, for `undoRename`, or nil
+    /// when nothing would.
+    mutating func renameMuscle(_ old: String, to typed: String) -> MuscleRename? {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let from = MuscleGroups.clean(old), to = MuscleGroups.clean(name)
+        guard !name.isEmpty, name.count <= 200, from != to else { return nil }
+        func names(_ value: String?) -> Bool { value.map { MuscleGroups.clean($0) == from } ?? false }
+        func renamed(_ list: [String]?) -> [String]? {
+            guard let list else { return nil }
+            var seen = Set<String>()
+            return list.map { MuscleGroups.clean($0) == from ? to : $0 }.filter { seen.insert(MuscleGroups.clean($0)).inserted }
+        }
+        let undo = MuscleRename(old: from, new: to, merged: musclesInUse().contains(to),
+                                exercises: Dictionary(exercises.filter { names($0.muscle) || ($0.secondaryMuscles ?? []).contains(where: names) }
+                                    .map { ($0.id, MuscleRename.Muscles(primary: $0.muscle, secondary: $0.secondaryMuscles)) }, uniquingKeysWith: { first, _ in first }),
+                                targets: settings.muscleTargets, areas: settings.muscleAreas)
+        guard !undo.exercises.isEmpty else { return nil }
+        let area = settings.muscleAreaMap.area(of: from), target = settings.muscleTarget(for: from)
+        for e in exercises.indices where undo.exercises[exercises[e].id] != nil {
+            if names(exercises[e].muscle) { exercises[e].muscle = to }
+            exercises[e].secondaryMuscles = renamed(exercises[e].secondaryMuscles)?.filter { MuscleGroups.clean($0) != MuscleGroups.clean(exercises[e].muscle) }
+        }
+        // The old name's area and target go with it, unless the name it joins has its own.
+        settings.muscleAreas?[ExerciseCategory.key(from)] = nil
+        if !undo.merged { moveMuscle(to, to: area) }
+        if !undo.merged, settings.muscleTarget(for: to) != target { settings.setMuscleTarget(target, for: to) }
+        settings.muscleTargets?[ExerciseCategory.key(from)] = nil
+        if settings.muscleAreas?.isEmpty == true { settings.muscleAreas = nil }
+        if settings.muscleTargets?.isEmpty == true { settings.muscleTargets = nil }
+        return undo
+    }
+
+    /// Puts back what a rename changed. Exercises changed since keep their other changes.
+    mutating func undoRename(_ rename: MuscleRename) {
+        for e in exercises.indices {
+            guard let muscles = rename.exercises[exercises[e].id] else { continue }
+            exercises[e].muscle = muscles.primary; exercises[e].secondaryMuscles = muscles.secondary
+        }
+        settings.muscleTargets = rename.targets; settings.muscleAreas = rename.areas
+    }
+
+    /// Every muscle the library's exercises name, as rows name them.
+    func musclesInUse() -> Set<String> {
+        var names = Set<String>()
+        for exercise in exercises { names.insert(MuscleGroups.clean(exercise.muscle)); (exercise.secondaryMuscles ?? []).forEach { names.insert(MuscleGroups.clean($0)) } }
+        return names
+    }
+
+    /// The muscles a logged exercise counts toward: the exercise's muscles as they are now, so relabeling an exercise
+    /// relabels its history and one muscle never splits into two rows. An exercise no longer in the library keeps the
+    /// muscles recorded with the workout.
     func muscles(of item: SessionExercise) -> (primary: String, secondary: [String]) {
         muscles(of: item, exercise: exercise(item.exerciseID))
     }
 
     func muscles(of item: SessionExercise, exercise: Exercise?) -> (primary: String, secondary: [String]) {
-        let snapshot = MuscleGroups.clean(item.muscle ?? exercise?.muscle ?? "Other")
-        var primary = snapshot
-        if let children = MuscleGroups.parents[snapshot], let current = exercise.map({ MuscleGroups.clean($0.muscle) }), children.contains(current) { primary = current }
+        let primary = MuscleGroups.clean(exercise?.muscle ?? item.muscle ?? "Other")
         var seen: Set<String> = [primary]
-        let secondary = (item.secondaryMuscles ?? exercise?.secondaryMuscles ?? []).map(MuscleGroups.clean).filter { seen.insert($0).inserted }
+        let recorded = exercise.map { $0.secondaryMuscles ?? [] } ?? item.secondaryMuscles ?? []
+        let secondary = recorded.map(MuscleGroups.clean).filter { seen.insert($0).inserted }
         return (primary, secondary)
     }
 
@@ -277,7 +402,7 @@ public extension TrainingData {
                 let body = item.mode == .bodyweight ? ratioBodyWeight(session) : session.bodyWeight
                 let volume = sets.reduce(0.0) { $0 + (item.load(of: $1, bodyWeight: body) ?? 0) * Double($1.reps ?? 0) }
                 credits.append(MuscleCredit(date: session.startedAt, sessionID: session.id, exerciseID: item.exerciseID, primary: muscles.primary,
-                                            secondary: muscles.secondary, sets: sets.count, reps: sets.compactMap(\.reps).reduce(0, +), volume: volume))
+                                            secondary: muscles.secondary, sets: sets.countedSets(settings.clusterSets ?? .each), reps: sets.compactMap(\.reps).reduce(0, +), volume: volume))
             }
         }
         return credits
@@ -373,8 +498,8 @@ public extension Array where Element == MuscleCredit {
             guard let end = calendar.date(byAdding: unit, value: 1, to: start) else { break }
             var bucket = MuscleBucket(start: start, days: calendar.dateComponents([.day], from: start, to: end).day ?? 7, direct: 0, secondary: 0, volume: 0)
             for credit in slice(since: start, until: end) {
-                if muscle == nil || credit.primary == muscle { bucket.direct += Double(credit.sets); bucket.volume += credit.volume }
-                if let muscle, credit.secondary.contains(muscle) { bucket.secondary += Double(credit.sets) }
+                if muscle == nil || credit.primary == muscle { bucket.direct += credit.sets; bucket.volume += credit.volume }
+                if let muscle, credit.secondary.contains(muscle) { bucket.secondary += credit.sets }
             }
             buckets.append(bucket)
             start = end
@@ -394,9 +519,9 @@ public extension Array where Element == MuscleCredit {
             guard let end = calendar.date(byAdding: unit, value: 1, to: start) else { break }
             var muscles: [String: MuscleAmount] = [:]
             for credit in slice(since: start, until: end) {
-                muscles[credit.primary, default: MuscleAmount()].direct += Double(credit.sets)
+                muscles[credit.primary, default: MuscleAmount()].direct += credit.sets
                 muscles[credit.primary, default: MuscleAmount()].volume += credit.volume
-                for name in credit.secondary { muscles[name, default: MuscleAmount()].secondary += Double(credit.sets) }
+                for name in credit.secondary { muscles[name, default: MuscleAmount()].secondary += credit.sets }
             }
             periods.append(MusclePeriod(start: start, end: end, days: calendar.dateComponents([.day], from: start, to: end).day ?? 7,
                                         inProgress: end > until, muscles: muscles))
@@ -414,7 +539,7 @@ public extension Array where Element == MuscleCredit {
         guard weeks >= 2 else { return nil }
         var result: [String: Double] = [:]
         for row in summary(since: from, until: start) {
-            let amount = MuscleAmount(direct: Double(row.directSets), secondary: Double(row.secondarySets), volume: row.volume)
+            let amount = MuscleAmount(direct: row.directSets, secondary: row.secondarySets, volume: row.volume)
             result[row.name] = amount.value(measure) / weeks
         }
         return result
@@ -431,8 +556,8 @@ public extension Array where Element == MuscleCredit {
             let primary = selection.contains(credit.primary, in: areas)
             guard primary || secondary > 0 else { continue }
             var amount = totals[credit.exerciseID] ?? MuscleAmount()
-            if primary { amount.direct += Double(credit.sets); amount.volume += credit.volume }
-            amount.secondary += Double(credit.sets * secondary)
+            if primary { amount.direct += credit.sets; amount.volume += credit.volume }
+            amount.secondary += credit.sets * Double(secondary)
             totals[credit.exerciseID] = amount
         }
         return totals.filter { $0.value.value(measure) > 0 }
@@ -444,13 +569,13 @@ public extension Array where Element == MuscleCredit {
     }
 
     /// Exercises behind a muscle in `[since, until)`, the most sets first (secondary at half).
-    func exercises(for muscle: String, since: Date, until: Date) -> [(exerciseID: UUID, direct: Int, secondary: Int)] {
-        var totals: [UUID: (direct: Int, secondary: Int)] = [:]
+    func exercises(for muscle: String, since: Date, until: Date) -> [(exerciseID: UUID, direct: Double, secondary: Double)] {
+        var totals: [UUID: (direct: Double, secondary: Double)] = [:]
         for credit in slice(since: since, until: until) {
             if credit.primary == muscle { totals[credit.exerciseID, default: (0, 0)].direct += credit.sets }
             else if credit.secondary.contains(muscle) { totals[credit.exerciseID, default: (0, 0)].secondary += credit.sets }
         }
-        func weight(_ entry: (direct: Int, secondary: Int)) -> Double { Double(entry.direct) + Double(entry.secondary) / 2 }
+        func weight(_ entry: (direct: Double, secondary: Double)) -> Double { entry.direct + entry.secondary / 2 }
         return totals.sorted { weight($0.value) != weight($1.value) ? weight($0.value) > weight($1.value) : $0.key.uuidString < $1.key.uuidString }
             .map { (exerciseID: $0.key, direct: $0.value.direct, secondary: $0.value.secondary) }
     }

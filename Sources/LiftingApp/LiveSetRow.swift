@@ -21,7 +21,7 @@ struct LiveSetRow: View {
     }
     var body: some View {
         if let set, let item {
-            let columns = SetTableColumns(item: item)
+            let columns = SetTableColumns(item: item, settings: store.data.settings, typeSize: typeSize)
             let unit = store.data.unit(for: item.exerciseID)
             let previous = self.previous
             // Right: Skip at the outer edge and Duplicate inside, each named on the strip; a long swipe skips outright.
@@ -138,8 +138,10 @@ struct LiveSetRow: View {
         if columns.time { cell(title: "TIME", value: set.seconds.map(clockText), field: .time, labeled: labeled) }
         if columns.distance { cell(title: DistanceDisplay.unit.rawValue.uppercased(), value: set.meters.map { number(DistanceDisplay.value($0), decimals: 2) }, field: .distance, labeled: labeled) }
         // The target RPE shows in grey; only an entered RPE is logged.
-        cell(title: "RPE", value: set.rpe.map { number($0) }, field: .rpe, labeled: labeled, placeholder: set.plan.rpe.map { number($0) })
-            .frame(maxWidth: labeled || !columns.hasMeasurements ? .infinity : 44)
+        if columns.rpe {
+            cell(title: "RPE", value: set.rpe.map { number($0) }, field: .rpe, labeled: labeled, placeholder: set.plan.rpe.map { number($0) })
+                .frame(maxWidth: labeled || !columns.hasMeasurements ? .infinity : 44)
+        }
     }
     /// The check that logs the set, starred when the set holds a record. Larger at accessibility text sizes.
     private func check(_ set: LoggedSet, item: SessionExercise, large: Bool) -> some View {
@@ -210,6 +212,7 @@ extension AppStore {
         case .rpe: value = set.rpe
         case .rest: value = set.plan.restSeconds.map(Double.init)
         }
+        let liftID = item.exerciseID, barLift = field == .weight && data.plateSet(for: liftID) != nil
         let confirms = field == .reps && data.settings.completesSetOnReps
         let linked = confirms && data.activeSession?.linkTitle(for: exerciseID) != nil
         return field.edit(value: value, context: "\(item.name), set \(setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes))", unit: unit, mode: item.mode,
@@ -217,7 +220,11 @@ extension AppStore {
             next: linked || adjacentSetID(id, in: item, offset: 1, field: field) != nil ? { self.nextLiveEdit(after: id, in: exerciseID, field: field, linked: linked) } : nil,
             // Confirming a rep count logs the set.
             confirm: confirms ? { self.completeIfLogged(exerciseID, id) } : nil,
-            plates: field == .weight ? data.plateSet(for: item.exerciseID).map { plates in { plateLine($0, plates: plates) } } : nil,
+            // Read when drawn, so a bar chosen on the keypad shows at once.
+            plates: barLift ? { [weak self] value in self.flatMap { $0.liftPlateLine(value, liftID: liftID) } } : nil,
+            bar: barLift ? BarChoice(unit: unit, own: { [weak self] in self?.data.exercise(liftID)?.bar }, settingsBar: data.settings.bar(in: unit)) { [weak self] kilograms in
+                self?.perform { $0.setExerciseBar(kilograms, exerciseID: liftID) }
+            } : nil,
             // Grey on the keypad: the target RPE, or the count a range or AMRAP set will be logged with.
             base: field == .rpe ? set.plan.rpe : field == .reps ? fillCount(set, in: item).map(Double.init) : nil
         ) { newValue in
@@ -276,6 +283,15 @@ extension AppStore {
 
 /// The plates on each side for a weight on the keypad, in the display unit: "45 + 10 + 5 per side", "Bar only", or
 /// what the plates make when they cannot make it, "25 per side makes 95 lb, not 97.5". Nothing under the bar.
+extension AppStore {
+    /// The plates line for a lift's weight on its bar, naming the bar when it is the lift's own.
+    func liftPlateLine(_ value: Double, liftID: UUID) -> String? {
+        guard let plates = data.plateSet(for: liftID), let line = plateLine(value, plates: plates) else { return nil }
+        guard let own = data.exercise(liftID)?.bar else { return line }
+        return "\(line), \(number(plates.unit.display(own), decimals: 2)) \(plates.unit.rawValue) bar"
+    }
+}
+
 func plateLine(_ value: Double, plates: PlateSet) -> String? {
     guard let loading = plates.loading(plates.unit.kilograms(value)) else { return nil }
     let side = loading.plates.isEmpty ? "Bar only" : loading.plates.map { number($0, decimals: 2) }.joined(separator: " + ") + " per side"
@@ -302,7 +318,7 @@ enum SetField: String {
 
     /// `unit` is the app's (Settings), read through `TrainingData.unit(for:)`.
     func edit(value: Double?, context: String, unit: WeightUnit, mode: ExerciseMode, previous: (() -> NumericEdit?)?, next: (() -> NumericEdit?)?,
-              confirm: (() -> NumericEdit?)? = nil, plates: ((Double) -> String?)? = nil, base: Double? = nil,
+              confirm: (() -> NumericEdit?)? = nil, plates: ((Double) -> String?)? = nil, bar: BarChoice? = nil, base: Double? = nil,
               save: @escaping (Double?) -> Bool) -> NumericEdit {
         let title: String, step: Double, maximum: Double
         var format = NumericEdit.Format.number
@@ -318,7 +334,7 @@ enum SetField: String {
         case .rest: title = "Rest After Set"; step = 15; maximum = 86400; format = .duration
         case .percent: title = "Percent of Working Set"; step = 5; maximum = 1000
         }
-        return NumericEdit(title: title, context: context, plates: plates, value: value, base: base, step: step, maximum: maximum, integer: self == .reps, format: format,
+        return NumericEdit(title: title, context: context, plates: plates, bar: bar, value: value, base: base, step: step, maximum: maximum, integer: self == .reps, format: format,
                            presets: self == .rest ? restPresets : [], previous: previous, next: next, confirm: confirm, onSave: save)
     }
 }
@@ -361,12 +377,19 @@ struct SetTableColumns {
     let reps: Bool
     let time: Bool
     let distance: Bool
+    /// With `rpeWhenUsed`, RPE shows only on an exercise with a planned or logged RPE, or with no other column.
+    let rpe: Bool
     var hasMeasurements: Bool { weight || reps || time || distance }
-    init(item: SessionExercise) {
+    init(item: SessionExercise, rpeWhenUsed: Bool = false) {
         let sets = item.sets
         weight = item.mode == .bodyweight || sets.contains { $0.weight != nil || $0.plan.load != .none }
         reps = sets.contains { $0.reps != nil || $0.plan.reps != nil || $0.plan.amrap }
         time = item.mode == .cardio || sets.contains { $0.seconds != nil }
         distance = item.mode == .cardio || sets.contains { $0.meters != nil }
+        rpe = !rpeWhenUsed || sets.contains { $0.rpe != nil || $0.plan.rpe != nil } || !(weight || reps || time || distance)
+    }
+    /// The workout's columns for an exercise. At accessibility text sizes each value is labeled, so RPE always shows.
+    init(item: SessionExercise, settings: LiftingCore.Settings, typeSize: DynamicTypeSize) {
+        self.init(item: item, rpeWhenUsed: settings.rpeOnlyWhenUsed == true && !typeSize.isAccessibilitySize)
     }
 }

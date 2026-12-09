@@ -9,6 +9,8 @@ struct NumericEdit: Identifiable {
     var context: String? = nil
     /// For a lift loaded on a bar, the plates for the value being entered, as a second quiet line.
     var plates: ((Double) -> String?)? = nil
+    /// The lift's bar, chosen by holding the plates line.
+    var bar: BarChoice? = nil
     let value: Double?
     /// Shown in grey while the value is empty, such as a target RPE; a step key starts from it.
     var base: Double? = nil
@@ -24,6 +26,20 @@ struct NumericEdit: Identifiable {
     /// It can return a keypad to go on to, such as the weight a set still needs before it is logged.
     var confirm: (() -> NumericEdit?)? = nil
     let onSave: (Double?) -> Bool
+}
+
+/// The bar a lift is loaded on. It changes only the plates line and the rounding of percentage loads to what the
+/// plates make; the weight logged is the whole weight either way.
+struct BarChoice {
+    let unit: WeightUnit
+    /// The lift's own bar in kilograms, read when the choice opens; nil is the bar in Settings.
+    let own: () -> Double?
+    /// The bar in Settings, in kilograms.
+    let settingsBar: Double
+    let set: (Double?) -> Void
+    /// Bars in the unit: a Smith machine counted without its bar, fixed and EZ bars, standard and trap bars.
+    var sizes: [Double] { unit == .lb ? [0, 15, 20, 25, 35, 45, 55, 60] : [0, 7, 10, 15, 20, 25] }
+    func shown(_ kilograms: Double) -> String { "\(number(unit.display(kilograms), decimals: 2)) \(unit.rawValue)" }
 }
 
 /// Rest durations offered on the rest keypad.
@@ -88,6 +104,9 @@ struct NumberEditor: View {
     @State private var edit: NumericEdit
     @State private var entry: KeypadValue
     @State private var resolved = false
+    @State private var choosingBar = false
+    /// Bumped when the bar changes, so the plates line is worked out again on it.
+    @State private var barRevision = 0
     init(edit: NumericEdit) {
         _edit = State(initialValue: edit)
         _entry = State(initialValue: KeypadValue(edit))
@@ -97,8 +116,19 @@ struct NumberEditor: View {
             ScrollView {
                 VStack(spacing: 12) {
                     if let plates = edit.plates, let line = entry.value.flatMap(plates) {
-                        Text(line).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(2).multilineTextAlignment(.center).padding(.top, -6)
+                        let text = Text(line).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(2).multilineTextAlignment(.center)
+                            .frame(minHeight: 24).contentShape(Rectangle()).padding(.top, -6).id(barRevision)
                             .accessibilityIdentifier("number.plates")
+                        if let bar = edit.bar {
+                            // Holding the plates chooses the lift's bar: an EZ bar, a trap bar, a Smith machine's.
+                            text.longPress("Bar", teaches: .bar) { choosingBar = true }
+                                .confirmationDialog("Bar, \(bar.shown(bar.own() ?? bar.settingsBar))", isPresented: $choosingBar, titleVisibility: .visible) {
+                                    Button("Settings Bar, \(bar.shown(bar.settingsBar))") { bar.set(nil); barRevision += 1 }
+                                    ForEach(bar.sizes, id: \.self) { size in
+                                        Button(bar.shown(bar.unit.kilograms(size))) { bar.set(bar.unit.kilograms(size)); barRevision += 1 }
+                                    }
+                                }
+                        } else { text }
                     }
                     if edit.previous != nil || edit.next != nil {
                         SetSteps(previous: edit.previous.map { destination in { advance(destination, confirming: false) } },

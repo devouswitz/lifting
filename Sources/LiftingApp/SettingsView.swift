@@ -21,12 +21,23 @@ struct SettingsView: View {
     @State private var confirmingImport = false
     @State private var exportName = "Setform-backup"
     @State private var notificationStatus = ""
+    #if os(iOS)
+    /// The Home Screen icon, read from iOS, which keeps it; nil is the app's own.
+    @State private var appIcon = UIApplication.shared.alternateIconName
+    #endif
     @State private var choosingSyncFolder = false
     @State private var choosingMacFolder = false
     /// What This Week showed when it was switched off, so switching it on brings that back.
     @AppStorage("train.summaryWhenHidden") private var hiddenSummary = TrainSummary.days.rawValue
     /// Progress > Muscles draws each muscle's weekly set target behind its sets. Off until switched on.
     @AppStorage("muscles.targets") private var weeklySetTargets = false
+    /// Progress > Cardio > Distance: the figures in a running track, or over the bars.
+    @AppStorage(CardioTrackStyle.key) private var cardioTrack = CardioTrackStyle.standard
+    /// The main muscles' weekly target. Empty is none; 10 to 20 is stored as nil, the default.
+    func setDefaultTarget(_ target: MuscleTarget?) {
+        let stored: MuscleTarget? = target == nil ? MuscleTarget.noTarget : target == MuscleTarget.standard ? nil : target
+        store.perform { $0.settings.muscleTargetDefault = stored }
+    }
     func setting<T>(_ key: WritableKeyPath<LiftingCore.Settings, T>) -> Binding<T> { Binding(get: { store.data.settings[keyPath: key] }, set: { value in store.perform { $0.settings[keyPath: key] = value } }) }
     var body: some View {
         ThemedForm {
@@ -42,6 +53,13 @@ struct SettingsView: View {
                 } label: { TileLabel(title: "Distance Unit", symbol: "figure.run", role: .rest) }
                 Picker(selection: setting(\.theme)) { Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark") } label: { TileLabel(title: "Appearance", symbol: "circle.lefthalf.filled", color: .indigo) }
                 NavigationLink { ColorSettingsView() } label: { HStack { TileLabel(title: "Colors", symbol: "paintpalette.fill", role: .technique); Spacer(); ColorSwatches() } }.accessibilityIdentifier("settings.colors")
+                #if os(iOS)
+                if UIApplication.shared.supportsAlternateIcons {
+                    NavigationLink { AppIconPicker(current: $appIcon) } label: {
+                        Label { Text("App Icon").foregroundStyle(Color.primary) } icon: { AppIconArtwork(style: .named(appIcon), size: 28) }
+                    }.accessibilityIdentifier("settings.appIcon")
+                }
+                #endif
                 // Whether the card shows. What it shows, training days or volume, is chosen in its heading on Train
                 // and comes back as it was when the card is switched on again.
                 Toggle(isOn: Binding(get: { store.data.settings.trainSummary != .off }, set: { on in
@@ -74,7 +92,22 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(get: { store.data.settings.showsWarmupVolume == true }, set: { value in store.perform { $0.settings.showsWarmupVolume = value ? true : nil } })) {
                     TileLabel(title: "Show Warm-up Volume", symbol: "scalemass", role: .warmup)
                 }
-                Toggle(isOn: $weeklySetTargets) { TileLabel(title: "Weekly Set Targets", symbol: "target", role: .action) }.accessibilityIdentifier("settings.setTargets")
+                Toggle(isOn: $weeklySetTargets.animation(.snappy(duration: 0.35))) { TileLabel(title: "Weekly Set Targets", symbol: "target", role: .action) }.accessibilityIdentifier("settings.setTargets")
+                if weeklySetTargets {
+                    // The target of the main muscles unless one has its own, set by holding it on Muscles.
+                    let standard = store.data.settings.defaultMuscleTarget
+                    TargetRows(target: standard.isNone ? nil : standard, low: "Default Low", high: "Default High", identifier: "settings.target") { setDefaultTarget($0) }
+                }
+                // How a top set's drops and a MYO activation's minis add to Muscles' weekly sets.
+                Picker(selection: Binding(get: { store.data.settings.clusterSets ?? .each }, set: { value in
+                    store.perform { $0.settings.clusterSets = value == .each ? nil : value }
+                })) {
+                    ForEach(ClusterCount.allCases) { Text($0.title).tag($0) }
+                } label: { TileLabel(title: "Drop and MYO Sets", symbol: "square.stack", role: .action) }
+                .accessibilityIdentifier("settings.clusterSets")
+                Picker(selection: $cardioTrack) { ForEach(CardioTrackStyle.allCases) { Text($0.title).tag($0) } } label: {
+                    TileLabel(title: "Cardio Track", symbol: "figure.track.and.field", role: .rest)
+                }.accessibilityIdentifier("settings.cardioTrack")
                 #if os(iOS)
                 Button {
                     Task {

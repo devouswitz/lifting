@@ -6,7 +6,7 @@ import LiftingCore
 /// motion instead: the row slides open and shut (`SwipeToDelete.lesson`). With Reduce Motion or VoiceOver on,
 /// where that motion is not shown or not seen, a swipe has a line like the holds.
 enum GestureHint: String, CaseIterable {
-    case swipe, sets, reps, weight, badge, quick, rest, note, setup
+    case swipe, sets, reps, weight, badge, quick, rest, note, setup, columns, bar
     /// A workout's sets can also be skipped; a day's cannot.
     func text(workout: Bool) -> String {
         switch self {
@@ -19,15 +19,18 @@ enum GestureHint: String, CaseIterable {
         case .rest: return "Hold Rest for warm-up and missed-target rest."
         case .note: return "Hold a note to pin it to this day."
         case .setup: return "Hold the weight beside Rest to write an exercise's setup."
+        case .columns: return "Hold the column names to show RPE only where a set has one."
+        case .bar: return "Hold the plates under a weight to choose the lift's bar."
         }
     }
     var isSwipe: Bool { self == .swipe || self == .sets }
     var symbol: String { isSwipe ? "hand.draw" : "hand.tap" }
     /// The gestures a workout has, in the order they are taught. Cardio has no weights, reps, or quick-add buttons.
-    static func workout(lifts: Bool) -> [GestureHint] { lifts ? allCases : [.swipe, .sets, .badge, .rest, .note, .setup] }
+    static func workout(lifts: Bool) -> [GestureHint] { lifts ? allCases : [.swipe, .sets, .badge, .rest, .note, .setup, .columns] }
     /// A day sets rep targets with a tap, so it has no hold on reps, and a swipe on its sets only deletes. Its note
-    /// field is the pinned note itself, so there is nothing to pin.
-    static func day(lifts: Bool) -> [GestureHint] { workout(lifts: lifts).filter { $0 != .reps && $0 != .sets && $0 != .note } }
+    /// field is the pinned note itself, so there is nothing to pin. Its RPE column always shows, as that is where RPE
+    /// is planned.
+    static func day(lifts: Bool) -> [GestureHint] { workout(lifts: lifts).filter { $0 != .reps && $0 != .sets && $0 != .note && $0 != .columns && $0 != .bar } }
 }
 
 extension AppStore {
