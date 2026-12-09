@@ -384,6 +384,10 @@ struct WorkoutExerciseCard: View {
     let reordering: Reordering
     @State private var sheet: ExerciseSheet?
     @State private var noteFocused = false
+    /// Bumped by a tap on today's note while the hold-to-pin layer covers it, to give the field the keyboard.
+    @State private var noteFocus = 0
+    /// True while the pinned line is a field.
+    @State private var pinEditing = false
     /// The set being held and dragged to a new place, and where the warm-up rows and the work rows sit.
     @State private var liftedSet: LiftedRow?
     @State private var warmupRows = RowFrames()
@@ -423,10 +427,34 @@ struct WorkoutExerciseCard: View {
                                 editWarmupRest: {
                                     sheet = .keypad(.rest(item.warmupRestSeconds ?? store.data.settings.warmupRestDefault, title: "Rest After Warm-ups", context: item.name) { seconds in editItem { $0.warmupRestSeconds = seconds } })
                                 }, restSettings: { sheet = .rest })
-                DeferredTextField(title: "Add a note", value: item.notes, axis: .vertical, focusChanged: { noteFocused = $0 }) { [store, exerciseID] value in store.editExercise(exerciseID) { $0.notes = value } }
+                DeferredTextField(title: "Add a note", value: item.notes, axis: .vertical, focus: noteFocus, focusChanged: { noteFocused = $0 }) { [store, exerciseID] value in store.editExercise(exerciseID) { $0.notes = value } }
                     .font(.subheadline).lineLimit(1...5).foregroundStyle(.primary).padding(.bottom, 4).accessibilityIdentifier("workout.\(exerciseID).noteField")
+                    // A written note that is not being typed in takes a hold, which pins it to this day's plan. A text
+                    // field keeps holds for its own cursor, so a clear layer over it takes the hold and hands a tap on.
+                    .overlay {
+                        if !item.notes.isEmpty, !noteFocused {
+                            Color.clear.contentShape(Rectangle()).onTapGesture { noteFocus += 1 }
+                                .longPress("Pin Note") { store.pinNote(exerciseID) }.accessibilityHidden(true)
+                        }
+                    }
+                    .accessibilityAction(named: "Pin Note") { store.pinNote(exerciseID) }
+                if let last = lastNote(item) {
+                    // Last time's note on this day's plan: a tap copies it into today's note, a hold pins it.
+                    Button { store.copyLastNote(exerciseID, last) } label: {
+                        Label(last, systemImage: "clock.arrow.circlepath").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).padding(.vertical, 7).contentShape(Rectangle())
+                    }.buttonStyle(.plain).padding(.vertical, -7) // A 44-point hit area that takes the line's 30 points.
+                        .longPress("Pin Note") { store.pinNote(exerciseID, text: last) }
+                        .accessibilityLabel("Last time's note: \(last)").accessibilityHint("Copies it into today's note")
+                        .accessibilityIdentifier("workout.\(exerciseID).lastNote")
+                }
                 if let from = item.substitutedFrom { Label("Instead of \(from)", systemImage: "arrow.triangle.2.circlepath").font(.footnote).foregroundStyle(.secondary) }
-                if !item.recurringNotes.isEmpty { Label(item.recurringNotes, systemImage: "pin.fill").font(.footnote).foregroundStyle(.secondary) }
+                if !item.recurringNotes.isEmpty || pinEditing {
+                    PinnedNote(text: item.recurringNotes, editing: $pinEditing, identifier: "workout.\(exerciseID).pinned",
+                               read: { [store] in store.data.variant(item.variantID)?.notes ?? "" }, focusChanged: { noteFocused = $0 }) { [store] value in
+                        store.perform { $0.setPinnedNote(value, variantID: item.variantID) }
+                    }
+                }
                 if item.mode == .cardio || item.sets.contains(where: { $0.seconds != nil }) { CardioTimer(exerciseID: exerciseID) }
                 if !item.sets.isEmpty { setTable(item) }
                 ExerciseActions(addTitle: item.mode == .cardio ? "Add Interval" : item.sets.last?.plan.kind == .myoMini ? "Add Mini-set" : "Add Set",
@@ -439,6 +467,12 @@ struct WorkoutExerciseCard: View {
             }
             .sheet(item: $sheet) { sheetContent($0, item: item).environmentObject(store) }
         }
+    }
+    /// Last time's note for this plan, unless today's note or the pinned note already says it.
+    private func lastNote(_ item: SessionExercise) -> String? {
+        guard let last = store.lastNote(variantID: item.variantID),
+              !TrainingData.noteHolds(item.notes, last), !TrainingData.noteHolds(item.recurringNotes, last) else { return nil }
+        return last
     }
     private func editItem(_ change: @escaping (inout SessionExercise) -> Void) -> Bool {
         store.perform { data in

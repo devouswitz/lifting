@@ -348,6 +348,56 @@ final class CoreFlowTests: XCTestCase {
         expectValue(expect("Expand Bench press"), "Collapsed, 1 of 1 sets, 5 skipped")
     }
 
+    /// Waits for an element's label to hold, or stop holding, the text.
+    private func expectLabel(_ element: XCUIElement, holds text: String, _ holds: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
+        let waiting = XCTNSPredicateExpectation(predicate: NSPredicate(format: holds ? "label CONTAINS %@" : "NOT (label CONTAINS %@)", text), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [waiting], timeout: 5), .completed, "Expected a label \(holds ? "with" : "without") \"\(text)\"", file: file, line: line)
+    }
+
+    func testLastTimesNoteCopiesIntoTodaysNoteOnATap() {
+        launch()
+        startWorkout()
+        // The last Push workout left a note on Overhead press. It shows under today's empty note.
+        tap("Expand Overhead press")
+        let last = setCell("lastNote"), field = setCell("noteField")
+        XCTAssertTrue(last.waitForExistence(timeout: 5), "Expected last time's note on the card")
+        expectLabel(last, holds: "Elbows under the bar")
+        // A tap copies it into today's note, and the line goes, since today's note now says it.
+        last.tap()
+        expect("Copied last note")
+        expectValue(field, "Elbows under the bar. Last set was a grind.")
+        XCTAssertTrue(last.waitForNonExistence(timeout: 5))
+        // Undo empties today's note and the line is back.
+        tap("notice.undo")
+        expectValue(field, "Elbows under the bar. Last set was a grind.", differs: true)
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+    }
+
+    func testHoldingTodaysNotePinsItUnderThePinnedNote() {
+        launch()
+        startWorkout(collapsed: false)
+        // Bench press has a note pinned to this day's plan.
+        let pinned = setCell("pinned"), field = setCell("noteField")
+        XCTAssertTrue(pinned.waitForExistence(timeout: 5))
+        expectLabel(pinned, holds: "Pause the first rep.")
+        // Write today's note and put the keyboard away.
+        field.tap()
+        app.typeText("Seat 4")
+        let done = app.buttons["Done"].firstMatch
+        if done.waitForExistence(timeout: 3) { done.tap() } else { app.typeText("\n") }
+        expectValue(field, "Seat 4")
+        // Holding it pins it: a new line under the pinned note, which stays, and today's note is empty again.
+        field.press(forDuration: 1.2)
+        expect("Undo, Pinned note")
+        expectLabel(pinned, holds: "Seat 4")
+        expectLabel(pinned, holds: "Pause the first rep.")
+        expectValue(field, "Seat 4", differs: true)
+        // Undo unpins it and puts today's note back.
+        tap("notice.undo")
+        expectLabel(pinned, holds: "Seat 4", false)
+        expectValue(field, "Seat 4")
+    }
+
     func testSavedDaySwipeSwapsAndRemovesWithUndo() {
         launch()
         app.swipeUp()

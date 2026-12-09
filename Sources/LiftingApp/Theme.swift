@@ -386,6 +386,10 @@ struct DeferredTextField: View {
     /// Text that may be saved. Anything else is kept in the field while typing and replaced by the saved
     /// value when editing ends.
     var accepts: (String) -> Bool = { _ in true }
+    /// Takes the keyboard as soon as it appears, for a line that turns into a field when held.
+    var startsFocused = false
+    /// Takes the keyboard each time this changes, for a tap that lands on something drawn over the field.
+    var focus = 0
     var focusChanged: (Bool) -> Void = { _ in }
     let save: (String) -> Void
     @State private var draft = ""
@@ -395,7 +399,11 @@ struct DeferredTextField: View {
 
     var body: some View {
         TextField(title, text: $draft, axis: axis).focused($focused)
-            .onAppear { draft = value }
+            .onAppear {
+                draft = value
+                if startsFocused { DispatchQueue.main.async { focused = true } }
+            }
+            .onChange(of: focus) { _, _ in focused = true }
             .onChange(of: draft) { _, text in schedule(text) }
             // A change made elsewhere, such as a sync or an undo, shows unless the field is being typed in.
             .onChange(of: value) { _, saved in if !focused && pending == nil { draft = saved } }
@@ -430,6 +438,47 @@ struct DeferredTextField: View {
         pending?.cancel(); pending = nil
         store.releaseText(key)
         if draft != value, accepts(draft) { save(draft) }
+    }
+}
+
+/// A note pinned to a day's plan or to a day, in a workout: one grey line under a pin. Holding it turns the line
+/// into a field, in place; when the keyboard leaves, the undo pill offers the text it had before.
+struct PinnedNote: View {
+    @EnvironmentObject private var store: AppStore
+    let text: String
+    /// True while the line is a field. The owner keeps showing it then, also once its text has been cleared.
+    @Binding var editing: Bool
+    var identifier = ""
+    /// The saved text now, read when editing ends.
+    let read: () -> String
+    var focusChanged: (Bool) -> Void = { _ in }
+    let save: (String) -> Void
+    @State private var original = ""
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "pin.fill").font(.caption).accessibilityHidden(true)
+            if editing {
+                DeferredTextField(title: "Pinned note", value: text, axis: .vertical, startsFocused: true, focusChanged: { active in
+                    focusChanged(active)
+                    if !active { finish() }
+                }, save: save).lineLimit(1...6)
+            } else {
+                Text(text).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    .longPress("Edit Pinned Note") { original = read(); editing = true }
+                    .accessibilityLabel("Pinned note: \(text)").accessibilityIdentifier(identifier)
+            }
+        }.font(.footnote).foregroundStyle(.secondary)
+            // A card closed over the field saves it; opened again, it shows the line.
+            .onDisappear { if editing { editing = false } }
+    }
+    /// The field saves what is left in it as the keyboard goes, so the comparison waits for that.
+    private func finish() {
+        DispatchQueue.main.async {
+            editing = false
+            let before = original
+            guard read() != before else { return }
+            store.offerUndo("Edited pinned note", workout: true) { save(before) }
+        }
     }
 }
 

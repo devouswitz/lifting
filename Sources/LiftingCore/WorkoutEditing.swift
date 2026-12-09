@@ -335,10 +335,14 @@ public extension TrainingData {
     /// `note` with `text` on a new line under it, or as it is when the text is empty or already in it.
     private static func adding(_ text: String, to note: String) -> String {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines), held = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty else { return note }
-        if held.isEmpty { return line }
-        if held == line || held.components(separatedBy: "\n").contains(where: { $0.trimmingCharacters(in: .whitespaces) == line }) { return note }
-        return held + "\n" + line
+        guard !line.isEmpty, !noteHolds(note, line) else { return note }
+        return held.isEmpty ? line : held + "\n" + line
+    }
+
+    /// Whether a note already says `text`: as the whole note or as one of its lines.
+    static func noteHolds(_ note: String, _ text: String) -> Bool {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines), held = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return held == line || held.components(separatedBy: "\n").contains { $0.trimmingCharacters(in: .whitespaces) == line }
     }
 
     /// Sets how an exercise is set up, on every day it is done. Empty text clears it.

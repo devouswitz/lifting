@@ -13,7 +13,7 @@ final class AppStore: ObservableObject {
     static let shared = AppStore()
     @Published var data: TrainingData {
         didSet {
-            if oldValue.sessions != data.sessions { previous = nil; liftHistory = [:]; runningRecords = nil }
+            if oldValue.sessions != data.sessions { previous = nil; lastNotes = nil; liftHistory = [:]; runningRecords = nil }
             DistanceDisplay.unit = data.settings.distance
             if oldValue.activeSession != data.activeSession || oldValue.restDeadline != data.restDeadline || oldValue.settings != data.settings { refreshLiveActivity() }
             // One place schedules the rest-end alert, so no path that starts, moves, or ends a rest can leave a stale one.
@@ -22,6 +22,8 @@ final class AppStore: ObservableObject {
     }
     /// The latest logged sets of each day track and of each exercise, and every exercise's best set, built on first use.
     private var previous: (byVariant: [UUID: [LoggedSet]], byExercise: [UUID: [LoggedSet]])?
+    /// The note on each plan's exercise in its last workout (`TrainingData.lastExerciseNotes`), built on first use.
+    private var lastNotes: [UUID: String]?
     /// Each lift's saved workouts, built when first needed, and the running workout's records for the workout as
     /// it was when they were worked out.
     private var liftHistory: [UUID: [LiftSession]] = [:]
@@ -154,6 +156,12 @@ final class AppStore: ObservableObject {
         return previous?.byVariant[item.variantID] ?? previous?.byExercise[item.exerciseID] ?? []
     }
 
+    /// The note written on this plan's exercise the last time it was in a workout, when that workout had one.
+    func lastNote(variantID: UUID) -> String? {
+        if lastNotes == nil { lastNotes = data.lastExerciseNotes }
+        return lastNotes?[variantID]
+    }
+
     /// The record a logged set of the running workout holds so far, judged as History judges a saved workout:
     /// weight, estimated 1RM, or reps.
     func recordKind(_ set: LoggedSet) -> RecordKind? {
@@ -277,6 +285,34 @@ final class AppStore: ObservableObject {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
         let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
         undoable("Deleted set \(label)") { $0.removeSessionSet(exerciseID: exerciseID, setID: setID) }
+    }
+    /// Copies last time's note into today's note for an exercise, under anything already written; the undo pill
+    /// takes it back out.
+    func copyLastNote(_ exerciseID: UUID, _ text: String) {
+        commitPendingText()
+        withAnimation(.snappy) { _ = undoable("Copied last note", feel: .light) { $0.addSessionNote(text, exerciseID: exerciseID) } }
+    }
+    /// Pins a note to the plan an exercise is on in this workout, under any note pinned there already: today's
+    /// note, which then leaves today's field, or `text`, such as last time's note. The undo pill unpins it and puts
+    /// today's note back.
+    func pinNote(_ exerciseID: UUID, text: String? = nil) {
+        commitPendingText()
+        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let old = data.variant(item.variantID)?.notes else { return }
+        let today = item.notes, variantID = item.variantID
+        var changed = false
+        withAnimation(.snappy) {
+            changed = perform { data in if let text { data.pinNote(text, variantID: variantID) } else { data.pinSessionNote(exerciseID) } }
+        }
+        // Text the pinned note already says adds no line, but today's note still leaves its field.
+        guard changed, data.variant(variantID)?.notes != old || data.activeSession?.exercises.first(where: { $0.id == exerciseID })?.notes != today else { return }
+        Haptic.light.play()
+        offerUndo("Pinned note", workout: true) { [weak self] in
+            self?.perform { data in
+                data.setPinnedNote(old, variantID: variantID)
+                guard text == nil, let e = data.activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }), data.activeSession!.exercises[e].notes.isEmpty else { return }
+                data.activeSession!.exercises[e].notes = today
+            }
+        }
     }
     /// Passes over a set still to do: it stays in its place, struck through, and leaves the counts. No rest starts
     /// and a running one keeps going. The undo pill makes it a set to do again, and reopens its exercise if
