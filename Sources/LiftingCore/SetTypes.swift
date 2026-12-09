@@ -208,7 +208,7 @@ public extension TrainingData {
         let source = item.sets.last(where: { [.working, .failure].contains($0.plan.kind) })
         var set = source ?? item.sets.last ?? LoggedSet(plan: SetPlan(), variant: variant)
         let fromTechnique = source == nil && [.drop, .myoActivation, .myoMini, .warmup].contains(set.plan.kind)
-        set.id = UUID(); set.plan.id = UUID(); set.completedAt = nil
+        set.id = UUID(); set.plan.id = UUID(); set.completedAt = nil; set.skipped = nil
         // Changing the type, not just the kind, so a copy of a Failure set leaves its AMRAP goal behind.
         set.plan.changeType(to: resolved, customTypeID: customTypeID)
         if fromTechnique {

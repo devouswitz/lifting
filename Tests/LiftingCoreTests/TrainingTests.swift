@@ -5164,10 +5164,16 @@ extension TrainingTests {
         var last = bench.sets[3]; last.weight = 60; last.reps = 9; last.completedAt = now
         XCTAssertEqual(try data.fillSessionSets(exerciseID: bench.id, from: [bench.sets[3].id: last, bench.sets[4].id: last]), 1)
         XCTAssertEqual(data.activeSession!.exercises[0].sets[3].weight, bench.sets[3].weight)
-        // A copy of a skipped set is one still to do.
+        // A copy of a skipped set is one still to do, and so is a set added after a skipped last set.
         let copy = try data.duplicateSessionSet(exerciseID: bench.id, setID: bench.sets[3].id)
         XCTAssertEqual(data.activeSession!.exercises[0].sets.first { $0.id == copy }?.isPending, true)
         data.removeSessionSet(exerciseID: bench.id, setID: copy)
+        data.skipSessionSet(exerciseID: bench.id, setID: bench.sets[4].id)
+        let added = try data.addSessionSet(to: bench.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.last?.id, added)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.last?.isPending, true)
+        data.removeSessionSet(exerciseID: bench.id, setID: added)
+        data.restoreSessionSet(exerciseID: bench.id, setID: bench.sets[4].id)
         // Restoring puts it back in the count and in line.
         data.restoreSessionSet(exerciseID: bench.id, setID: bench.sets[3].id)
         XCTAssertEqual(data.activeSession!.totalSets, total)

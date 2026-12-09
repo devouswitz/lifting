@@ -62,7 +62,7 @@ public extension TrainingData {
         activeSession!.exercises[e].sets[s].plan.restSeconds = rest
         let added = (0..<missing).map { index -> LoggedSet in
             var set = sets[s]
-            set.id = UUID(); set.plan.id = UUID(); set.completedAt = nil; set.reps = set.plan.initialReps
+            set.id = UUID(); set.plan.id = UUID(); set.completedAt = nil; set.skipped = nil; set.reps = set.plan.initialReps
             set.plan.restSeconds = index == missing - 1 ? nil : rest
             return set
         }

@@ -174,7 +174,7 @@ public extension TrainingData {
             // The set a drop came off has no rest before the drop; the repeat takes the exercise's rest.
             set.plan.restSeconds = nil
         }
-        set.id = UUID(); set.plan.id = UUID(); set.completedAt = nil; set.weightIsEdited = false; set.plan.weightOverride = nil
+        set.id = UUID(); set.plan.id = UUID(); set.completedAt = nil; set.skipped = nil; set.weightIsEdited = false; set.plan.weightOverride = nil
         if warmup {
             var current = variant; current.workingWeight = item.workingLoad(fallback: variant.workingWeight); current.rounding = item.roundingIncrement ?? variant.rounding
             set = LoggedSet(plan: SetPlan(kind: .warmup, load: .percent, reps: 5, repCeiling: nil), variant: current, plates: plateSet(for: item.exerciseID))
