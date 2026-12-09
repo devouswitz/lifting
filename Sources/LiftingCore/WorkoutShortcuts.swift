@@ -12,10 +12,10 @@ public enum NextWorkout: Equatable, Sendable {
 
 public extension Session {
     /// The set a Complete Set control on the Lock Screen logs: the one it named, while that set is still in the
-    /// workout and unlogged. Nil once it is logged or removed, so a control drawn before a change never logs
-    /// another set, and never unchecks one.
+    /// workout and to do. Nil once it is logged, skipped, or removed, so a control drawn before a change never
+    /// logs another set, and never unchecks one.
     func pendingSet(exerciseID: UUID, setID: UUID) -> LoggedSet? {
-        exercises.first { $0.id == exerciseID }?.sets.first { $0.id == setID && $0.completedAt == nil }
+        exercises.first { $0.id == exerciseID }?.sets.first { $0.id == setID && $0.isPending }
     }
 }
 

@@ -58,17 +58,18 @@ public extension Session {
     /// The name of a workout started without a day. Such workouts share nothing but the name.
     static let unplannedName = "Workout"
 
-    /// The set to do next: in the open exercise, else the first exercise with a set left, the first unlogged
-    /// set after the last logged one, so skipped warm-ups are not offered again. Warm-ups count among
-    /// warm-ups and the rest among the rest: "Warm-up 1 of 2", "Set 3 of 4".
+    /// The set to do next: in the open exercise, else the first exercise with a set left, the first set still to
+    /// do after the last logged one, so warm-ups passed over are not offered again. Skipped sets are never
+    /// offered and are left out of the count. Warm-ups count among warm-ups and the rest among the rest:
+    /// "Warm-up 1 of 2", "Set 3 of 4".
     var nextSet: NextSet? {
-        func pending(_ item: SessionExercise) -> Bool { item.sets.contains { $0.completedAt == nil } }
+        func pending(_ item: SessionExercise) -> Bool { item.sets.contains(where: \.isPending) }
         guard let item = exercises.first(where: { $0.collapsed == false && pending($0) }) ?? exercises.first(where: pending) else { return nil }
         let logged = item.sets.lastIndex { $0.completedAt != nil } ?? -1
-        guard let index = item.sets.indices.first(where: { $0 > logged && item.sets[$0].completedAt == nil })
-                ?? item.sets.firstIndex(where: { $0.completedAt == nil }) else { return nil }
+        guard let index = item.sets.indices.first(where: { $0 > logged && item.sets[$0].isPending })
+                ?? item.sets.firstIndex(where: \.isPending) else { return nil }
         let warmup = item.sets[index].plan.kind == .warmup
-        let alike = item.sets.indices.filter { (item.sets[$0].plan.kind == .warmup) == warmup }
+        let alike = item.sets.indices.filter { (item.sets[$0].plan.kind == .warmup) == warmup && !item.sets[$0].isSkipped }
         return NextSet(exercise: item, set: item.sets[index], number: (alike.firstIndex(of: index) ?? 0) + 1, count: alike.count)
     }
 }

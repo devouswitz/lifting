@@ -91,10 +91,11 @@ public extension TrainingData {
               let logged = current.sets.first(where: { $0.id == setID }), session.linkTitle(for: exerciseID) != nil else { return }
         let members = session.linkedExercises(for: exerciseID)
         guard let index = members.firstIndex(where: { $0.id == exerciseID }) else { return }
-        // A warm-up left unchecked before a logged set was skipped, as in `nextSet`, and holds nothing up.
+        // A warm-up left unchecked before a logged set was passed over, as in `nextSet`, and holds nothing up.
+        // A skipped set is never waited for or moved on to.
         let pendingWarmups = members.filter { member in
             let logged = member.sets.lastIndex { $0.completedAt != nil } ?? -1
-            return member.sets.indices.contains { $0 > logged && member.sets[$0].completedAt == nil && member.sets[$0].plan.kind == .warmup }
+            return member.sets.indices.contains { $0 > logged && member.sets[$0].isPending && member.sets[$0].plan.kind == .warmup }
         }
         var target: SessionExercise?
         var rest = current.rest(after: logged, settings: settings)
@@ -102,14 +103,14 @@ public extension TrainingData {
         if !pendingWarmups.isEmpty {
             target = pendingWarmups.first(where: { $0.id == exerciseID }) ?? pendingWarmups.first
         } else if logged.plan.kind == .warmup {
-            target = members.first { $0.sets.contains { $0.completedAt == nil } }
-        } else if let next = current.sets.first(where: { $0.completedAt == nil }), [.drop, .myoMini].contains(next.plan.kind) {
+            target = members.first { $0.sets.contains(where: \.isPending) }
+        } else if let next = current.sets.first(where: \.isPending), [.drop, .myoMini].contains(next.plan.kind) {
             // Finish a drop/MYO chain before advancing to the next linked movement.
             target = current; chained = true
             if next.plan.kind == .drop { rest = 0 }
         } else {
             let order = Array(members.indices.dropFirst(index + 1)) + Array(members.indices.prefix(index + 1))
-            if let next = order.first(where: { i in members[i].sets.contains { $0.completedAt == nil } }) {
+            if let next = order.first(where: { i in members[i].sets.contains(where: \.isPending) }) {
                 target = members[next]
                 rest = next <= index ? (current.groupRestSeconds ?? current.restSeconds) : (current.transitionSeconds ?? 0)
             } else { rest = current.groupRestSeconds ?? current.restSeconds }

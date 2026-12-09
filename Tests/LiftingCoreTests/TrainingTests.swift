@@ -5124,4 +5124,229 @@ extension TrainingTests {
         data.moveSessionSet(exerciseID: item.id, setID: work[1], offset: -1)
         XCTAssertEqual(order()[warmups.count], work[1])
     }
+
+    func testASkippedSetLeavesTheCountAndIsNeverTheNextSet() throws {
+        var data = TrainingData.starter()
+        let now = Date(timeIntervalSince1970: 1000)
+        try data.start(routineID: data.routines[0].id, now: now)
+        // Bench press: two warm-ups, then three working sets.
+        let bench = data.activeSession!.exercises[0]
+        let total = data.activeSession!.totalSets
+        XCTAssertEqual(bench.sets.map(\.plan.kind), [.warmup, .warmup, .working, .working, .working])
+        // Logging a warm-up starts its rest. Skipping the next set starts none and leaves that rest running.
+        try data.toggleSet(exerciseID: bench.id, setID: bench.sets[0].id, now: now)
+        let rest = try XCTUnwrap(data.restDeadline)
+        let before = data.activeSession!
+        data.skipSessionSet(exerciseID: bench.id, setID: bench.sets[3].id)
+        let after = data.activeSession!
+        XCTAssertEqual(data.restDeadline, rest)
+        var skipped = try XCTUnwrap(data.activeSession!.exercises[0].sets.first { $0.id == bench.sets[3].id })
+        XCTAssertTrue(skipped.isSkipped); XCTAssertFalse(skipped.isPending); XCTAssertNil(skipped.completedAt)
+        XCTAssertEqual(skipped.weight, bench.sets[3].weight)
+        // It leaves the total: one done of one fewer.
+        XCTAssertEqual(data.activeSession!.completedSets, 1); XCTAssertEqual(data.activeSession!.totalSets, total - 1)
+        // The Lock Screen cannot log it, and it needs no weight.
+        XCTAssertNil(data.activeSession!.pendingSet(exerciseID: bench.id, setID: bench.sets[3].id))
+        skipped.weight = nil
+        XCTAssertFalse(bench.needsWeight(skipped))
+        // Next is the second warm-up, then the first working set as 1 of 2, then the third as 2 of 2.
+        XCTAssertEqual(data.activeSession?.nextSet?.set.id, bench.sets[1].id)
+        try data.toggleSet(exerciseID: bench.id, setID: bench.sets[1].id, now: now)
+        var next = try XCTUnwrap(data.activeSession?.nextSet)
+        XCTAssertEqual(next.set.id, bench.sets[2].id); XCTAssertEqual(next.number, 1); XCTAssertEqual(next.count, 2)
+        try data.toggleSet(exerciseID: bench.id, setID: bench.sets[2].id, now: now)
+        next = try XCTUnwrap(data.activeSession?.nextSet)
+        XCTAssertEqual(next.set.id, bench.sets[4].id); XCTAssertEqual(next.number, 2); XCTAssertEqual(next.count, 2)
+        // A logged set is not skipped, and filling from Previous passes over the skipped one.
+        data.skipSessionSet(exerciseID: bench.id, setID: bench.sets[2].id)
+        XCTAssertNotNil(data.activeSession!.exercises[0].sets[2].completedAt)
+        XCTAssertFalse(data.activeSession!.exercises[0].sets[2].isSkipped)
+        var last = bench.sets[3]; last.weight = 60; last.reps = 9; last.completedAt = now
+        XCTAssertEqual(try data.fillSessionSets(exerciseID: bench.id, from: [bench.sets[3].id: last, bench.sets[4].id: last]), 1)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[3].weight, bench.sets[3].weight)
+        // A copy of a skipped set is one still to do.
+        let copy = try data.duplicateSessionSet(exerciseID: bench.id, setID: bench.sets[3].id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.first { $0.id == copy }?.isPending, true)
+        data.removeSessionSet(exerciseID: bench.id, setID: copy)
+        // Restoring puts it back in the count and in line.
+        data.restoreSessionSet(exerciseID: bench.id, setID: bench.sets[3].id)
+        XCTAssertEqual(data.activeSession!.totalSets, total)
+        XCTAssertEqual(data.activeSession?.nextSet?.set.id, bench.sets[3].id)
+        XCTAssertNil(data.activeSession!.exercises[0].sets[3].skipped)
+        // Checking a skipped set logs it and clears the flag.
+        data.skipSessionSet(exerciseID: bench.id, setID: bench.sets[3].id)
+        try data.toggleSet(exerciseID: bench.id, setID: bench.sets[3].id, now: now)
+        XCTAssertNotNil(data.activeSession!.exercises[0].sets[3].completedAt); XCTAssertNil(data.activeSession!.exercises[0].sets[3].skipped)
+        XCTAssertNoThrow(try data.validated())
+        // Undo of the skip alone, with nothing touched since, puts the workout back exactly.
+        data.activeSession = after
+        data.undoSessionChange(from: before, to: after)
+        XCTAssertEqual(data.activeSession, before)
+    }
+
+    func testAnExerciseWithEverySetDoneOrSkippedIsFinishedAndSkippingOneKeepsWhatWasLogged() throws {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        // A fourth exercise, added closed, with nothing logged.
+        try data.addExerciseToSession(try XCTUnwrap(data.exercises.first { $0.name == "Squat" }).id)
+        let first = data.activeSession!.exercises[0], second = data.activeSession!.exercises[1], third = data.activeSession!.exercises[2]
+        // Every set but the last is logged; skipping the last finishes the exercise, which closes and opens the next.
+        for set in first.sets.dropLast() { try data.toggleSet(exerciseID: first.id, setID: set.id) }
+        XCTAssertFalse(data.activeSession!.exercises[0].isSettled)
+        XCTAssertNil(data.collapseCompletedExercise(first.id))
+        data.skipSessionSet(exerciseID: first.id, setID: first.sets.last!.id)
+        XCTAssertTrue(data.activeSession!.exercises[0].isSettled); XCTAssertFalse(data.activeSession!.exercises[0].isSkipped)
+        XCTAssertEqual(data.collapseCompletedExercise(first.id), second.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].collapsed, true); XCTAssertEqual(data.activeSession!.exercises[1].collapsed, false)
+        // Skipping the open exercise keeps its logged set, skips the rest, closes it, and opens the next with a set left.
+        try data.toggleSet(exerciseID: second.id, setID: second.sets[0].id)
+        let before = data.activeSession!
+        data.skipSessionExercise(second.id)
+        let after = data.activeSession!
+        let item = after.exercises.first { $0.id == second.id }!
+        XCTAssertNotNil(item.sets[0].completedAt)
+        XCTAssertTrue(item.sets.dropFirst().allSatisfy(\.isSkipped))
+        XCTAssertTrue(item.isSettled); XCTAssertFalse(item.isSkipped); XCTAssertEqual(item.collapsed, true)
+        XCTAssertEqual(after.exercises.first { $0.id == third.id }?.collapsed, false)
+        XCTAssertEqual(after.nextSet?.exercise.id, third.id)
+        // Skipping a closed exercise with nothing logged leaves the open one alone, and the exercise reads as skipped.
+        let closed = try XCTUnwrap(after.exercises.last { $0.collapsed == true && $0.sets.allSatisfy(\.isPending) })
+        data.skipSessionExercise(closed.id)
+        XCTAssertEqual(data.activeSession!.exercises.first { $0.id == closed.id }?.isSkipped, true)
+        XCTAssertEqual(data.activeSession!.exercises.first { $0.id == third.id }?.collapsed, false)
+        // Restoring makes its sets ones to do again.
+        data.restoreSessionExercise(closed.id)
+        XCTAssertEqual(data.activeSession!.exercises.first { $0.id == closed.id }?.sets.allSatisfy(\.isPending), true)
+        // Undo of the skip puts the sets back and reopens the card it closed, keeping a weight typed elsewhere since.
+        let other = data.activeSession!.exercises.first { $0.id == third.id }!
+        try data.setLoggedWeight(77, exerciseID: third.id, setID: other.sets.last!.id)
+        data.undoSessionChange(from: before, to: after)
+        let back = data.activeSession!.exercises.first { $0.id == second.id }!
+        XCTAssertEqual(back.sets, before.exercises.first { $0.id == second.id }!.sets)
+        XCTAssertEqual(back.collapsed, false)
+        XCTAssertEqual(data.activeSession!.exercises.first { $0.id == third.id }?.collapsed, true)
+        XCTAssertEqual(data.activeSession!.exercises.first { $0.id == third.id }?.sets.last?.weight, 77)
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testSupersetFlowPassesOverASkippedExercise() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        try data.linkRoutineExercises(routineID: day.id, slots: Set(day.slots.prefix(2).map(\.id)), rest: 75, transition: 5)
+        try data.start(routineID: day.id)
+        let first = data.activeSession!.exercises[0], second = data.activeSession!.exercises[1], now = Date(timeIntervalSince1970: 1000)
+        // The partner is skipped whole. Logging a set stays on this exercise and takes the round's rest.
+        data.skipSessionExercise(second.id)
+        let working = try XCTUnwrap(first.sets.first { $0.plan.kind != .warmup })
+        try data.toggleSet(exerciseID: first.id, setID: working.id, now: now)
+        XCTAssertEqual(data.activeSession!.exercises[0].collapsed, false)
+        XCTAssertEqual(data.activeSession!.exercises[1].collapsed, true)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(75))
+        XCTAssertEqual(data.activeSession?.nextSet?.exercise.id, first.id)
+        // A skipped warm-up on the partner holds nothing up either.
+        data.restoreSessionExercise(second.id)
+        for set in second.sets where set.plan.kind == .warmup { data.skipSessionSet(exerciseID: second.id, setID: set.id) }
+        let next = try XCTUnwrap(data.activeSession!.exercises[0].sets.first { $0.isPending && $0.plan.kind != .warmup })
+        try data.toggleSet(exerciseID: first.id, setID: next.id, now: now)
+        XCTAssertEqual(data.activeSession!.exercises[1].collapsed, false)
+        XCTAssertEqual(data.activeSession?.nextSet?.set.plan.kind == .warmup, false)
+    }
+
+    func testFinishStoresUncheckedSetsAsSkippedAndTotalsLeaveThemOut() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_792_300_000)
+        try data.start(routineID: data.routines[0].id, now: start)
+        let bench = data.activeSession!.exercises[0]
+        // One working set done at 100 kg for 5; one skipped by hand with a weight and reps in it; the rest left unchecked.
+        try data.setLoggedWeight(100, exerciseID: bench.id, setID: bench.sets[2].id)
+        data.activeSession!.exercises[0].sets[2].reps = 5
+        try data.toggleSet(exerciseID: bench.id, setID: bench.sets[2].id, now: start)
+        data.activeSession!.exercises[0].sets[3].weight = 300; data.activeSession!.exercises[0].sets[3].reps = 20
+        data.skipSessionSet(exerciseID: bench.id, setID: bench.sets[3].id)
+        try data.finish(now: start.addingTimeInterval(1800))
+        let saved = try XCTUnwrap(data.sessions.last)
+        let sets = saved.exercises.flatMap(\.sets)
+        XCTAssertEqual(sets.filter { $0.completedAt != nil }.count, 1)
+        XCTAssertTrue(sets.filter { $0.completedAt == nil }.allSatisfy { $0.skipped == true })
+        XCTAssertNil(sets.first { $0.completedAt != nil }?.skipped)
+        // Sets, volume, the lift's history, records, estimated max, and the CSV count only what was done.
+        XCTAssertEqual(saved.completedSets, 1); XCTAssertEqual(saved.totalSets, 1)
+        XCTAssertEqual(saved.volume, 500, accuracy: 0.001)
+        let lift = try XCTUnwrap(data.liftSessions(exerciseID: bench.exerciseID).last)
+        XCTAssertEqual(lift.setCount, 1); XCTAssertEqual(lift.volume, 500, accuracy: 0.001)
+        XCTAssertEqual(data.points(exerciseID: bench.exerciseID, metric: .weight).last?.value, 100)
+        XCTAssertEqual(data.points(exerciseID: bench.exerciseID, metric: .estimatedMax).last?.value ?? 0, 100 * (1 + 5.0 / 30), accuracy: 0.001)
+        XCTAssertEqual(try HistoryCSV.decode(HistoryCSV.export(data)).content.sessions.flatMap(\.exercises).flatMap(\.sets).count, 1)
+        // The flag survives a backup, and a set from before the flag decodes as one that is not skipped.
+        let decoded = try LocalRepository.decode(LocalRepository.encode(data))
+        XCTAssertEqual(decoded.sessions, data.sessions)
+        let done = try XCTUnwrap(sets.first { $0.completedAt != nil })
+        let json = try JSONEncoder().encode(done)
+        XCTAssertFalse(String(decoding: json, as: UTF8.self).contains("skipped"))
+        XCTAssertFalse(try JSONDecoder().decode(LoggedSet.self, from: json).isSkipped)
+        // Device sync carries it to another device.
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(data)
+        let merged = try right.merge([left], into: TrainingData.starter())
+        XCTAssertEqual(merged.sessions.first { $0.id == saved.id }?.exercises.map(\.sets), saved.exercises.map(\.sets))
+        // A skipped set from last time is no Previous: the next workout's lift history has one set for that day.
+        try data.start(routineID: data.routines[0].id, now: start.addingTimeInterval(604_800))
+        XCTAssertTrue(data.activeSession!.exercises.flatMap(\.sets).allSatisfy(\.isPending))
+    }
+
+    func testProgressionHoldsWhenAWorkingSetIsSkippedAndSkippedWarmupsChangeNothing() throws {
+        var data = TrainingData.starter()
+        let id = data.routines[0].slots[0].variantID
+        let i = data.variants.firstIndex { $0.id == id }!
+        data.variants[i].progression.mode = .linear; data.variants[i].progression.deloadAfter = 1
+        let weight = data.variants[i].workingWeight
+        XCTAssertGreaterThan(weight, 0)
+        func enter(_ count: Int, _ setID: UUID) {
+            let s = data.activeSession!.exercises[0].sets.firstIndex { $0.id == setID }!
+            data.activeSession!.exercises[0].sets[s].reps = count
+        }
+        // Every working set done at its target but one, which is skipped: no raise, and no failure counted.
+        try data.start(routineID: data.routines[0].id)
+        var item = data.activeSession!.exercises[0]
+        var work = item.sets.filter { $0.plan.kind != .warmup }
+        data.skipSessionSet(exerciseID: item.id, setID: work[0].id)
+        for set in work.dropFirst() {
+            enter(set.plan.repCeiling ?? set.plan.reps ?? 8, set.id)
+            try data.toggleSet(exerciseID: item.id, setID: set.id)
+        }
+        try data.finish()
+        XCTAssertEqual(data.variants[i].workingWeight, weight); XCTAssertEqual(data.variants[i].progression.failures, 0)
+        // Skipped warm-ups with every working set done at its target: the weight goes up.
+        try data.start(routineID: data.routines[0].id)
+        item = data.activeSession!.exercises[0]
+        work = item.sets.filter { $0.plan.kind != .warmup }
+        for set in item.sets where set.plan.kind == .warmup { data.skipSessionSet(exerciseID: item.id, setID: set.id) }
+        for set in work {
+            enter(set.plan.repCeiling ?? set.plan.reps ?? 8, set.id)
+            try data.toggleSet(exerciseID: item.id, setID: set.id)
+        }
+        try data.finish()
+        XCTAssertEqual(data.variants[i].workingWeight, weight + data.variants[i].progression.increment, accuracy: 0.001)
+    }
+
+    func testWeightsCarriedOverLeaveASkippedSetAsPlanned() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
+        var backOff = SetPlan(reps: 8, repCeiling: nil); backOff.weightOverride = 80
+        data.variants[v].workingWeight = 100
+        data.variants[v].sets = [SetPlan(reps: 5, repCeiling: nil), SetPlan(reps: 5, repCeiling: nil), backOff]
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        XCTAssertEqual(item.sets.map(\.weight), [100, 100, 80])
+        // The first two sets are done at 110. The back-off has 90 typed into it and is then skipped.
+        try data.setLoggedWeight(110, exerciseID: item.id, setID: item.sets[0].id)
+        try data.setLoggedWeight(90, exerciseID: item.id, setID: item.sets[2].id)
+        data.skipSessionSet(exerciseID: item.id, setID: item.sets[2].id)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id)
+        try data.finish()
+        // The sets done carry their weight; the skipped one keeps what the plan had.
+        XCTAssertEqual(data.variants[v].resolvedWeights, [110, 110, 80])
+    }
 }

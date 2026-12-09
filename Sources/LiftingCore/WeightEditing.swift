@@ -113,10 +113,10 @@ public extension Variant {
 }
 
 public extension SessionExercise {
-    /// A pending set of a lift that uses weight, with no weight entered or worked out. Checking it asks for the
+    /// A set still to do of a lift that uses weight, with no weight entered or worked out. Checking it asks for the
     /// weight first, so a weighted lift is never logged without one.
     func needsWeight(_ set: LoggedSet) -> Bool {
-        mode == .strength && set.completedAt == nil && set.plan.load != .none && set.weight == nil
+        mode == .strength && set.isPending && set.plan.load != .none && set.weight == nil
     }
 
     /// Classify older saves before changing their base. Unequal entries stay independent.

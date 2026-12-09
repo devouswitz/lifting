@@ -33,6 +33,7 @@ public extension TrainingData {
             }
             try Self.validateLoggedSet(activeSession!.exercises[e].sets[s])
             activeSession!.exercises[e].sets[s].completedAt = now
+            activeSession!.exercises[e].sets[s].skipped = nil
             activeSession!.exercises[e].keepExpanded = nil
             endMyoClusterIfMissed(exercise: e, set: s)
             let rest = activeSession!.exercises[e].rest(after: activeSession!.exercises[e].sets[s], settings: settings)
@@ -104,7 +105,11 @@ public extension TrainingData {
             session.pausedAt = nil
         }
         session.endedAt = max(now, session.startedAt)
-        for index in session.exercises.indices { session.exercises[index].removedMiniSets = nil }
+        for index in session.exercises.indices {
+            session.exercises[index].removedMiniSets = nil
+            // A set still unchecked was not done: it is saved as skipped, so History shows one look for both.
+            for s in session.exercises[index].sets.indices where session.exercises[index].sets[s].completedAt == nil { session.exercises[index].sets[s].skipped = true }
+        }
         // One decision per plan. A plan done twice in a workout is judged on all of its sets together,
         // so the outcome does not depend on which copy comes first.
         let eligible = session.exercises.filter(\.progressionEligible)

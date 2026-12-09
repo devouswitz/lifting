@@ -50,7 +50,7 @@ public extension TrainingData {
         guard var session = activeSession, let index = session.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
         if focus { for i in session.exercises.indices { session.exercises[i].collapsed = i != index } }
         session.exercises[index].collapsed = !expanded
-        if session.exercises[index].sets.allSatisfy({ $0.completedAt != nil }) { session.exercises[index].keepExpanded = expanded }
+        if session.exercises[index].sets.allSatisfy({ !$0.isPending }) { session.exercises[index].keepExpanded = expanded }
         activeSession = session
     }
 
@@ -58,17 +58,18 @@ public extension TrainingData {
         guard var session = activeSession else { return }
         for i in session.exercises.indices {
             session.exercises[i].collapsed = !expanded
-            if session.exercises[i].sets.allSatisfy({ $0.completedAt != nil }) { session.exercises[i].keepExpanded = expanded }
+            if session.exercises[i].sets.allSatisfy({ !$0.isPending }) { session.exercises[i].keepExpanded = expanded }
         }
         activeSession = session
     }
 
+    /// Closes an exercise with every set done or skipped and opens the next one with a set still to do.
     @discardableResult mutating func collapseCompletedExercise(_ exerciseID: UUID) -> UUID? {
         guard settings.collapsesCompletedExercises, var session = activeSession,
               let index = session.exercises.firstIndex(where: { $0.id == exerciseID }),
-              !session.exercises[index].sets.isEmpty, session.exercises[index].sets.allSatisfy({ $0.completedAt != nil }), session.exercises[index].keepExpanded != true else { return nil }
+              session.exercises[index].isSettled, session.exercises[index].keepExpanded != true else { return nil }
         session.exercises[index].collapsed = true
-        let pending = session.exercises.indices.filter { i in session.exercises[i].sets.contains { $0.completedAt == nil } }
+        let pending = session.exercises.indices.filter { i in session.exercises[i].sets.contains(where: \.isPending) }
         let next = pending.first(where: { $0 > index }) ?? pending.first
         if let next { session.exercises[next].collapsed = false }
         activeSession = session
@@ -131,6 +132,10 @@ public extension TrainingData {
             if was.workingWeight != became.workingWeight { item.workingWeight = was.workingWeight }
             if was.roundingIncrement != became.roundingIncrement { item.roundingIncrement = was.roundingIncrement }
             if was.removedMiniSets != became.removedMiniSets { item.removedMiniSets = was.removedMiniSets }
+            if was.collapsed != became.collapsed { item.collapsed = was.collapsed }
+            if was.keepExpanded != became.keepExpanded { item.keepExpanded = was.keepExpanded }
+            if was.recurringNotes != became.recurringNotes { item.recurringNotes = was.recurringNotes }
+            if was.notes != became.notes { item.notes = was.notes }
             item.sets = Self.takingBack(current.sets, before: was.sets, after: became.sets) { _, was, _ in was }
             return item
         }
@@ -161,12 +166,51 @@ public extension TrainingData {
         activeSession!.exercises[e].sets.removeAll { $0.id == setID }
     }
 
+    /// Passes over a set still to do. It keeps its place and its values, leaves the set counts, and is never
+    /// offered as the next set. No rest starts, and a running one is left alone. A logged set stays logged.
+    mutating func skipSessionSet(exerciseID: UUID, setID: UUID) {
+        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
+              let s = activeSession!.exercises[e].sets.firstIndex(where: { $0.id == setID }),
+              activeSession!.exercises[e].sets[s].isPending else { return }
+        activeSession!.exercises[e].sets[s].skipped = true
+        activeSession!.exercises[e].keepExpanded = nil
+    }
+
+    /// Makes a skipped set one still to do again.
+    mutating func restoreSessionSet(exerciseID: UUID, setID: UUID) {
+        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
+              let s = activeSession!.exercises[e].sets.firstIndex(where: { $0.id == setID }),
+              activeSession!.exercises[e].sets[s].skipped != nil else { return }
+        activeSession!.exercises[e].sets[s].skipped = nil
+    }
+
+    /// Skips every set of an exercise still to do and keeps the logged ones. The card closes; if it was the open
+    /// one, the next exercise with a set left opens, as it does when an exercise is finished.
+    mutating func skipSessionExercise(_ exerciseID: UUID) {
+        guard var session = activeSession, let index = session.exercises.firstIndex(where: { $0.id == exerciseID }),
+              session.exercises[index].sets.contains(where: \.isPending) else { return }
+        for s in session.exercises[index].sets.indices where session.exercises[index].sets[s].isPending { session.exercises[index].sets[s].skipped = true }
+        let wasOpen = session.exercises[index].collapsed != true
+        session.exercises[index].collapsed = true; session.exercises[index].keepExpanded = nil
+        if wasOpen, !session.exercises.contains(where: { $0.collapsed != true }) {
+            let pending = session.exercises.indices.filter { i in session.exercises[i].sets.contains(where: \.isPending) }
+            if let next = pending.first(where: { $0 > index }) ?? pending.first { session.exercises[next].collapsed = false }
+        }
+        activeSession = session
+    }
+
+    /// Makes every skipped set of an exercise one still to do again.
+    mutating func restoreSessionExercise(_ exerciseID: UUID) {
+        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        for s in activeSession!.exercises[e].sets.indices where activeSession!.exercises[e].sets[s].skipped != nil { activeSession!.exercises[e].sets[s].skipped = nil }
+    }
+
     /// Copies last time's set into a set still to do: its weight, as typing it would, and its reps, time, distance
-    /// and RPE. A logged set keeps what was logged.
+    /// and RPE. A logged set keeps what was logged, and a skipped set is left as it is.
     mutating func fillSessionSet(exerciseID: UUID, setID: UUID, from previous: LoggedSet) throws {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
               let s = activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { throw TrainingError.invalid("Set unavailable.") }
-        guard activeSession!.exercises[e].sets[s].completedAt == nil else { return }
+        guard activeSession!.exercises[e].sets[s].isPending else { return }
         try setLoggedWeight(previous.weight, exerciseID: exerciseID, setID: setID)
         activeSession!.exercises[e].sets[s].reps = previous.reps
         activeSession!.exercises[e].sets[s].seconds = previous.seconds
@@ -179,7 +223,7 @@ public extension TrainingData {
     @discardableResult mutating func fillSessionSets(exerciseID: UUID, from previous: [UUID: LoggedSet]) throws -> Int {
         guard let item = activeSession?.exercises.first(where: { $0.id == exerciseID }) else { throw TrainingError.invalid("Exercise unavailable.") }
         var filled = 0
-        for set in item.sets where set.completedAt == nil {
+        for set in item.sets where set.isPending {
             guard let last = previous[set.id] else { continue }
             try fillSessionSet(exerciseID: exerciseID, setID: set.id, from: last)
             filled += 1
@@ -195,7 +239,7 @@ public extension TrainingData {
               let s = activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { throw TrainingError.invalid("Set unavailable.") }
         let sets = activeSession!.exercises[e].sets, source = sets[s]
         var copy = source
-        copy.id = UUID(); copy.plan.id = UUID(); copy.completedAt = nil; copy.sourceFields = nil
+        copy.id = UUID(); copy.plan.id = UUID(); copy.completedAt = nil; copy.skipped = nil; copy.sourceFields = nil
         copy.weightIsEdited = false; copy.plan.weightOverride = nil
         copy.reps = copy.plan.initialReps; copy.seconds = copy.plan.seconds; copy.meters = copy.plan.meters; copy.rpe = nil
         var place = s + 1

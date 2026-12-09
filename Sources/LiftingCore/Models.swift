@@ -210,7 +210,14 @@ public struct LoggedSet: Identifiable, Codable, Equatable, Sendable {
     public var meters: Double?
     public var rpe: Double?
     public var completedAt: Date?
+    /// Passed over on purpose, in the workout or because it was still unchecked when the workout was saved.
+    /// Never set on a logged set. Optional so earlier saves and backups decode.
+    public var skipped: Bool?
     public var sourceFields: [String: String]?
+    /// Skipped and not logged. A logged set is never read as skipped, whatever a merged record carries.
+    public var isSkipped: Bool { skipped == true && completedAt == nil }
+    /// Still to do: neither logged nor skipped.
+    public var isPending: Bool { completedAt == nil && skipped != true }
     /// A logged count below the set's target: its minimum, exact count, or AMRAP goal.
     public var missedTarget: Bool {
         guard let reps, let goal = plan.amrap ? plan.reps : plan.repRange?.lowerBound ?? plan.reps else { return false }
@@ -281,6 +288,10 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
             return set
         }
     }
+    /// Every set is done or skipped, so nothing is left to do. False for an exercise with no sets.
+    public var isSettled: Bool { !sets.isEmpty && sets.allSatisfy { !$0.isPending } }
+    /// Nothing was logged and every set was skipped.
+    public var isSkipped: Bool { !sets.isEmpty && sets.allSatisfy(\.isSkipped) }
     /// The load working sets are built from. A bodyweight exercise's entries are added or assisted weight,
     /// not a working weight, so its working weight stays as planned.
     public func workingLoad(fallback: Double) -> Double {
@@ -340,7 +351,8 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
         self.id = id; self.routineID = routineID; self.name = name; self.startedAt = startedAt; self.endedAt = endedAt; self.exercises = exercises; notes = ""
     }
     public var completedSets: Int { exercises.flatMap(\.sets).filter { $0.completedAt != nil }.count }
-    public var totalSets: Int { exercises.flatMap(\.sets).count }
+    /// The sets done or still to do. A skipped set leaves the total, so three done and one skipped is 3 of 3.
+    public var totalSets: Int { exercises.flatMap(\.sets).filter { !$0.isSkipped }.count }
     public func duration(at now: Date = Date()) -> TimeInterval {
         let pausedSeconds = (pauses ?? []).reduce(0) { $0 + $1.duration }
         return max(0, (endedAt ?? pausedAt ?? now).timeIntervalSince(startedAt) - pausedSeconds)
