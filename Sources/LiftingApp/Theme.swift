@@ -449,6 +449,8 @@ struct PinnedNote: View {
     /// True while the line is a field. The owner keeps showing it then, also once its text has been cleared.
     @Binding var editing: Bool
     var identifier = ""
+    /// What the line is, for VoiceOver, the field, and the undo pill: "Pinned note" or "Day note".
+    var name = "Pinned note"
     /// The saved text now, read when editing ends.
     let read: () -> String
     var focusChanged: (Bool) -> Void = { _ in }
@@ -458,14 +460,14 @@ struct PinnedNote: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "pin.fill").font(.caption).accessibilityHidden(true)
             if editing {
-                DeferredTextField(title: "Pinned note", value: text, axis: .vertical, startsFocused: true, focusChanged: { active in
+                DeferredTextField(title: name, value: text, axis: .vertical, startsFocused: true, focusChanged: { active in
                     focusChanged(active)
                     if !active { finish() }
                 }, save: save).lineLimit(1...6)
             } else {
                 Text(text).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    .longPress("Edit Pinned Note") { original = read(); editing = true }
-                    .accessibilityLabel("Pinned note: \(text)").accessibilityIdentifier(identifier)
+                    .longPress("Edit \(name)") { original = read(); editing = true }
+                    .accessibilityLabel("\(name): \(text)").accessibilityIdentifier(identifier)
             }
         }.font(.footnote).foregroundStyle(.secondary)
             // A card closed over the field saves it; opened again, it shows the line.
@@ -477,7 +479,7 @@ struct PinnedNote: View {
             editing = false
             let before = original
             guard read() != before else { return }
-            store.offerUndo("Edited pinned note", workout: true) { save(before) }
+            store.offerUndo("Edited \(name.lowercased())", workout: true) { save(before) }
         }
     }
 }

@@ -24,6 +24,8 @@ struct WorkoutView: View {
     /// How far the screen has followed a pull on its top bar, and whether the pull is far enough to minimize.
     @State private var pull: CGFloat = 0
     @State private var pullReady = false
+    /// True while the day's note at the top is a field.
+    @State private var dayNoteEditing = false
     var body: some View {
         NavigationStack {
             ScrollViewReader { reader in
@@ -33,6 +35,13 @@ struct WorkoutView: View {
                         WorkoutSummaryHeader(session: session)
                         if session.pausedAt != nil {
                             Button { store.pauseWorkout(false) } label: { Label("Resume Workout", systemImage: "play.fill") }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.unpause")
+                        }
+                        // The day's own note, read from the day: it is not this workout's note. A hold edits it for the day.
+                        if let dayID = session.routineID, let day = store.data.routine(dayID), !day.notes.isEmpty || dayNoteEditing {
+                            PinnedNote(text: day.notes, editing: $dayNoteEditing, identifier: "workout.dayNote", name: "Day note",
+                                       read: { [store] in store.data.routine(dayID)?.notes ?? "" }) { [store] value in
+                                store.perform { data in if let r = data.routines.firstIndex(where: { $0.id == dayID }) { data.routines[r].notes = value } }
+                            }.padding(.horizontal, 4)
                         }
                         if !session.exercises.isEmpty { GestureHintRow(hints: GestureHint.workout(lifts: session.exercises.contains { $0.mode != .cardio }), workout: true) }
                         ForEach(session.exercises) { exercise in WorkoutExerciseCard(exerciseID: exercise.id, reordering: reordering).id(exercise.id) }
