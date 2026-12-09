@@ -21,6 +21,8 @@ struct MuscleAnalyticsView: View {
     @AppStorage("muscles.muscle") private var savedSelection = ""
     /// Areas folded to their own row: names joined by newlines.
     @AppStorage("muscles.folded") private var foldedAreas = ""
+    /// Settings > Weekly Set Targets: a band for each muscle's target behind its sets.
+    @AppStorage("muscles.targets") private var showsTargets = false
     /// A date inside the week or month picked on the chart. It stays picked until a tap on the chart or the
     /// headline clears it.
     @State private var selectedDate: Date?
@@ -78,6 +80,8 @@ struct MuscleAnalyticsView: View {
         let charted: Bool
         /// Each listed muscle's area, read from its name once.
         let areaOf: [String: String]
+        /// Weekly set targets by muscle, when they are switched on and the unit is sets.
+        let targets: [String: MuscleTarget]
         func holds(_ selection: MuscleSelection?, _ muscle: String) -> Bool {
             switch selection {
             case nil: return true
@@ -125,11 +129,13 @@ struct MuscleAnalyticsView: View {
         }
         var current: [String: Double] = [:]
         for row in muscles { current[row.name] = picked.map { shown(periods[$0].weekly(measure, muscle: row.name)) } ?? row.value }
+        var targets: [String: MuscleTarget] = [:]
+        if showsTargets, !volume { for name in names { targets[name] = store.data.settings.muscleTarget(for: name) } }
         // Averages fill the list's width. With a period picked the scale is the largest any period reaches, so the
-        // bars keep one scale from week to week.
-        let scale = picked == nil ? muscles.map(\.value).max() ?? 0 : peak
+        // bars keep one scale from week to week. A target band is drawn to the same scale, so it has to fit.
+        let scale = max(picked == nil ? muscles.map(\.value).max() ?? 0 : peak, targets.values.map(\.high).max() ?? 0)
         return Board(periods: periods, picked: picked, selection: selection, muscles: muscles, areas: areas, current: current,
-                     scale: max(scale, 0.0001), parts: parts, bars: bars, charted: peak > 0, areaOf: areaOf)
+                     scale: max(scale, 0.0001), parts: parts, bars: bars, charted: peak > 0, areaOf: areaOf, targets: targets)
     }
 
     /// The most a week first; a muscle at zero sorts by its earlier figure.
@@ -247,7 +253,13 @@ struct MuscleAnalyticsView: View {
         let periods = board.periods
         let span = (periods.last?.start ?? .now).timeIntervalSince(periods.first?.start ?? .now)
         let colors = board.parts.map { areaColor($0.area) }
+        // One muscle's target is a band behind its bars. An area has no target of its own.
+        var band: MuscleTarget?
+        if case .muscle(let name)? = board.selection { band = board.targets[name] }
         return Chart {
+            if let band, let color = colors.first {
+                RectangleMark(yStart: .value("Target", band.low), yEnd: .value("Target", band.high)).foregroundStyle(color.opacity(bandStrength))
+            }
             ForEach(Array(periods.enumerated()), id: \.offset) { index, period in
                 ForEach(Array(board.bars[index].enumerated()), id: \.offset) { part, value in
                     BarMark(x: .value(monthly ? "Month" : "Week", period.start, unit: monthly ? .month : .weekOfYear),
@@ -270,6 +282,9 @@ struct MuscleAnalyticsView: View {
         .accessibilityLabel("\(volume ? "Volume" : "Sets") a week by \(monthly ? "month" : "week")\(board.selection.map { ", \($0.name)" } ?? "")")
         .accessibilityIdentifier("muscles.chart")
     }
+
+    /// How strong a target band is: faint behind the bars it is read against.
+    private var bandStrength: Double { scheme == .dark ? 0.22 : 0.16 }
 
     /// The picked period at full strength with the rest faded; with none picked, only the one in progress is lighter.
     private func barOpacity(_ period: MusclePeriod, picked: Bool?) -> Double {
@@ -379,6 +394,9 @@ struct MuscleAnalyticsView: View {
         let value = board.current[row.name] ?? 0, share = share(value, of: total)
         let detail = detail(value, previous: row.previous, board: board)
         let chosen = board.selection == .muscle(row.name)
+        let target = board.targets[row.name]
+        let spoken = [share.map { $0.replacingOccurrences(of: "%", with: " percent") }, detail,
+                      target.map { "target \(number($0.low)) to \(number($0.high)) sets a week" }].compactMap { $0 }.joined(separator: ", ")
         return Button { choose(.muscle(row.name), chosen: chosen) } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -390,8 +408,19 @@ struct MuscleAnalyticsView: View {
                     if let share { Text(share).font(.subheadline).monospacedDigit().foregroundStyle(.secondary) }
                 }
                 GeometryReader { geometry in
-                    Capsule().fill(color.opacity(0.85)).frame(width: value > 0 ? max(4, geometry.size.width * min(1, value / board.scale)) : 0)
-                }.frame(height: 6)
+                    let width = geometry.size.width
+                    ZStack(alignment: .leading) {
+                        if let target {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(color.opacity(bandStrength))
+                                .frame(width: max(2, width * (target.high - target.low) / board.scale))
+                                .offset(x: width * target.low / board.scale)
+                        }
+                        Capsule().fill(color.opacity(0.85)).frame(width: value > 0 ? max(4, width * min(1, value / board.scale)) : 0, height: 6)
+                    }
+                    .frame(maxHeight: .infinity)
+                }
+                // Every row takes the band's height once targets show, so rows with and without one line up.
+                .frame(height: board.targets.isEmpty ? 6 : 14)
             }
             .padding(.vertical, 6).padding(.leading, rowInset).padding(.trailing, rowInset + chevronWidth + 4)
             .contentShape(Rectangle())
@@ -400,7 +429,7 @@ struct MuscleAnalyticsView: View {
         .background(chosen ? color.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.name)
-        .accessibilityValue([share.map { $0.replacingOccurrences(of: "%", with: " percent") }, detail].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue(spoken)
         .accessibilityHint(chosen ? "Shows every muscle in the chart" : "Shows only \(row.name) in the chart")
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("muscles.muscle.\(row.name)")
