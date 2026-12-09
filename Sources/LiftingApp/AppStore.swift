@@ -391,7 +391,7 @@ final class AppStore: ObservableObject {
     /// Ends the rest. Skipping one still running can be taken back, which brings it back with the time it had left.
     func skipRest() {
         guard let deadline = data.restDeadline else { return }
-        if deadline > Date() { undoable("Skipped rest") { $0.restDeadline = nil } }
+        if deadline > Date(), data.activeSession != nil { undoable("Skipped rest") { $0.restDeadline = nil } }
         else { perform { $0.restDeadline = nil } }
     }
     /// How long "Rest done" stays before the rest clears itself, on the rest bar, the minimized bar, and the Lock Screen.
