@@ -53,26 +53,51 @@ final class CoreFlowTests: XCTestCase {
         if collapsed { tap("workout.options"); tap("workout.collapseAll") }
     }
 
-    func testTheMuscleListFoldsAnAreaAndRemembersIt() {
-        launch()
+    private func openMuscleSets() {
         app.tabBars.buttons["Progress"].tap()
         app.segmentedControls.buttons["Muscles"].firstMatch.tap()
         app.segmentedControls.buttons["Sets"].firstMatch.tap()
-        // Arms holds its muscles indented under it; a tap folds them away, and the fold is kept.
-        let arms = app.buttons["muscles.area.Arms"].firstMatch
-        for _ in 0..<4 where !arms.isHittable { app.swipeUp() }
-        expect("Biceps")
-        arms.tap()
-        expectGone("Biceps")
+    }
+
+    func testTheMuscleListFoldsAnAreaAndRemembersIt() {
+        launch()
+        openMuscleSets()
+        // Arms holds its muscles indented under it; its chevron folds them away, and the fold is kept.
+        let fold = element("muscles.fold.Arms"), biceps = "muscles.muscle.Biceps"
+        for _ in 0..<6 where !fold.isHittable { app.swipeUp() }
+        expect(biceps)
+        fold.tap()
+        expectGone(biceps)
         app.terminate()
         launch()
-        app.tabBars.buttons["Progress"].tap()
-        app.segmentedControls.buttons["Muscles"].firstMatch.tap()
-        for _ in 0..<4 where !arms.isHittable { app.swipeUp() }
-        XCTAssertTrue(arms.waitForExistence(timeout: 5))
-        XCTAssertFalse(element("Biceps").exists, "Expected Arms to stay folded after a relaunch")
-        arms.tap()
-        expect("Biceps")
+        openMuscleSets()
+        for _ in 0..<6 where !fold.isHittable { app.swipeUp() }
+        XCTAssertTrue(fold.waitForExistence(timeout: 5))
+        XCTAssertFalse(element(biceps).exists, "Expected Arms to stay folded after a relaunch")
+        fold.tap()
+        expect(biceps)
+    }
+
+    func testAMuscleRowShowsItAloneInTheChartAndIsRemembered() {
+        launch()
+        openMuscleSets()
+        // A tap on a muscle narrows the chart to it, and the headline names it; the choice is kept.
+        let row = element("muscles.muscle.Biceps"), headline = element("muscles.headline")
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(headline.waitForExistence(timeout: 5))
+        if headline.label.contains("Biceps") { row.tap() }
+        XCTAssertFalse(headline.label.contains("Biceps"))
+        row.tap()
+        XCTAssertTrue(headline.label.contains("Biceps"), "Expected the headline to name Biceps")
+        app.terminate()
+        launch()
+        openMuscleSets()
+        XCTAssertTrue(headline.waitForExistence(timeout: 5))
+        XCTAssertTrue(headline.label.contains("Biceps"), "Expected Biceps to stay chosen after a relaunch")
+        // The chosen row again shows every muscle.
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        row.tap()
+        XCTAssertFalse(headline.label.contains("Biceps"))
     }
 
     func testWorkoutSwapRemoveUndoLogAndFinishReachesHistory() {

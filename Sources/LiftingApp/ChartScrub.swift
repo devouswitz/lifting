@@ -8,11 +8,15 @@ struct ChartScrub: View {
     let proxy: ChartProxy
     let geometry: GeometryProxy
     @Binding var date: Date?
+    /// A tap anywhere clears a picked date, for a chart whose pick changes the rest of its screen and so needs
+    /// one plain way back.
+    var tapClears = false
 
     var body: some View {
         let originX = proxy.plotFrame.map { geometry[$0].origin.x } ?? 0
         Rectangle().fill(.clear).contentShape(Rectangle())
             .onTapGesture { location in
+                if tapClears, date != nil { date = nil; return }
                 let x = location.x - originX
                 if let current = date, let selected = proxy.position(forX: current), abs(selected - x) < 24 { date = nil; return }
                 date = proxy.value(atX: x, as: Date.self)

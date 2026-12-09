@@ -25,6 +25,8 @@ struct SettingsView: View {
     @State private var choosingMacFolder = false
     /// What This Week showed when it was switched off, so switching it on brings that back.
     @AppStorage("train.summaryWhenHidden") private var hiddenSummary = TrainSummary.days.rawValue
+    /// Progress > Muscles draws each muscle's weekly set target behind its sets. Off until switched on.
+    @AppStorage("muscles.targets") private var weeklySetTargets = false
     func setting<T>(_ key: WritableKeyPath<LiftingCore.Settings, T>) -> Binding<T> { Binding(get: { store.data.settings[keyPath: key] }, set: { value in store.perform { $0.settings[keyPath: key] = value } }) }
     var body: some View {
         ThemedForm {
@@ -72,6 +74,7 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(get: { store.data.settings.showsWarmupVolume == true }, set: { value in store.perform { $0.settings.showsWarmupVolume = value ? true : nil } })) {
                     TileLabel(title: "Show Warm-up Volume", symbol: "scalemass", role: .warmup)
                 }
+                Toggle(isOn: $weeklySetTargets) { TileLabel(title: "Weekly Set Targets", symbol: "target", role: .action) }.accessibilityIdentifier("settings.setTargets")
                 #if os(iOS)
                 Button {
                     Task {
