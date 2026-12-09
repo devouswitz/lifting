@@ -396,15 +396,21 @@ final class CoreFlowTests: XCTestCase {
         let thisMonth = try XCTUnwrap(month.value as? String)
         XCTAssertFalse(element("history.previousMonth").exists, "The month changes by swiping; the arrows are gone")
 
+        // A thumb-length swipe across the middle of the days, as a lifter would make it; a day cell alone is
+        // narrower than the distance that turns the month.
+        func swipeDays(_ dx: CGFloat) {
+            let middle = month.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: 150))
+            middle.press(forDuration: 0, thenDragTo: middle.withOffset(CGVector(dx: dx, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
+        }
         // A swipe right on the days shows the month before, and a swipe left comes back.
-        expect("history.day.").swipeRight()
+        swipeDays(220)
         expectValue(month, thisMonth, differs: true)
-        expect("history.day.").swipeLeft()
+        swipeDays(-220)
         expectValue(month, thisMonth)
 
         // From another month, a tap on the title returns to this one.
-        expect("history.day.").swipeRight()
-        expect("history.day.").swipeRight()
+        swipeDays(220)
+        swipeDays(220)
         expectValue(month, thisMonth, differs: true)
         month.tap()
         expectValue(month, thisMonth)
@@ -473,7 +479,10 @@ final class CoreFlowTests: XCTestCase {
         expect("hint.weight")
         // Using the hold retires its line too: holding a weight opens its settings.
         tap("Expand Bench press")
-        expect(".weight").press(forDuration: 1.2)
+        // A set's weight box, not the hint line about it (hint.weight).
+        let weightBox = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'workout.' AND identifier ENDSWITH '.weight'")).firstMatch
+        XCTAssertTrue(weightBox.waitForExistence(timeout: 5))
+        weightBox.press(forDuration: 1.2)
         expect("load.rule")
         app.buttons["Done"].firstMatch.tap()
         expectGone("hint.weight")
