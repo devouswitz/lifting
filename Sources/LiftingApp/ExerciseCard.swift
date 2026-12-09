@@ -29,12 +29,16 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
     let toggle: () -> Void
     let order: CardOrder
     var accessibilityValue = ""
-    /// Swiping the header left removes the exercise, and nothing else. Swiping it right shows Swap, when one is
-    /// given, and `linking`, each named on the strip.
+    /// Swiping the header left removes the exercise, and nothing else. Swiping it right shows `skipping`, Swap,
+    /// when one is given, and `linking`, each named on the strip.
     var remove: (() -> Void)? = nil
     var swap: (() -> Void)? = nil
     /// Link or Unlink, beside Swap.
     var linking: SwipeAction? = nil
+    /// Skip or Restore, at the strip's outer edge in a workout; a long swipe right runs it.
+    var skipping: SwipeAction? = nil
+    /// The name is struck through: every set was skipped and nothing logged.
+    var struck = false
     /// Prefix for UI-test identifiers on the header and menu.
     var identifier: String? = nil
     @ViewBuilder let status: () -> Status
@@ -47,8 +51,8 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
                 let swapping = swap.map { SwipeAction(title: "Swap \(name)", symbol: "arrow.triangle.2.circlepath", label: "Swap", run: $0) }
                 // The first exercise's name shows its swipes once, by sliding open and shut.
                 let teaches = !order.canMoveUp && !reduceMotion && !voiceOver && store.teachesSwipe(.swipe)
-                SwipeToDelete(deleteLabel: "Remove \(name)", covers: true, used: { store.learn(.swipe) }, leading: [swapping, linking].compactMap { $0 },
-                              lesson: teaches ? { store.learn(.swipe) } : nil, action: remove) { headerRow }
+                SwipeToDelete(deleteLabel: "Remove \(name)", covers: true, used: { store.learn(.swipe) }, leading: [skipping, swapping, linking].compactMap { $0 },
+                              leadingCommits: skipping != nil, lesson: teaches ? { store.learn(.swipe) } : nil, action: remove) { headerRow }
             } else { headerRow }
             if expanded { content().transition(.opacity) }
         }.card(padding: 16).reorderRow(order.id, order.reordering)
@@ -77,7 +81,7 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
         return layout {
             VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.headline).foregroundStyle(.primary)
+                Text(name).font(.headline).foregroundStyle(struck ? .secondary : .primary).strikethrough(struck)
                 if let link { Label(link, systemImage: "link").font(.footnote.weight(.medium)).foregroundStyle(palette.technique).lineLimit(2) }
                 if !expanded { Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? nil : 1) }
             }

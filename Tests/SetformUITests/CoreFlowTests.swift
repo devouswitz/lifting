@@ -318,6 +318,36 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertFalse(element("Link Bench press").exists)
     }
 
+    func testHeaderLongSwipeRightSkipsTheExerciseAndRestoreBringsItBack() {
+        launch()
+        startWorkout()
+        // Overhead press has three sets. A long swipe right on its name skips them all, and they leave the count.
+        drag(expect("Expand Overhead press"), by: 290, from: 0.1)
+        expect("Skipped Overhead press")
+        expect("0 of 16")
+        expectValue(expect("Expand Overhead press"), "Collapsed, 0 of 0 sets, 3 skipped")
+        // The strip then offers Restore in Skip's place, still beside Swap.
+        drag(expect("Expand Overhead press"), by: 120, from: 0.1)
+        expect("Swap Overhead press")
+        XCTAssertFalse(element("Skip Overhead press").exists, "Expected Restore in Skip's place on a skipped exercise")
+        tap("Restore Overhead press")
+        expect("0 of 19")
+        // Skipped again, Undo from the pill brings its sets back.
+        drag(expect("Expand Overhead press"), by: 290, from: 0.1)
+        expect("0 of 16")
+        tap("notice.undo")
+        expect("0 of 19")
+
+        // An exercise with a set logged keeps it: the sets still to do are skipped and the card closes.
+        tap("Expand Bench press")
+        tap(".complete")
+        expect("1 of 19")
+        drag(expect("Collapse Bench press"), by: 290, from: 0.1)
+        expect("Skipped Bench press")
+        expect("1 of 14")
+        expectValue(expect("Expand Bench press"), "Collapsed, 1 of 1 sets, 5 skipped")
+    }
+
     func testSavedDaySwipeSwapsAndRemovesWithUndo() {
         launch()
         app.swipeUp()

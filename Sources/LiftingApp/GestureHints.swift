@@ -7,9 +7,10 @@ import LiftingCore
 /// where that motion is not shown or not seen, a swipe has a line like the holds.
 enum GestureHint: String, CaseIterable {
     case swipe, sets, reps, weight, badge, quick, rest
-    var text: String {
+    /// A workout's exercises can also be skipped; a day's cannot.
+    func text(workout: Bool) -> String {
         switch self {
-        case .swipe: return "Swipe an exercise's name left to remove it, right to swap or link it."
+        case .swipe: return workout ? "Swipe an exercise's name left to remove it, right to skip, swap or link it." : "Swipe an exercise's name left to remove it, right to swap or link it."
         case .sets: return "Swipe a set left to delete it, right to skip or duplicate it."
         case .reps: return "Hold a reps box to set a target or a range."
         case .weight: return "Hold a weight to make it fixed or a percentage."
@@ -49,6 +50,8 @@ struct GestureHintRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     let hints: [GestureHint]
+    /// True in a workout, where an exercise's swipe right also skips.
+    var workout = false
     var body: some View {
         // Swipes are shown by motion; their lines are for when motion is off or not seen.
         let hint = store.nextHint(among: reduceMotion || voiceOver ? hints : hints.filter { !$0.isSwipe })
@@ -56,7 +59,7 @@ struct GestureHintRow: View {
             if let hint {
                 HStack(spacing: 10) {
                     Image(systemName: hint.symbol).foregroundStyle(palette.action).frame(width: 22).accessibilityHidden(true)
-                    Text(hint.text).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(hint.text(workout: workout)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     // Drawn in its 36 points; the hit area is 44.
                     Button { store.learn(hint) } label: {

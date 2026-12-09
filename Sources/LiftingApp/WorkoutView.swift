@@ -34,7 +34,7 @@ struct WorkoutView: View {
                         if session.pausedAt != nil {
                             Button { store.pauseWorkout(false) } label: { Label("Resume Workout", systemImage: "play.fill") }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.unpause")
                         }
-                        if !session.exercises.isEmpty { GestureHintRow(hints: GestureHint.workout(lifts: session.exercises.contains { $0.mode != .cardio })) }
+                        if !session.exercises.isEmpty { GestureHintRow(hints: GestureHint.workout(lifts: session.exercises.contains { $0.mode != .cardio }), workout: true) }
                         ForEach(session.exercises) { exercise in WorkoutExerciseCard(exerciseID: exercise.id, reordering: reordering).id(exercise.id) }
                         Button { adding = true } label: { Label("Add Exercise", systemImage: "plus") }.buttonStyle(FieldButtonStyle()).padding(.top, 4)
                     }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24).readableWidth()
@@ -409,8 +409,11 @@ struct WorkoutExerciseCard: View {
                          accessibilityValue: "\(item.collapsed == true ? "Collapsed" : "Expanded"), \(done) of \(total) sets" + (passed > 0 ? ", \(passed) skipped" : ""),
                          remove: { store.removeExercise(exerciseID) }, swap: logged ? nil : { sheet = .substitute },
                          linking: linking(item, above: exercises.prefix { $0.id != exerciseID }.last),
+                         skipping: skipping(item), struck: item.isSkipped,
                          identifier: "workout.\(exerciseID)") {
-                if completed { Image(systemName: "checkmark.circle.fill").font(.system(size: min(doneSize, 30))).foregroundStyle(palette.completed).transition(.scale.combined(with: .opacity)) }
+                // Skipped whole, it shows the forward glyph a skipped set does; with anything logged, its check.
+                if item.isSkipped { Image(systemName: "forward.fill").font(.system(size: min(statusSize, 20), weight: .semibold)).foregroundStyle(.secondary).transition(.scale.combined(with: .opacity)) }
+                else if completed { Image(systemName: "checkmark.circle.fill").font(.system(size: min(doneSize, 30))).foregroundStyle(palette.completed).transition(.scale.combined(with: .opacity)) }
                 else { Text("\(done) of \(total)").font(.system(size: min(statusSize, 20), weight: .medium).monospacedDigit()).foregroundStyle(.secondary).contentTransition(.numericText()) }
             } menu: { menuItems(item) } content: {
                 ExerciseInfoRow(exerciseID: item.exerciseID, swap: { id in store.perform { try $0.substitute(sessionExerciseID: exerciseID, with: id, future: false) } }, swapDisabled: logged,
@@ -456,6 +459,15 @@ struct WorkoutExerciseCard: View {
         }
         guard let above else { return nil }
         return SwipeAction(title: "Link \(item.name) with \(above.name)", symbol: "link", label: "Link", role: .technique) { store.linkToAbove(exerciseID) }
+    }
+    /// The header's outer swipe-right action, which a long swipe runs: Skip while a set is still to do, which skips
+    /// every such set, keeps the logged ones, and closes the card; Restore once the sets left are all skipped.
+    private func skipping(_ item: SessionExercise) -> SwipeAction? {
+        if item.sets.contains(where: \.isPending) {
+            return SwipeAction(title: "Skip \(item.name)", symbol: "forward.fill", label: "Skip", neutral: true) { store.skipExercise(exerciseID) }
+        }
+        guard item.sets.contains(where: \.isSkipped) else { return nil }
+        return SwipeAction(title: "Restore \(item.name)", symbol: "arrow.uturn.backward", label: "Restore", neutral: true) { store.restoreExercise(exerciseID) }
     }
     @ViewBuilder private func menuItems(_ item: SessionExercise) -> some View {
         // With every set logged there is nothing left to swap.
