@@ -161,7 +161,7 @@ struct ExerciseInfoRow: View {
     }
     /// A part of the row that takes a still hold for the setup editor, where there is one.
     @ViewBuilder private func held<V: View>(_ view: V) -> some View {
-        if let editSetup { view.longPress("Edit Setup", perform: editSetup) } else { view }
+        if let editSetup { view.longPress("Edit Setup", teaches: .setup, perform: editSetup) } else { view }
     }
 }
 

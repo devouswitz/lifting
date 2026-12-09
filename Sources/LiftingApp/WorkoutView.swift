@@ -445,7 +445,7 @@ struct WorkoutExerciseCard: View {
                     .overlay {
                         if !item.notes.isEmpty, !noteFocused {
                             Color.clear.contentShape(Rectangle()).onTapGesture { noteFocus += 1 }
-                                .longPress("Pin Note") { store.pinNote(exerciseID) }.accessibilityHidden(true)
+                                .longPress("Pin Note", teaches: .note) { store.pinNote(exerciseID) }.accessibilityHidden(true)
                         }
                     }
                     .accessibilityAction(named: "Pin Note") { store.pinNote(exerciseID) }
@@ -455,7 +455,7 @@ struct WorkoutExerciseCard: View {
                         Label(last, systemImage: "clock.arrow.circlepath").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).padding(.vertical, 7).contentShape(Rectangle())
                     }.buttonStyle(.plain).padding(.vertical, -7) // A 44-point hit area that takes the line's 30 points.
-                        .longPress("Pin Note") { store.pinNote(exerciseID, text: last) }
+                        .longPress("Pin Note", teaches: .note) { store.pinNote(exerciseID, text: last) }
                         .accessibilityLabel("Last time's note: \(last)").accessibilityHint("Copies it into today's note")
                         .accessibilityIdentifier("workout.\(exerciseID).lastNote")
                 }

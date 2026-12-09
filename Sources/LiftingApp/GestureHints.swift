@@ -6,7 +6,7 @@ import LiftingCore
 /// motion instead: the row slides open and shut (`SwipeToDelete.lesson`). With Reduce Motion or VoiceOver on,
 /// where that motion is not shown or not seen, a swipe has a line like the holds.
 enum GestureHint: String, CaseIterable {
-    case swipe, sets, reps, weight, badge, quick, rest
+    case swipe, sets, reps, weight, badge, quick, rest, note, setup
     /// A workout's exercises can also be skipped; a day's cannot.
     func text(workout: Bool) -> String {
         switch self {
@@ -17,14 +17,17 @@ enum GestureHint: String, CaseIterable {
         case .badge: return "Hold a set's number for its details."
         case .quick: return "Hold a button beside Add Set to change it."
         case .rest: return "Hold Rest for warm-up and missed-target rest."
+        case .note: return "Hold a note to pin it to this day."
+        case .setup: return "Hold the weight beside Rest to write an exercise's setup."
         }
     }
     var isSwipe: Bool { self == .swipe || self == .sets }
     var symbol: String { isSwipe ? "hand.draw" : "hand.tap" }
     /// The gestures a workout has, in the order they are taught. Cardio has no weights, reps, or quick-add buttons.
-    static func workout(lifts: Bool) -> [GestureHint] { lifts ? allCases : [.swipe, .sets, .badge, .rest] }
-    /// A day sets rep targets with a tap, so it has no hold on reps, and a swipe on its sets only deletes.
-    static func day(lifts: Bool) -> [GestureHint] { workout(lifts: lifts).filter { $0 != .reps && $0 != .sets } }
+    static func workout(lifts: Bool) -> [GestureHint] { lifts ? allCases : [.swipe, .sets, .badge, .rest, .note, .setup] }
+    /// A day sets rep targets with a tap, so it has no hold on reps, and a swipe on its sets only deletes. Its note
+    /// field is the pinned note itself, so there is nothing to pin.
+    static func day(lifts: Bool) -> [GestureHint] { workout(lifts: lifts).filter { $0 != .reps && $0 != .sets && $0 != .note } }
 }
 
 extension AppStore {
