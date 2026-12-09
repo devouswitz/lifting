@@ -7,11 +7,11 @@ import LiftingCore
 /// where that motion is not shown or not seen, a swipe has a line like the holds.
 enum GestureHint: String, CaseIterable {
     case swipe, sets, reps, weight, badge, quick, rest, note, setup
-    /// A workout's exercises can also be skipped; a day's cannot.
+    /// A workout's sets can also be skipped; a day's cannot.
     func text(workout: Bool) -> String {
         switch self {
-        case .swipe: return workout ? "Swipe an exercise's name left to remove it, right to skip, swap or link it." : "Swipe an exercise's name left to remove it, right to swap or link it."
-        case .sets: return "Swipe a set left to delete it, right to skip or duplicate it."
+        case .swipe: return "Swipe an exercise's name left to remove it, right to swap or link it."
+        case .sets: return workout ? "Swipe a set left to delete it, right to skip or duplicate it." : "Swipe a set left to delete it, right to duplicate it."
         case .reps: return "Hold a reps box to set a target or a range."
         case .weight: return "Hold a weight to make it fixed or a percentage."
         case .badge: return "Hold a set's number for its details."
@@ -53,7 +53,7 @@ struct GestureHintRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     let hints: [GestureHint]
-    /// True in a workout, where an exercise's swipe right also skips.
+    /// True in a workout, where a set's swipe right also skips.
     var workout = false
     var body: some View {
         // Swipes are shown by motion; their lines are for when motion is off or not seen.

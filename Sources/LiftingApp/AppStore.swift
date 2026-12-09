@@ -330,19 +330,6 @@ final class AppStore: ObservableObject {
         let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
         withAnimation(.snappy) { _ = undoable("Restored set \(label)", feel: .light) { $0.restoreSessionSet(exerciseID: exerciseID, setID: setID) } }
     }
-    /// Skips every set of an exercise still to do, keeps the logged ones, and closes its card; if it was the open
-    /// one, the next exercise with a set left opens and is scrolled to. The undo pill puts all of it back.
-    func skipExercise(_ id: UUID) {
-        guard let name = data.activeSession?.exercises.first(where: { $0.id == id })?.name else { return }
-        let open = data.activeSession?.exercises.first { $0.collapsed != true }?.id
-        withAnimation(.snappy) { _ = undoable("Skipped \(name)", feel: .light) { $0.skipSessionExercise(id) } }
-        if let next = data.activeSession?.exercises.first(where: { $0.collapsed != true })?.id, next != open { autoFocusedExerciseID = next; autoFocusRevision += 1 }
-    }
-    /// Makes an exercise's skipped sets ones to do again; the undo pill skips them again.
-    func restoreExercise(_ id: UUID) {
-        guard let name = data.activeSession?.exercises.first(where: { $0.id == id })?.name else { return }
-        withAnimation(.snappy) { _ = undoable("Restored \(name)", feel: .light) { $0.restoreSessionExercise(id) } }
-    }
     /// Opens an exercise that has a set to do again after an undo, when no card is open: finishing it had closed it.
     private func reopen(_ exerciseID: UUID) {
         guard let session = data.activeSession, let item = session.exercises.first(where: { $0.id == exerciseID }),
