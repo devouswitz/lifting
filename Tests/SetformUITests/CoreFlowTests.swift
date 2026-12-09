@@ -36,10 +36,16 @@ final class CoreFlowTests: XCTestCase {
         let target = first.isHittable ? first : matches(text).allElementsBoundByIndex.prefix(8).first { $0.isHittable } ?? first
         target.tap()
     }
-    /// Drags sideways from the middle of an element by a number of points: a swipe that stops, not a flick.
-    private func drag(_ element: XCUIElement, by distance: CGFloat) {
-        let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    /// Drags sideways from an element by a number of points: a swipe that stops, not a flick. It starts at the
+    /// element's middle, or `from` of the way across it, for a long swipe that would otherwise leave the screen.
+    private func drag(_ element: XCUIElement, by distance: CGFloat, from: CGFloat = 0.5) {
+        let start = element.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: distance, dy: 0)))
+    }
+    /// A set's control in the workout, by the end of its identifier ("complete", "restore", "weight"). A hint
+    /// line's identifier can end the same way, so the match is to identifiers that start "workout.".
+    private func setCell(_ suffix: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'workout.' AND identifier ENDSWITH %@", "." + suffix)).firstMatch
     }
     private func startWorkout(collapsed: Bool = true) {
         tap("train.start")
@@ -203,9 +209,52 @@ final class CoreFlowTests: XCTestCase {
         expect("Warm-up, set W3")
         tap("notice.undo")
         expect("0 of 19")
-        // A long swipe right duplicates outright.
+        // On a logged set the strip holds Duplicate alone, and a long swipe right duplicates outright.
+        tap(".complete")
+        expect("1 of 19")
         drag(expect("change set type"), by: 270)
-        expect("0 of 20")
+        expect("1 of 20")
+    }
+
+    func testLongSwipeRightSkipsASetAndItsGlyphRestoresIt() {
+        launch()
+        startWorkout(collapsed: false)
+        // Bench press opens the day with six sets. A long swipe right skips the first: it leaves both counts.
+        let header = expect("Collapse Bench press")
+        drag(expect("change set type"), by: 270)
+        expect("Skipped set W1")
+        expect("0 of 18")
+        expectValue(header, "Expanded, 0 of 5 sets, 1 skipped")
+        XCTAssertTrue(setCell("restore").waitForExistence(timeout: 5), "Expected the skipped set to show its glyph")
+        // Undo, from the pill, makes it a set to do again.
+        tap("notice.undo")
+        expect("0 of 19")
+        XCTAssertTrue(setCell("restore").waitForNonExistence(timeout: 5))
+
+        // A short swipe right names both actions; Skip skips, and the strip then offers Restore in its place.
+        drag(expect("change set type"), by: 110)
+        expect("Duplicate set")
+        tap("Skip set")
+        expect("0 of 18")
+        drag(expect("change set type"), by: 110)
+        XCTAssertFalse(element("Skip set").exists, "Expected Restore in Skip's place on a skipped set")
+        tap("Restore set")
+        expect("Restored set W1")
+        expect("0 of 19")
+        expectValue(header, "Expanded, 0 of 6 sets")
+
+        // Skipped again, the glyph where the check was restores it with a tap.
+        drag(expect("change set type"), by: 270)
+        expect("0 of 18")
+        setCell("restore").tap()
+        expect("0 of 19")
+        XCTAssertTrue(setCell("restore").waitForNonExistence(timeout: 5))
+
+        // With every other set logged, a skipped set counts as done: the exercise is finished and closes.
+        drag(expect("change set type"), by: 270)
+        for _ in 0..<5 { tap("Complete w") }
+        expect("5 of 18")
+        expectValue(expect("Expand Bench press"), "Collapsed, 5 of 5 sets, 1 skipped")
     }
 
     func testCheckingASetWithNoWeightAsksForTheWeightFirst() {

@@ -456,10 +456,12 @@ struct SessionDetail: View {
 
     private func setRow(_ set: LoggedSet, mode: ExerciseMode, unit: WeightUnit) -> some View {
         HStack(alignment: .top) {
-            Image(systemName: set.completedAt == nil ? "minus.circle" : "checkmark.circle.fill")
+            // A set not done reads as skipped: the forward glyph, and its values struck through.
+            Image(systemName: set.completedAt == nil ? "forward.circle" : "checkmark.circle.fill")
                 .foregroundStyle(set.completedAt == nil ? Color.secondary : palette.completed)
             VStack(alignment: .leading, spacing: 4) {
                 Text(loggedSetSummary(set, mode: mode, unit: unit)).monospacedDigit()
+                    .strikethrough(set.completedAt == nil).foregroundStyle(set.completedAt == nil ? .secondary : .primary)
                 if set.plan.kind != .working || set.plan.customTypeID != nil { Text(palette.title(set.plan)).font(.caption).foregroundStyle(palette.color(for: set.plan)) }
             }
         }
@@ -497,15 +499,19 @@ private struct HistorySetTable: View {
             ForEach(Array(sets.enumerated()), id: \.element.id) { index, set in
                 HStack(spacing: 12) {
                     HStack(spacing: 4) {
-                        Image(systemName: set.completedAt == nil ? "minus" : "checkmark").font(.caption2.weight(.semibold))
+                        // A set not done stays in its place, struck through, with the glyph skipped days use.
+                        Image(systemName: set.completedAt == nil ? "forward.fill" : "checkmark").font(.caption2.weight(.semibold))
                             .foregroundStyle(set.completedAt == nil ? Color.secondary : palette.completed)
                         SetBadge(text: setBadge(sets.map(\.plan), index: index, types: palette.setTypes), plan: set.plan)
                         if records.contains(set.id) { Image(systemName: "star.fill").font(.caption2).foregroundStyle(palette.best) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    ForEach(columns) { column in Text(column.value(set, mode: mode, unit: unit) ?? "-").frame(maxWidth: .infinity, alignment: .trailing) }
-                }.font(.subheadline).monospacedDigit().padding(.vertical, 6).opacity(set.completedAt == nil ? 0.5 : 1)
+                    ForEach(columns) { column in
+                        Text(column.value(set, mode: mode, unit: unit) ?? "-").strikethrough(set.completedAt == nil)
+                            .foregroundStyle(set.completedAt == nil ? .secondary : .primary).frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }.font(.subheadline).monospacedDigit().padding(.vertical, 6)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(palette.title(set.plan)) set \(setBadge(sets.map(\.plan), index: index, types: palette.setTypes)), \(set.completedAt == nil ? "not completed" : "completed"), \(loggedSetSummary(set, mode: mode, unit: unit))\(records.contains(set.id) ? ", record" : "")")
+                    .accessibilityLabel("\(palette.title(set.plan)) set \(setBadge(sets.map(\.plan), index: index, types: palette.setTypes)), \(set.completedAt == nil ? "skipped" : "completed"), \(loggedSetSummary(set, mode: mode, unit: unit))\(records.contains(set.id) ? ", record" : "")")
                 if index < sets.count - 1 { Divider().opacity(0.5) }
             }
         }
@@ -550,7 +556,8 @@ struct LoggedSetEditor: View {
                 ForEach(SetKind.allCases) { Text($0.title).tag(SetTypeChoice.kind($0)) }
                 ForEach(palette.setTypes) { Text($0.name).tag(SetTypeChoice.custom($0.id)) }
             }
-            Toggle("Completed", isOn: Binding(get: { set.completedAt != nil }, set: { set.completedAt = $0 ? completedAt : nil }))
+            // A set in a saved workout is done or skipped.
+            Toggle("Completed", isOn: Binding(get: { set.completedAt != nil }, set: { set.completedAt = $0 ? completedAt : nil; set.skipped = $0 ? nil : true }))
             if !cardio || set.weight != nil {
                 NumberRow(mode == .bodyweight ? "Added Weight (+\(unit.rawValue))" : "Weight (\(unit.rawValue))", value: $set.weight, factor: unit.kilograms(1), signed: mode == .bodyweight)
             }

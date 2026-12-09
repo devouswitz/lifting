@@ -215,8 +215,9 @@ final class AppStore: ObservableObject {
 
     /// Makes a change to the running workout that the undo pill can take back. Undo restores the sets, their order,
     /// and the rest timer with its start as they were (`TrainingData.undoSessionChange`). Returns false when the
-    /// change failed. A change that left the workout as it was offers nothing to undo.
-    @discardableResult func undoable(_ text: String, feel: Haptic? = nil, _ change: (inout TrainingData) throws -> Void) -> Bool {
+    /// change failed. A change that left the workout as it was offers nothing to undo. `undone` runs after the
+    /// change has been taken back.
+    @discardableResult func undoable(_ text: String, feel: Haptic? = nil, undone: (() -> Void)? = nil, _ change: (inout TrainingData) throws -> Void) -> Bool {
         guard let before = data.activeSession else { return false }
         let restBefore = data.restDeadline, startBefore = restStartedAt
         guard perform(change) else { return false }
@@ -235,6 +236,7 @@ final class AppStore: ObservableObject {
             if let back = before.exercises.first(where: { item in !after.exercises.contains { $0.id == item.id } }) {
                 self.autoFocusedExerciseID = back.id; self.autoFocusRevision += 1
             }
+            undone?()
         }
         return true
     }
@@ -245,10 +247,10 @@ final class AppStore: ObservableObject {
         withAnimation(.snappy) { _ = undoable("Removed \(name)") { $0.removeSessionExercise(id) } }
     }
     /// Copies last time's values into one set still to do, or, given no set, into every such set of the exercise.
-    /// A logged set is never overwritten. The undo pill puts the sets back as they were.
+    /// A logged set is never overwritten and a skipped one is left alone. The undo pill puts the sets back as they were.
     func fillFromPrevious(_ exerciseID: UUID, setID: UUID? = nil) {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }) else { return }
-        let previous = Dictionary(item.sets.filter { $0.completedAt == nil && (setID == nil || $0.id == setID) }
+        let previous = Dictionary(item.sets.filter { $0.isPending && (setID == nil || $0.id == setID) }
             .compactMap { set in previousSet(set, in: item).map { (set.id, $0) } }, uniquingKeysWith: { first, _ in first })
         guard !previous.isEmpty else { return }
         withAnimation(.snappy) { _ = undoable("Filled from Previous", feel: .light) { try $0.fillSessionSets(exerciseID: exerciseID, from: previous) } }
@@ -275,6 +277,29 @@ final class AppStore: ObservableObject {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
         let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
         undoable("Deleted set \(label)") { $0.removeSessionSet(exerciseID: exerciseID, setID: setID) }
+    }
+    /// Passes over a set still to do: it stays in its place, struck through, and leaves the counts. No rest starts
+    /// and a running one keeps going. The undo pill makes it a set to do again, and reopens its exercise if
+    /// skipping its last set closed it.
+    func skipSet(_ exerciseID: UUID, _ setID: UUID) {
+        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
+        let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
+        withAnimation(.snappy) {
+            _ = undoable("Skipped set \(label)", feel: .light, undone: { [weak self] in self?.reopen(exerciseID) }) { $0.skipSessionSet(exerciseID: exerciseID, setID: setID) }
+        }
+    }
+    /// Makes a skipped set one to do again; the undo pill skips it again.
+    func restoreSet(_ exerciseID: UUID, _ setID: UUID) {
+        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
+        let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
+        withAnimation(.snappy) { _ = undoable("Restored set \(label)", feel: .light) { $0.restoreSessionSet(exerciseID: exerciseID, setID: setID) } }
+    }
+    /// Opens an exercise that has a set to do again after an undo, when no card is open: finishing it had closed it.
+    private func reopen(_ exerciseID: UUID) {
+        guard let session = data.activeSession, let item = session.exercises.first(where: { $0.id == exerciseID }),
+              item.collapsed == true, item.sets.contains(where: \.isPending) else { return }
+        perform { $0.setExerciseExpanded(exerciseID, expanded: true, focus: true) }
+        autoFocusedExerciseID = exerciseID; autoFocusRevision += 1
     }
 
     func start(_ routine: Routine) { perform { try $0.start(routineID: routine.id) }; if data.activeSession != nil { closingSession = nil; workoutPresented = true } }
@@ -318,18 +343,19 @@ final class AppStore: ObservableObject {
     func editSet(_ exerciseID: UUID, _ setID: UUID, _ change: (inout LoggedSet) -> Void) {
         editExercise(exerciseID) { e in if let i = e.sets.firstIndex(where: { $0.id == setID }) { change(&e.sets[i]) } }
     }
-    /// Completes a pending set once it has a rep count, or will take one when checked, as confirming reps on the keypad does.
+    /// Completes a set still to do once it has a rep count, or will take one when checked, as confirming reps on the keypad does.
+    /// A skipped set stays skipped.
     /// A set that still needs a weight is not logged; its weight keypad is returned to go on to, and confirming that logs it.
     @discardableResult func completeIfLogged(_ exerciseID: UUID, _ setID: UUID) -> NumericEdit? {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let set = item.sets.first(where: { $0.id == setID }),
-              set.completedAt == nil, set.reps != nil || fillCount(set, in: item) != nil else { return nil }
+              set.isPending, set.reps != nil || fillCount(set, in: item) != nil else { return nil }
         if let weight = weightBeforeLogging(exerciseID: exerciseID, setID: setID) { return weight }
         toggle(exerciseID, setID)
         return nil
     }
     /// The count a pending range or AMRAP set will be logged with when checked, when Settings fills one.
     func fillCount(_ set: LoggedSet, in item: SessionExercise) -> Int? {
-        guard data.settings.fillsRepsOnCheck, set.completedAt == nil else { return nil }
+        guard data.settings.fillsRepsOnCheck, set.isPending else { return nil }
         return set.filledReps(previous: previousSet(set, in: item))
     }
     /// The set logged last, the rest that was running before it, and the count the check filled in, so undoing

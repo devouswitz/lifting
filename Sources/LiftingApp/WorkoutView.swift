@@ -392,7 +392,9 @@ struct WorkoutExerciseCard: View {
     var body: some View {
         if let item {
             let exercises = store.workoutSession?.exercises ?? []
-            let done = item.sets.filter { $0.completedAt != nil }.count
+            // Skipped sets leave the count: three done and one skipped reads 3 of 3.
+            let done = item.sets.filter { $0.completedAt != nil }.count, total = item.sets.filter { !$0.isSkipped }.count
+            let passed = item.sets.count - total
             ExerciseCard(name: item.name, link: linkText, summary: compactSummary(item), expanded: item.collapsed != true,
                          toggle: {
                              let opening = item.collapsed == true
@@ -404,14 +406,14 @@ struct WorkoutExerciseCard: View {
                          order: CardOrder(id: exerciseID, canMoveUp: exercises.first?.id != exerciseID, canMoveDown: exercises.last?.id != exerciseID, reordering: reordering) { offset in
                              store.perform { $0.moveSessionExercise(exerciseID, offset: offset) }
                          },
-                         accessibilityValue: "\(item.collapsed == true ? "Collapsed" : "Expanded"), \(done) of \(item.sets.count) sets",
-                         remove: { store.removeExercise(exerciseID) }, swap: completed ? nil : { sheet = .substitute },
+                         accessibilityValue: "\(item.collapsed == true ? "Collapsed" : "Expanded"), \(done) of \(total) sets" + (passed > 0 ? ", \(passed) skipped" : ""),
+                         remove: { store.removeExercise(exerciseID) }, swap: logged ? nil : { sheet = .substitute },
                          linking: linking(item, above: exercises.prefix { $0.id != exerciseID }.last),
                          identifier: "workout.\(exerciseID)") {
                 if completed { Image(systemName: "checkmark.circle.fill").font(.system(size: min(doneSize, 30))).foregroundStyle(palette.completed).transition(.scale.combined(with: .opacity)) }
-                else { Text("\(done) of \(item.sets.count)").font(.system(size: min(statusSize, 20), weight: .medium).monospacedDigit()).foregroundStyle(.secondary).contentTransition(.numericText()) }
+                else { Text("\(done) of \(total)").font(.system(size: min(statusSize, 20), weight: .medium).monospacedDigit()).foregroundStyle(.secondary).contentTransition(.numericText()) }
             } menu: { menuItems(item) } content: {
-                ExerciseInfoRow(exerciseID: item.exerciseID, swap: { id in store.perform { try $0.substitute(sessionExerciseID: exerciseID, with: id, future: false) } }, swapDisabled: completed,
+                ExerciseInfoRow(exerciseID: item.exerciseID, swap: { id in store.perform { try $0.substitute(sessionExerciseID: exerciseID, with: id, future: false) } }, swapDisabled: logged,
                                 load: workingLoadSummary(item.sets.map(\.plan), weights: item.sets.map(\.weight), mode: item.mode, unit: store.data.unit(for: item.exerciseID)), rest: item.restSeconds,
                                 warmupRest: item.sets.contains { $0.plan.kind == .warmup } ? item.warmupRestSeconds ?? store.data.settings.warmupRestDefault : nil,
                                 editRest: { sheet = .keypad(.rest(item.restSeconds, context: item.name) { seconds in editItem { $0.restSeconds = seconds } }) },
@@ -457,7 +459,7 @@ struct WorkoutExerciseCard: View {
     }
     @ViewBuilder private func menuItems(_ item: SessionExercise) -> some View {
         // With every set logged there is nothing left to swap.
-        Button("Swap Exercise", systemImage: "arrow.triangle.2.circlepath") { sheet = .substitute }.disabled(completed).accessibilityIdentifier("workout.\(item.id).substitute")
+        Button("Swap Exercise", systemImage: "arrow.triangle.2.circlepath") { sheet = .substitute }.disabled(logged).accessibilityIdentifier("workout.\(item.id).substitute")
         Button("Superset / Circuit", systemImage: "link") { sheet = .link }
         Divider()
         // One row for warm-ups: the sheet opens on the warm-ups applied last, ready to apply.
@@ -525,7 +527,7 @@ struct WorkoutExerciseCard: View {
                 HStack(spacing: 6) {
                     Text("Set").frame(width: 44)
                     // Tapping the heading fills every set still to do from last time.
-                    let fills = item.sets.contains { $0.completedAt == nil && store.previousSet($0, in: item) != nil }
+                    let fills = item.sets.contains { $0.isPending && store.previousSet($0, in: item) != nil }
                     Button { store.fillFromPrevious(exerciseID) } label: {
                         Text("Previous").foregroundStyle(fills ? palette.action : Color.secondary).frame(width: 64).padding(.vertical, 14).contentShape(Rectangle())
                     }.buttonStyle(.plain).padding(.vertical, -14).disabled(!fills)
@@ -564,7 +566,10 @@ struct WorkoutExerciseCard: View {
             data.setExerciseExpanded(exerciseID, expanded: true, focus: true)
         }
     }
-    var completed: Bool { guard let item else { return false }; return !item.sets.isEmpty && item.sets.allSatisfy { $0.completedAt != nil } }
+    /// Every set is done or skipped: the exercise gets its check and closes.
+    var completed: Bool { item?.isSettled ?? false }
+    /// Every set is logged, so there is nothing left to swap.
+    var logged: Bool { guard let item else { return false }; return !item.sets.isEmpty && item.sets.allSatisfy { $0.completedAt != nil } }
     var autoCollapseReady: Bool {
         completed && item?.collapsed != true && item?.keepExpanded != true && sheet == nil && !noteFocused && store.data.settings.collapsesCompletedExercises
     }
@@ -598,7 +603,7 @@ struct CardioTimer: View {
                 }.buttonStyle(.bordered).accessibilityIdentifier("workout.\(exerciseID).timerStart")
                 if item.timerStartedAt != nil || item.timerElapsed > 0 {
                     Button("Log time") {
-                        guard let set = item.sets.first(where: { $0.completedAt == nil }) else { return }
+                        guard let set = item.sets.first(where: \.isPending) else { return }
                         let elapsed = item.timerElapsed + (item.timerStartedAt.map { Date().timeIntervalSince($0) } ?? 0)
                         store.editSet(exerciseID, set.id) { $0.seconds = elapsed }
                         store.toggle(exerciseID, set.id)

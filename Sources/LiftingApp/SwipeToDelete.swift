@@ -9,6 +9,8 @@ struct SwipeAction {
     /// The word under the icon. Every action a swipe right reveals has one, so nothing on that side is unnamed.
     var label: String? = nil
     var role: ColorRole = .action
+    /// Drawn in grey, as Train's Skip is: skipping and restoring belong to no color role.
+    var neutral = false
     let run: () -> Void
 }
 
@@ -45,7 +47,9 @@ struct SwipeToDelete<Content: View>: View {
     private var open: CGFloat { secondary == nil ? slot : slot * 2 }
     private var full: CGFloat { max(open + 44, min(220, width * 0.6)) }
     private var leadingOpen: CGFloat { slot * CGFloat(leading.count) }
-    private var leadingFull: CGFloat { max(leadingOpen + 44, min(220, width * 0.6)) }
+    /// A thumb's reach on any phone: with three actions the strip is nearly the row's width, so the point of no
+    /// return never lies past about three quarters of the row.
+    private var leadingFull: CGFloat { max(min(leadingOpen + 44, width * 0.72), min(220, width * 0.6)) }
 
     var body: some View {
         content
@@ -109,8 +113,8 @@ struct SwipeToDelete<Content: View>: View {
             Image(systemName: item.symbol).font(.system(size: 16, weight: .semibold))
             if let label = item.label { Text(label).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7) }
         }
-        .foregroundStyle(palette.on(item.role)).padding(.horizontal, 4)
-        .frame(width: width).frame(maxHeight: .infinity).background(palette.color(item.role))
+        .foregroundStyle(item.neutral ? Color.white : palette.on(item.role)).padding(.horizontal, 4)
+        .frame(width: width).frame(maxHeight: .infinity).background(item.neutral ? Color.gray : palette.color(item.role))
     }
 
     /// The first direction decides, so a scroll never nudges the row sideways.

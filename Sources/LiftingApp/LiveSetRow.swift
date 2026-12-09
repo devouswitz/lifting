@@ -24,11 +24,15 @@ struct LiveSetRow: View {
             let columns = SetTableColumns(item: item)
             let unit = store.data.unit(for: item.exerciseID)
             let previous = self.previous
-            // Right: Duplicate, named on the strip, and a long swipe duplicates outright. Left: Delete. A logged set is
-            // never deleted by a long swipe alone: the swipe stops at Delete and waits for a tap.
+            // Right: Skip at the outer edge and Duplicate inside, each named on the strip; a long swipe skips outright.
+            // A skipped set offers Restore in Skip's place, and a logged set Duplicate alone. Left: Delete. A logged
+            // set is never deleted by a long swipe alone: the swipe stops at Delete and waits for a tap.
             // An exercise's first set shows its swipes once, by sliding open and shut, after the exercise's name has.
             let teaches = index == 0 && !reduceMotion && !voiceOver && store.teachesSwipe(.sets)
-            SwipeToDelete(used: { store.learn(.sets) }, leading: [SwipeAction(title: "Duplicate set", symbol: "plus.square.on.square", label: "Duplicate", run: duplicate)], leadingCommits: true,
+            let copying = SwipeAction(title: "Duplicate set", symbol: "plus.square.on.square", label: "Duplicate", run: duplicate)
+            let skipping = set.isSkipped ? SwipeAction(title: "Restore set", symbol: "arrow.uturn.backward", label: "Restore", neutral: true, run: restore)
+                : set.isPending ? SwipeAction(title: "Skip set", symbol: "forward.fill", label: "Skip", neutral: true, run: skip) : nil
+            SwipeToDelete(used: { store.learn(.sets) }, leading: [skipping, copying].compactMap { $0 }, leadingCommits: true,
                           fullSwipe: set.completedAt == nil, lesson: teaches ? { store.learn(.sets) } : nil, action: removeSet) {
             VStack(alignment: .leading, spacing: 3) {
                 if typeSize.isAccessibilitySize {
@@ -101,7 +105,8 @@ struct LiveSetRow: View {
     /// on a logged set it only reads, so a tap never overwrites what was logged.
     @ViewBuilder private func copyPrevious(_ previous: LoggedSet, item: SessionExercise, unit: WeightUnit, inline: Bool) -> some View {
         let summary = setText(previous, mode: item.mode, unit: unit, rpe: false)
-        let logged = set?.completedAt != nil
+        // Only a set still to do is filled; a logged or skipped one reads last time's set and takes no tap.
+        let logged = set?.isPending != true
         if inline {
             // The column header names the unit, so the column leaves it out.
             let text = Text(setText(previous, mode: item.mode, unit: unit, rpe: false, unitLabel: false)).font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(width: 64, height: 44)
@@ -140,13 +145,16 @@ struct LiveSetRow: View {
     private func check(_ set: LoggedSet, item: SessionExercise, large: Bool) -> some View {
         let record = store.recordKind(set)
         let done = set.completedAt != nil
+        // A skipped set shows the forward glyph skipped days use where the check was; tapping it restores the set.
+        let skipped = set.isSkipped
         return Button {
+            if skipped { restore() }
             // A weighted lift is never logged without a weight: the check asks for it first.
-            if let weight = store.weightBeforeLogging(exerciseID: exerciseID, setID: setID) { present(.keypad(weight)) }
+            else if let weight = store.weightBeforeLogging(exerciseID: exerciseID, setID: setID) { present(.keypad(weight)) }
             else { withAnimation(.snappy(duration: 0.25)) { store.toggle(exerciseID, setID) } }
         } label: {
-            Image(systemName: "checkmark").font(.system(size: large ? 24 : 14, weight: .bold)).symbolEffect(.bounce, value: done)
-                .foregroundStyle(done ? palette.on(.completed) : Color.secondary.opacity(0.5))
+            Image(systemName: skipped ? "forward.fill" : "checkmark").font(.system(size: large ? 24 : 14, weight: .bold)).symbolEffect(.bounce, value: done)
+                .foregroundStyle(done ? palette.on(.completed) : skipped ? Color.secondary : Color.secondary.opacity(0.5))
                 .frame(width: large ? 56 : 32, height: large ? 56 : 32)
                 .background(done ? palette.completed : palette.field, in: RoundedRectangle(cornerRadius: large ? 12 : 8, style: .continuous))
                 // A record so far, starred as History will star it: filled for weight or estimated 1RM, outlined for reps.
@@ -158,21 +166,26 @@ struct LiveSetRow: View {
                     }
                 }
                 .frame(width: large ? 60 : 44, height: large ? 60 : 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel("\(done ? "Undo" : "Complete") \(palette.title(set.plan).lowercased()) set \(setLabel(item))")
-            .accessibilityValue(record == nil ? "" : record == .reps ? "Reps record" : "Record").accessibilityIdentifier("workout.\(exerciseID).\(setID).complete")
+        }.buttonStyle(.plain).accessibilityLabel("\(skipped ? "Restore" : done ? "Undo" : "Complete") \(palette.title(set.plan).lowercased()) set \(setLabel(item))")
+            .accessibilityValue(skipped ? "Skipped" : record == nil ? "" : record == .reps ? "Reps record" : "Record")
+            .accessibilityIdentifier("workout.\(exerciseID).\(setID).\(skipped ? "restore" : "complete")")
     }
     func cell(title: String, value: String?, field: SetField, labeled: Bool = false, placeholder: String? = nil, caption: String? = nil, spokenPlaceholder: String? = nil) -> some View {
         let set = self.set
         // Named as the badge and the checkmark name it: "Working set 1", not its place among the warm-ups.
         let name = set.flatMap { set in item.map { "\(palette.title(set.plan)) set \(setLabel($0))" } } ?? "Set \(index + 1)"
         let spoken = spokenPlaceholder ?? placeholder.map { "target \($0)" }
-        return SetValueCell(title: title, value: value ?? placeholder ?? "–", labeled: labeled, filled: set?.completedAt == nil,
-                            dimmed: value == nil || (field == .weight && set?.weightIsEdited != true && set?.completedAt == nil), caption: caption) { open(field) }
-            .accessibilityLabel("\(name), \(field.spokenTitle(mode: item?.mode)), \(value ?? "not set")\(spoken.map { ", \($0)" } ?? "")").accessibilityIdentifier("workout.\(exerciseID).\(setID).\(field.rawValue)")
+        let skipped = set?.isSkipped == true
+        return SetValueCell(title: title, value: value ?? placeholder ?? "–", labeled: labeled, filled: set?.isPending == true,
+                            dimmed: value == nil || (field == .weight && set?.weightIsEdited != true && set?.completedAt == nil), struck: skipped, caption: caption) { open(field) }
+            .accessibilityLabel("\(name), \(field.spokenTitle(mode: item?.mode)), \(value ?? "not set")\(spoken.map { ", \($0)" } ?? "")").accessibilityValue(skipped ? "Skipped" : "")
+            .accessibilityIdentifier("workout.\(exerciseID).\(setID).\(field.rawValue)")
     }
     func copy() { store.fillFromPrevious(exerciseID, setID: setID) }
     func removeSet() { store.removeSet(exerciseID, setID) }
     func duplicate() { store.duplicateSet(exerciseID, setID) }
+    func skip() { store.skipSet(exerciseID, setID) }
+    func restore() { store.restoreSet(exerciseID, setID) }
     func open(_ field: SetField) {
         if let edit = store.liveEdit(exerciseID: exerciseID, setID: setID, field: field) { present(.keypad(edit)) }
     }
@@ -237,7 +250,7 @@ extension AppStore {
               item.needsWeight(set), var edit = liveEdit(exerciseID: exerciseID, setID: setID, field: .weight) else { return nil }
         edit.confirm = { [weak self] in
             guard let self, let item = self.data.activeSession?.exercises.first(where: { $0.id == exerciseID }),
-                  let set = item.sets.first(where: { $0.id == setID }), set.completedAt == nil, !item.needsWeight(set) else { return nil }
+                  let set = item.sets.first(where: { $0.id == setID }), set.isPending, !item.needsWeight(set) else { return nil }
             self.toggle(exerciseID, setID)
             return nil
         }
@@ -253,8 +266,9 @@ extension AppStore {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }) else { return nil }
         return adjacentSetID(id, in: item, offset: 1, field: field).flatMap { liveEdit(exerciseID: exerciseID, setID: $0, field: field) }
     }
+    /// The set Previous Set or Next Set on a keypad moves to. Skipped sets are passed over.
     private func adjacentSetID(_ id: UUID, in item: SessionExercise, offset: Int, field: SetField) -> UUID? {
-        let ids = item.sets.filter { field != .percent || $0.plan.load == .percent }.map(\.id)
+        let ids = item.sets.filter { $0.id == id || (!$0.isSkipped && (field != .percent || $0.plan.load == .percent)) }.map(\.id)
         guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return nil }
         return ids[index + offset]
     }

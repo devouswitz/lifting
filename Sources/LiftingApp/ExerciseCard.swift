@@ -208,6 +208,8 @@ struct SetValueCell: View {
     var labeled = false
     var filled = true
     var dimmed = false
+    /// Struck through in the secondary color: the value of a skipped set.
+    var struck = false
     /// A small line under the value, such as a range target under the count it will log.
     var caption: String? = nil
     let action: () -> Void
@@ -216,7 +218,7 @@ struct SetValueCell: View {
             VStack(spacing: caption == nil ? 3 : 0) {
                 if labeled { Text(title).font(.caption2).foregroundStyle(.secondary) }
                 Text(value).font(labeled ? .title3.monospacedDigit() : .system(size: min(valueSize, 24), weight: .semibold).monospacedDigit())
-                    .foregroundStyle(dimmed ? .secondary : .primary).lineLimit(1).minimumScaleFactor(0.7)
+                    .foregroundStyle(dimmed || struck ? .secondary : .primary).strikethrough(struck).lineLimit(1).minimumScaleFactor(0.7)
                     // Digits roll when a value is filled in or put back, rather than switching.
                     .contentTransition(.numericText())
                 if let caption { Text(caption).font(.caption2).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7) }
