@@ -158,7 +158,10 @@ public extension TrainingData {
                 let sets = item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }
                 guard !sets.isEmpty else { continue }
                 let muscles = muscles(of: item, exercise: library[item.exerciseID])
-                let volume = sets.reduce(0.0) { $0 + (item.load(of: $1, bodyWeight: session.bodyWeight) ?? 0) * Double($1.reps ?? 0) }
+                // A bodyweight lift logged before any weigh-in is weighed at the first one, as the body weight ratio is,
+                // so its volume does not start from nothing at the first weigh-in.
+                let body = item.mode == .bodyweight ? ratioBodyWeight(session) : session.bodyWeight
+                let volume = sets.reduce(0.0) { $0 + (item.load(of: $1, bodyWeight: body) ?? 0) * Double($1.reps ?? 0) }
                 credits.append(MuscleCredit(date: session.startedAt, sessionID: session.id, exerciseID: item.exerciseID, primary: muscles.primary,
                                             secondary: muscles.secondary, sets: sets.count, reps: sets.compactMap(\.reps).reduce(0, +), volume: volume))
             }

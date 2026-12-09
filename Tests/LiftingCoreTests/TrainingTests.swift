@@ -3767,7 +3767,9 @@ final class TrainingTests: XCTestCase {
                 let primary = name(item.muscle ?? data.exercise(item.exerciseID)?.muscle ?? "Other")
                 var entry = result[primary] ?? MuscleSummary(name: primary)
                 entry.directSets += sets.count; entry.sessions.insert(session.id); entry.reps += sets.compactMap(\.reps).reduce(0, +)
-                entry.volume += sets.reduce(0) { $0 + (item.load(of: $1, bodyWeight: session.bodyWeight) ?? 0) * Double($1.reps ?? 0) }
+                // A bodyweight lift before any weigh-in is weighed at the first one.
+                let body = item.mode == .bodyweight ? data.ratioBodyWeight(session) : session.bodyWeight
+                entry.volume += sets.reduce(0) { $0 + (item.load(of: $1, bodyWeight: body) ?? 0) * Double($1.reps ?? 0) }
                 result[primary] = entry
                 for secondary in Set((item.secondaryMuscles ?? data.exercise(item.exerciseID)?.secondaryMuscles ?? []).map(name)) where secondary != primary {
                     var other = result[secondary] ?? MuscleSummary(name: secondary)
@@ -3817,6 +3819,25 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(buckets.first?.volume ?? 0, weekVolume, accuracy: 0.001)
         XCTAssertEqual(buckets.count, 2)
         XCTAssertTrue(buckets.last.map { $0.start <= until && until < $0.start.addingTimeInterval(7 * 86_400) } ?? false)
+    }
+
+    func testBodyweightVolumeBeforeTheFirstWeighInIsWeighedAtIt() throws {
+        // Pull-ups of 10 reps, then 10 with 10 kg added three days later. With no weigh-in the load is unknown.
+        var (data, _) = liftHistory([[(nil, 10, .working)], [(10, 10, .working)]], exercise: "Pull-up")
+        XCTAssertEqual(data.muscleCredits().map(\.volume), [0, 0])
+        // A weigh-in between the two is in effect for the second only; the first is weighed at it too, so the
+        // week before the first weigh-in does not read as no volume.
+        try data.saveBodyWeight(BodyWeightEntry(date: data.sessions[1].startedAt.addingTimeInterval(-3600), kilograms: 80))
+        XCTAssertNil(data.sessions[0].bodyWeight); XCTAssertEqual(data.sessions[1].bodyWeight, 80)
+        XCTAssertEqual(data.muscleCredits().map(\.volume), [800, 900])
+        XCTAssertEqual(data.muscleSummary().first { $0.name == "Back" }?.volume, 1700)
+        // A workout with its own weigh-in keeps it when an earlier one is logged later.
+        try data.saveBodyWeight(BodyWeightEntry(date: data.sessions[0].startedAt.addingTimeInterval(-86_400), kilograms: 70))
+        XCTAssertEqual(data.muscleCredits().map(\.volume), [700, 900])
+        // A lift with a bar is never given body weight.
+        var (bench, _) = liftHistory([[(100, 5, .working)]])
+        try bench.saveBodyWeight(BodyWeightEntry(date: bench.sessions[0].startedAt.addingTimeInterval(86_400), kilograms: 80))
+        XCTAssertEqual(bench.muscleCredits().map(\.volume), [500])
     }
 
     func testWeeklySetsDivideByTheWeeksTrainedAndCompareWithTheWeeksBefore() {
