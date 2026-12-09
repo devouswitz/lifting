@@ -88,6 +88,8 @@ struct MuscleAnalyticsView: View {
     // MARK: What is drawn
 
     private struct Row: Identifiable { let name: String; let value: Double; let previous: Double?; var id: String { name } }
+    /// One series' part of one period's bar.
+    private struct Segment: Identifiable { let id: Int; let period: Int; let start: Date; let inProgress: Bool; let series: String; let value: Double }
 
     /// Everything the screen draws, worked out once a pass, in the units shown.
     private struct Board {
@@ -106,8 +108,8 @@ struct MuscleAnalyticsView: View {
         let scale: Double
         /// The chart's series, bottom to top: the selection alone, or every area, the largest first.
         let parts: [MuscleSelection]
-        /// Each period's amount a week for each of `parts`.
-        let bars: [[Double]]
+        /// Each period's amount a week for each of `parts`, period by period.
+        let segments: [Segment]
         /// Whether any period has anything to draw.
         let charted: Bool
         /// Each listed muscle's area, read from its name once.
@@ -150,13 +152,15 @@ struct MuscleAnalyticsView: View {
         // A muscle chosen in another range that has nothing here would leave the chart empty with no way back.
         let selection = MuscleSelection(saved: savedSelection).flatMap { choice in names.contains(where: choice.contains) ? choice : nil }
         let parts = selection.map { [$0] } ?? areas.map { MuscleSelection.area($0.name) }
-        let bars = periods.map { period in
-            parts.map { part in
-                shown(period.muscles.reduce(0) { sum, entry in
+        var segments: [Segment] = []
+        for (index, period) in periods.enumerated() {
+            for part in parts {
+                let total = period.muscles.reduce(0.0) { sum, entry in
                     let inPart: Bool
                     switch part { case .muscle(let name): inPart = name == entry.key; case .area(let name): inPart = areaOf[entry.key] == name }
                     return inPart ? sum + entry.value.value(measure) : sum
-                } / period.weeks)
+                }
+                segments.append(Segment(id: segments.count, period: index, start: period.start, inProgress: period.inProgress, series: part.name, value: shown(total / period.weeks)))
             }
         }
         var current: [String: Double] = [:]
@@ -167,7 +171,7 @@ struct MuscleAnalyticsView: View {
         // bars keep one scale from week to week. A target band is drawn to the same scale, so it has to fit.
         let scale = max(picked == nil ? muscles.map(\.value).max() ?? 0 : peak, targets.values.map(\.high).max() ?? 0)
         return Board(periods: periods, picked: picked, selection: selection, muscles: muscles, areas: areas, current: current,
-                     scale: max(scale, 0.0001), parts: parts, bars: bars, charted: peak > 0, areaOf: areaOf, targets: targets)
+                     scale: max(scale, 0.0001), parts: parts, segments: segments, charted: peak > 0, areaOf: areaOf, targets: targets)
     }
 
     /// The most a week first; a muscle at zero sorts by its earlier figure.
@@ -292,16 +296,16 @@ struct MuscleAnalyticsView: View {
             if let band, let color = colors.first {
                 RectangleMark(yStart: .value("Target", band.low), yEnd: .value("Target", band.high)).foregroundStyle(color.opacity(bandStrength))
             }
-            ForEach(Array(periods.enumerated()), id: \.offset) { index, period in
-                ForEach(Array(board.bars[index].enumerated()), id: \.offset) { part, value in
-                    BarMark(x: .value(monthly ? "Month" : "Week", period.start, unit: monthly ? .month : .weekOfYear),
-                            y: .value(volume ? "Volume" : "Sets", value))
-                        .foregroundStyle(colors[part])
-                        .opacity(barOpacity(period, picked: board.picked.map { $0 == index }))
-                        .cornerRadius(colors.count == 1 ? 3 : 1.5)
-                }
+            ForEach(board.segments) { segment in
+                BarMark(x: .value(monthly ? "Month" : "Week", segment.start, unit: monthly ? .month : .weekOfYear),
+                        y: .value(volume ? "Volume" : "Sets", segment.value))
+                    .foregroundStyle(by: .value("Muscles", segment.series))
+                    .opacity(barOpacity(inProgress: segment.inProgress, picked: board.picked.map { $0 == segment.period }))
+                    .cornerRadius(colors.count == 1 ? 3 : 1.5)
             }
         }
+        .chartForegroundStyleScale(domain: board.parts.map(\.name), range: colors)
+        .chartLegend(.hidden)
         .chartOverlay { proxy in GeometryReader { ChartScrub(proxy: proxy, geometry: $0, date: $selectedDate, tapClears: true) } }
         .chartYAxis {
             AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
@@ -319,9 +323,9 @@ struct MuscleAnalyticsView: View {
     private var bandStrength: Double { scheme == .dark ? 0.22 : 0.16 }
 
     /// The picked period at full strength with the rest faded; with none picked, only the one in progress is lighter.
-    private func barOpacity(_ period: MusclePeriod, picked: Bool?) -> Double {
+    private func barOpacity(inProgress: Bool, picked: Bool?) -> Double {
         if let picked { return picked ? 1 : 0.35 }
-        return period.inProgress ? 0.45 : 1
+        return inProgress ? 0.45 : 1
     }
 
     // MARK: Areas and their muscles
