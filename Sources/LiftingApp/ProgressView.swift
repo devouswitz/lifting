@@ -45,7 +45,7 @@ struct ProgressView: View {
                         VStack(alignment: .leading, spacing: 14) {
                             RangeMenu(range: $range)
                             switch view {
-                            case .muscles: MuscleAnalyticsView(programID: selectedProgramID, since: range.since, days: range.rawValue)
+                            case .muscles: MuscleAnalyticsView(programID: selectedProgramID, since: range.since, days: range.rawValue) { detailLiftID = $0 }
                             case .cardio: CardioProgressView(programID: selectedProgramID, since: range.since, days: range.rawValue)
                             default: BodyWeightView(since: range.since)
                             }

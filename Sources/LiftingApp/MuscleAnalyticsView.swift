@@ -14,6 +14,8 @@ struct MuscleAnalyticsView: View {
     let since: Date
     /// The range in days; 0 is all of history.
     let days: Int
+    /// Opens a lift's own Progress screen.
+    var openLift: (UUID) -> Void = { _ in }
     // The measure, the secondary-muscle switch, what the chart is narrowed to, and the folds are kept on the device.
     @AppStorage("muscles.volume") private var volume = false
     @AppStorage("muscles.secondary") private var secondary = false
@@ -26,6 +28,10 @@ struct MuscleAnalyticsView: View {
     /// A date inside the week or month picked on the chart. It stays picked until a tap on the chart or the
     /// headline clears it.
     @State private var selectedDate: Date?
+    /// The lifts behind a held row, as a sheet.
+    @State private var lifts: MuscleLifts?
+    /// The lift tapped in that sheet, opened once the sheet has gone.
+    @State private var liftToOpen: UUID?
 
     private var unit: WeightUnit { store.data.settings.unit }
     private var history: ProgressHistory { ProgressHistory.current(store.data, programID: programID) }
@@ -51,6 +57,32 @@ struct MuscleAnalyticsView: View {
             }
         }
         .onChange(of: since) { _, _ in selectedDate = nil }
+        .sheet(item: $lifts, onDismiss: {
+            guard let id = liftToOpen else { return }
+            liftToOpen = nil
+            openLift(id)
+        }) { list in
+            MuscleLiftsSheet(list: list) { liftToOpen = $0 }.environmentObject(store)
+        }
+    }
+
+    /// Lists the lifts behind a muscle or an area over what the figures cover: the picked period, else the
+    /// complete periods the averages are of. Each lift's figure is worked out as the rows' are, so they add up to
+    /// the row that was held.
+    private func showLifts(_ selection: MuscleSelection, board: Board) {
+        let span = board.picked.map { [board.periods[$0]] } ?? board.periods.averaged
+        guard let first = span.first, let last = span.last else { return }
+        let weeks = span.reduce(0) { $0 + $1.weeks }, rate = isRate(board), measure = self.measure
+        let rows = history.credits.lifts(in: selection, since: first.start, until: last.end, measure: measure).map { lift in
+            MuscleLifts.Lift(id: lift.exerciseID, name: liftName(lift.exerciseID), figure: amount(shown(lift.amount.value(measure)) / weeks, rate: rate))
+        }
+        lifts = MuscleLifts(id: selection.saved, title: selection.name,
+                            period: board.picked.map { periodCaption(board.periods, index: $0) } ?? "Average", lifts: rows)
+    }
+
+    /// A lift's name now, or as it was logged when it is no longer in the library.
+    private func liftName(_ id: UUID) -> String {
+        store.data.exercise(id)?.name ?? history.data.sessions.lazy.flatMap(\.exercises).first { $0.exerciseID == id }?.name ?? "Exercise"
     }
 
     // MARK: What is drawn
@@ -307,8 +339,8 @@ struct MuscleAnalyticsView: View {
     }
 
     /// Each area as a row with its color, and under it, indented, the muscles that make it up, each with a bar
-    /// drawn to the list's one scale. A tap on a row shows it alone in the chart; the chevron folds an area's
-    /// muscles away. An area that is one muscle of the same name has no row under it. Sets rows carry their share
+    /// drawn to the list's one scale. A tap on a row shows it alone in the chart, a hold lists the lifts behind it,
+    /// and the chevron folds an area's muscles away. An area that is one muscle of the same name has no row under it. Sets rows carry their share
     /// of the total; Volume rows do not, since a share of pounds mostly measures how heavy a lift is.
     private func areaTree(_ board: Board) -> some View {
         let total = board.value(nil)
@@ -370,6 +402,7 @@ struct MuscleAnalyticsView: View {
             .accessibilityHint(chosen ? "Shows every muscle in the chart" : "Shows only \(area.name) in the chart")
             .accessibilityAddTraits(chosen ? .isSelected : [])
             .accessibilityIdentifier("muscles.area.\(area.name)")
+            .longPress("Show Lifts") { showLifts(.area(area.name), board: board) }
             if opens {
                 Button { toggleFold(area.name) } label: {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
@@ -433,6 +466,50 @@ struct MuscleAnalyticsView: View {
         .accessibilityHint(chosen ? "Shows every muscle in the chart" : "Shows only \(row.name) in the chart")
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("muscles.muscle.\(row.name)")
+        .longPress("Show Lifts") { showLifts(.muscle(row.name), board: board) }
+    }
+}
+
+/// The lifts behind a muscle or an area, as the sheet a held row opens.
+private struct MuscleLifts: Identifiable {
+    struct Lift: Identifiable { let id: UUID; let name: String; let figure: String }
+    let id: String
+    let title: String
+    /// "Average", or the picked week or month.
+    let period: String
+    /// The most first.
+    let lifts: [Lift]
+}
+
+/// Each lift with its sets or volume, the most first. A tap opens the lift's own Progress screen.
+private struct MuscleLiftsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let list: MuscleLifts
+    let open: (UUID) -> Void
+    var body: some View {
+        NavigationStack {
+            ThemedForm {
+                Section(list.period) {
+                    if list.lifts.isEmpty { Text("No lifts logged.").foregroundStyle(.secondary) }
+                    ForEach(list.lifts) { lift in
+                        Button { open(lift.id); dismiss() } label: {
+                            HStack(spacing: 8) {
+                                Text(lift.name).foregroundStyle(Color.primary)
+                                Spacer(minLength: 8)
+                                Text(lift.figure).foregroundStyle(.secondary).monospacedDigit()
+                                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityHint("Opens its progress")
+                        .accessibilityIdentifier("muscles.lift.\(lift.name)")
+                    }
+                }
+            }
+            .formStyle(.grouped).navigationTitle(list.title).inlineTitle()
+            .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton().accessibilityIdentifier("muscles.lifts.done") } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
