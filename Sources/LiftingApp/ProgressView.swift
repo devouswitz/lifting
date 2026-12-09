@@ -774,6 +774,8 @@ struct ExerciseProgress: View {
     @AppStorage("progress.detailRange") private var cardioRange = ProgressRange.all
     @AppStorage("progress.liftMeasures") private var savedMeasures = ""
     @AppStorage("progress.liftRange") private var liftRange = ProgressRange.quarter
+    /// Results lists only the workouts with a note. Kept until it is changed, for every lift.
+    @AppStorage("progress.detail.notesOnly") private var notesOnly = false
     @State private var variantEditor: Variant?
     @State private var editingExercise = false
     @State private var initialized = false
@@ -822,7 +824,9 @@ struct ExerciseProgress: View {
         let history = ProgressHistory.current(store.data, programID: programID)
         let availableTracks = history.tracks(exerciseID: exerciseID, metric: metric)
         let tracks = history.tracks(exerciseID: exerciseID, variantID: selectedVariant, metric: metric, range: range)
-        let sessions = resultSessions(history)
+        let logged = resultSessions(history)
+        let noted = logged.filter(hasNote)
+        let sessions = notesOnly ? noted : logged
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if isLift, let exercise {
@@ -851,9 +855,13 @@ struct ExerciseProgress: View {
                 repRecords(history)
                 cardioBests(history)
 
-                SectionTitle(title: "Results")
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    SectionTitle(title: "Results")
+                    // Shown when a workout in the range has a note, or to switch the filter back off.
+                    if !noted.isEmpty || notesOnly { notesChip }
+                }
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    if sessions.isEmpty { EmptyState(symbol: "clock", text: "No logged sets in this range.", compact: true) }
+                    if sessions.isEmpty { EmptyState(symbol: notesOnly ? "note.text" : "clock", text: notesOnly ? "No notes in this range." : "No logged sets in this range.", compact: true) }
                     ForEach(sessions) { session in
                         NavigationLink { SessionDetail(sessionID: session.id) } label: {
                             resultRow(session, history: history)
@@ -1043,6 +1051,28 @@ struct ExerciseProgress: View {
     private func validateTrack() {
         guard let id = selectedVariant else { return }
         if ProgressHistory.current(store.data, programID: programID).tracks(exerciseID: exerciseID, variantID: id, metric: metric).isEmpty { selectedVariant = nil }
+    }
+
+    /// A workout with something written for this lift, or for the workout as a whole: what its row shows.
+    private func hasNote(_ session: Session) -> Bool {
+        func written(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return written(session.notes) || session.exercises.contains { item in
+            item.exerciseID == exerciseID && (selectedVariant == nil || item.variantID == selectedVariant) && written(item.notes)
+        }
+    }
+
+    /// Keeps Results to the workouts with a note. Filled in the Action color while it is on.
+    private var notesChip: some View {
+        Button { withAnimation(.snappy) { notesOnly.toggle() } } label: {
+            Label("Notes", systemImage: "note.text").labelStyle(TightLabelStyle()).font(.subheadline.weight(.semibold))
+                .foregroundStyle(notesOnly ? palette.on(.action) : Color.primary)
+                .padding(.horizontal, 12).frame(minHeight: 30).background(notesOnly ? palette.action : palette.field, in: Capsule())
+                // A 44-point hit area around the 30-point capsule, taking no extra room.
+                .padding(.vertical, 7).contentShape(Rectangle()).padding(.vertical, -7)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Only workouts with a note").accessibilityAddTraits(notesOnly ? .isSelected : [])
+        .accessibilityIdentifier("progress.notesOnly")
     }
 
     private func resultSessions(_ history: ProgressHistory) -> [Session] {

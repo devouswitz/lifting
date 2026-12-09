@@ -134,15 +134,17 @@ struct HistoryView: View {
     /// The workouts on a day, newest first, or nil when there are none.
     func sessions(on day: Date) -> [Session]? { byDay[calendar.startOfDay(for: day)] }
 
-    /// The log grouped by month, newest first, keeping only workouts whose title, notes, or exercises match.
+    /// The log grouped by month, newest first, keeping only workouts whose title, notes, or exercises match: an
+    /// exercise by its name, plan, note, the note pinned to its plan when it was logged, and its setup line.
     func months(matching search: String) -> [HistoryMonth] {
         if search.isEmpty {
             if allMonths == nil { allMonths = grouped(sorted) }
             return allMonths ?? []
         }
         if searchTexts == nil {
+            let setups = Dictionary(data.exercises.compactMap { exercise in exercise.setup.map { (exercise.id, $0) } }, uniquingKeysWith: { first, _ in first })
             searchTexts = sorted.map { session in
-                "\(title(session)) \(session.notes) \(session.exercises.map { "\($0.name) \($0.label) \($0.notes)" }.joined(separator: " "))"
+                "\(title(session)) \(session.notes) \(session.exercises.map { "\($0.name) \($0.label) \($0.notes) \($0.recurringNotes) \(setups[$0.exerciseID] ?? "")" }.joined(separator: " "))"
             }
         }
         let texts = searchTexts ?? []
