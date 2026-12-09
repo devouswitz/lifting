@@ -53,6 +53,28 @@ final class CoreFlowTests: XCTestCase {
         if collapsed { tap("workout.options"); tap("workout.collapseAll") }
     }
 
+    func testTheMuscleListFoldsAnAreaAndRemembersIt() {
+        launch()
+        app.tabBars.buttons["Progress"].tap()
+        app.segmentedControls.buttons["Muscles"].firstMatch.tap()
+        app.segmentedControls.buttons["Sets"].firstMatch.tap()
+        // Arms holds its muscles indented under it; a tap folds them away, and the fold is kept.
+        let arms = app.buttons["muscles.area.Arms"].firstMatch
+        for _ in 0..<4 where !arms.isHittable { app.swipeUp() }
+        expect("Biceps")
+        arms.tap()
+        expectGone("Biceps")
+        app.terminate()
+        launch()
+        app.tabBars.buttons["Progress"].tap()
+        app.segmentedControls.buttons["Muscles"].firstMatch.tap()
+        for _ in 0..<4 where !arms.isHittable { app.swipeUp() }
+        XCTAssertTrue(arms.waitForExistence(timeout: 5))
+        XCTAssertFalse(element("Biceps").exists, "Expected Arms to stay folded after a relaunch")
+        arms.tap()
+        expect("Biceps")
+    }
+
     func testWorkoutSwapRemoveUndoLogAndFinishReachesHistory() {
         launch()
         startWorkout()

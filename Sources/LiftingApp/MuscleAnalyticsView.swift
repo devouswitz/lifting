@@ -21,6 +21,8 @@ struct MuscleAnalyticsView: View {
         nonmutating set { savedMuscle = newValue ?? "" }
     }
     @State private var selectedDate: Date?
+    /// Areas folded to their own row, kept on the device: names joined by newlines.
+    @AppStorage("muscles.folded") private var foldedAreas = ""
 
     private var unit: WeightUnit { store.data.settings.unit }
     private var history: ProgressHistory { ProgressHistory.current(store.data, programID: programID) }
@@ -63,24 +65,102 @@ struct MuscleAnalyticsView: View {
         if rows.isEmpty {
             EmptyState(symbol: "figure.strengthtraining.traditional", text: "No strength sets logged in this range.", compact: true)
         } else {
-            let scale = max(1, rows.map(\.value).max() ?? 1)
             let areas = areaRows(rows, hasBefore: before != nil)
             let total = areas.reduce(0) { $0 + $1.value }
-            // Broad to specific: each area's share first, then every muscle.
-            Text("By area").font(.caption).foregroundStyle(.secondary)
             if total > 0 { areaDonut(areas, total: total) }
-            VStack(spacing: 0) {
-                ForEach(areas) { area in
-                    listRow(area.name, detail: "\(number(area.value, decimals: 1)) sets a week" + (area.previous.map { " · \(number($0, decimals: 1)) before" } ?? ""),
-                            share: total > 0 ? area.value / total : 0, color: areaColor(area.name))
-                    if area.id != areas.last?.id { Divider() }
-                }
-            }.accessibilityIdentifier("muscles.areas")
-            Text("By muscle").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
-            VStack(spacing: 14) {
-                ForEach(rows) { row in setRow(row, scale: scale) }
-            }.accessibilityIdentifier("muscles.chart")
+            // Broad to specific in one list: each area, then its muscles indented under it.
+            areaTree(areas.map { area in
+                TreeRow(name: area.name, value: area.value, detail: setsDetail(area.value, previous: area.previous))
+            }, total: total, children: { name in
+                rows.filter { MuscleGroups.area(of: $0.name) == name }.map { TreeRow(name: $0.name, value: $0.value, detail: setsDetail($0.value, previous: $0.previous)) }
+            })
+            // A container, so each area keeps its own identifier.
+            .accessibilityElement(children: .contain).accessibilityIdentifier("muscles.areas")
         }
+    }
+
+    private func setsDetail(_ value: Double, previous: Double?) -> String {
+        "\(number(value, decimals: 1)) sets a week" + (previous.map { " · \(number($0, decimals: 1)) before" } ?? "")
+    }
+
+    // MARK: Areas and their muscles
+
+    private struct TreeRow: Identifiable { let name: String; let value: Double; let detail: String; var id: String { name } }
+
+    private var folded: Set<String> { Set(foldedAreas.split(separator: "\n").map(String.init)) }
+    private func toggleFold(_ area: String) {
+        var names = folded
+        if names.contains(area) { names.remove(area) } else { names.insert(area) }
+        withAnimation(.snappy) { foldedAreas = names.sorted().joined(separator: "\n") }
+    }
+
+    /// Each area as a row with its colour and share of the total; under it, indented, the muscles that make it up,
+    /// each with its own share of the total, so they add up to the area's. Tapping an area folds or unfolds it.
+    /// An area that is one muscle of the same name shows no row under it.
+    private func areaTree(_ areas: [TreeRow], total: Double, children: @escaping (String) -> [TreeRow]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(areas) { area in
+                let members = children(area.name).sorted { $0.value != $1.value ? $0.value > $1.value : $0.name < $1.name }
+                let opens = members.count > 1 || members.first.map { $0.name != area.name } == true
+                let open = opens && !folded.contains(area.name)
+                let tint = areaColor(area.name)
+                areaRow(area, share: total > 0 ? area.value / total : 0, color: tint, opens: opens, open: open)
+                if open {
+                    let scale = max(members.map(\.value).max() ?? 1, 0.0001)
+                    VStack(spacing: 10) {
+                        ForEach(members) { member in muscleRow(member, share: total > 0 ? member.value / total : 0, scale: scale, color: tint) }
+                    }
+                    .padding(.leading, 17).padding(.bottom, 12)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+                if area.id != areas.last?.id { Divider() }
+            }
+        }
+        .clipped()
+    }
+
+    private func areaRow(_ area: TreeRow, share: Double, color: Color, opens: Bool, open: Bool) -> some View {
+        Button { if opens { toggleFold(area.name) } } label: {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Circle().fill(color).frame(width: 10, height: 10)
+                        Text(area.name).font(.title3.weight(.semibold))
+                    }
+                    Text(area.detail).font(.caption).foregroundStyle(.secondary).padding(.leading, 18)
+                }
+                Spacer()
+                Text("\(number(share * 100, decimals: 0))%").font(.title3.weight(.semibold)).monospacedDigit()
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(open ? 90 : 0)).opacity(opens ? 1 : 0).accessibilityHidden(true)
+            }
+            .padding(.vertical, 10).contentShape(Rectangle())
+        }
+        // An area with nothing under it takes no tap, but reads at full strength like the others.
+        .buttonStyle(.plain).allowsHitTesting(opens)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue("\(number(share * 100, decimals: 0)) percent, \(area.detail)")
+        .accessibilityHint(opens ? (open ? "Folds its muscles" : "Shows its muscles") : "")
+        .accessibilityIdentifier("muscles.area.\(area.name)")
+    }
+
+    /// A muscle under its area: name, figure and share, over a bar in the area's colour drawn to the area's largest.
+    private func muscleRow(_ row: TreeRow, share: Double, scale: Double, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.name).font(.subheadline)
+                    Text(row.detail).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+                Spacer(minLength: 8)
+                Text("\(number(share * 100, decimals: 0))%").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+            }
+            GeometryReader { geometry in
+                Capsule().fill(color.opacity(0.85)).frame(width: row.value > 0 ? max(4, geometry.size.width * row.value / scale) : 0)
+            }.frame(height: 6)
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel(row.name)
+        .accessibilityValue("\(number(share * 100, decimals: 0)) percent, \(row.detail)")
     }
 
     /// Muscles added up into their area (Chest, Back, Shoulders, Arms, Legs, Core, Other), ordered as `setRows`.
@@ -110,25 +190,6 @@ struct MuscleAnalyticsView: View {
     /// One fixed color per area, so Arms is the same color in every range; Other is grey.
     private func areaColor(_ area: String) -> Color {
         MuscleGroups.areas.firstIndex(of: area).map { progressColor($0, scheme: scheme) } ?? Color.secondary.opacity(0.5)
-    }
-
-    /// The muscle and its figure, with the period before beside it, over a bar the width of the card, so every bar
-    /// is drawn to one scale at any text size.
-    private func setRow(_ row: SetRow, scale: Double) -> some View {
-        let value = Text(number(row.value, decimals: 1)).fontWeight(.semibold)
-        let figures = row.previous.map { Text("\(value)  \(Text("· \(number($0, decimals: 1)) before").foregroundStyle(.secondary))") } ?? value
-        return VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) { Text(row.name); Spacer(minLength: 8); figures.fixedSize() }
-                VStack(alignment: .leading, spacing: 2) { Text(row.name); figures }
-            }
-            .font(.subheadline).monospacedDigit()
-            GeometryReader { geometry in
-                Capsule().fill(color).frame(width: row.value > 0 ? max(4, geometry.size.width * row.value / scale) : 0)
-            }.frame(height: 8)
-        }
-        .accessibilityElement(children: .ignore).accessibilityLabel(row.name)
-        .accessibilityValue("\(number(row.value, decimals: 1)) sets a week\(row.previous.map { ", \(number($0, decimals: 1)) before" } ?? "")")
     }
 
     /// Sets a week per muscle, the most first; a muscle at zero sorts by its earlier figure.
@@ -195,20 +256,12 @@ struct MuscleAnalyticsView: View {
             .accessibilityLabel("\(monthly ? "Monthly" : "Weekly") volume\(muscle.map { " for \($0)" } ?? ""), average \(short(average)) \(unit.rawValue)")
             let total = muscles.reduce(0) { $0 + $1.volume }
             let areas = volumeAreas(muscles)
-            Text("By area").font(.caption).foregroundStyle(.secondary)
-            VStack(spacing: 0) {
-                ForEach(areas, id: \.name) { area in
-                    listRow(area.name, detail: "\(short(unit.display(area.volume) / weeks)) \(unit.rawValue) a week", share: total > 0 ? area.volume / total : 0)
-                    if area.name != areas.last?.name { Divider() }
-                }
-            }
-            Text("By muscle").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
-            VStack(spacing: 0) {
-                ForEach(muscles) { row in
-                    listRow(row.name, detail: "\(short(unit.display(row.volume) / weeks)) \(unit.rawValue) a week", share: total > 0 ? row.volume / total : 0)
-                    if row.id != muscles.last?.id { Divider() }
-                }
-            }
+            areaTree(areas.map { area in
+                TreeRow(name: area.name, value: area.volume, detail: "\(short(unit.display(area.volume) / weeks)) \(unit.rawValue) a week")
+            }, total: total, children: { name in
+                muscles.filter { MuscleGroups.area(of: $0.name) == name }.map { TreeRow(name: $0.name, value: $0.volume, detail: "\(short(unit.display($0.volume) / weeks)) \(unit.rawValue) a week") }
+            })
+            .padding(.top, 4)
         }
     }
 
@@ -229,20 +282,6 @@ struct MuscleAnalyticsView: View {
     /// 48k, 4.8k, or 480: volume reads at a glance.
     private func short(_ value: Double) -> String {
         value >= 10_000 ? "\(number(value / 1000, decimals: 0))k" : value >= 1000 ? "\(number(value / 1000, decimals: 1))k" : number(value, decimals: 0)
-    }
-
-    private func listRow(_ name: String, detail: String, share: Double, color: Color? = nil) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    if let color { Circle().fill(color).frame(width: 9, height: 9) }
-                    Text(name).font(.headline)
-                }
-                Text(detail).font(.caption).foregroundStyle(.secondary).padding(.leading, color == nil ? 0 : 17)
-            }
-            Spacer()
-            Text("\(number(share * 100, decimals: 0))%").monospacedDigit()
-        }.padding(.vertical, 8).accessibilityElement(children: .combine)
     }
 }
 
