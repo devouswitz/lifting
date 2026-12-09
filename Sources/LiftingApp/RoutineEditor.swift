@@ -326,6 +326,8 @@ struct ExerciseEditor: View {
         DraftEditor(valid: valid, changed: exercise != original, confirmation: isNew ? "Create" : nil, save: {
             var edited = exercise
             edited.name = edited.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let setup = (edited.setup ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            edited.setup = setup.isEmpty ? nil : String(setup.prefix(500))
             return onSave(edited)
         }) {
             ThemedForm {
@@ -339,6 +341,11 @@ struct ExerciseEditor: View {
                     NavigationLink {
                         CategoryPicker(title: "Secondary Muscles", choices: ExerciseCategory.muscle.choices(in: catalog).filter { ExerciseCategory.key($0) != ExerciseCategory.key(exercise.muscle) }, selection: Binding(get: { exercise.secondaryMuscles ?? [] }, set: { exercise.secondaryMuscles = $0 }), multiple: true)
                     } label: { LabeledContent("Secondary muscles", value: (exercise.secondaryMuscles ?? []).isEmpty ? "None" : (exercise.secondaryMuscles ?? []).joined(separator: ", ")) }
+                }
+                // Seat height, pin hole, grip: shown under the exercise on every day it is done.
+                Section("Setup") {
+                    TextField("Setup", text: Binding(get: { exercise.setup ?? "" }, set: { exercise.setup = $0.isEmpty ? nil : $0 }), axis: .vertical).lineLimit(1...4)
+                        .accessibilityIdentifier("exercise.setupField")
                 }
             }.formStyle(.grouped).navigationTitle(isNew ? "New Exercise" : "Edit Exercise").inlineTitle()
         }

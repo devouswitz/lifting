@@ -29,7 +29,7 @@ struct TemplateExerciseCard: View {
     private var mode: ExerciseMode { exercise?.mode ?? .strength }
 
     private enum Sheet: Identifiable {
-        case keypad(NumericEdit), reps(SetPlan), load(SetPlan), details(SetPlan), technique(Technique), settings, warmups, rest
+        case keypad(NumericEdit), reps(SetPlan), load(SetPlan), details(SetPlan), technique(Technique), settings, warmups, rest, setup
         var id: String {
             switch self {
             case .keypad(let edit): return "keypad.\(edit.id)"
@@ -40,6 +40,7 @@ struct TemplateExerciseCard: View {
             case .settings: return "settings"
             case .warmups: return "warmups"
             case .rest: return "rest"
+            case .setup: return "setup"
             }
         }
     }
@@ -60,7 +61,7 @@ struct TemplateExerciseCard: View {
                                 sheet = .keypad(.rest(variant.warmupRestSeconds ?? store.data.settings.warmupRestDefault, title: "Rest After Warm-ups", context: exercise?.name) { seconds in
                                     var edited = variant; edited.warmupRestSeconds = seconds; return store.saveVariant(edited)
                                 })
-                            }, restSettings: { sheet = .rest })
+                            }, restSettings: { sheet = .rest }, setup: exercise?.setup, editSetup: { sheet = .setup })
             DeferredTextField(title: "Add a note", value: variant.notes, axis: .vertical) { value in
                 var edited = variant; edited.notes = value; _ = store.saveVariant(edited)
             }.font(.subheadline).lineLimit(1...5).padding(.bottom, 4)
@@ -119,6 +120,7 @@ struct TemplateExerciseCard: View {
         case .warmups: WarmupsSheet(variantID: variant.id).sheetSize()
         case .rest:
             RestSettingsEditor(name: exercise?.name ?? "Rest", rest: $variant.restSeconds, warmupRest: $variant.warmupRestSeconds, failRest: $variant.failRestSeconds)
+        case .setup: SetupEditor(exerciseID: variant.exerciseID)
         }
     }
 

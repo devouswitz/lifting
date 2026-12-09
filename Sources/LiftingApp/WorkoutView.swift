@@ -356,7 +356,7 @@ struct RestStepPicker: View {
 /// Everything a live exercise card can present. One sheet at a time, owned by the card, so auto-collapse
 /// waits while any of them is open and a row leaving the table never takes its keypad with it.
 enum ExerciseSheet: Identifiable {
-    case substitute, technique(Technique), savedPlan(UUID), link, warmups, rest
+    case substitute, technique(Technique), savedPlan(UUID), link, warmups, rest, setup
     case keypad(NumericEdit), load(UUID), details(UUID), reps(UUID)
     var id: String {
         switch self {
@@ -366,6 +366,7 @@ enum ExerciseSheet: Identifiable {
         case .link: return "link"
         case .warmups: return "warmups"
         case .rest: return "rest"
+        case .setup: return "setup"
         case .keypad(let edit): return "keypad.\(edit.id)"
         case .load(let id): return "load.\(id)"
         case .details(let id): return "details.\(id)"
@@ -426,7 +427,8 @@ struct WorkoutExerciseCard: View {
                                 editRest: { sheet = .keypad(.rest(item.restSeconds, context: item.name) { seconds in editItem { $0.restSeconds = seconds } }) },
                                 editWarmupRest: {
                                     sheet = .keypad(.rest(item.warmupRestSeconds ?? store.data.settings.warmupRestDefault, title: "Rest After Warm-ups", context: item.name) { seconds in editItem { $0.warmupRestSeconds = seconds } })
-                                }, restSettings: { sheet = .rest })
+                                }, restSettings: { sheet = .rest },
+                                setup: store.data.exercise(item.exerciseID)?.setup, editSetup: { sheet = .setup })
                 DeferredTextField(title: "Add a note", value: item.notes, axis: .vertical, focus: noteFocus, focusChanged: { noteFocused = $0 }) { [store, exerciseID] value in store.editExercise(exerciseID) { $0.notes = value } }
                     .font(.subheadline).lineLimit(1...5).foregroundStyle(.primary).padding(.bottom, 4).accessibilityIdentifier("workout.\(exerciseID).noteField")
                     // A written note that is not being typed in takes a hold, which pins it to this day's plan. A text
@@ -547,6 +549,7 @@ struct WorkoutExerciseCard: View {
                                rest: Binding(get: { self.item?.restSeconds ?? 0 }, set: { value in _ = editItem { $0.restSeconds = value } }),
                                warmupRest: Binding(get: { self.item?.warmupRestSeconds }, set: { value in _ = editItem { $0.warmupRestSeconds = value } }),
                                failRest: Binding(get: { self.item?.failRestSeconds }, set: { value in _ = editItem { $0.failRestSeconds = value } }))
+        case .setup: SetupEditor(exerciseID: item.exerciseID)
         case .keypad(let edit): NumberEditor(edit: edit)
         case .load(let id):
             if let plan = set(id)?.plan {

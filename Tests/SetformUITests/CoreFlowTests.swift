@@ -398,6 +398,20 @@ final class CoreFlowTests: XCTestCase {
         expectValue(field, "Seat 4")
     }
 
+    func testAnExercisesSetupLineShowsOnItsCardAndAHoldOpensItsEditor() {
+        launch()
+        startWorkout()
+        // Cable lateral raise has a setup line, shown under its equipment, weight, and rest.
+        tap("Expand Cable lateral raise")
+        let setup = expect("exercise.setup")
+        expectLabel(setup, holds: "Pulley at the bottom")
+        // Holding the line opens its editor.
+        setup.press(forDuration: 1.2)
+        expect("setup.field")
+        tap("setup.done")
+        expectGone("setup.field")
+    }
+
     func testSavedDaySwipeSwapsAndRemovesWithUndo() {
         launch()
         app.swipeUp()

@@ -118,7 +118,8 @@ struct DestructiveMenuButton: View {
     }
 }
 
-/// Equipment, working load, and rest, under an expanded exercise.
+/// Equipment, working load, and rest, under an expanded exercise, and under them the exercise's setup line when
+/// it has one: how the lifter sets it up on every day (seat height, pin hole, grip).
 struct ExerciseInfoRow: View {
     @Environment(\.palette) private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -134,18 +135,51 @@ struct ExerciseInfoRow: View {
     var editWarmupRest: () -> Void = {}
     /// Rest between sets, after warm-ups, and after a missed target, together. Opened by holding Rest.
     var restSettings: () -> Void = {}
+    var setup: String? = nil
+    /// Opens the setup line's editor. A hold on the line does, and so does a hold on the working load or on the
+    /// row's empty space, which is the way in before there is a line.
+    var editSetup: (() -> Void)? = nil
     var body: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 14))
-        layout {
-            if let swap { EquipmentMenu(exerciseID: exerciseID, choose: swap).disabled(swapDisabled).fixedSize() }
-            // The working load gives way first, so the row stays on one line in either unit.
-            if let load { Text(load).font(.subheadline.weight(.medium)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).accessibilityLabel("Working sets, " + load) }
-            HStack(spacing: 12) {
-                token("Rest", rest, action: editRest).accessibilityLabel("Rest between sets, \(clockText(Double(rest)))")
-                if let warmupRest { token("Warm-up", warmupRest, action: editWarmupRest).accessibilityLabel("Rest after warm-ups, \(clockText(Double(warmupRest)))") }
-            }.fixedSize().longPress("Rest settings", teaches: .rest, perform: restSettings)
-            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+        VStack(alignment: .leading, spacing: 2) {
+            layout {
+                if let swap { EquipmentMenu(exerciseID: exerciseID, choose: swap).disabled(swapDisabled).fixedSize() }
+                // The working load gives way first, so the row stays on one line in either unit.
+                if let load { held(Text(load).font(.subheadline.weight(.medium)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 30).contentShape(Rectangle()).accessibilityLabel("Working sets, " + load)) }
+                HStack(spacing: 12) {
+                    token("Rest", rest, action: editRest).accessibilityLabel("Rest between sets, \(clockText(Double(rest)))")
+                    if let warmupRest { token("Warm-up", warmupRest, action: editWarmupRest).accessibilityLabel("Rest after warm-ups, \(clockText(Double(warmupRest)))") }
+                }.fixedSize().longPress("Rest settings", teaches: .rest, perform: restSettings)
+                if !typeSize.isAccessibilitySize { held(Color.clear.frame(maxWidth: .infinity).frame(height: 30).contentShape(Rectangle()).accessibilityHidden(true)) }
+            }
+            if let setup, !setup.isEmpty {
+                held(Label(setup, systemImage: "wrench.adjustable").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading).contentShape(Rectangle())
+                    .accessibilityLabel("Setup: \(setup)").accessibilityIdentifier("exercise.setup"))
+            }
         }.buttonStyle(.plain)
+    }
+    /// A part of the row that takes a still hold for the setup editor, where there is one.
+    @ViewBuilder private func held<V: View>(_ view: V) -> some View {
+        if let editSetup { view.longPress("Edit Setup", perform: editSetup) } else { view }
+    }
+}
+
+/// How an exercise is set up, wherever it is done: one line of the lifter's own words, saved as it is typed.
+struct SetupEditor: View {
+    @EnvironmentObject private var store: AppStore
+    let exerciseID: UUID
+    var body: some View {
+        NavigationStack {
+            ThemedForm {
+                Section {
+                    DeferredTextField(title: "Setup", value: store.data.exercise(exerciseID)?.setup ?? "", axis: .vertical, startsFocused: true) { value in
+                        store.perform { $0.setExerciseSetup(value, exerciseID: exerciseID) }
+                    }.lineLimit(1...4).accessibilityIdentifier("setup.field")
+                }
+            }.formStyle(.grouped).navigationTitle(store.data.exercise(exerciseID)?.name ?? "Exercise").inlineTitle()
+                .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton().accessibilityIdentifier("setup.done") } }
+        }.presentationDetents([.medium, .large])
     }
 }
 
