@@ -95,10 +95,12 @@ struct MuscleAnalyticsView: View {
     }
 
     /// Each area as a row with its colour and share of the total; under it, indented, the muscles that make it up,
-    /// each with its own share of the total, so they add up to the area's. Tapping an area folds or unfolds it.
-    /// An area that is one muscle of the same name shows no row under it.
+    /// each with its own share of the total, so they add up to the area's. Every bar is drawn to one scale, the
+    /// largest muscle in the list. Tapping an area folds or unfolds it. An area that is one muscle of the same name
+    /// shows no row under it.
     private func areaTree(_ areas: [TreeRow], total: Double, children: @escaping (String) -> [TreeRow]) -> some View {
-        VStack(spacing: 0) {
+        let scale = max(areas.flatMap { children($0.name) }.map(\.value).max() ?? 1, 0.0001)
+        return VStack(spacing: 0) {
             ForEach(areas) { area in
                 let members = children(area.name).sorted { $0.value != $1.value ? $0.value > $1.value : $0.name < $1.name }
                 let opens = members.count > 1 || members.first.map { $0.name != area.name } == true
@@ -106,7 +108,6 @@ struct MuscleAnalyticsView: View {
                 let tint = areaColor(area.name)
                 areaRow(area, share: total > 0 ? area.value / total : 0, color: tint, opens: opens, open: open)
                 if open {
-                    let scale = max(members.map(\.value).max() ?? 1, 0.0001)
                     VStack(spacing: 10) {
                         ForEach(members) { member in muscleRow(member, share: total > 0 ? member.value / total : 0, scale: scale, color: tint) }
                     }
@@ -144,7 +145,7 @@ struct MuscleAnalyticsView: View {
         .accessibilityIdentifier("muscles.area.\(area.name)")
     }
 
-    /// A muscle under its area: name, figure and share, over a bar in the area's colour drawn to the area's largest.
+    /// A muscle under its area: name, figure and share, over a bar in the area's colour drawn to the list's scale.
     private func muscleRow(_ row: TreeRow, share: Double, scale: Double, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
