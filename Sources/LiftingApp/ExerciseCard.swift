@@ -141,7 +141,8 @@ struct ExerciseInfoRow: View {
     var editSetup: (() -> Void)? = nil
     var body: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 14))
-        VStack(alignment: .leading, spacing: 2) {
+        // The setup line keeps clear of the rest time above it: a hold near the rest's edge is matched to the rest.
+        VStack(alignment: .leading, spacing: 10) {
             layout {
                 if let swap { EquipmentMenu(exerciseID: exerciseID, choose: swap).disabled(swapDisabled).fixedSize() }
                 // The working load gives way first, so the row stays on one line in either unit.
