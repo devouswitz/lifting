@@ -16,7 +16,6 @@ struct ProgramsView: View {
         #endif
     }
     @State private var creatingProgram = false
-    @State private var importing = false
     @State private var detail: UUID?
     @State private var deleting: TrainingProgram?
     var body: some View {
@@ -53,7 +52,6 @@ struct ProgramsView: View {
                 NavigationLink { ExerciseLibraryView() } label: {
                     HStack { Label("Exercises", systemImage: "dumbbell"); Spacer(); Text("\(store.data.exercises.count)").foregroundStyle(.secondary).monospacedDigit() }
                 }.accessibilityIdentifier("programs.exercises")
-                AddRow(title: "Import from CSV", symbol: "square.and.arrow.down") { importing = true }
             }
         }
         .formStyle(.grouped).navigationTitle("Programs")
@@ -66,12 +64,12 @@ struct ProgramsView: View {
             #endif
         }
         .navigationDestination(item: $detail) { ProgramEditor(programID: $0) }
-        .sheet(isPresented: $creatingProgram) { NewProgramView().environmentObject(store).sheetSize() }
+        // A new program has no days yet, so it opens on its own screen, where Add Day and Copy Day are.
+        .sheet(isPresented: $creatingProgram) { NewProgramView { detail = $0 }.environmentObject(store).sheetSize() }
         .alert("Delete \(deleting?.name ?? "program") and its days?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Cancel", role: .cancel) { deleting = nil }
             Button("Delete Program", role: .destructive) { if let deleting { store.perform { $0.removeProgram(deleting.id) } }; deleting = nil }
         }
-        .modifier(CSVImportModifier(isPresented: $importing))
     }
 }
 
@@ -119,35 +117,26 @@ struct ExerciseLibraryView: View {
     }
 }
 
+/// A new program starts as a name; its days come from Add Day and Copy Day on its own screen.
 struct NewProgramView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.palette) var palette
-    @Environment(\.dismiss) var dismiss
+    /// Called with the new program once it exists.
+    var created: (UUID) -> Void = { _ in }
     @State private var name = ""
-    @State private var selected: Set<UUID> = []
     var clean: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     var body: some View {
-        DraftEditor(valid: !clean.isEmpty && clean.count <= 200, changed: !name.isEmpty || !selected.isEmpty, saveID: "program.create", confirmation: "Create", save: {
-            store.perform { data in
-                let id = try data.createProgram(name: clean, templateIDs: data.dayTemplates.filter { selected.contains($0.id) }.map(\.id))
-                try data.loadProgram(id)
-            }
+        DraftEditor(valid: !clean.isEmpty && clean.count <= 200, changed: !name.isEmpty, saveID: "program.create", confirmation: "Create", save: {
+            var id: UUID?
+            guard store.perform({ data in
+                let new = try data.createProgram(name: clean)
+                try data.loadProgram(new)
+                id = new
+            }), let id else { return false }
+            created(id)
+            return true
         }) {
             ThemedForm {
                 Section { TextField("Program name", text: $name).accessibilityIdentifier("program.name") }
-                if !store.data.dayTemplates.isEmpty {
-                    Section {
-                        DisclosureGroup("Start with Saved Days") {
-                            ForEach(store.data.dayTemplates) { day in
-                                Button {
-                                    if selected.contains(day.id) { selected.remove(day.id) } else { selected.insert(day.id) }
-                                } label: {
-                                    HStack { Text(day.name).foregroundStyle(.primary); Spacer(); if selected.contains(day.id) { Image(systemName: "checkmark") } }.contentShape(Rectangle())
-                                }.buttonStyle(.plain).accessibilityAddTraits(selected.contains(day.id) ? .isSelected : [])
-                            }
-                        }
-                    }
-                }
             }.formStyle(.grouped).navigationTitle("New Program").inlineTitle()
         }
     }
@@ -162,7 +151,7 @@ struct ProgramEditor: View {
     #endif
     let programID: UUID
     @State private var addingBlank = false
-    @State private var importingDay = false
+    @State private var copyingDay = false
     @State private var newDay: UUID?
     @State private var dayName = ""
     @State private var deleting = false
@@ -199,7 +188,7 @@ struct ProgramEditor: View {
                     }
                     .onMove { source, target in var ids = program.dayIDs; ids.move(fromOffsets: source, toOffset: target); store.perform { try $0.reorderDays(ids, in: programID) } }
                     AddRow(title: "Add Day") { dayName = ""; addingBlank = true }.accessibilityIdentifier("program.addDay")
-                    AddRow(title: "Import Day", symbol: "square.and.arrow.down") { importingDay = true }.accessibilityIdentifier("program.importDay")
+                    AddRow(title: "Copy Day", symbol: "doc.on.doc") { copyingDay = true }.accessibilityIdentifier("program.copyDay")
                 } header: { Text("Days") }
                 Section("Notes") {
                     DeferredTextField(title: "Notes", value: program.notes, axis: .vertical) { value in update { $0.notes = value } }
@@ -222,7 +211,7 @@ struct ProgramEditor: View {
         }
         #endif
         .navigationDestination(item: $newDay) { RoutineEditor(routineID: $0) }
-        .sheet(isPresented: $importingDay) { DayImportPicker(programID: programID).sheetSize() }
+        .sheet(isPresented: $copyingDay) { DayImportPicker(programID: programID).sheetSize() }
         .alert("New Day", isPresented: $addingBlank) {
             TextField("Name", text: $dayName)
             Button("Create") { store.perform { newDay = try $0.addDay(to: programID, name: dayName.trimmingCharacters(in: .whitespacesAndNewlines)) } }

@@ -292,6 +292,68 @@ final class CoreFlowTests: XCTestCase {
         expect("Seated cable row")
     }
 
+    func testTrainMenusHoldTodaysActionsAndASwipeSkipsTheNextWorkout() {
+        launch()
+        expect("train.start")
+        let menus = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Options for "))
+        func nextIs(_ label: String) -> Bool {
+            let waiting = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: menus.element(boundBy: 0))
+            return XCTWaiter().wait(for: [waiting], timeout: 5) == .completed
+        }
+        let next = menus.element(boundBy: 0).label, later = menus.element(boundBy: 1).label
+        XCTAssertNotEqual(next, later)
+
+        // A swipe left on the next workout's card shows Skip, however far it goes; nothing is skipped until Skip is tapped.
+        expect("train.start").swipeLeft(velocity: .fast)
+        expect("train.skip")
+        XCTAssertFalse(element("Skipped ").exists, "A swipe alone skips nothing")
+        tap("train.skip")
+        expect("Skipped ")
+        XCTAssertTrue(nextIs(later), "Expected the following day to be next after a skip")
+        // Undo makes the skipped day next again.
+        tap("notice.undo")
+        XCTAssertTrue(nextIs(next), "Expected Undo to make the skipped day next again")
+
+        // The next day's menu on Train holds Skip Workout, which asks first.
+        menus.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["Skip Workout"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Delete Day"].exists)
+        app.buttons["Skip Workout"].firstMatch.tap()
+        app.buttons["Cancel"].firstMatch.tap()
+
+        // A later day's menu starts it or makes it next; copying, exporting and deleting are on the day's own screen.
+        menus.element(boundBy: 1).tap()
+        XCTAssertTrue(app.buttons["Make Next Workout"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Delete Day"].exists)
+        XCTAssertFalse(app.buttons["Export CSV"].exists)
+        XCTAssertFalse(app.buttons["Duplicate Day"].exists)
+        app.buttons["Make Next Workout"].tap()
+        XCTAssertTrue(nextIs(later), "Expected the later day to be next")
+    }
+
+    func testThisWeekIsSwitchedInSettingsAndItsHeadingChoosesWhatItShows() {
+        launch()
+        // The heading chooses between training days and volume; switching the card off is not one of its choices.
+        tap("train.summary")
+        XCTAssertTrue(app.buttons["Volume"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Off"].exists)
+        app.buttons["Volume"].tap()
+        expect("This week, showing Volume")
+
+        // Settings has the switch for the card, and switching it back on shows what it showed before.
+        let toggle = app.switches["settings.thisWeek"]
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        app.tabBars.buttons["Train"].tap()
+        expect("train.start")
+        expectGone("train.summary")
+        app.tabBars.buttons["Settings"].tap()
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        app.tabBars.buttons["Train"].tap()
+        expect("This week, showing Volume")
+    }
+
     func testProgramImportAddsLoadsAndConfirms() {
         let csv = ["program,day,exercise", "Imported Block,Day A,Bench press", "Imported Block,Day A,Squat", "Imported Block,Day B,Deadlift"].joined(separator: "\n")
         launch(environment: ["SETFORM_IMPORT_CSV": csv])
@@ -301,6 +363,51 @@ final class CoreFlowTests: XCTestCase {
         // Train now shows the imported program and its first day.
         expect("Programs, Imported Block, 2 days")
         expect("Day A")
+    }
+
+    /// Waits for an element's accessibility value to become, or stop being, the text.
+    private func expectValue(_ element: XCUIElement, _ value: String, differs: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+        let waiting = XCTNSPredicateExpectation(predicate: NSPredicate(format: differs ? "value != %@" : "value == %@", value), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [waiting], timeout: 5), .completed, "Expected a value \(differs ? "other than " : "")\"\(value)\"", file: file, line: line)
+    }
+
+    func testDeleteWorkoutIsInEditAndNotOnTheReadScreen() {
+        launch()
+        app.tabBars.buttons["History"].tap()
+        tap("Log")
+        tap("history.workout.")
+        expect("history.edit")
+        // To the end of the read screen, where the button used to be.
+        for _ in 0..<6 { app.swipeUp(velocity: .fast) }
+        XCTAssertFalse(app.buttons["Delete Workout"].exists)
+        // Edit ends with it.
+        tap("history.edit")
+        let delete = app.buttons["Delete Workout"]
+        for _ in 0..<12 where !delete.exists { app.swipeUp(velocity: .fast) }
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), "Expected Delete Workout at the end of Edit")
+    }
+
+    func testHistoryCalendarSwipesBetweenMonthsAndTheTitleReturns() throws {
+        launch()
+        app.tabBars.buttons["History"].tap()
+        // The view is kept between launches, so an earlier run may have left the log showing.
+        app.buttons["Calendar"].firstMatch.tap()
+        let month = expect("history.month")
+        let thisMonth = try XCTUnwrap(month.value as? String)
+        XCTAssertFalse(element("history.previousMonth").exists, "The month changes by swiping; the arrows are gone")
+
+        // A swipe right on the days shows the month before, and a swipe left comes back.
+        expect("history.day.").swipeRight()
+        expectValue(month, thisMonth, differs: true)
+        expect("history.day.").swipeLeft()
+        expectValue(month, thisMonth)
+
+        // From another month, a tap on the title returns to this one.
+        expect("history.day.").swipeRight()
+        expect("history.day.").swipeRight()
+        expectValue(month, thisMonth, differs: true)
+        month.tap()
+        expectValue(month, thisMonth)
     }
 
     func testHoldAndDragReordersExercises() {
@@ -482,6 +589,49 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertFalse(lifts.exists)
     }
 
+    func testProgressHasOneRangeMenuAndTheLatestFigureCyclesTheMeasure() throws {
+        launch()
+        app.tabBars.buttons["Progress"].tap()
+        app.buttons["Exercises"].firstMatch.tap()
+        // Compare is kept between launches, so an earlier run may have left it on.
+        let lifts = app.buttons["progress.lifts"]
+        if lifts.waitForExistence(timeout: 3) { lifts.tap(); app.buttons["One Lift at a Time"].tap() }
+
+        // The range control shows the range and opens the four choices.
+        let range = app.buttons["progress.range"]
+        XCTAssertTrue(range.waitForExistence(timeout: 5), "Expected the range menu on the lift card")
+        range.tap()
+        app.buttons["1Y"].firstMatch.tap()
+        expectValue(range, "1 year")
+        range.tap()
+        app.buttons["3M"].firstMatch.tap()
+        expectValue(range, "3 months")
+
+        // Tapping the latest figure moves to the lift's next measure, named beside it.
+        let measure = app.buttons["progress.measure"]
+        XCTAssertTrue(measure.waitForExistence(timeout: 5))
+        let before = try XCTUnwrap(measure.value as? String)
+        tap("progress.latest")
+        expectValue(measure, before, differs: true)
+
+        // The other views use the same control.
+        for view in ["Muscles", "Cardio", "Body"] {
+            app.buttons[view].firstMatch.tap()
+            XCTAssertTrue(range.waitForExistence(timeout: 5), "Expected the range menu on \(view)")
+        }
+        app.buttons["Exercises"].firstMatch.tap()
+    }
+
+    func testTheBodyWeightFigureOpensTodaysWeighIn() {
+        launch()
+        app.tabBars.buttons["Progress"].tap()
+        app.buttons["Body"].firstMatch.tap()
+        // The showcase has a weigh-in today, so the weight opens that one rather than a new one.
+        XCTAssertFalse(element("bodyweight.log").exists, "Log Body Weight shows only before the first weigh-in")
+        tap("bodyweight.latest")
+        XCTAssertTrue(app.buttons["Delete Weigh-in"].waitForExistence(timeout: 5), "Expected today's weigh-in open for editing")
+    }
+
     func testASetTypeBuiltFromItsRulesAddsItsSetsInOneTap() {
         launch()
         app.tabBars.buttons["Settings"].tap()
@@ -501,17 +651,20 @@ final class CoreFlowTests: XCTestCase {
         tap("editor.save")
         expect("Cluster")
 
-        // On the first quick-add button, one tap adds all five sets.
-        tap("First button")
-        // The type's own row reads "C, Cluster"; the menu's item is "Cluster".
-        app.buttons["Cluster"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["First button, Cluster"].waitForExistence(timeout: 5))
+        // Set Types no longer assigns the quick-add buttons; a button is changed by holding it.
+        XCTAssertFalse(element("First button").exists)
         app.tabBars.buttons["Train"].tap()
         startWorkout()
         tap("Expand Bench press")
         // The Mac running these can be slow; the card's buttons appear once it has opened.
         let quickAdd = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH %@", ".addDrop")).firstMatch
         XCTAssertTrue(quickAdd.waitForExistence(timeout: 15))
+        quickAdd.press(forDuration: 1)
+        // Its menu lists the set types to change it to. Working is not one: Add Set adds a working set.
+        XCTAssertTrue(app.buttons["Cluster"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Working"].exists)
+        app.buttons["Cluster"].firstMatch.tap()
+        // On the first quick-add button, one tap adds all five sets.
         quickAdd.tap()
         expect("Cluster, set C1", timeout: 20)
         expect("Cluster, set C5")
@@ -532,6 +685,26 @@ final class CoreFlowTests: XCTestCase {
         expect("Delete Pull?")
         app.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 5))
+    }
+
+    func testNewProgramAsksForANameAndItsDaysComeFromCopyDay() {
+        launch()
+        tap("train.program")
+        expect("programs.new")
+        XCTAssertFalse(app.buttons["Import from CSV"].exists, "Files are imported from Settings")
+        tap("programs.new")
+        tap("program.name")
+        app.typeText("Block B")
+        XCTAssertFalse(element("Start with Saved Days").exists, "A new program is a name only")
+        tap("program.create")
+
+        // The new program opens on its own screen, where Copy Day lists the other programs' days.
+        expect("program.addDay")
+        tap("program.copyDay")
+        XCTAssertTrue(app.navigationBars["Copy Day"].waitForExistence(timeout: 5))
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Legs")).firstMatch.tap()
+        app.buttons["Add (1)"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Legs"].waitForExistence(timeout: 5), "Expected the copied day in the new program")
     }
 
     func testProgramsBuiltTwiceFromImportedHistoryKeepTheirOwnDays() {

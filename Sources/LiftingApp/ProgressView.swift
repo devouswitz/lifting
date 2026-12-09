@@ -43,7 +43,7 @@ struct ProgressView: View {
                         exercises(scroller)
                     } else {
                         VStack(alignment: .leading, spacing: 14) {
-                            ProgressRangePicker(range: $range)
+                            RangeMenu(range: $range)
                             switch view {
                             case .muscles: MuscleAnalyticsView(programID: selectedProgramID, since: range.since, days: range.rawValue)
                             case .cardio: CardioProgressView(programID: selectedProgramID, since: range.since, days: range.rawValue)
@@ -323,10 +323,7 @@ private struct CompareCard: View {
             }
             ProgressLineChart(tracks: tracks, metric: measure, unit: unit, height: 270, showsLegend: false, labelsLineEnds: true, emptyText: emptyText)
             legend
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { RangeChips(range: $range) }
-                FlowLayout(spacing: 8) { RangeChips(range: $range) }
-            }
+            RangeMenu(range: $range)
         }
         .card(padding: 16)
     }
@@ -398,22 +395,9 @@ private struct CompareCard: View {
     }
 }
 
-/// 1M, 3M, 1Y, All as chips, shared by the one-lift and compare cards.
-private struct RangeChips: View {
-    @Binding var range: ProgressRange
-    var body: some View {
-        ForEach(ProgressRange.allCases) { choice in
-            Button(choice.title) { range = choice }
-                .buttonStyle(ChipStyle(selected: range == choice, onCard: true))
-                .accessibilityLabel(choice.spokenTitle)
-                .accessibilityAddTraits(range == choice ? .isSelected : [])
-                .accessibilityIdentifier("progress.range.\(choice.title)")
-        }
-    }
-}
-
 /// One lift at a time: its latest value, the change over the range, and its chart.
 private struct LiftCard: View {
+    @EnvironmentObject private var store: AppStore
     @Environment(\.palette) private var palette
     let lift: Exercise
     /// The lifts in the menu, A to Z.
@@ -441,24 +425,19 @@ private struct LiftCard: View {
                 HStack(alignment: .firstTextBaseline, spacing: 12) { latest(series); Spacer(minLength: 0); measureMenu }
                 summary(series, points: points).font(.subheadline).padding(.top, -12)
             } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) { liftMenu(lines: 1); Spacer(minLength: 0); measureMenu }
-                    VStack(alignment: .leading, spacing: 8) { liftMenu(lines: nil); measureMenu }
-                }
+                liftMenu(lines: nil)
                 VStack(alignment: .leading, spacing: 4) {
-                    latest(series)
+                    // The measure's name sits beside the figure it names; tapping the figure moves to the next measure.
+                    HStack(alignment: .firstTextBaseline, spacing: 12) { latest(series); Spacer(minLength: 0); measureMenu }
                     summary(series, points: points).font(.subheadline)
                 }
             }
             LiftChart(lift: lift, series: series, points: points, range: range, unit: unit, sessions: history.data(for: lift.id).sessions)
                 .id("\(lift.id)\(variantID?.uuidString ?? "")")
-            if standalone {
-                FlowLayout(spacing: 8) { rangeChips }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { rangeChips; Spacer(minLength: 8); details }
-                    VStack(alignment: .leading, spacing: 12) { FlowLayout(spacing: 8) { rangeChips }; details }
-                }
+            HStack(spacing: 8) {
+                RangeMenu(range: $range)
+                Spacer(minLength: 8)
+                if !standalone { details }
             }
         }
         .card(padding: 16)
@@ -498,18 +477,35 @@ private struct LiftCard: View {
         }
     }
 
-    /// The latest regular session's value: "234 lb", "12 reps".
+    /// The latest regular session's value: "234 lb", "12 reps". With more than one measure to show, a tap moves to
+    /// the next one; the measure menu beside it names the measure and chooses one directly.
     @ViewBuilder private func latest(_ series: LiftSeries) -> some View {
-        if let latest = series.latest {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(measureFigure(latest.value, metric: measure)).font(.figure(34)).foregroundStyle(Color.primary)
+        let measures = history.measures(for: lift)
+        let value = series.latest.map { measureText($0.value, metric: measure, unit: unit) } ?? "None"
+        let figure = HStack(alignment: .firstTextBaseline, spacing: 5) {
+            if let latest = series.latest {
+                Text(measureFigure(latest.value, metric: measure)).font(.figure(34)).foregroundStyle(Color.primary).contentTransition(.numericText())
                 Text(measureUnit(latest.value, metric: measure, unit: unit)).font(.title3.weight(.semibold)).foregroundStyle(.secondary)
+            } else {
+                Text("–").font(.figure(34)).foregroundStyle(.secondary)
             }
-            .lineLimit(1).minimumScaleFactor(0.6)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Latest \(measure.title)").accessibilityValue(measureText(latest.value, metric: measure, unit: unit))
+        }
+        .lineLimit(1).minimumScaleFactor(0.6)
+        if measures.count > 1 {
+            Button {
+                let index = measures.firstIndex(of: measure) ?? -1
+                withAnimation(.snappy) { measure = measures[(index + 1) % measures.count] }
+            } label: {
+                // At least 44 points to tap, taking no extra room.
+                figure.padding(.vertical, 4).contentShape(Rectangle()).padding(.vertical, -4)
+            }
+            .buttonStyle(.plain)
+            .sensoryFeedback(.selection, trigger: measure) { _, _ in store.data.settings.haptics }
+            .accessibilityLabel("Latest \(measure.title)").accessibilityValue(value)
+            .accessibilityHint("Shows the next measure").accessibilityIdentifier("progress.latest")
         } else {
-            Text("–").font(.figure(34)).foregroundStyle(.secondary)
+            figure.accessibilityElement(children: .ignore)
+                .accessibilityLabel("Latest \(measure.title)").accessibilityValue(value)
         }
     }
 
@@ -534,8 +530,6 @@ private struct LiftCard: View {
         if best.id == series.latest?.id { return Text("\(lead)\(Text(" · best ever").foregroundStyle(palette.best))") }
         return Text("\(lead)\(Text(" · best \(measureText(best.value, metric: measure, unit: unit))").foregroundStyle(palette.best))")
     }
-
-    private var rangeChips: some View { RangeChips(range: $range) }
 
     private var details: some View {
         NavigationLink { ExerciseProgress(exerciseID: lift.id, programID: programID) } label: {
@@ -844,7 +838,7 @@ struct ExerciseProgress: View {
                         Spacer()
                         Text(progressUnit(metric, weightUnit: unit)).font(.subheadline).foregroundStyle(.secondary)
                     }
-                    ProgressRangePicker(range: $cardioRange)
+                    RangeMenu(range: $cardioRange)
                     ProgressLineChart(tracks: tracks, metric: metric, unit: unit, height: 260, barMetrics: [.volume, .duration, .distance])
                     if !tracks.isEmpty {
                         Divider()
@@ -895,7 +889,7 @@ struct ExerciseProgress: View {
                 if exercise?.hiddenFromProgress == true { Button("Show in Progress", systemImage: "eye") { store.setHiddenFromProgress(exerciseID, false) } }
                 else { Button("Hide from Progress", systemImage: "eye.slash") { store.setHiddenFromProgress(exerciseID, true) } }
                 if !variants.isEmpty {
-                    Menu("Prescriptions") {
+                    Menu("Plans") {
                         ForEach(variants) { variant in
                             Button(history.trackLabel(variant.id, fallback: variant.label)) { variantEditor = variant }
                         }
@@ -1027,17 +1021,18 @@ struct ExerciseProgress: View {
         }
     }
 
+    /// The day's plan charted, or all of them. A lift's plans are named in Plan Settings.
     @ViewBuilder private func trackPicker(_ tracks: [ProgressTrack]) -> some View {
         if tracks.count <= 2 {
-            Picker("Track", selection: chosenTrack) {
+            Picker("Plan", selection: chosenTrack) {
                 Text("All").tag(UUID?.none)
                 ForEach(tracks) { track in Text(track.shortLabel).tag(Optional(track.id)) }
             }
             .pickerStyle(.segmented).labelsHidden()
             .accessibilityIdentifier("progress.track")
         } else {
-            Picker("Track", selection: chosenTrack) {
-                Text("All tracks").tag(UUID?.none)
+            Picker("Plan", selection: chosenTrack) {
+                Text("All plans").tag(UUID?.none)
                 ForEach(tracks) { track in Text(track.shortLabel).tag(Optional(track.id)) }
             }
             .pickerStyle(.menu)
@@ -1133,14 +1128,25 @@ private enum ProgressMode: String, CaseIterable, Identifiable {
     var title: String { self == .body ? "Body" : rawValue }
 }
 
-private struct ProgressRangePicker: View {
+/// The range of a Progress chart, the same control on every card: the range showing, opening 1M, 3M, 1Y, and All.
+/// Each card keeps its own range.
+struct RangeMenu: View {
+    @Environment(\.palette) private var palette
     @Binding var range: ProgressRange
     var body: some View {
-        Picker("Range", selection: $range) {
-            ForEach(ProgressRange.allCases) { Text($0.title).tag($0) }
+        Menu {
+            Picker("Range", selection: $range) { ForEach(ProgressRange.allCases) { Text($0.title).tag($0) } }
+        } label: {
+            HStack(spacing: 5) {
+                Text(range.title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Color.secondary)
+            }
+            .padding(.horizontal, 14).frame(minWidth: 64, minHeight: 36).background(palette.field, in: Capsule())
+            // A 44-point hit area around the 36-point capsule, taking no extra room.
+            .padding(.vertical, 4).contentShape(Rectangle()).padding(.vertical, -4)
         }
-        .pickerStyle(.segmented).labelsHidden()
-        .accessibilityIdentifier("progress.range")
+        .compactMenu()
+        .accessibilityLabel("Range").accessibilityValue(range.spokenTitle).accessibilityIdentifier("progress.range")
     }
 }
 
@@ -1368,7 +1374,7 @@ private struct ProgressLineChart: View {
     private func lineMark(_ point: ProgressChartDatum) -> some ChartContent {
         let date: PlottableValue<Date> = .value("Date", point.date)
         let value: PlottableValue<Double> = .value(metric.title, point.value)
-        let track: PlottableValue<String> = .value("Track", point.trackID.uuidString)
+        let track: PlottableValue<String> = .value("Series", point.trackID.uuidString)
         return LineMark(x: date, y: value, series: track)
             .foregroundStyle(by: track)
             .lineStyle(StrokeStyle(lineWidth: 2))
@@ -1378,7 +1384,7 @@ private struct ProgressLineChart: View {
     private func pointMark(_ point: ProgressChartDatum, selected: Bool) -> some ChartContent {
         let date: PlottableValue<Date> = .value("Date", point.date)
         let value: PlottableValue<Double> = .value(metric.title, point.value)
-        let track: PlottableValue<String> = .value("Track", point.trackID.uuidString)
+        let track: PlottableValue<String> = .value("Series", point.trackID.uuidString)
         let size: CGFloat = selected ? 60 : 22
         return PointMark(x: date, y: value)
             .foregroundStyle(by: track)
@@ -1397,7 +1403,7 @@ private struct ProgressLineChart: View {
 
     private func barMark(_ point: ProgressChartDatum) -> some ChartContent {
         BarMark(x: .value("Date", point.date, unit: .day), y: .value(metric.title, point.value), width: .fixed(tracks.count > 1 ? 6 : 10))
-            .foregroundStyle(by: .value("Track", point.trackID.uuidString))
+            .foregroundStyle(by: .value("Series", point.trackID.uuidString))
             .opacity(point.light ? 0.35 : 1)
             .cornerRadius(3)
     }
@@ -1426,7 +1432,7 @@ private struct ProgressStatistics: View {
         } else {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
                 GridRow {
-                    Text("Track")
+                    Text("Plan")
                     Text("Latest")
                     Text(metric == .rpe ? "Peak" : "Best")
                     Text("Change")
@@ -1841,6 +1847,3 @@ func loggedExerciseSummary(_ exercise: SessionExercise, unit: WeightUnit) -> Str
         return parts.joined(separator: " · ")
     }.joined(separator: "\n")
 }
-
-/// Workouts, sets, volume, or time trained: a bar per week (per month for All) with the average, the
-/// period in progress shown but left out of it. Tapping or sliding on a bar shows that period.

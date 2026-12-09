@@ -39,42 +39,11 @@ struct HistoryCalendar: View {
     private var calendar: Calendar { index.calendar }
 
     private var monthStart: Date { calendar.dateInterval(of: .month, for: month)?.start ?? month }
-    private var days: [Date?] {
-        guard let range = calendar.range(of: .day, in: .month, for: monthStart) else { return [] }
-        let offset = (calendar.component(.weekday, from: monthStart) - calendar.firstWeekday + 7) % 7
-        let dates = range.compactMap { calendar.date(byAdding: .day, value: $0 - 1, to: monthStart) }
-        return Array(repeating: nil, count: offset) + dates.map(Optional.some)
-    }
-    private var weekdaySymbols: [String] {
-        let symbols = calendar.shortStandaloneWeekdaySymbols
-        let offset = calendar.firstWeekday - 1
-        return Array(symbols[offset...] + symbols[..<offset])
-    }
-
     var body: some View {
         let comparison = index.comparison(period, month: monthStart)
         let ranges = comparison.ranges, stats = comparison.current, previousStats = comparison.previous
-        let workoutDays = index.workoutDays, skippedDays = index.skippedDays
         return VStack(spacing: 20) {
-            HStack {
-                Button { moveMonth(-1) } label: { Image(systemName: "chevron.left").frame(width: 36, height: 36).contentShape(Rectangle()) }
-                    .accessibilityLabel("Previous month").accessibilityIdentifier("history.previousMonth")
-                Spacer()
-                Text(monthStart, format: .dateTime.month(.wide).year()).font(.headline)
-                    .accessibilityIdentifier("history.month")
-                Spacer()
-                Button { moveMonth(1) } label: { Image(systemName: "chevron.right").frame(width: 36, height: 36).contentShape(Rectangle()) }
-                    .accessibilityLabel("Next month").accessibilityIdentifier("history.nextMonth")
-            }.buttonStyle(.plain)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 8) {
-                ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, day in
-                    Text(day).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.bottom, 2)
-                }
-                ForEach(Array(days.enumerated()), id: \.offset) { _, date in
-                    if let date { dayButton(date, workoutDays: workoutDays, skippedDays: skippedDays) }
-                    else { Color.clear.frame(height: 36).accessibilityHidden(true) }
-                }
-            }
+            MonthPager(month: $month, selectedDay: $selectedDay, index: index)
             VStack(alignment: .leading, spacing: 12) {
                 Divider()
                 Menu {
@@ -141,27 +110,6 @@ struct HistoryCalendar: View {
         }
     }
 
-    private func moveMonth(_ amount: Int) {
-        guard let next = calendar.date(byAdding: .month, value: amount, to: monthStart) else { return }
-        month = next
-        selectedDay = nil
-    }
-
-    private func dayButton(_ date: Date, workoutDays: [Date: Int], skippedDays: Set<Date>) -> some View {
-        let hasWorkout = workoutDays[date] != nil
-        let skipped = !hasWorkout && skippedDays.contains(date)
-        let selected = selectedDay.map { calendar.isDate($0, inSameDayAs: date) } ?? false
-        return Button { selectedDay = selected ? nil : date } label: {
-            CalendarDay(date: date, trained: hasWorkout, skipped: skipped, selected: selected)
-                .frame(maxWidth: .infinity, minHeight: 36)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).disabled(!hasWorkout && !skipped)
-        .accessibilityLabel("\(date.formatted(.dateTime.weekday(.wide).month(.wide).day().year())), \(skipped ? "skipped" : counted(workoutDays[date] ?? 0, "workout"))")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("history.day.\(calendar.component(.year, from: date))-\(calendar.component(.month, from: date))-\(calendar.component(.day, from: date))")
-    }
-
     private func statistic(_ title: String, value: String, delta: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption).foregroundStyle(.secondary)
@@ -183,5 +131,130 @@ struct HistoryCalendar: View {
         let last = calendar.date(byAdding: .day, value: -1, to: interval.end) ?? interval.end
         let style = Date.IntervalFormatStyle().month(.abbreviated).day()
         return (interval.start..<last).formatted(calendar.isDate(last, equalTo: .now, toGranularity: .year) ? style : style.year())
+    }
+}
+
+/// The month's title and its days. A sideways swipe changes the month, the days following the finger; tapping
+/// the title returns to this month. VoiceOver adjusts the title to change month.
+private struct MonthPager: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var month: Date
+    @Binding var selectedDay: Date?
+    let index: HistoryIndex
+    @State private var drag: CGFloat = 0
+    @State private var axis: Axis?
+    /// Which way the month last moved, so the new one comes in from the side it lies on.
+    @State private var forward = true
+    private var calendar: Calendar { index.calendar }
+    private var monthStart: Date { calendar.dateInterval(of: .month, for: month)?.start ?? month }
+    private var title: String { monthStart.formatted(.dateTime.month(.wide).year()) }
+    private var days: [Date?] {
+        guard let range = calendar.range(of: .day, in: .month, for: monthStart) else { return [] }
+        let offset = (calendar.component(.weekday, from: monthStart) - calendar.firstWeekday + 7) % 7
+        let dates = range.compactMap { calendar.date(byAdding: .day, value: $0 - 1, to: monthStart) }
+        return Array(repeating: nil, count: offset) + dates.map(Optional.some)
+    }
+    private var weekdaySymbols: [String] {
+        let symbols = calendar.shortStandaloneWeekdaySymbols
+        let offset = calendar.firstWeekday - 1
+        return Array(symbols[offset...] + symbols[..<offset])
+    }
+    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 2), count: 7) }
+    private var slide: AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: forward ? .trailing : .leading), removal: .move(edge: forward ? .leading : .trailing))
+    }
+
+    var body: some View {
+        let workoutDays = index.workoutDays, skippedDays = index.skippedDays
+        VStack(spacing: 20) {
+            Button { show(calendar.dateInterval(of: .month, for: .now)?.start ?? .now) } label: {
+                // 44 points to tap in the 36 the arrows' row took.
+                Text(title).font(.headline).frame(minWidth: 200, minHeight: 44).contentShape(Rectangle()).padding(.vertical, -4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Month").accessibilityValue(title)
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: move(1)
+                case .decrement: move(-1)
+                @unknown default: break
+                }
+            }
+            .accessibilityAction(named: "This Month") { show(calendar.dateInterval(of: .month, for: .now)?.start ?? .now) }
+            .accessibilityIdentifier("history.month")
+            VStack(spacing: 8) {
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, day in
+                        Text(day).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.bottom, 2)
+                    }
+                }
+                ZStack(alignment: .top) {
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(Array(days.enumerated()), id: \.offset) { _, date in
+                            if let date { dayButton(date, workoutDays: workoutDays, skippedDays: skippedDays) }
+                            else { Color.clear.frame(height: 36).accessibilityHidden(true) }
+                        }
+                    }
+                    .id(monthStart).transition(slide)
+                }
+                .offset(x: drag)
+                // Clipped at the card's edges, with room for the ring around a selected day in the last week.
+                .padding(.horizontal, 16).padding(.vertical, 4).clipped().padding(.horizontal, -16).padding(.vertical, -4)
+            }
+        }
+        .contentShape(Rectangle())
+        .modifier(HorizontalSwipe(changed: { _, translation in changed(translation) }, ended: ended))
+        .sensoryFeedback(.selection, trigger: monthStart) { _, _ in store.data.settings.haptics }
+    }
+
+    /// The first direction decides, so scrolling the page never nudges the month sideways.
+    private func changed(_ translation: CGSize) {
+        if axis == nil {
+            let x = abs(translation.width), y = abs(translation.height)
+            if x > y * 1.5 { axis = .horizontal }
+            else if y > x * 1.5 { axis = .vertical }
+        }
+        guard axis == .horizontal else { return }
+        drag = translation.width
+        if drag != 0 { forward = drag < 0 }
+    }
+    private func ended() {
+        defer { axis = nil }
+        guard axis == .horizontal else { return }
+        let next = abs(drag) > 40 ? calendar.date(byAdding: .month, value: drag < 0 ? 1 : -1, to: monthStart) : nil
+        withAnimation(.snappy) {
+            if let next { month = next; selectedDay = nil }
+            drag = 0
+        }
+    }
+
+    private func move(_ amount: Int) {
+        guard let next = calendar.date(byAdding: .month, value: amount, to: monthStart) else { return }
+        show(next)
+    }
+    /// The side the month comes in from is set a turn before the month, so the one leaving goes the right way.
+    private func show(_ next: Date) {
+        guard next != monthStart else { return }
+        forward = next > monthStart
+        DispatchQueue.main.async {
+            withAnimation(.snappy) { month = next; selectedDay = nil }
+        }
+    }
+
+    private func dayButton(_ date: Date, workoutDays: [Date: Int], skippedDays: Set<Date>) -> some View {
+        let hasWorkout = workoutDays[date] != nil
+        let skipped = !hasWorkout && skippedDays.contains(date)
+        let selected = selectedDay.map { calendar.isDate($0, inSameDayAs: date) } ?? false
+        // The day's workouts come in under the calendar rather than appearing at once.
+        return Button { withAnimation(.snappy(duration: 0.25)) { selectedDay = selected ? nil : date } } label: {
+            CalendarDay(date: date, trained: hasWorkout, skipped: skipped, selected: selected)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!hasWorkout && !skipped)
+        .accessibilityLabel("\(date.formatted(.dateTime.weekday(.wide).month(.wide).day().year())), \(skipped ? "skipped" : counted(workoutDays[date] ?? 0, "workout"))")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("history.day.\(calendar.component(.year, from: date))-\(calendar.component(.month, from: date))-\(calendar.component(.day, from: date))")
     }
 }

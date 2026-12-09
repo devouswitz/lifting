@@ -75,8 +75,8 @@ struct TrainView: View {
 }
 
 /// The card at the top of Train: this week's days as the History calendar draws them, or the week's volume
-/// day by day. A trained day opens its workout. The heading is a menu that changes what the card shows or
-/// turns it off; Settings turns it back on.
+/// day by day. A trained day opens its workout. The heading is a menu that chooses between the two; whether the
+/// card shows at all is a switch in Settings.
 struct WeekSummary: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
@@ -98,7 +98,7 @@ struct WeekSummary: View {
                 HStack(alignment: .firstTextBaseline) {
                     Menu {
                         Picker("This week shows", selection: Binding(get: { mode }, set: { value in store.perform { $0.settings.trainSummary = value == .days ? nil : value } })) {
-                            ForEach(TrainSummary.allCases) { Text($0.title).tag($0) }
+                            ForEach([TrainSummary.days, .volume]) { Text($0.title).tag($0) }
                         }
                     } label: {
                         HStack(spacing: 5) {
@@ -133,7 +133,7 @@ struct WeekSummary: View {
                         .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
                         .accessibilityValue(skip != nil ? "Skipped" : session == nil ? "No workout" : mode == .volume ? "\(grouped(unit.display(volumes[index]))) \(unit.rawValue)" : "Workout logged")
                     }
-                }.card(padding: 12)
+                }.card(padding: 12).animation(.snappy, value: mode)
             }
         }
     }
@@ -145,29 +145,51 @@ struct DayRoute: Hashable { let id: UUID }
 /// The workout just saved, shown on Train when it finishes.
 struct SessionRoute: Hashable { let id: UUID }
 
-/// The program's next day: the Start control, then its exercises with targets and working weights.
+/// The program's next day: the Start control, then its exercises with targets and working weights. A swipe left
+/// shows Skip beside the card.
 struct NextDayCard: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
     let day: Routine
     let program: TrainingProgram
+    /// The day in progress can't be skipped, as in the menu.
+    private var canSkip: Bool { store.data.activeSession?.routineID != day.id }
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                NavigationLink(value: DayRoute(id: day.id)) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(day.name).font(.title2.weight(.bold)).foregroundStyle(.primary)
-                        if let index = program.dayIDs.firstIndex(of: day.id) {
-                            Text(["Day \(index + 1) of \(program.dayIDs.count)", lastDone].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                DayMenu(day: day, program: program)
+        SkipReveal(enabled: canSkip, skip: skip) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    NavigationLink(value: DayRoute(id: day.id)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(day.name).font(.title2.weight(.bold)).foregroundStyle(.primary)
+                            if let index = program.dayIDs.firstIndex(of: day.id) {
+                                Text(["Day \(index + 1) of \(program.dayIDs.count)", lastDone].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).modifier(SkipAccessibilityAction(enabled: canSkip, skip: skip))
+                    DayMenu(day: day, program: program, onTrain: true)
+                }
+                // Start sits under the title, as on the day's own screen, so it shows without scrolling.
+                StartDayButton(day: day)
+                if !day.slots.isEmpty { ExerciseTargets(day: day) }
+            }.card(padding: 16)
+        }
+        // Skipping brings the following day into the card, which starts closed.
+        .id(day.id)
+    }
+    /// Skips the day at once. The menu's Skip Workout asks first; here the swipe and the tap on Skip are the two
+    /// steps, and the notice offers Undo, which takes the skipped workout back out of History and makes the day next again.
+    private func skip() {
+        guard canSkip, let place = store.data.program(program.id)?.nextDayIndex else { return }
+        let known = Set(store.data.sessions.map(\.id))
+        let programID = program.id
+        guard store.perform({ try $0.skipNextDay(in: programID) }) else { return }
+        let added = Set(store.data.sessions.map(\.id)).subtracting(known)
+        store.announce("Skipped \(day.name)", symbol: "forward.fill", role: .rest) { [weak store] in
+            store?.perform { data in
+                data.sessions.removeAll { added.contains($0.id) }
+                if let index = data.programs.firstIndex(where: { $0.id == programID }), data.programs[index].dayIDs.indices.contains(place) { data.programs[index].nextDayIndex = place }
             }
-            // Start sits under the title, as on the day's own screen, so it shows without scrolling.
-            StartDayButton(day: day)
-            if !day.slots.isEmpty { ExerciseTargets(day: day) }
-        }.card(padding: 16)
+        }
     }
     /// When this day was last trained: "Last done today", "3 days ago", or its date once it is two weeks back,
     /// with the year when it was another year.
@@ -235,7 +257,8 @@ struct ExerciseTargets: View {
     }
 }
 
-/// Start, Resume, or add exercises, depending on the day and any active workout.
+/// Start, Resume, or add exercises, depending on the day and any active workout. Resume shows only on the day in
+/// progress; on any other day Start waits, disabled, until that workout ends. The Resume bar opens it from anywhere.
 struct StartDayButton: View {
     @EnvironmentObject var store: AppStore
     let day: Routine
@@ -245,11 +268,12 @@ struct StartDayButton: View {
             Button { adding = true } label: { Label("Add Exercises", systemImage: "plus").frame(maxWidth: .infinity) }
                 .buttonStyle(AccentButtonStyle())
                 .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { store.add($0, to: day.id) }).sheetSize() }
-        } else if let session = store.data.activeSession {
-            Button { store.workoutPresented = true } label: { Text(session.routineID == day.id ? "Resume Workout" : "Resume \(session.name)").frame(maxWidth: .infinity) }
+        } else if store.data.activeSession?.routineID == day.id {
+            Button { store.workoutPresented = true } label: { Text("Resume Workout").frame(maxWidth: .infinity) }
                 .buttonStyle(AccentButtonStyle()).accessibilityIdentifier("train.resume")
         } else {
-            Button { store.start(day) } label: { Text("Start Workout").frame(maxWidth: .infinity) }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("train.start")
+            Button { store.start(day) } label: { Text("Start Workout").frame(maxWidth: .infinity) }.buttonStyle(AccentButtonStyle())
+                .disabled(store.data.activeSession != nil).accessibilityIdentifier("train.start")
         }
     }
 }
@@ -275,7 +299,7 @@ struct DayList: View {
                             if !showsMenu { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
                         }.padding(.vertical, 12).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("train.day.\(day.id)")
-                    if showsMenu { DayMenu(day: day, program: program) }
+                    if showsMenu { DayMenu(day: day, program: program, onTrain: true) }
                 }.padding(.leading, 16).padding(.trailing, showsMenu ? 8 : 16)
                 if index < days.count - 1 { Divider().padding(.leading, 16) }
             }
@@ -283,11 +307,13 @@ struct DayList: View {
     }
 }
 
-/// Every action for a day or template, in one menu.
+/// A day's actions in one menu. On the day's own screen it holds all of them. On Train's cards it holds only
+/// what belongs to today: Skip Workout on the next day, Start Workout and Make Next Workout on a later one.
 struct DayMenu: View {
     @EnvironmentObject var store: AppStore
     let day: Routine
     let program: TrainingProgram?
+    var onTrain = false
     var onDelete: (() -> Void)? = nil
     var onRename: (() -> Void)? = nil
     var onWarmups: (() -> Void)? = nil
@@ -305,25 +331,32 @@ struct DayMenu: View {
                 if isNext {
                     Button("Skip Workout", systemImage: "forward") { skipping = true }.disabled(store.data.activeSession?.routineID == day.id)
                 } else {
+                    // A later day's row on Train has no Start button of its own.
+                    if onTrain { Button("Start Workout", systemImage: "play") { store.start(day) }.disabled(store.data.activeSession != nil || day.slots.isEmpty) }
                     // Only the day's place in its program changes, as with Make Next in the program editor;
                     // Train keeps the program it shows.
                     Button("Make Next Workout", systemImage: "arrow.right.circle") { store.perform { try $0.selectNextDay(day.id, in: program.id) } }
                         .disabled(place == 0)
                 }
-                Divider()
-                Button("Duplicate Day", systemImage: "plus.square.on.square") { store.perform { _ = try $0.addDay(to: program.id, templateID: day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.routines.map(\.name))) } }
-                Button("Save Day Copy", systemImage: "square.and.arrow.down.on.square") {
-                    if store.perform({ _ = try $0.saveDayAsTemplate(day.id) }) { store.announce("Saved \(day.name) to Saved Days") }
-                }
-            } else {
-                if !store.data.programs.isEmpty {
-                    Menu { ForEach(store.data.programs) { target in Button(target.name) { if store.perform({ _ = try $0.addDay(to: target.id, templateID: day.id) }) { store.announce("Added \(day.name) to \(target.name)") } } } } label: { Label("Add to Program", systemImage: "plus.rectangle.on.rectangle") }
-                }
-                Button("Duplicate Saved Day", systemImage: "plus.square.on.square") { store.perform { _ = try $0.saveDayAsTemplate(day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.dayTemplates.map(\.name))) } }
             }
-            Button("Export CSV", systemImage: "square.and.arrow.up") { do { export = try .day(day.id, in: store.data) } catch { store.error = error.localizedDescription } }
-            Divider()
-            Button(program == nil ? "Delete Saved Day" : "Delete Day", systemImage: "trash", role: .destructive) { deleting = true }
+            // Copying, exporting and deleting a day are on the day's own screen.
+            if !onTrain {
+                if let program {
+                    Divider()
+                    Button("Duplicate Day", systemImage: "plus.square.on.square") { store.perform { _ = try $0.addDay(to: program.id, templateID: day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.routines.map(\.name))) } }
+                    Button("Save Day Copy", systemImage: "square.and.arrow.down.on.square") {
+                        if store.perform({ _ = try $0.saveDayAsTemplate(day.id) }) { store.announce("Saved \(day.name) to Saved Days") }
+                    }
+                } else {
+                    if !store.data.programs.isEmpty {
+                        Menu { ForEach(store.data.programs) { target in Button(target.name) { if store.perform({ _ = try $0.addDay(to: target.id, templateID: day.id) }) { store.announce("Added \(day.name) to \(target.name)") } } } } label: { Label("Add to Program", systemImage: "plus.rectangle.on.rectangle") }
+                    }
+                    Button("Duplicate Saved Day", systemImage: "plus.square.on.square") { store.perform { _ = try $0.saveDayAsTemplate(day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.dayTemplates.map(\.name))) } }
+                }
+                Button("Export CSV", systemImage: "square.and.arrow.up") { do { export = try .day(day.id, in: store.data) } catch { store.error = error.localizedDescription } }
+                Divider()
+                Button(program == nil ? "Delete Saved Day" : "Delete Day", systemImage: "trash", role: .destructive) { deleting = true }
+            }
         } label: { Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }
         .compactMenu().fixedSize().foregroundStyle(.secondary).accessibilityLabel("Options for \(day.name)")
         .alert("Delete \(day.name)?", isPresented: $deleting) {
@@ -336,4 +369,77 @@ struct DayMenu: View {
         }
         .modifier(CSVExportModifier(request: $export))
     }
+}
+
+/// VoiceOver's route to Skip, on the next day's title.
+private struct SkipAccessibilityAction: ViewModifier {
+    let enabled: Bool
+    let skip: () -> Void
+    func body(content: Content) -> some View {
+        if enabled { content.accessibilityAction(named: "Skip Workout", skip) } else { content }
+    }
+}
+
+/// A left swipe slides the card aside and shows a labelled Skip in the room it leaves; tapping Skip skips the day.
+/// Swiping further only stretches: skipping moves the program on, so the swipe alone never does it. A tap on the
+/// card, or a swipe back, closes it.
+private struct SkipReveal<Content: View>: View {
+    @EnvironmentObject private var store: AppStore
+    let enabled: Bool
+    let skip: () -> Void
+    @ViewBuilder let content: Content
+    @State private var offset: CGFloat = 0
+    @State private var origin: CGFloat = 0
+    @State private var axis: Axis?
+    /// How far the card rests to the left with Skip showing, and the gap between the two.
+    private let open: CGFloat = 96, gap: CGFloat = 8
+
+    var body: some View {
+        content
+            // Not disabled: that would dim Start while the card moves.
+            .allowsHitTesting(axis != .horizontal && offset == 0)
+            .overlay { if offset < 0 { Color.clear.contentShape(Rectangle()).onTapGesture { close() } } }
+            .offset(x: offset)
+            // Behind the card and as tall as it, in the room the card leaves on its trailing side.
+            .background(alignment: .trailing) {
+                if offset < 0 {
+                    Button { close(); skip() } label: {
+                        // The label keeps its size as the strip widens, so it is never squeezed or cut short.
+                        VStack(spacing: 6) {
+                            Image(systemName: "forward.fill").font(.title3)
+                            Text("Skip").font(.subheadline.weight(.semibold))
+                        }
+                        .fixedSize().foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.gray, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(width: max(0, -offset - gap)).clipped().opacity(min(1, Double(-offset / open)))
+                    .accessibilityLabel("Skip Workout").accessibilityIdentifier("train.skip")
+                }
+            }
+            .modifier(HorizontalSwipe(changed: { _, translation in changed(translation) }, ended: ended))
+    }
+
+    /// The first direction decides, so scrolling Train never nudges the card sideways.
+    private func changed(_ translation: CGSize) {
+        guard enabled else { return }
+        if axis == nil {
+            let x = abs(translation.width), y = abs(translation.height)
+            if x > y * 1.5 { axis = .horizontal }
+            else if y > x * 1.5 { axis = .vertical }
+        }
+        guard axis == .horizontal else { return }
+        let target = min(0, origin + translation.width)
+        // Past the resting point the card follows a quarter as far, so it reads as held rather than committing.
+        offset = target < -open ? -open + (target + open) / 4 : target
+    }
+    private func ended() {
+        defer { axis = nil }
+        guard axis == .horizontal else { return }
+        let opens = offset < -open / 2
+        if opens && origin == 0 { store.haptic() }
+        withAnimation(.snappy) { offset = opens ? -open : 0; origin = offset }
+    }
+    private func close() { withAnimation(.snappy) { offset = 0; origin = 0 } }
 }

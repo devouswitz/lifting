@@ -1,6 +1,7 @@
 import SwiftUI
 import LiftingCore
 
+/// Copy Day: days from other programs and Saved Days to copy into a program. "Import" is kept for files.
 struct DayImportPicker: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -13,7 +14,7 @@ struct DayImportPicker: View {
         NavigationStack {
             ThemedForm {
                 if programs.isEmpty && store.data.dayTemplates.isEmpty {
-                    Text("No days to import.").foregroundStyle(.secondary)
+                    Text("No days to copy.").foregroundStyle(.secondary)
                 }
                 ForEach(programs) { program in
                     Section(program.name) { ForEach(program.dayIDs.compactMap { store.data.routine($0) }) { day in row(day) } }
@@ -21,7 +22,7 @@ struct DayImportPicker: View {
                 if !store.data.dayTemplates.isEmpty {
                     Section("Saved Days") { ForEach(store.data.dayTemplates) { day in row(day) } }
                 }
-            }.navigationTitle("Import Day").inlineTitle()
+            }.navigationTitle("Copy Day").inlineTitle()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { if selected.isEmpty { dismiss() } else { discarding = true } } }
                     ToolbarItem(placement: .confirmationAction) {

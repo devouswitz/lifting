@@ -18,8 +18,12 @@ struct ColorSettingsView: View {
     var body: some View {
         ThemedForm {
             Section {
-                Picker("Appearance", selection: $dark) { Text("Light").tag(false); Text("Dark").tag(true) }
-                    .pickerStyle(.segmented).labelsHidden()
+                // Which appearance's colors the wells and Reset below change. It does not change how the app looks;
+                // Settings > Appearance does that.
+                LabeledContent("Edit Colors For") {
+                    Picker("Edit Colors For", selection: $dark) { Text("Light").tag(false); Text("Dark").tag(true) }
+                        .pickerStyle(.segmented).labelsHidden().frame(width: 150)
+                }.accessibilityIdentifier("colors.appearance")
             }
             Section {
                 ColorPreview().environment(\.palette, palette).environment(\.colorScheme, dark ? .dark : .light)
@@ -52,12 +56,8 @@ struct ColorSettingsView: View {
 
     private func row(_ role: ColorRole) -> some View {
         HStack(spacing: 12) {
-            ColorPicker(selection: binding(role), supportsOpacity: false) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(role.title)
-                    Text(role.detail).font(.caption).foregroundStyle(.secondary)
-                }
-            }
+            // What the role colors is read to VoiceOver rather than written under every name.
+            ColorPicker(selection: binding(role), supportsOpacity: false) { Text(role.title) }.accessibilityHint(role.detail)
             if theme.isCustomized(role, dark: dark) {
                 Button { theme.set(role, dark: dark, hex: nil) } label: { Image(systemName: "arrow.uturn.backward.circle.fill").font(.title3).foregroundStyle(.secondary) }
                     .buttonStyle(.plain).accessibilityLabel("Reset \(role.title)")
