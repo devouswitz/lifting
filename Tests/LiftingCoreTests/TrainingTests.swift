@@ -5349,4 +5349,128 @@ extension TrainingTests {
         // The sets done carry their weight; the skipped one keeps what the plan had.
         XCTAssertEqual(data.variants[v].resolvedWeights, [110, 110, 80])
     }
+
+    func testTheDayNoteStaysWithTheDayAndTheWorkoutNoteStartsEmpty() throws {
+        var data = TrainingData.starter()
+        try data.createProgram(name: "Test", templateIDs: data.dayTemplates.map(\.id))
+        let program = data.programs.last!
+        let day = data.routines.firstIndex { $0.id == program.dayIDs[0] }!
+        data.routines[day].notes = "Deload week"
+        // A workout saved while the day note was still copied keeps the text it has.
+        var old = Session(routineID: data.routines[day].id, name: data.routines[day].name, startedAt: Date(timeIntervalSince1970: 1000), endedAt: Date(timeIntervalSince1970: 2000))
+        old.notes = "Deload week"
+        data.sessions.append(old)
+        try data.start(routineID: data.routines[day].id)
+        XCTAssertEqual(data.activeSession?.notes, "")
+        XCTAssertEqual(data.routines[day].notes, "Deload week")
+        XCTAssertEqual(data.sessions.first { $0.id == old.id }?.notes, "Deload week")
+        // A skipped day has no workout note either.
+        data.activeSession = nil
+        try data.skipNextDay(in: program.id)
+        XCTAssertEqual(data.sessions.last?.skipped, true); XCTAssertEqual(data.sessions.last?.notes, "")
+    }
+
+    func testLastTimesNoteComesFromThePlansLastWorkoutOnly() throws {
+        var data = TrainingData.starter()
+        let upper = data.routines[0].id, start = Date(timeIntervalSince1970: 1_792_300_000)
+        let plan = data.routines[0].slots[0].variantID, other = data.routines[0].slots[1].variantID
+        func workout(week: Int, note: String, on exercise: Int = 0) throws {
+            let now = start.addingTimeInterval(Double(week) * 604_800)
+            try data.start(routineID: upper, now: now)
+            data.activeSession!.exercises[exercise].notes = note
+            let item = data.activeSession!.exercises[0]
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+            try data.finish(now: now.addingTimeInterval(1800))
+        }
+        XCTAssertTrue(data.lastExerciseNotes.isEmpty)
+        try workout(week: 0, note: "  Wide grip, felt strong \n")
+        XCTAssertEqual(data.lastExerciseNotes, [plan: "Wide grip, felt strong"])
+        // A note on another exercise of the day belongs to that exercise's plan, written though nothing of it was done.
+        try workout(week: 1, note: "Straps", on: 1)
+        XCTAssertEqual(data.lastExerciseNotes, [other: "Straps"])
+        // Last time had no note for the first exercise, so it has none, although an earlier workout did.
+        XCTAssertNil(data.lastExerciseNotes[plan])
+        // The same exercise on another day has its own plan and its own notes.
+        let squatDay = data.routines[1].id
+        try data.start(routineID: squatDay, now: start.addingTimeInterval(3 * 604_800))
+        try data.addExerciseToSession(data.variant(plan)!.exerciseID)
+        let added = data.activeSession!.exercises.last!
+        XCTAssertNotEqual(added.variantID, plan)
+        data.activeSession!.exercises[data.activeSession!.exercises.count - 1].notes = "Close grip here"
+        try data.toggleSet(exerciseID: added.id, setID: added.sets[0].id, now: start.addingTimeInterval(3 * 604_800))
+        try data.finish(now: start.addingTimeInterval(3 * 604_800 + 1800))
+        XCTAssertEqual(data.lastExerciseNotes[added.variantID], "Close grip here")
+        XCTAssertNil(data.lastExerciseNotes[plan])
+        // A skipped day is not a workout: it leaves last time's note as it was.
+        try workout(week: 4, note: "Elbows in")
+        var skipped = data.sessions.last!
+        skipped.id = UUID(); skipped.skipped = true; skipped.startedAt = start.addingTimeInterval(5 * 604_800); skipped.endedAt = skipped.startedAt
+        skipped.exercises[0].notes = ""
+        data.sessions.append(skipped)
+        XCTAssertEqual(data.lastExerciseNotes[plan], "Elbows in")
+    }
+
+    func testPinningANoteAddsALineUnderThePinnedNoteAndNeverReplacesIt() throws {
+        var data = TrainingData.starter()
+        let v = data.variants.firstIndex { $0.id == data.routines[0].slots[0].variantID }!
+        let second = data.routines[0].slots[1].variantID
+        data.variants[v].notes = "Pause the first rep."
+        try data.start(routineID: data.routines[0].id)
+        let item = data.activeSession!.exercises[0], next = data.activeSession!.exercises[1]
+        XCTAssertEqual(item.recurringNotes, "Pause the first rep.")
+        // Today's note goes under the pinned one, shows on the card at once, and leaves today's note empty.
+        data.activeSession!.exercises[0].notes = " Seat 4 "
+        data.pinSessionNote(item.id)
+        XCTAssertEqual(data.variants[v].notes, "Pause the first rep.\nSeat 4")
+        XCTAssertEqual(data.activeSession!.exercises[0].recurringNotes, "Pause the first rep.\nSeat 4")
+        XCTAssertEqual(data.activeSession!.exercises[0].notes, "")
+        // Pinning the same text again adds nothing, and an empty note pins nothing.
+        data.pinNote("Seat 4", variantID: item.variantID)
+        data.pinSessionNote(item.id)
+        XCTAssertEqual(data.variants[v].notes, "Pause the first rep.\nSeat 4")
+        // A plan with no pinned note takes the text as it is. Each day's plan keeps its own.
+        data.pinNote("Straps on the last set", variantID: second)
+        XCTAssertEqual(data.variant(second)?.notes, "Straps on the last set")
+        XCTAssertEqual(data.activeSession!.exercises[1].recurringNotes, "Straps on the last set")
+        XCTAssertEqual(data.variants[v].notes, "Pause the first rep.\nSeat 4")
+        // Editing the pinned line replaces it, on the plan and on the card.
+        data.setPinnedNote("Pause every rep.", variantID: item.variantID)
+        XCTAssertEqual(data.variants[v].notes, "Pause every rep."); XCTAssertEqual(data.activeSession!.exercises[0].recurringNotes, "Pause every rep.")
+        // Last time's note copied into today's goes under what is already written, once.
+        data.addSessionNote("Wide grip", exerciseID: next.id)
+        XCTAssertEqual(data.activeSession!.exercises[1].notes, "Wide grip")
+        data.activeSession!.exercises[1].notes = "Felt heavy"
+        data.addSessionNote("Wide grip", exerciseID: next.id)
+        data.addSessionNote("Wide grip", exerciseID: next.id)
+        XCTAssertEqual(data.activeSession!.exercises[1].notes, "Felt heavy\nWide grip")
+        // Undo of the copy puts today's note back.
+        let before = data.activeSession!
+        data.addSessionNote("Thumbless", exerciseID: next.id)
+        data.undoSessionChange(from: before, to: data.activeSession!)
+        XCTAssertEqual(data.activeSession, before)
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testAnExercisesSetupIsKeptForEveryDayAndTravelsWithBackupsAndSync() throws {
+        var data = TrainingData.starter()
+        let id = data.exercises[0].id
+        // An exercise saved before setup existed has no such field and decodes without one.
+        let plain = try JSONEncoder().encode(data.exercises[0])
+        XCTAssertFalse(String(decoding: plain, as: UTF8.self).contains("setup"))
+        XCTAssertNil(try JSONDecoder().decode(Exercise.self, from: plain).setup)
+        data.setExerciseSetup("  Seat 4, pin 7, thumbless grip \n", exerciseID: id)
+        XCTAssertEqual(data.exercise(id)?.setup, "Seat 4, pin 7, thumbless grip")
+        XCTAssertNoThrow(try data.validated())
+        XCTAssertEqual(try LocalRepository.decode(LocalRepository.encode(data)).exercise(id)?.setup, "Seat 4, pin 7, thumbless grip")
+        // Another device takes it through sync, and a later clearing reaches it too.
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(data)
+        var other = try right.merge([left], into: TrainingData.starter())
+        XCTAssertEqual(other.exercise(id)?.setup, "Seat 4, pin 7, thumbless grip")
+        data.setExerciseSetup("   ", exerciseID: id)
+        XCTAssertNil(data.exercise(id)?.setup)
+        try left.capture(data)
+        other = try right.merge([left], into: other)
+        XCTAssertNil(other.exercise(id)?.setup)
+    }
 }

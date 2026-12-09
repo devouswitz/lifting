@@ -178,6 +178,12 @@ public extension TrainingData {
             let note = index == 0 ? "First week of Push Pull Legs." : index == dates.count - 4 ? "Gym was packed, did leg press before RDLs." : ""
             log(routine, on: date, note: note)
         }
+        // The latest Push workout has a note on its second lift, which the next Push workout shows as last time's,
+        // and one exercise has a setup line.
+        if let last = data.sessions.lastIndex(where: { $0.routineID == push.id && $0.skipped != true }), data.sessions[last].exercises.count > 1 {
+            data.sessions[last].exercises[1].notes = "Elbows under the bar. Last set was a grind."
+        }
+        if let cable = data.exercises.firstIndex(where: { $0.name == "Cable lateral raise" }) { data.exercises[cable].setup = "Pulley at the bottom, D-handle" }
         // Cardio off the programs: a Sunday run that gets longer and quicker, and conditioning every other Wednesday.
         for week in 0..<16 {
             let sunday = day(weeksAgo: 15 - week, offset: 6)

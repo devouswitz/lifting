@@ -282,6 +282,73 @@ public extension TrainingData {
     }
 }
 
+public extension TrainingData {
+    /// The note written on each plan's exercise the last time that plan was in a workout, by plan. A plan whose
+    /// last workout had no note for it has none here, however many earlier workouts did. Skipped days are not
+    /// workouts.
+    var lastExerciseNotes: [UUID: String] {
+        var notes: [UUID: String] = [:], seen: Set<UUID> = []
+        for session in sessions.filter({ $0.skipped != true }).sorted(by: { $0.startedAt > $1.startedAt }) {
+            var here: Set<UUID> = []
+            for item in session.exercises where !seen.contains(item.variantID) {
+                here.insert(item.variantID)
+                let note = item.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+                if notes[item.variantID] == nil, !note.isEmpty { notes[item.variantID] = note }
+            }
+            seen.formUnion(here)
+        }
+        return notes
+    }
+
+    /// Sets the note pinned to a day's plan for an exercise, here and on that plan's exercise in the running workout.
+    mutating func setPinnedNote(_ text: String, variantID: UUID) {
+        guard let v = variants.firstIndex(where: { $0.id == variantID }) else { return }
+        variants[v].notes = text
+        guard activeSession != nil else { return }
+        for e in activeSession!.exercises.indices where activeSession!.exercises[e].variantID == variantID { activeSession!.exercises[e].recurringNotes = text }
+    }
+
+    /// Pins a note to a day's plan for an exercise. A plan that already has a pinned note keeps it: the new text
+    /// goes on a new line under it, unless it is already there.
+    mutating func pinNote(_ text: String, variantID: UUID) {
+        guard let pinned = variant(variantID)?.notes else { return }
+        setPinnedNote(Self.adding(text, to: pinned), variantID: variantID)
+    }
+
+    /// Pins today's note on an exercise of the running workout to its plan, where it shows from then on, and
+    /// leaves today's note empty.
+    mutating func pinSessionNote(_ exerciseID: UUID) {
+        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        let item = activeSession!.exercises[e]
+        guard !item.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, variant(item.variantID) != nil else { return }
+        pinNote(item.notes, variantID: item.variantID)
+        activeSession!.exercises[e].notes = ""
+    }
+
+    /// Copies a note, such as last time's, into today's note on an exercise of the running workout, on a new
+    /// line under anything already written there.
+    mutating func addSessionNote(_ text: String, exerciseID: UUID) {
+        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        activeSession!.exercises[e].notes = Self.adding(text, to: activeSession!.exercises[e].notes)
+    }
+
+    /// `note` with `text` on a new line under it, or as it is when the text is empty or already in it.
+    private static func adding(_ text: String, to note: String) -> String {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines), held = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return note }
+        if held.isEmpty { return line }
+        if held == line || held.components(separatedBy: "\n").contains(where: { $0.trimmingCharacters(in: .whitespaces) == line }) { return note }
+        return held + "\n" + line
+    }
+
+    /// Sets how an exercise is set up, on every day it is done. Empty text clears it.
+    mutating func setExerciseSetup(_ text: String, exerciseID: UUID) {
+        guard let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        let setup = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        exercises[index].setup = setup.isEmpty ? nil : String(setup.prefix(500))
+    }
+}
+
 public extension Variant {
     /// The saved-day version of a rep target change; later sets that shared the old target follow it.
     mutating func setRepTarget(_ plan: SetPlan) {

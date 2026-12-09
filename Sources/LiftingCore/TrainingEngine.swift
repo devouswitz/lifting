@@ -17,7 +17,7 @@ public extension TrainingData {
         activeSession?.programName = owner?.name
         activeSession?.advancesProgram = owner?.nextDayID == routine.id
         for index in activeSession!.exercises.indices { activeSession!.exercises[index].collapsed = index != 0 }
-        activeSession?.notes = routine.notes
+        // The workout's own note starts empty. The day's note belongs to the day and is read from it.
         restDeadline = nil
     }
 

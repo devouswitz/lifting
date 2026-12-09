@@ -113,7 +113,7 @@ public extension TrainingData {
             item.group = slot.group.isEmpty ? nil : slot.group; item.progressionEligible = false
             return item
         }
-        session.programID = programID; session.programName = programs[p].name; session.skipped = true; session.notes = day.notes
+        session.programID = programID; session.programName = programs[p].name; session.skipped = true
         sessions.append(session)
         programs[p].nextDayIndex = (index + 1) % programs[p].dayIDs.count
     }
