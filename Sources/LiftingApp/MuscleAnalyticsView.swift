@@ -412,10 +412,11 @@ struct MuscleAnalyticsView: View {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(open ? 90 : 0))
                         .frame(width: chevronWidth, height: 44)
-                        // A 44-point target around the chevron, taking no extra room.
-                        .padding(.horizontal, 12).contentShape(Rectangle()).padding(.horizontal, -12)
+                        .padding(.horizontal, (44 - chevronWidth) / 2).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                // A 44-point target that takes only the chevron's column.
+                .padding(.horizontal, -(44 - chevronWidth) / 2)
                 .accessibilityLabel(open ? "Fold \(area.name)" : "Unfold \(area.name)")
                 .accessibilityIdentifier("muscles.fold.\(area.name)")
             } else {
