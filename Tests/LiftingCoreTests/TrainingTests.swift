@@ -3821,6 +3821,112 @@ final class TrainingTests: XCTestCase {
         XCTAssertTrue(buckets.last.map { $0.start <= until && until < $0.start.addingTimeInterval(7 * 86_400) } ?? false)
     }
 
+    func testEveryMuscleWeekFigureIsTheMeanOfCompletePeriods() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!; calendar.firstWeekday = 2
+        let thisWeek = calendar.dateInterval(of: .weekOfYear, for: Date(timeIntervalSince1970: 1_792_300_000))!.start
+        let now = thisWeek.addingTimeInterval(3 * 86_400 + 12 * 3600)
+        func week(_ offset: Int) -> Date { calendar.date(byAdding: .weekOfYear, value: offset, to: thisWeek)! }
+        func credit(week offset: Int, day: Double = 1, _ muscle: String = "Chest", sets: Int, volume: Double = 0, secondary: [String] = []) -> MuscleCredit {
+            MuscleCredit(date: week(offset).addingTimeInterval(day * 86_400), sessionID: UUID(), exerciseID: UUID(), primary: muscle, secondary: secondary, sets: sets, reps: 0, volume: volume)
+        }
+        // Chest 6, a week off, 9 with 4 of Biceps, 9, and 12 with 3 of Forearms so far this week.
+        let credits = [credit(week: -4, sets: 6, volume: 600), credit(week: -2, sets: 9, volume: 900, secondary: ["Triceps"]), credit(week: -2, day: 3, "Biceps", sets: 4, volume: 80),
+                       credit(week: -1, sets: 9, volume: 1100), credit(week: 0, sets: 12, volume: 1500), credit(week: 0, day: 2, "Forearms", sets: 3, volume: 30)]
+        // A range that starts midweek counts that week whole, and the week in progress comes last.
+        let periods = credits.periods(since: week(-4).addingTimeInterval(2 * 86_400), until: now, monthly: false, calendar: calendar)
+        XCTAssertEqual(periods.map(\.start), (-4...0).map(week))
+        XCTAssertEqual(periods.map(\.inProgress), [false, false, false, false, true])
+        XCTAssertEqual(periods.averaged.count, 4)
+        let sets = MuscleMeasure.sets(includeSecondary: false)
+        // The mean of the four complete weeks, the week off as zero and this week left out.
+        let average = periods.weeklyAverage(sets)
+        XCTAssertEqual(average["Chest"] ?? 0, 6, accuracy: 0.001)
+        XCTAssertEqual(average["Biceps"] ?? 0, 1, accuracy: 0.001)
+        XCTAssertEqual(average["Forearms"] ?? 0, 0)
+        // The headline is the same mean, so the list adds up to it, in sets and in volume.
+        XCTAssertEqual(periods.weeklyAverage(sets, in: nil), 7, accuracy: 0.001)
+        XCTAssertEqual(periods.weeklyAverage(sets, in: nil), average.values.reduce(0, +), accuracy: 0.001)
+        XCTAssertEqual(periods.weeklyAverage(.volume, in: nil), (600 + 900 + 80 + 1100) / 4, accuracy: 0.001)
+        XCTAssertEqual(periods.weeklyAverage(.volume)["Chest"] ?? 0, 650, accuracy: 0.001)
+        // A secondary muscle takes half a set only when they are counted.
+        XCTAssertEqual(periods.weeklyAverage(.sets(includeSecondary: true))["Triceps"] ?? 0, 4.5 / 4, accuracy: 0.001)
+        XCTAssertEqual(average["Triceps"] ?? 0, 0)
+        // A chosen week is that week alone.
+        XCTAssertEqual(periods[4].weekly(sets, muscle: "Chest"), 12); XCTAssertEqual(periods[4].weekly(sets), 15)
+        XCTAssertEqual(periods[1].weekly(sets), 0); XCTAssertEqual(periods[2].weekly(.volume), 980)
+        // The chart's buckets are the same weeks with the same totals.
+        let buckets = credits.buckets(muscle: nil, since: week(-4).addingTimeInterval(2 * 86_400), until: now, monthly: false, calendar: calendar)
+        XCTAssertEqual(buckets.map(\.start), periods.map(\.start))
+        XCTAssertEqual(buckets.map(\.direct), periods.map { $0.weekly(sets) })
+        // A range reaching back before the first workout starts at its week; nothing before it pulls the mean down.
+        XCTAssertEqual(credits.periods(since: .distantPast, until: now, monthly: false, calendar: calendar).weeklyAverage(sets, in: nil), 7, accuracy: 0.001)
+        // Before a whole week has passed, the week so far counts as one.
+        let fresh = [credit(week: 0, sets: 5)].periods(since: .distantPast, until: now, monthly: false, calendar: calendar)
+        XCTAssertEqual(fresh.count, 1); XCTAssertEqual(fresh.weeklyAverage(sets)["Chest"], 5)
+        // Months give a week's worth too: the complete months' total over their weeks, the month in progress left out.
+        let month = calendar.dateInterval(of: .month, for: now)!.start
+        func monthCredit(_ offset: Int, sets: Int) -> MuscleCredit {
+            MuscleCredit(date: calendar.date(byAdding: .month, value: offset, to: month)!.addingTimeInterval(86_400), sessionID: UUID(), exerciseID: UUID(), primary: "Back", secondary: [], sets: sets, reps: 0, volume: 0)
+        }
+        let months = [monthCredit(-2, sets: 40), monthCredit(-1, sets: 60), monthCredit(0, sets: 9)]
+            .periods(since: .distantPast, until: month.addingTimeInterval(5 * 86_400), monthly: true, calendar: calendar)
+        XCTAssertEqual(months.count, 3); XCTAssertEqual(months.last?.inProgress, true)
+        let days = Double(months[0].days + months[1].days)
+        XCTAssertEqual(months.weeklyAverage(sets)["Back"] ?? 0, 100 / (days / 7), accuracy: 0.001)
+        XCTAssertEqual(months[1].weekly(sets, muscle: "Back"), 60 / (Double(months[1].days) / 7), accuracy: 0.001)
+
+        // The period before is the same length of time before the first week charted, over its weeks with history.
+        let earlier = [credit(week: -7, day: 0, "Back", sets: 4), credit(week: -5, "Back", sets: 2)] + credits
+        XCTAssertEqual(earlier.weeklyBefore(week(-4), days: 28, measure: sets)?["Back"] ?? 0, 2, accuracy: 0.001)
+        XCTAssertNil(earlier.weeklyBefore(week(-4), days: 28, measure: sets)?["Chest"])
+        XCTAssertNil(earlier.weeklyBefore(week(-4), days: 0, measure: sets))
+        // Under two weeks of history before it is no comparison.
+        XCTAssertNil(([credit(week: -5, "Back", sets: 2)] + credits).weeklyBefore(week(-4), days: 28, measure: sets))
+    }
+
+    func testAMuscleSelectionNarrowsToAnAreaOrOneMuscle() {
+        XCTAssertNil(MuscleSelection(saved: ""))
+        XCTAssertEqual(MuscleSelection(saved: "Biceps"), .muscle("Biceps"))
+        XCTAssertEqual(MuscleSelection(saved: "area:Arms"), .area("Arms"))
+        for selection in [MuscleSelection.muscle("Back"), .area("Back")] { XCTAssertEqual(MuscleSelection(saved: selection.saved), selection) }
+        let arms = MuscleSelection.area("Arms")
+        XCTAssertTrue(arms.contains("Biceps")); XCTAssertTrue(arms.contains("Triceps")); XCTAssertTrue(arms.contains("Forearms")); XCTAssertFalse(arms.contains("Chest"))
+        // Back names an area and a muscle in it: the area takes Lats too, the muscle only itself.
+        XCTAssertTrue(MuscleSelection.area("Back").contains("Lats")); XCTAssertFalse(MuscleSelection.muscle("Back").contains("Lats"))
+        XCTAssertEqual(MuscleSelection.muscle("Hamstrings").area, "Legs"); XCTAssertEqual(arms.area, "Arms")
+
+        let start = Date(timeIntervalSince1970: 1_792_000_000), end = start.addingTimeInterval(7 * 86_400)
+        let squat = UUID(), curl = UUID(), pressdown = UUID(), bench = UUID()
+        func credit(_ exercise: UUID, _ muscle: String, _ secondary: [String] = [], sets: Int, volume: Double) -> MuscleCredit {
+            MuscleCredit(date: start.addingTimeInterval(86_400), sessionID: UUID(), exerciseID: exercise, primary: muscle, secondary: secondary, sets: sets, reps: 0, volume: volume)
+        }
+        let credits = [credit(squat, "Quadriceps", ["Glutes"], sets: 6, volume: 6000), credit(curl, "Biceps", sets: 4, volume: 400),
+                       credit(pressdown, "Triceps", sets: 5, volume: 700), credit(bench, "Chest", ["Triceps", "Shoulders"], sets: 6, volume: 4000)]
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
+        let period = credits.periods(since: start, until: end, monthly: false, calendar: calendar)[0]
+        let direct = MuscleMeasure.sets(includeSecondary: false), halves = MuscleMeasure.sets(includeSecondary: true)
+        // An area is its muscles added up; one muscle is itself; nothing chosen is everything.
+        XCTAssertEqual(period.weekly(direct, in: arms), 9); XCTAssertEqual(period.weekly(halves, in: arms), 12)
+        XCTAssertEqual(period.weekly(direct, in: .muscle("Biceps")), 4)
+        XCTAssertEqual(period.weekly(.volume, in: arms), 1100); XCTAssertEqual(period.weekly(.volume, in: .area("Legs")), 6000)
+        XCTAssertEqual(period.weekly(direct), 21)
+        XCTAssertEqual([period].weeklyAverage(halves, in: .area("Legs")), 9)
+
+        // The lifts behind a selection add up to its figure, the most first.
+        let lifts = credits.lifts(in: arms, since: start, until: end, measure: halves)
+        XCTAssertEqual(lifts.map(\.exerciseID), [pressdown, curl, bench])
+        XCTAssertEqual(lifts.map { $0.amount.value(halves) }, [5, 4, 3])
+        XCTAssertEqual(lifts.reduce(0) { $0 + $1.amount.value(halves) }, period.weekly(halves, in: arms))
+        // A squat counts for Quadriceps and, at half, for Glutes: both are Legs.
+        XCTAssertEqual(credits.lifts(in: .area("Legs"), since: start, until: end, measure: halves).map { $0.amount.value(halves) }, [9])
+        // Volume goes to the primary muscle only, so the bench is not among the Arms lifts by pounds, nor by direct sets.
+        XCTAssertEqual(credits.lifts(in: arms, since: start, until: end, measure: .volume).map(\.exerciseID), [pressdown, curl])
+        XCTAssertEqual(credits.lifts(in: arms, since: start, until: end, measure: direct).map(\.exerciseID), [pressdown, curl])
+        XCTAssertEqual(credits.lifts(in: .muscle("Glutes"), since: start, until: end, measure: halves).map(\.exerciseID), [squat])
+        XCTAssertTrue(credits.lifts(in: .muscle("Glutes"), since: start, until: end, measure: direct).isEmpty)
+    }
+
     func testBodyweightVolumeBeforeTheFirstWeighInIsWeighedAtIt() throws {
         // Pull-ups of 10 reps, then 10 with 10 kg added three days later. With no weigh-in the load is unknown.
         var (data, _) = liftHistory([[(nil, 10, .working)], [(10, 10, .working)]], exercise: "Pull-up")

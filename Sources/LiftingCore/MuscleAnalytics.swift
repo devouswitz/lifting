@@ -133,6 +133,93 @@ public struct MuscleBucket: Equatable, Sendable {
     public func sets(includeSecondary: Bool) -> Double { direct + (includeSecondary ? secondary * 0.5 : 0) }
 }
 
+/// What the Muscles screen counts: hard sets, a secondary muscle at half a set when included, or volume.
+public enum MuscleMeasure: Equatable, Sendable { case sets(includeSecondary: Bool), volume }
+
+/// A muscle's work in one period, or a lift's toward a muscle.
+public struct MuscleAmount: Equatable, Sendable {
+    /// Sets as the primary muscle.
+    public var direct: Double
+    /// Sets as a secondary muscle, before the half.
+    public var secondary: Double
+    public var volume: Double
+    public init(direct: Double = 0, secondary: Double = 0, volume: Double = 0) { self.direct = direct; self.secondary = secondary; self.volume = volume }
+    public func value(_ measure: MuscleMeasure) -> Double {
+        switch measure {
+        case .sets(let includeSecondary): return direct + (includeSecondary ? secondary * 0.5 : 0)
+        case .volume: return volume
+        }
+    }
+}
+
+/// What the Muscles chart is narrowed to: one muscle, or an area and every muscle in it.
+public enum MuscleSelection: Equatable, Sendable {
+    case muscle(String), area(String)
+    private static let areaMark = "area:"
+    /// As kept on the device: a muscle by its name, an area as "area:Legs", since Chest or Back names both an area
+    /// and a muscle in it. Empty is no selection.
+    public init?(saved: String) {
+        guard !saved.isEmpty else { return nil }
+        self = saved.hasPrefix(Self.areaMark) ? .area(String(saved.dropFirst(Self.areaMark.count))) : .muscle(saved)
+    }
+    public var saved: String {
+        switch self { case .muscle(let name): return name; case .area(let name): return Self.areaMark + name }
+    }
+    public var name: String {
+        switch self { case .muscle(let name), .area(let name): return name }
+    }
+    /// The area it belongs to, whose colour it is drawn in.
+    public var area: String {
+        switch self { case .muscle(let name): return MuscleGroups.area(of: name); case .area(let name): return name }
+    }
+    public func contains(_ muscle: String) -> Bool {
+        switch self { case .muscle(let name): return name == muscle; case .area(let name): return MuscleGroups.area(of: muscle) == name }
+    }
+}
+
+/// One week or month of the Muscles chart, `[start, end)`, with every muscle's work in it.
+public struct MusclePeriod: Equatable, Sendable {
+    public var start: Date
+    public var end: Date
+    /// Length of the whole period.
+    public var days: Int
+    /// The week or month still running: drawn, never averaged.
+    public var inProgress: Bool
+    public var muscles: [String: MuscleAmount]
+    public var weeks: Double { Double(Swift.max(days, 1)) / 7 }
+    /// A muscle's amount a week here: a week's total, or a month's total over its weeks.
+    public func weekly(_ measure: MuscleMeasure, muscle: String) -> Double { (muscles[muscle]?.value(measure) ?? 0) / weeks }
+    /// The same for every muscle in `selection` added up; nil is every muscle.
+    public func weekly(_ measure: MuscleMeasure, in selection: MuscleSelection? = nil) -> Double {
+        muscles.reduce(0) { $0 + (selection?.contains($1.key) ?? true ? $1.value.value(measure) : 0) } / weeks
+    }
+}
+
+public extension Array where Element == MusclePeriod {
+    /// The periods every "a week" figure is the mean of: each complete one, so the week or month in progress is
+    /// left out and a week off counts as zero. Before any is complete, the one in progress, counted whole.
+    var averaged: [MusclePeriod] {
+        let complete = filter { !$0.inProgress }
+        return complete.isEmpty ? self : complete
+    }
+
+    /// Each muscle's amount a week over `averaged`. Every muscle is divided by the same weeks, so the muscles add
+    /// up to the figure for all of them.
+    func weeklyAverage(_ measure: MuscleMeasure) -> [String: Double] {
+        let periods = averaged
+        let weeks = periods.reduce(0) { $0 + $1.weeks }
+        guard weeks > 0 else { return [:] }
+        var totals: [String: Double] = [:]
+        for period in periods { for (name, amount) in period.muscles { totals[name, default: 0] += amount.value(measure) } }
+        return totals.mapValues { $0 / weeks }
+    }
+
+    /// The amount a week of every muscle in `selection` (nil is every muscle) over `averaged`.
+    func weeklyAverage(_ measure: MuscleMeasure, in selection: MuscleSelection?) -> Double {
+        weeklyAverage(measure).reduce(0) { $0 + (selection?.contains($1.key) ?? true ? $1.value : 0) }
+    }
+}
+
 public extension TrainingData {
     /// The muscles a logged exercise counts toward. A workout logged under a broad group (Legs) counts toward
     /// the exercise's current muscle when that is inside the group, so refining an exercise refines its history.
@@ -266,6 +353,66 @@ public extension Array where Element == MuscleCredit {
             start = end
         }
         return buckets
+    }
+
+    /// The Muscles chart: calendar weeks, or months when `monthly`, as `buckets` lays them out (from the one holding
+    /// `since` or the first credit, whichever is later, each counted whole, empty ones kept), with every muscle's
+    /// sets and volume in each. The one holding `until` is in progress.
+    func periods(since: Date, until: Date, monthly: Bool, calendar: Calendar) -> [MusclePeriod] {
+        let first = Swift.max(since, self.first?.date ?? until)
+        let unit: Calendar.Component = monthly ? .month : .weekOfYear
+        guard var start = calendar.dateInterval(of: unit, for: first)?.start else { return [] }
+        var periods: [MusclePeriod] = []
+        while start < until, periods.count < 520 {
+            guard let end = calendar.date(byAdding: unit, value: 1, to: start) else { break }
+            var muscles: [String: MuscleAmount] = [:]
+            for credit in slice(since: start, until: end) {
+                muscles[credit.primary, default: MuscleAmount()].direct += Double(credit.sets)
+                muscles[credit.primary, default: MuscleAmount()].volume += credit.volume
+                for name in credit.secondary { muscles[name, default: MuscleAmount()].secondary += Double(credit.sets) }
+            }
+            periods.append(MusclePeriod(start: start, end: end, days: calendar.dateComponents([.day], from: start, to: end).day ?? 7,
+                                        inProgress: end > until, muscles: muscles))
+            start = end
+        }
+        return periods
+    }
+
+    /// Each muscle's amount a week over the `days` just before `start`, divided by the weeks of them that have
+    /// history. Nil with under two such weeks, or for all of history (`days` 0), which has nothing before it.
+    func weeklyBefore(_ start: Date, days: Int, measure: MuscleMeasure) -> [String: Double]? {
+        guard days > 0, let firstDate = first?.date else { return nil }
+        let from = start.addingTimeInterval(-Double(days) * 86_400)
+        let weeks = start.timeIntervalSince(Swift.max(from, firstDate)) / (7 * 86_400)
+        guard weeks >= 2 else { return nil }
+        var result: [String: Double] = [:]
+        for row in summary(since: from, until: start) {
+            let amount = MuscleAmount(direct: Double(row.directSets), secondary: Double(row.secondarySets), volume: row.volume)
+            result[row.name] = amount.value(measure) / weeks
+        }
+        return result
+    }
+
+    /// The lifts behind a muscle or an area in `[since, until)`, the most of `measure` first; a lift with none of
+    /// it is left out. A lift counts once for each muscle of the selection it trains, as the muscles' own rows do,
+    /// so the lifts add up to the selection's figure.
+    func lifts(in selection: MuscleSelection, since: Date, until: Date, measure: MuscleMeasure) -> [(exerciseID: UUID, amount: MuscleAmount)] {
+        var totals: [UUID: MuscleAmount] = [:]
+        for credit in slice(since: since, until: until) {
+            let secondary = credit.secondary.filter(selection.contains).count
+            let primary = selection.contains(credit.primary)
+            guard primary || secondary > 0 else { continue }
+            var amount = totals[credit.exerciseID] ?? MuscleAmount()
+            if primary { amount.direct += Double(credit.sets); amount.volume += credit.volume }
+            amount.secondary += Double(credit.sets * secondary)
+            totals[credit.exerciseID] = amount
+        }
+        return totals.filter { $0.value.value(measure) > 0 }
+            .sorted { a, b in
+                let left = a.value.value(measure), right = b.value.value(measure)
+                return left != right ? left > right : a.key.uuidString < b.key.uuidString
+            }
+            .map { (exerciseID: $0.key, amount: $0.value) }
     }
 
     /// Exercises behind a muscle in `[since, until)`, the most sets first (secondary at half).
