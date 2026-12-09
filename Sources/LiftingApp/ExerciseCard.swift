@@ -299,10 +299,11 @@ struct ExerciseActions: View {
     var body: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         layout {
-            Button(action: adder.set) { Label(addTitle, systemImage: "plus") }.buttonStyle(FieldButtonStyle())
+            // A new set's row comes in and the card grows to it, as a duplicated set's does.
+            Button { withAnimation(.snappy(duration: 0.35)) { adder.set() } } label: { Label(addTitle, systemImage: "plus") }.buttonStyle(FieldButtonStyle())
             if quickAdds {
                 ForEach(0..<2, id: \.self) { index in
-                    QuickAddButton(index: index, run: { adder.run($0, types: store.data.customSetTypes) }, customize: customize)
+                    QuickAddButton(index: index, run: { slot in withAnimation(.snappy(duration: 0.35)) { adder.run(slot, types: store.data.customSetTypes) } }, customize: customize)
                         .frame(width: typeSize.isAccessibilitySize ? nil : 96)
                         .accessibilityIdentifier(identifier.map { index == 0 ? "\($0).addDrop" : "\($0).addMyo" } ?? "")
                 }

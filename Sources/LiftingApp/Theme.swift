@@ -441,8 +441,9 @@ struct DeferredTextField: View {
     }
 }
 
-/// A note pinned to a day's plan or to a day, in a workout: one grey line under a pin. Holding it turns the line
-/// into a field, in place; when the keyboard leaves, the undo pill offers the text it had before.
+/// A note pinned to a day's plan or to a day, in a workout: one grey line under a pin. A tap or a hold turns the
+/// line into a field, in place; when the keyboard leaves, the undo pill offers the text it had before. The line
+/// takes its own taps: one that found nothing here would go to the nearest button, last time's note above it.
 struct PinnedNote: View {
     @EnvironmentObject private var store: AppStore
     let text: String
@@ -465,14 +466,16 @@ struct PinnedNote: View {
                     if !active { finish() }
                 }, save: save).lineLimit(1...6)
             } else {
-                Text(text).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    .longPress("Edit \(name)") { original = read(); editing = true }
-                    .accessibilityLabel("\(name): \(text)").accessibilityIdentifier(identifier)
+                Text(text).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).contentShape(Rectangle())
+                    .onTapGesture(perform: edit)
+                    .longPress("Edit \(name)", perform: edit)
+                    .accessibilityLabel("\(name): \(text)").accessibilityAddTraits(.isButton).accessibilityIdentifier(identifier)
             }
         }.font(.footnote).foregroundStyle(.secondary)
             // A card closed over the field saves it; opened again, it shows the line.
             .onDisappear { if editing { editing = false } }
     }
+    private func edit() { original = read(); withAnimation(.snappy(duration: 0.25)) { editing = true } }
     /// The field saves what is left in it as the keyboard goes, so the comparison waits for that.
     private func finish() {
         DispatchQueue.main.async {

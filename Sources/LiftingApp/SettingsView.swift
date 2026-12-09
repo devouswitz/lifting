@@ -195,15 +195,15 @@ struct SettingsView: View {
             Section {
                 Button(action: chooseFolder) { HStack { TileLabel(title: "Folder", symbol: "folder.fill", role: .action); Spacer(); Text(store.syncConfiguration.bookmark == nil ? "Choose" : store.syncConfiguration.name).foregroundStyle(store.syncConfiguration.bookmark == nil ? palette.action : .secondary).lineLimit(1) } }
                     .disabled(store.syncing || choosingMacFolder).accessibilityIdentifier("settings.syncFolder")
-                Toggle(isOn: Binding(get: { store.syncConfiguration.automaticBackup }, set: { value in store.configureSync { $0.automaticBackup = value } })) { TileLabel(title: "Automatic Backup", symbol: "externaldrive.fill", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.autoBackup")
-                Toggle(isOn: Binding(get: { store.syncConfiguration.deviceSync }, set: { value in store.configureSync { $0.deviceSync = value } })) { TileLabel(title: "Sync Between Devices", symbol: "arrow.triangle.2.circlepath", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.deviceSync")
+                Toggle(isOn: Binding(get: { store.syncConfiguration.automaticBackup }, set: { value in withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.automaticBackup = value } } })) { TileLabel(title: "Automatic Backup", symbol: "externaldrive.fill", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.autoBackup")
+                Toggle(isOn: Binding(get: { store.syncConfiguration.deviceSync }, set: { value in withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.deviceSync = value } } })) { TileLabel(title: "Sync Between Devices", symbol: "arrow.triangle.2.circlepath", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.deviceSync")
                 if store.syncConfiguration.automaticBackup || store.syncConfiguration.deviceSync {
                     Button(store.syncing ? "Syncing…" : "Sync Now") { Task { await store.syncNow() } }.disabled(store.syncing).accessibilityIdentifier("settings.syncNow")
                     Text(store.syncStatus).font(.caption).foregroundStyle(.secondary)
                     if let date = store.lastFolderSync { Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
                 }
                 if store.syncConfiguration.bookmark != nil {
-                    Button("Disconnect Folder", role: .destructive) { store.configureSync { $0.bookmark = nil; $0.name = ""; $0.automaticBackup = false; $0.deviceSync = false } }
+                    Button("Disconnect Folder", role: .destructive) { withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.bookmark = nil; $0.name = ""; $0.automaticBackup = false; $0.deviceSync = false } } }
                 }
             } header: { Text("Backup and sync") }
     }
@@ -230,7 +230,7 @@ struct PlateInventoryView: View {
     @State private var newSize = ""
     var unit: WeightUnit { store.data.settings.unit }
     var sizes: [Double] { unit == .lb ? store.data.settings.platesLB : store.data.settings.platesKG }
-    func save(_ values: [Double]) { store.perform { if unit == .lb { $0.settings.platesLB = values } else { $0.settings.platesKG = values } } }
+    func save(_ values: [Double]) { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { if unit == .lb { $0.settings.platesLB = values } else { $0.settings.platesKG = values } } } }
     var body: some View {
         ThemedForm {
             Section("\(unit.rawValue) per plate") {

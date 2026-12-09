@@ -21,7 +21,7 @@ struct ColorSettingsView: View {
                 // Which appearance's colors the wells and Reset below change. It does not change how the app looks;
                 // Settings > Appearance does that.
                 LabeledContent("Edit Colors For") {
-                    Picker("Edit Colors For", selection: $dark) { Text("Light").tag(false); Text("Dark").tag(true) }
+                    Picker("Edit Colors For", selection: $dark.animatedSet()) { Text("Light").tag(false); Text("Dark").tag(true) }
                         .pickerStyle(.segmented).labelsHidden().frame(width: 150)
                 }.accessibilityIdentifier("colors.appearance")
             }

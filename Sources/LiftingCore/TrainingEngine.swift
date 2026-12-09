@@ -314,7 +314,7 @@ public extension TrainingData {
               (settings.quickAdd ?? []).count <= 4, (settings.quickAdd ?? []).allSatisfy({ ["drop", "myo", "warmup", "failure", "working", "myoActivation", "myoMini"].contains($0) || ($0.hasPrefix("type:") && UUID(uuidString: String($0.dropFirst(5))) != nil) }) else { throw TrainingError.invalid("Invalid set types.") }
         guard unique(bodyWeights), bodyWeights.count <= 100_000, bodyWeights.allSatisfy(\.isValid), (healthCopiesToDelete ?? []).count <= 100_000,
               settings.techniques?.isValid ?? true, exercises.allSatisfy({ $0.techniques?.isValid ?? true }),
-              settings.restStep.map({ (1...600).contains($0) }) ?? true, settings.muscleTargetsAreValid,
+              settings.restStep.map({ (1...600).contains($0) }) ?? true, settings.muscleTargetsAreValid, settings.muscleAreasAreValid,
               [settings.warmupRest, settings.failRest].allSatisfy({ $0.map { (0...86400).contains($0) } ?? true }),
               variants.allSatisfy({ [$0.warmupRestSeconds, $0.failRestSeconds].allSatisfy { $0.map { (0...86400).contains($0) } ?? true } }) else { throw TrainingError.invalid("Invalid body weight or workout settings.") }
         guard unique(warmupPresets), warmupPresets.count <= 10000, warmupPresets.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.name.count <= 200 && (1...1000).contains($0.sets.count) && unique($0.sets) && $0.sets.allSatisfy { $0.kind == .warmup && $0.isValid } }) else { throw TrainingError.invalid("Invalid warm-up preset.") }

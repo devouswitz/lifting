@@ -3885,6 +3885,41 @@ final class TrainingTests: XCTestCase {
         XCTAssertNil(([credit(week: -5, "Back", sets: 2)] + credits).weeklyBefore(week(-4), days: 28, measure: sets))
     }
 
+    func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
+        var data = TrainingData()
+        XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")
+        // Moved by any spelling of its name, it counts in its new area; the others stay where their names put them.
+        data.moveMuscle("forearms", to: "Back")
+        let areas = data.settings.muscleAreaMap
+        XCTAssertEqual(areas.area(of: "Forearms"), "Back"); XCTAssertTrue(areas.isMoved("Forearms"))
+        XCTAssertEqual(areas.area(of: "Biceps"), "Arms"); XCTAssertFalse(areas.isMoved("Biceps"))
+        XCTAssertTrue(MuscleSelection.area("Back").contains("Forearms", in: areas))
+        XCTAssertFalse(MuscleSelection.area("Arms").contains("Forearms", in: areas))
+        XCTAssertEqual(MuscleSelection.muscle("Forearms").area(in: areas), "Back")
+        // A muscle whose name gives no area can be given one.
+        data.moveMuscle("Rotator Cuff", to: "Shoulders")
+        XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Rotator Cuff"), "Shoulders")
+        XCTAssertNoThrow(try data.validated())
+        // Only the areas and Other are places; back where its name puts it, the move is gone.
+        data.moveMuscle("Forearms", to: "Neck")
+        XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Back")
+        data.moveMuscle("Forearms", to: "Arms"); data.moveMuscle("Rotator Cuff", to: "Other")
+        XCTAssertNil(data.settings.muscleAreas)
+        // The lifts behind an area follow the move.
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        let curl = UUID(), wristCurl = UUID()
+        let credits = [MuscleCredit(date: start, sessionID: UUID(), exerciseID: curl, primary: "Biceps", secondary: ["Forearms"], sets: 3, reps: 0, volume: 300),
+                       MuscleCredit(date: start, sessionID: UUID(), exerciseID: wristCurl, primary: "Forearms", secondary: [], sets: 2, reps: 0, volume: 100)]
+        let moved = MuscleAreas(["forearms": "Back"])
+        let back = credits.lifts(in: .area("Back"), since: start, until: start.addingTimeInterval(86_400), measure: .sets(includeSecondary: true), areas: moved)
+        XCTAssertEqual(back.map(\.exerciseID), [wristCurl, curl])
+        XCTAssertTrue(credits.lifts(in: .area("Arms"), since: start, until: start.addingTimeInterval(86_400), measure: .sets(includeSecondary: false), areas: moved)
+            .allSatisfy { $0.exerciseID == curl })
+        // A backup with a move to an area that does not exist is refused.
+        data.settings.muscleAreas = ["forearms": "Neck"]
+        XCTAssertThrowsError(try data.validated())
+    }
+
     func testAMuscleSelectionNarrowsToAnAreaOrOneMuscle() {
         XCTAssertNil(MuscleSelection(saved: ""))
         XCTAssertEqual(MuscleSelection(saved: "Biceps"), .muscle("Biceps"))
@@ -4997,6 +5032,27 @@ extension TrainingTests {
             XCTAssertEqual(all.first?.start, Calendar.current.dateInterval(of: monthly ? .month : .weekOfYear, for: start)?.start)
             XCTAssertEqual(rows.reduce(0) { $0 + $1.volume }, 2000)
         }
+    }
+
+    func testCardioPaceLeavesOutIntervalsWithoutADistance() throws {
+        // 5 km in 25:00 and a 10:00 cool-down with no distance: the pace is 5:00 a km, not 7:00.
+        var data = TrainingData()
+        let run = Exercise(name: "Run", mode: .cardio)
+        data.exercises = [run]; data.variants = [Variant.standard(for: run, label: "Cardio")]
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        var item = SessionExercise(variant: data.variants[0], exercise: run)
+        item.sets.append(item.sets[0]); item.sets[1].id = UUID()
+        item.sets[0].seconds = 1500; item.sets[0].meters = 5000; item.sets[0].completedAt = at
+        item.sets[1].seconds = 600; item.sets[1].completedAt = at.addingTimeInterval(1500)
+        data.sessions = [Session(name: "Run", startedAt: at, endedAt: at.addingTimeInterval(2100), exercises: [item])]
+        XCTAssertNoThrow(try data.validated())
+        let effort = try XCTUnwrap(data.cardioEfforts(exerciseID: run.id).first)
+        XCTAssertEqual(effort.seconds, 2100); XCTAssertEqual(effort.meters, 5000)
+        XCTAssertEqual(try XCTUnwrap(effort.pace), 300, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(effort.pace), data.points(exerciseID: run.id, metric: .pace).last!.value, accuracy: 0.001)
+        // Time alone has no pace.
+        data.sessions[0].exercises[0].sets[0].meters = nil
+        XCTAssertNil(data.cardioEfforts(exerciseID: run.id).first?.pace)
     }
 
     func testSyncKeepsThisDevicesOrderOfProgramsAndSavedDays() throws {

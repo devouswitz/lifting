@@ -97,7 +97,7 @@ struct WeekSummary: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
                     Menu {
-                        Picker("This week shows", selection: Binding(get: { mode }, set: { value in store.perform { $0.settings.trainSummary = value == .days ? nil : value } })) {
+                        Picker("This week shows", selection: Binding(get: { mode }, set: { value in withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.settings.trainSummary = value == .days ? nil : value } } })) {
                             ForEach([TrainSummary.days, .volume]) { Text($0.title).tag($0) }
                         }
                     } label: {
@@ -108,7 +108,7 @@ struct WeekSummary: View {
                     }.compactMenu().accessibilityLabel("This week, showing \(mode.title)").accessibilityIdentifier("train.summary")
                     Spacer()
                     let trailing = mode == .volume ? (total > 0 ? "\(grouped(unit.display(total))) \(unit.rawValue)" : "") : (workouts == 0 ? "" : counted(workouts, "workout"))
-                    Text(trailing).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                    Text(trailing).font(.subheadline).foregroundStyle(.secondary).monospacedDigit().contentTransition(.numericText())
                 }.padding(.horizontal, 4).padding(.top, 8)
                 HStack(alignment: .bottom, spacing: 0) {
                     ForEach(Array(days.enumerated()), id: \.element) { index, day in
@@ -182,7 +182,8 @@ struct NextDayCard: View {
         guard canSkip, let place = store.data.program(program.id)?.nextDayIndex else { return }
         let known = Set(store.data.sessions.map(\.id))
         let programID = program.id
-        guard store.perform({ try $0.skipNextDay(in: programID) }) else { return }
+        // The card and the days under it move to the new order rather than switch.
+        guard withAnimation(.snappy(duration: 0.35), { store.perform { try $0.skipNextDay(in: programID) } }) else { return }
         let added = Set(store.data.sessions.map(\.id)).subtracting(known)
         store.announce("Skipped \(day.name)", symbol: "forward.fill", role: .rest) { [weak store] in
             store?.perform { data in
@@ -267,7 +268,7 @@ struct StartDayButton: View {
         if day.slots.isEmpty {
             Button { adding = true } label: { Label("Add Exercises", systemImage: "plus").frame(maxWidth: .infinity) }
                 .buttonStyle(AccentButtonStyle())
-                .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { store.add($0, to: day.id) }).sheetSize() }
+                .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.add(exercises, to: day.id) } }).sheetSize() }
         } else if store.data.activeSession?.routineID == day.id {
             Button { store.workoutPresented = true } label: { Text("Resume Workout").frame(maxWidth: .infinity) }
                 .buttonStyle(AccentButtonStyle()).accessibilityIdentifier("train.resume")
@@ -335,7 +336,7 @@ struct DayMenu: View {
                     if onTrain { Button("Start Workout", systemImage: "play") { store.start(day) }.disabled(store.data.activeSession != nil || day.slots.isEmpty) }
                     // Only the day's place in its program changes, as with Make Next in the program editor;
                     // Train keeps the program it shows.
-                    Button("Make Next Workout", systemImage: "arrow.right.circle") { store.perform { try $0.selectNextDay(day.id, in: program.id) } }
+                    Button("Make Next Workout", systemImage: "arrow.right.circle") { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { try $0.selectNextDay(day.id, in: program.id) } } }
                         .disabled(place == 0)
                 }
             }
@@ -343,7 +344,7 @@ struct DayMenu: View {
             if !onTrain {
                 if let program {
                     Divider()
-                    Button("Duplicate Day", systemImage: "plus.square.on.square") { store.perform { _ = try $0.addDay(to: program.id, templateID: day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.routines.map(\.name))) } }
+                    Button("Duplicate Day", systemImage: "plus.square.on.square") { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { _ = try $0.addDay(to: program.id, templateID: day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.routines.map(\.name))) } } }
                     Button("Save Day Copy", systemImage: "square.and.arrow.down.on.square") {
                         if store.perform({ _ = try $0.saveDayAsTemplate(day.id) }) { store.announce("Saved \(day.name) to Saved Days") }
                     }
@@ -351,7 +352,7 @@ struct DayMenu: View {
                     if !store.data.programs.isEmpty {
                         Menu { ForEach(store.data.programs) { target in Button(target.name) { if store.perform({ _ = try $0.addDay(to: target.id, templateID: day.id) }) { store.announce("Added \(day.name) to \(target.name)") } } } } label: { Label("Add to Program", systemImage: "plus.rectangle.on.rectangle") }
                     }
-                    Button("Duplicate Saved Day", systemImage: "plus.square.on.square") { store.perform { _ = try $0.saveDayAsTemplate(day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.dayTemplates.map(\.name))) } }
+                    Button("Duplicate Saved Day", systemImage: "plus.square.on.square") { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { _ = try $0.saveDayAsTemplate(day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.dayTemplates.map(\.name))) } } }
                 }
                 Button("Export CSV", systemImage: "square.and.arrow.up") { do { export = try .day(day.id, in: store.data) } catch { store.error = error.localizedDescription } }
                 Divider()
@@ -360,11 +361,11 @@ struct DayMenu: View {
         } label: { Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }
         .compactMenu().fixedSize().foregroundStyle(.secondary).accessibilityLabel("Options for \(day.name)")
         .alert("Delete \(day.name)?", isPresented: $deleting) {
-            Button("Delete", role: .destructive) { if store.perform({ $0.removeDay(day.id) }) { onDelete?() } }
+            Button("Delete", role: .destructive) { if withAnimation(.snappy(duration: 0.35), { store.perform { $0.removeDay(day.id) } }) { onDelete?() } }
             Button("Cancel", role: .cancel) {}
         }
         .alert("Skip \(day.name)?", isPresented: $skipping) {
-            Button("Skip Workout") { if let program { store.skipNext(in: program.id) } }
+            Button("Skip Workout") { if let program { withAnimation(.snappy(duration: 0.35)) { store.skipNext(in: program.id) } } }
             Button("Cancel", role: .cancel) {}
         }
         .modifier(CSVExportModifier(request: $export))

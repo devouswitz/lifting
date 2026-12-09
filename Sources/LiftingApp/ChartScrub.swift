@@ -24,3 +24,12 @@ struct ChartScrub: View {
             .modifier(HorizontalSwipe(changed: { location, _ in date = proxy.value(atX: location.x - originX, as: Date.self) }, ended: {}))
     }
 }
+
+extension Binding {
+    /// The same value, set inside an animation, so what reads it (a chart, a figure, the rows it shows) moves from the
+    /// old value to the new one. `Binding.animation(_:)` does not reach through a `Binding(get:set:)`: its transaction
+    /// is dropped, and an `@AppStorage` written in the closure changes at once.
+    func animatedSet(_ animation: Animation = .snappy(duration: 0.35)) -> Binding<Value> {
+        Binding(get: { wrappedValue }, set: { value in withAnimation(animation) { wrappedValue = value } })
+    }
+}

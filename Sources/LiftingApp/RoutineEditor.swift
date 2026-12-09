@@ -69,7 +69,7 @@ struct RoutineEditor: View {
             Button("Cancel", role: .cancel) {}
         }
         .onAppear { if expanded == nil { expanded = routine?.slots.first?.id } }
-        .sheet(isPresented: $picker) { ExercisePicker(title: "Add Exercises", onAdd: { store.add($0, to: routineID) }).sheetSize() }
+        .sheet(isPresented: $picker) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.add(exercises, to: routineID) } }).sheetSize() }
         .sheet(item: $linking) { LinkedExerciseEditor(routineID: routineID, exerciseID: $0.id).sheetSize() }
         .sheet(item: $swapping) { target in
             let current = routine?.slots.first { $0.id == target.id }.flatMap { store.data.variant($0.variantID) }.flatMap { store.data.exercise($0.exerciseID) }
@@ -176,7 +176,7 @@ struct ExercisePicker: View {
                         .textFieldStyle(.plain).accessibilityIdentifier("exercise.search")
                     if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("Clear search") }
                 }.padding(12).background(palette.field, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 16).padding(.top, 8)
-                Picker("Type", selection: typeChoice) { Text("All").tag("All"); ForEach(ExerciseMode.allCases) { Text($0.title).tag($0.title) } }
+                Picker("Type", selection: typeChoice.animatedSet()) { Text("All").tag("All"); ForEach(ExerciseMode.allCases) { Text($0.title).tag($0.title) } }
                     .pickerStyle(.segmented).padding(.horizontal, 16).padding(.vertical, 10).accessibilityIdentifier("exercise.type")
             List {
                 if substitution {

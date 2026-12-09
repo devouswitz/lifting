@@ -43,6 +43,8 @@ public enum MuscleGroups {
         if has(["ab", "abs", "core"], ["abdomin", "oblique"]) { return "Core" }
         return "Other"
     }
+    /// Every area a muscle can be put in: the broad areas, then Other.
+    public static let placements = areas + ["Other"]
     /// One spelling for a muscle named in the singular or by its short name, so Bicep and Biceps count as one.
     private static let spellings: [String: String] = [
         "bicep": "Biceps", "tricep": "Triceps", "forearm": "Forearms", "shoulder": "Shoulders",
@@ -61,6 +63,15 @@ public enum MuscleGroups {
             return left != right ? left < right : a.localizedStandardCompare(b) == .orderedAscending
         }
     }
+}
+
+/// Which area each muscle is counted in: the one its name gives, unless the lifter moved it (`Settings.muscleAreas`).
+public struct MuscleAreas: Equatable, Sendable {
+    public var moved: [String: String]
+    public init(_ moved: [String: String]? = nil) { self.moved = moved ?? [:] }
+    public func area(of muscle: String) -> String { moved[ExerciseCategory.key(muscle)] ?? MuscleGroups.area(of: muscle) }
+    /// Whether the lifter put this muscle somewhere other than its name gives.
+    public func isMoved(_ muscle: String) -> Bool { moved[ExerciseCategory.key(muscle)] != nil }
 }
 
 /// Weekly sets a muscle aims for. Low and high both zero is no target.
@@ -93,6 +104,12 @@ public extension Settings {
     var countsSecondaryMuscles: Bool { get { countsSecondary ?? true } set { countsSecondary = newValue ? nil : false } }
     var muscleTargetsAreValid: Bool {
         (muscleTargets ?? [:]).count <= 200 && (muscleTargets ?? [:]).values.allSatisfy(\.isValid) && (muscleTargetDefault?.isValid ?? true)
+    }
+    /// Where the Muscles screen counts each muscle, with the lifter's moves.
+    var muscleAreaMap: MuscleAreas { MuscleAreas(muscleAreas) }
+    var muscleAreasAreValid: Bool {
+        let moved = muscleAreas ?? [:]
+        return moved.count <= 500 && moved.allSatisfy { $0.key.count <= 200 && MuscleGroups.placements.contains($0.value) }
     }
 }
 
@@ -169,11 +186,13 @@ public enum MuscleSelection: Equatable, Sendable {
         switch self { case .muscle(let name), .area(let name): return name }
     }
     /// The area it belongs to, whose colour it is drawn in.
-    public var area: String {
-        switch self { case .muscle(let name): return MuscleGroups.area(of: name); case .area(let name): return name }
+    public var area: String { area(in: MuscleAreas()) }
+    public func area(in areas: MuscleAreas) -> String {
+        switch self { case .muscle(let name): return areas.area(of: name); case .area(let name): return name }
     }
-    public func contains(_ muscle: String) -> Bool {
-        switch self { case .muscle(let name): return name == muscle; case .area(let name): return MuscleGroups.area(of: muscle) == name }
+    public func contains(_ muscle: String) -> Bool { contains(muscle, in: MuscleAreas()) }
+    public func contains(_ muscle: String, in areas: MuscleAreas) -> Bool {
+        switch self { case .muscle(let name): return name == muscle; case .area(let name): return areas.area(of: muscle) == name }
     }
 }
 
@@ -221,6 +240,14 @@ public extension Array where Element == MusclePeriod {
 }
 
 public extension TrainingData {
+    /// Puts a muscle in an area on the Muscles screen. Putting it back in the area its name gives clears the move.
+    mutating func moveMuscle(_ muscle: String, to area: String) {
+        guard MuscleGroups.placements.contains(area) else { return }
+        var moved = settings.muscleAreas ?? [:]
+        moved[ExerciseCategory.key(muscle)] = MuscleGroups.area(of: muscle) == area ? nil : area
+        settings.muscleAreas = moved.isEmpty ? nil : moved
+    }
+
     /// The muscles a logged exercise counts toward. A workout logged under a broad group (Legs) counts toward
     /// the exercise's current muscle when that is inside the group, so refining an exercise refines its history.
     func muscles(of item: SessionExercise) -> (primary: String, secondary: [String]) {
@@ -396,11 +423,12 @@ public extension Array where Element == MuscleCredit {
     /// The lifts behind a muscle or an area in `[since, until)`, the most of `measure` first; a lift with none of
     /// it is left out. A lift counts once for each muscle of the selection it trains, as the muscles' own rows do,
     /// so the lifts add up to the selection's figure.
-    func lifts(in selection: MuscleSelection, since: Date, until: Date, measure: MuscleMeasure) -> [(exerciseID: UUID, amount: MuscleAmount)] {
+    func lifts(in selection: MuscleSelection, since: Date, until: Date, measure: MuscleMeasure,
+               areas: MuscleAreas = MuscleAreas()) -> [(exerciseID: UUID, amount: MuscleAmount)] {
         var totals: [UUID: MuscleAmount] = [:]
         for credit in slice(since: since, until: until) {
-            let secondary = credit.secondary.filter(selection.contains).count
-            let primary = selection.contains(credit.primary)
+            let secondary = credit.secondary.filter { selection.contains($0, in: areas) }.count
+            let primary = selection.contains(credit.primary, in: areas)
             guard primary || secondary > 0 else { continue }
             var amount = totals[credit.exerciseID] ?? MuscleAmount()
             if primary { amount.direct += Double(credit.sets); amount.volume += credit.volume }

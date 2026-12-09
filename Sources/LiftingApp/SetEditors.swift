@@ -20,7 +20,7 @@ struct PlanSettingsEditor: View {
         }) {
             ThemedForm {
                 Section("Progression") {
-                    Picker("Rule", selection: $variant.progression.mode) { ForEach(ProgressionMode.allCases) { Text($0.title).tag($0) } }
+                    Picker("Rule", selection: $variant.progression.mode.animatedSet()) { ForEach(ProgressionMode.allCases) { Text($0.title).tag($0) } }
                     if variant.progression.mode != .manual {
                         NumberRow("Increase (\(unit.rawValue))", value: $variant.progression.increment, factor: unit.kilograms(1))
                         Stepper(variant.progression.deloadAfter == 0 ? "Never deload" : "Deload after \(counted(variant.progression.deloadAfter, "miss", plural: "misses"))", value: $variant.progression.deloadAfter, in: 0...10)
@@ -122,7 +122,7 @@ struct SetTypePicker: View {
     @Binding var plan: SetPlan
     var convert: ((Technique) -> Void)? = nil
     var body: some View {
-        Picker("Type", selection: choice) {
+        Picker("Type", selection: choice.animatedSet()) {
             Text("Working").tag(SetTypeChoice.kind(.working))
             Text("Warm-up").tag(SetTypeChoice.kind(.warmup))
             Text("Drop").tag(SetTypeChoice.kind(.drop))
@@ -150,7 +150,7 @@ struct RepTargetFields: View {
         _repSelection = State(initialValue: RepTargetMode(plan.wrappedValue))
     }
     var body: some View {
-        Picker("Rep target", selection: repMode) { ForEach(RepTargetMode.allCases) { Text($0.rawValue).tag($0) } }.accessibilityIdentifier("plan.repMode")
+        Picker("Rep target", selection: repMode.animatedSet()) { ForEach(RepTargetMode.allCases) { Text($0.rawValue).tag($0) } }.accessibilityIdentifier("plan.repMode")
         switch repSelection {
         case .none: EmptyView()
         case .exact, .range:

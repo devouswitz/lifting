@@ -226,7 +226,7 @@ struct RepValuesEditor: View {
         DraftEditor(valid: valid, changed: !edited.hasSameTarget(as: plan), save: commit) {
             ScrollView {
                 VStack(spacing: 12) {
-                    Picker("Target", selection: $mode) { ForEach(RepTargetMode.allCases) { Text($0.rawValue).tag($0) } }
+                    Picker("Target", selection: $mode.animatedSet()) { ForEach(RepTargetMode.allCases) { Text($0.rawValue).tag($0) } }
                         .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("reps.mode")
                         .onChange(of: mode) { _, value in
                             bound = .lower; lower.select()
@@ -309,7 +309,7 @@ struct LoadRuleEditor: View {
         DraftEditor(valid: entry.isValid && edited.isValid, changed: entry.changed || original.map { $0.load != plan.load } == true, save: { save(edited) }) {
             ScrollView {
                 VStack(spacing: 12) {
-                    Picker("Based on", selection: Binding(get: { plan.load }, set: { plan.load = $0; reload() })) {
+                    Picker("Based on", selection: Binding(get: { plan.load }, set: { plan.load = $0; reload() }).animatedSet()) {
                         Text("Working").tag(LoadRule.working); Text("Percent").tag(LoadRule.percent)
                         Text("Fixed").tag(LoadRule.fixed); Text(mode == .bodyweight ? "BW" : "None").tag(LoadRule.none)
                     }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("load.rule")

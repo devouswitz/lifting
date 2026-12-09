@@ -38,7 +38,7 @@ struct ProgressView: View {
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
-                    Picker("View", selection: $view) { ForEach(ProgressMode.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("progress.view")
+                    Picker("View", selection: $view.animatedSet()) { ForEach(ProgressMode.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("progress.view")
                     if view == .exercises {
                         exercises(scroller)
                     } else {
@@ -63,7 +63,7 @@ struct ProgressView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Picker("Program", selection: Binding(get: { selectedProgramID }, set: { savedProgramID = $0?.uuidString ?? "" })) {
+                    Picker("Program", selection: Binding(get: { selectedProgramID }, set: { value in withAnimation(.snappy(duration: 0.35)) { savedProgramID = value?.uuidString ?? "" } })) {
                         Text("All programs").tag(UUID?.none)
                         ForEach(store.data.recordedPrograms) { program in Text(program.name).tag(Optional(program.id)) }
                     }
@@ -94,7 +94,7 @@ extension ProgressView {
                     LiftCard(lift: lift, lifts: history.lifts, history: history, unit: store.data.unit(for: lift.id), programID: selectedProgramID,
                              liftID: Binding(get: { lift.id }, set: { savedLiftID = $0.uuidString }),
                              measure: Binding(get: { measure(for: lift, in: history) }, set: { setMeasure($0, for: lift.id) }),
-                             range: $liftRange, compare: { comparing = true },
+                             range: $liftRange, compare: { withAnimation(.snappy(duration: 0.35)) { comparing = true } },
                              allTime: allPrograms.series(lift.id, metric: measure(for: lift, in: history)))
                 }
             }
@@ -119,7 +119,7 @@ extension ProgressView {
                     .buttonStyle(.plain)
                     .contextMenu {
                         Button("Show Details", systemImage: "chart.xyaxis.line") { detailLiftID = lift.id }
-                        Button("Hide from Progress", systemImage: "eye.slash") { store.setHiddenFromProgress(lift.id, true) }
+                        Button("Hide from Progress", systemImage: "eye.slash") { withAnimation(.snappy(duration: 0.35)) { store.setHiddenFromProgress(lift.id, true) } }
                     }
                 if lift.id != shown.last?.id { Divider() }
             }
@@ -152,7 +152,7 @@ extension ProgressView {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(change.map { changeText($0, metric: measure, unit: unit) ?? "same" } ?? "–")
-                .font(.subheadline.weight(.semibold)).monospacedDigit()
+                .font(.subheadline.weight(.semibold)).monospacedDigit().contentTransition(.numericText())
                 .foregroundStyle(change.map { isUp($0, metric: measure) } == true ? palette.completed : Color.secondary)
         }
         .padding(.vertical, 10)
@@ -187,8 +187,10 @@ extension ProgressView {
     }
 
     private func show(_ lift: Exercise, _ scroller: ScrollViewProxy) {
-        savedLiftID = lift.id.uuidString
-        comparing = false
+        withAnimation(.snappy(duration: 0.35)) {
+            savedLiftID = lift.id.uuidString
+            comparing = false
+        }
         searching = false
         withAnimation { scroller.scrollTo(Self.liftCard, anchor: .top) }
     }
@@ -231,8 +233,8 @@ extension ProgressView {
         let lifts = comparedLifts(history)
         return CompareCard(measures: compareMeasures, lifts: lifts, choices: history.lifts, tracks: history.liftTracks(lifts, metric: compareMeasure, range: liftRange),
                            unit: store.data.settings.unit, full: slots.compactMap { $0 }.count >= compareLimit,
-                           measure: Binding(get: { compareMeasure }, set: { savedCompareMeasure = $0 }), range: $liftRange,
-                           setCompared: setCompared, toggleShown: toggleShown, showOne: { comparing = false })
+                           measure: Binding(get: { compareMeasure }, set: { value in withAnimation(.snappy(duration: 0.35)) { savedCompareMeasure = value } }), range: $liftRange,
+                           setCompared: setCompared, toggleShown: toggleShown, showOne: { withAnimation(.snappy(duration: 0.35)) { comparing = false } })
             // A restore gives exercises new identities; start again from the defaults when none of the lifts remain.
             .onChange(of: history.lifts.map(\.id), initial: true) { _, _ in chooseLifts(history) }
     }
@@ -286,13 +288,13 @@ extension ProgressView {
         } else if let index = current.firstIndex(of: id) {
             current[index] = nil
         }
-        save(current, hidden: hidden)
+        withAnimation(.snappy(duration: 0.35)) { save(current, hidden: hidden) }
     }
 
     private func toggleShown(_ id: UUID) {
         var hidden = hiddenIDs
         if hidden.contains(id) { hidden.remove(id) } else { hidden.insert(id) }
-        save(slots, hidden: hidden)
+        withAnimation(.snappy(duration: 0.35)) { save(slots, hidden: hidden) }
     }
 }
 
@@ -348,7 +350,7 @@ private struct CompareCard: View {
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(lifts.isEmpty ? "Choose lifts" : "\(lifts.filter(\.on).count) of \(lifts.count) lifts")
-                    .font(.title3.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
+                    .font(.title3.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1).contentTransition(.numericText())
                 Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary)
             }
         }
@@ -423,17 +425,17 @@ private struct LiftCard: View {
         VStack(alignment: .leading, spacing: 16) {
             if standalone {
                 HStack(alignment: .firstTextBaseline, spacing: 12) { latest(series); Spacer(minLength: 0); measureMenu }
-                summary(series, points: points).font(.subheadline).padding(.top, -12)
+                summary(series, points: points).font(.subheadline).contentTransition(.numericText()).padding(.top, -12)
             } else {
                 liftMenu(lines: nil)
                 VStack(alignment: .leading, spacing: 4) {
                     // The measure's name sits beside the figure it names; tapping the figure moves to the next measure.
                     HStack(alignment: .firstTextBaseline, spacing: 12) { latest(series); Spacer(minLength: 0); measureMenu }
-                    summary(series, points: points).font(.subheadline)
+                    summary(series, points: points).font(.subheadline).contentTransition(.numericText())
                 }
             }
+            // One chart for every lift, plan, measure, and range, so Charts moves its marks from one to the next.
             LiftChart(lift: lift, series: series, points: points, range: range, unit: unit, sessions: history.data(for: lift.id).sessions)
-                .id("\(lift.id)\(variantID?.uuidString ?? "")")
             HStack(spacing: 8) {
                 RangeMenu(range: $range)
                 Spacer(minLength: 8)
@@ -450,7 +452,7 @@ private struct LiftCard: View {
                     .accessibilityIdentifier("progress.compare")
                 Divider()
             }
-            Picker("Lift", selection: $liftID) { ForEach(lifts) { Text($0.name).tag($0.id) } }
+            Picker("Lift", selection: $liftID.animatedSet()) { ForEach(lifts) { Text($0.name).tag($0.id) } }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(lift.name).font(.title3.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(lines).multilineTextAlignment(.leading)
@@ -469,7 +471,7 @@ private struct LiftCard: View {
         }
         .font(.subheadline).foregroundStyle(Color.secondary).fixedSize()
         if measures.count > 1 {
-            Menu { Picker("Measure", selection: $measure) { ForEach(measures) { Text($0.title).tag($0) } } } label: { label }
+            Menu { Picker("Measure", selection: $measure.animatedSet()) { ForEach(measures) { Text($0.title).tag($0) } } } label: { label }
                 .compactMenu()
                 .accessibilityLabel("Measure").accessibilityValue(measure.title).accessibilityIdentifier("progress.measure")
         } else {
@@ -601,8 +603,8 @@ private struct LiftChart: View {
                 chart
             }
         }
-        // A selection belongs to the range it was made in.
-        .onChange(of: points.map(\.id)) { _, _ in selectedDate = nil }
+        // A selection belongs to the lift and range it was made in.
+        .onChange(of: [lift.id] + points.map(\.id)) { _, _ in selectedDate = nil }
     }
 
     private var chart: some View {
@@ -976,7 +978,7 @@ struct ExerciseProgress: View {
                     Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
                 Spacer(minLength: 8)
-                Text(value).monospacedDigit().foregroundStyle(best ? palette.best : Color.primary)
+                Text(value).monospacedDigit().foregroundStyle(best ? palette.best : Color.primary).contentTransition(.numericText())
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .padding(.vertical, 11).contentShape(Rectangle())
@@ -1032,14 +1034,14 @@ struct ExerciseProgress: View {
     /// The day's plan charted, or all of them. A lift's plans are named in Plan Settings.
     @ViewBuilder private func trackPicker(_ tracks: [ProgressTrack]) -> some View {
         if tracks.count <= 2 {
-            Picker("Plan", selection: chosenTrack) {
+            Picker("Plan", selection: chosenTrack.animatedSet()) {
                 Text("All").tag(UUID?.none)
                 ForEach(tracks) { track in Text(track.shortLabel).tag(Optional(track.id)) }
             }
             .pickerStyle(.segmented).labelsHidden()
             .accessibilityIdentifier("progress.track")
         } else {
-            Picker("Plan", selection: chosenTrack) {
+            Picker("Plan", selection: chosenTrack.animatedSet()) {
                 Text("All plans").tag(UUID?.none)
                 ForEach(tracks) { track in Text(track.shortLabel).tag(Optional(track.id)) }
             }
@@ -1127,7 +1129,7 @@ struct HiddenExercisesView: View {
                     HStack {
                         Text(exercise.name)
                         Spacer()
-                        Button("Show") { store.setHiddenFromProgress(exercise.id, false) }.buttonStyle(.borderless).accessibilityLabel("Show \(exercise.name) in Progress")
+                        Button("Show") { withAnimation(.snappy(duration: 0.35)) { store.setHiddenFromProgress(exercise.id, false) } }.buttonStyle(.borderless).accessibilityLabel("Show \(exercise.name) in Progress")
                     }
                 }
             }
@@ -1165,10 +1167,10 @@ struct RangeMenu: View {
     @Binding var range: ProgressRange
     var body: some View {
         Menu {
-            Picker("Range", selection: $range) { ForEach(ProgressRange.allCases) { Text($0.title).tag($0) } }
+            Picker("Range", selection: $range.animatedSet()) { ForEach(ProgressRange.allCases) { Text($0.title).tag($0) } }
         } label: {
             HStack(spacing: 5) {
-                Text(range.title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+                Text(range.title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).contentTransition(.numericText())
                 Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Color.secondary)
             }
             .padding(.horizontal, 14).frame(minWidth: 64, minHeight: 36).background(palette.field, in: Capsule())
@@ -1184,7 +1186,7 @@ private struct ProgressMetricPicker: View {
     @Binding var metric: Metric
     let metrics: [Metric]
     var body: some View {
-        Picker("Metric", selection: $metric) { ForEach(metrics) { Text(metricTitle($0)).tag($0) } }
+        Picker("Metric", selection: $metric.animatedSet()) { ForEach(metrics) { Text(metricTitle($0)).tag($0) } }
             .labelsHidden()
             .pickerStyle(.menu)
             .accessibilityIdentifier("progress.metric")
@@ -1379,7 +1381,7 @@ private struct ProgressLineChart: View {
                         let origin = geometry[frame].origin
                         ZStack(alignment: .topLeading) {
                             ForEach(lineEnds(proxy), id: \.id) { end in
-                                Text(number(end.value, decimals: metric == .estimatedMax ? 0 : metric == .bodyWeightRatio ? 2 : 1)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                                Text(number(end.value, decimals: metric == .estimatedMax ? 0 : metric == .bodyWeightRatio ? 2 : 1)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize().contentTransition(.numericText())
                                     .offset(x: origin.x + end.x + 7, y: origin.y + end.y - 7)
                             }
                         }
@@ -1475,7 +1477,7 @@ private struct ProgressStatistics: View {
                         Text(format(best(track))).foregroundStyle(palette.best)
                         Text(format(change(track), signed: true))
                     }
-                    .font(.subheadline).monospacedDigit()
+                    .font(.subheadline).monospacedDigit().contentTransition(.numericText())
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1499,7 +1501,7 @@ private struct ProgressStatistics: View {
     }
     private func stat(_ title: String, value: Double, signed: Bool = false, color: Color = .primary) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(format(value, signed: signed)).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(color)
+            Text(format(value, signed: signed)).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(color).contentTransition(.numericText())
                 .minimumScaleFactor(0.75).lineLimit(1)
             Text(title).font(.caption).foregroundStyle(.secondary)
         }

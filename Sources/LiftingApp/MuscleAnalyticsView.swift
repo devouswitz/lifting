@@ -21,6 +21,8 @@ struct MuscleAnalyticsView: View {
     @AppStorage("muscles.secondary") private var secondary = false
     /// The muscle or area the chart shows alone (`MuscleSelection.saved`); empty is every muscle.
     @AppStorage("muscles.muscle") private var savedSelection = ""
+    /// The same, as state, so a change of selection animates every figure, the ring, and the chart together.
+    @State private var chosen = UserDefaults.standard.string(forKey: "muscles.muscle") ?? ""
     /// Areas folded to their own row: names joined by newlines.
     @AppStorage("muscles.folded") private var foldedAreas = ""
     /// Settings > Weekly Set Targets: a band for each muscle's target behind its sets.
@@ -32,10 +34,14 @@ struct MuscleAnalyticsView: View {
     @State private var lifts: MuscleLifts?
     /// The lift tapped in that sheet, opened once the sheet has gone.
     @State private var liftToOpen: UUID?
+    /// The muscle whose area is being changed, from a swipe on its row.
+    @State private var moving: MovingMuscle?
 
     private var unit: WeightUnit { store.data.settings.unit }
     private var history: ProgressHistory { ProgressHistory.current(store.data, programID: programID) }
     private var measure: MuscleMeasure { volume ? .volume : .sets(includeSecondary: secondary) }
+    /// Which area each muscle is counted in, with the lifter's moves.
+    private var placement: MuscleAreas { store.data.settings.muscleAreaMap }
     /// Months for a year or all of history, weeks otherwise.
     private var monthly: Bool { days == 0 || days > 120 }
     /// An amount as it is shown: volume in the app's unit, sets as they are.
@@ -44,9 +50,9 @@ struct MuscleAnalyticsView: View {
     var body: some View {
         let board = board()
         VStack(alignment: .leading, spacing: 16) {
-            Picker("Measure", selection: $volume) { Text("Sets").tag(false); Text("Volume").tag(true) }
+            Picker("Measure", selection: $volume.animation(.smooth(duration: 0.3))) { Text("Sets").tag(false); Text("Volume").tag(true) }
                 .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("muscles.measure")
-            if !volume { Toggle("Include secondary muscles (½ set)", isOn: $secondary).font(.subheadline) }
+            if !volume { Toggle("Include secondary muscles (½ set)", isOn: $secondary.animation(.smooth(duration: 0.3))).font(.subheadline) }
             if board.muscles.isEmpty {
                 if volume { EmptyState(symbol: "scalemass", text: "No weight and reps logged in this range.", compact: true) }
                 else { EmptyState(symbol: "figure.strengthtraining.traditional", text: "No strength sets logged in this range.", compact: true) }
@@ -57,6 +63,10 @@ struct MuscleAnalyticsView: View {
             }
         }
         .onChange(of: since) { _, _ in selectedDate = nil }
+        .onChange(of: savedSelection) { _, saved in if saved != chosen { chosen = saved } }
+        .sheet(item: $moving) { muscle in
+            MuscleMoveSheet(muscle: muscle, color: areaColor) { area in move(muscle.name, to: area) }
+        }
         .sheet(item: $lifts, onDismiss: {
             guard let id = liftToOpen else { return }
             liftToOpen = nil
@@ -73,7 +83,7 @@ struct MuscleAnalyticsView: View {
         let span = board.picked.map { [board.periods[$0]] } ?? board.periods.averaged
         guard let first = span.first, let last = span.last else { return }
         let weeks = span.reduce(0) { $0 + $1.weeks }, rate = isRate(board), measure = self.measure
-        let rows = history.credits.lifts(in: selection, since: first.start, until: last.end, measure: measure).map { lift in
+        let rows = history.credits.lifts(in: selection, since: first.start, until: last.end, measure: measure, areas: placement).map { lift in
             MuscleLifts.Lift(id: lift.exerciseID, name: liftName(lift.exerciseID), figure: amount(shown(lift.amount.value(measure)) / weeks, rate: rate))
         }
         lifts = MuscleLifts(id: selection.saved, title: selection.name,
@@ -106,8 +116,8 @@ struct MuscleAnalyticsView: View {
         let current: [String: Double]
         /// The amount the longest bar in the list stands for.
         let scale: Double
-        /// The chart's series, bottom to top: the selection alone, or every area, the largest first.
-        let parts: [MuscleSelection]
+        /// The chart's series, bottom to top: every area, the largest first. With a selection, only its area has bars.
+        let parts: [String]
         /// Each period's amount a week for each of `parts`, period by period.
         let segments: [Segment]
         /// Whether any period has anything to draw.
@@ -144,23 +154,24 @@ struct MuscleAnalyticsView: View {
             }
         }
         let muscles = names.map { name in Row(name: name, value: shown(average[name] ?? 0), previous: before.map { shown($0[name] ?? 0) }) }.sorted(by: rowOrder)
-        let areaOf = Dictionary(uniqueKeysWithValues: names.map { ($0, MuscleGroups.area(of: $0)) })
+        let placement = self.placement
+        let areaOf = Dictionary(uniqueKeysWithValues: names.map { ($0, placement.area(of: $0)) })
         let areas = Dictionary(grouping: muscles) { areaOf[$0.name] ?? "Other" }.map { name, members in
             Row(name: name, value: members.reduce(0) { $0 + $1.value }, previous: before == nil ? nil : members.reduce(0) { $0 + ($1.previous ?? 0) })
         }.sorted(by: rowOrder)
         let picked = periods.isEmpty ? nil : selectedDate.map { date in periods.lastIndex { $0.start <= date } ?? 0 }
         // A muscle chosen in another range that has nothing here would leave the chart empty with no way back.
-        let selection = MuscleSelection(saved: savedSelection).flatMap { choice in names.contains(where: choice.contains) ? choice : nil }
-        let parts = selection.map { [$0] } ?? areas.map { MuscleSelection.area($0.name) }
+        let selection = MuscleSelection(saved: chosen).flatMap { choice in names.contains { choice.contains($0, in: placement) } ? choice : nil }
+        // Every area is a series in every pass, so a change of selection moves bars rather than redrawing them: the
+        // areas left out fall to nothing and the chosen one, or the one muscle inside its area, rises in its color.
+        let parts = areas.map(\.name)
         var segments: [Segment] = []
         for (index, period) in periods.enumerated() {
-            for part in parts {
+            for (slot, part) in parts.enumerated() {
                 let total = period.muscles.reduce(0.0) { sum, entry in
-                    let inPart: Bool
-                    switch part { case .muscle(let name): inPart = name == entry.key; case .area(let name): inPart = areaOf[entry.key] == name }
-                    return inPart ? sum + entry.value.value(measure) : sum
+                    areaOf[entry.key] == part && (selection?.contains(entry.key, in: placement) ?? true) ? sum + entry.value.value(measure) : sum
                 }
-                segments.append(Segment(id: segments.count, period: index, start: period.start, inProgress: period.inProgress, series: part.name, value: shown(total / period.weeks)))
+                segments.append(Segment(id: index * parts.count + slot, period: index, start: period.start, inProgress: period.inProgress, series: part, value: shown(total / period.weeks)))
             }
         }
         var current: [String: Double] = [:]
@@ -230,16 +241,16 @@ struct MuscleAnalyticsView: View {
             if volume {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("\(short(value)) \(unit.rawValue)").font(.figure(28)).monospacedDigit()
+                        Text("\(short(value)) \(unit.rawValue)").font(.figure(28)).monospacedDigit().contentTransition(.numericText(value: value))
                         if rate { Text("a week").font(.subheadline).foregroundStyle(.secondary) }
                     }
-                    Text(caption(board)).font(.caption).foregroundStyle(.secondary)
+                    Text(caption(board)).font(.caption).foregroundStyle(.secondary).contentTransition(.interpolate)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 VStack(spacing: 6) {
                     ring(board, value: value, rate: rate)
-                    Text(caption(board)).font(.caption).foregroundStyle(.secondary)
+                    Text(caption(board)).font(.caption).foregroundStyle(.secondary).contentTransition(.interpolate)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -261,7 +272,8 @@ struct MuscleAnalyticsView: View {
     }
 
     /// Each area's share of the sets as a ring, the figure in the middle. With the chart narrowed, the other
-    /// areas' slices fade.
+    /// areas' slices fade. A tap on a slice shows that area alone, as a tap on its row does; a tap on the chosen
+    /// slice shows every area again.
     private func ring(_ board: Board, value: Double, rate: Bool) -> some View {
         let slices = board.areas.map { Row(name: $0.name, value: board.value(.area($0.name)), previous: nil) }.filter { $0.value > 0 }
         return ZStack {
@@ -270,14 +282,45 @@ struct MuscleAnalyticsView: View {
             Chart(slices) { slice in
                 SectorMark(angle: .value("Sets", slice.value), innerRadius: .ratio(0.64), angularInset: 1.5)
                     .cornerRadius(3).foregroundStyle(areaColor(slice.name))
-                    .opacity(board.selection.map { $0.area == slice.name } ?? true ? 1 : 0.3)
+                    .opacity(board.selection.map { $0.area(in: placement) == slice.name } ?? true ? 1 : 0.3)
+            }
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    Color.clear.contentShape(Rectangle())
+                        .onTapGesture(coordinateSpace: .local) { location in
+                            guard let plot = proxy.plotFrame.map({ geometry[$0] }) else { return }
+                            tapRing(at: location, in: plot, slices: slices, board: board)
+                        }
+                }
             }
             VStack(spacing: 0) {
-                Text(number(value, decimals: 1)).font(.figure(24)).monospacedDigit()
+                Text(number(value, decimals: 1)).font(.figure(24)).monospacedDigit().contentTransition(.numericText(value: value))
                 Text(unitName(value) + (rate ? " a week" : "")).font(.caption).foregroundStyle(.secondary)
             }
+            .allowsHitTesting(false)
         }
         .frame(height: 190).frame(maxWidth: .infinity)
+    }
+
+    /// Finds the slice under a tap from its angle, clockwise from the top as the ring is drawn. A tap in the middle
+    /// returns a picked week to the average, as a tap anywhere else on the headline does.
+    private func tapRing(at location: CGPoint, in plot: CGRect, slices: [Row], board: Board) {
+        let dx = location.x - plot.midX, dy = location.y - plot.midY
+        let radius = min(plot.width, plot.height) / 2, distance = (dx * dx + dy * dy).squareRoot()
+        guard distance >= radius * 0.5, distance <= radius * 1.15 else { selectedDate = nil; return }
+        let total = slices.reduce(0) { $0 + $1.value }
+        guard total > 0 else { return }
+        var angle = atan2(dx, -dy)
+        if angle < 0 { angle += 2 * .pi }
+        var reach = 0.0
+        for slice in slices {
+            reach += slice.value / total * 2 * .pi
+            if angle <= reach {
+                Haptic.step.play()
+                choose(.area(slice.name), chosen: board.selection == .area(slice.name))
+                return
+            }
+        }
     }
 
     // MARK: Chart
@@ -288,12 +331,13 @@ struct MuscleAnalyticsView: View {
     private func chart(_ board: Board) -> some View {
         let periods = board.periods
         let span = (periods.last?.start ?? .now).timeIntervalSince(periods.first?.start ?? .now)
-        let colors = board.parts.map { areaColor($0.area) }
+        let colors = board.parts.map(areaColor)
         // One muscle's target is a band behind its bars. An area has no target of its own.
         var band: MuscleTarget?
         if case .muscle(let name)? = board.selection { band = board.targets[name] }
+        let bandColor = board.selection.map { areaColor($0.area(in: placement)) }
         return Chart {
-            if let band, let color = colors.first {
+            if let band, let color = bandColor {
                 RectangleMark(yStart: .value("Target", band.low), yEnd: .value("Target", band.high)).foregroundStyle(color.opacity(bandStrength))
             }
             ForEach(board.segments) { segment in
@@ -301,10 +345,10 @@ struct MuscleAnalyticsView: View {
                         y: .value(volume ? "Volume" : "Sets", segment.value))
                     .foregroundStyle(by: .value("Muscles", segment.series))
                     .opacity(barOpacity(inProgress: segment.inProgress, picked: board.picked.map { $0 == segment.period }))
-                    .cornerRadius(colors.count == 1 ? 3 : 1.5)
+                    .cornerRadius(board.selection == nil ? 1.5 : 3)
             }
         }
-        .chartForegroundStyleScale(domain: board.parts.map(\.name), range: colors)
+        .chartForegroundStyleScale(domain: board.parts, range: colors)
         .chartLegend(.hidden)
         .chartOverlay { proxy in GeometryReader { ChartScrub(proxy: proxy, geometry: $0, date: $selectedDate, tapClears: true) } }
         .chartYAxis {
@@ -330,6 +374,9 @@ struct MuscleAnalyticsView: View {
 
     // MARK: Areas and their muscles
 
+    /// Lets a muscle's row travel from one area to another when it is moved.
+    @Namespace private var rows
+
     private var folded: Set<String> { Set(foldedAreas.split(separator: "\n").map(String.init)) }
     private func toggleFold(_ area: String) {
         var names = folded
@@ -338,8 +385,19 @@ struct MuscleAnalyticsView: View {
     }
 
     /// Shows a muscle or an area alone in the chart; the one already showing goes back to every muscle.
-    private func choose(_ selection: MuscleSelection, chosen: Bool) {
-        withAnimation(.snappy) { savedSelection = chosen ? "" : selection.saved }
+    private func choose(_ selection: MuscleSelection, chosen isChosen: Bool) {
+        let saved = isChosen ? "" : selection.saved
+        withAnimation(.smooth(duration: 0.35)) { chosen = saved }
+        savedSelection = saved
+    }
+
+    /// Puts a muscle in another area; the undo pill puts it back.
+    private func move(_ muscle: String, to area: String) {
+        let before = placement.area(of: muscle)
+        guard area != before else { return }
+        withAnimation(.smooth(duration: 0.35)) { _ = store.perform { $0.moveMuscle(muscle, to: area) } }
+        Haptic.light.play()
+        store.offerUndo("Moved \(muscle) to \(area)", workout: false) { [store] in store.perform { $0.moveMuscle(muscle, to: before) } }
     }
 
     /// Each area as a row with its color, and under it, indented, the muscles that make it up, each with a bar
@@ -427,8 +485,17 @@ struct MuscleAnalyticsView: View {
         .background(chosen ? color.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
-    /// A muscle under its area: name and figure, over a bar in the area's color drawn to the list's scale.
+    /// A muscle under its area: name and figure, over a bar in the area's color drawn to the list's scale. A swipe
+    /// right offers Move, which puts the muscle in another area; a long swipe opens it outright.
     private func muscleRow(_ row: Row, board: Board, total: Double, color: Color) -> some View {
+        let move = SwipeAction(title: "Move \(row.name)", symbol: "folder", label: "Move") {
+            moving = MovingMuscle(name: row.name, area: placement.area(of: row.name))
+        }
+        return SwipeToDelete(leading: [move], leadingCommits: true) { muscleButton(row, board: board, total: total, color: color) }
+            .matchedGeometryEffect(id: row.name, in: rows)
+    }
+
+    private func muscleButton(_ row: Row, board: Board, total: Double, color: Color) -> some View {
         let value = board.current[row.name] ?? 0, share = share(value, of: total)
         let detail = detail(value, previous: row.previous, board: board)
         let chosen = board.selection == .muscle(row.name)
@@ -529,5 +596,47 @@ extension AppStore {
     func clearExerciseUnits() {
         guard !storageBlocked, data.exercises.contains(where: { $0.unit != nil }) else { return }
         perform { $0.clearExerciseUnits() }
+    }
+}
+
+/// A muscle being put in another area, and the area it is in now.
+private struct MovingMuscle: Identifiable {
+    let name: String
+    let area: String
+    var id: String { name }
+}
+
+/// The areas a muscle can be counted in, each in its color, the one it is in now checked. A tap moves it there.
+private struct MuscleMoveSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let muscle: MovingMuscle
+    let color: (String) -> Color
+    let move: (String) -> Void
+    var body: some View {
+        NavigationStack {
+            ThemedForm {
+                Section {
+                    ForEach(MuscleGroups.placements, id: \.self) { area in
+                        Button {
+                            dismiss()
+                            move(area)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Circle().fill(color(area)).frame(width: 10, height: 10)
+                                Text(area).foregroundStyle(Color.primary)
+                                Spacer(minLength: 8)
+                                if area == muscle.area { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(color(area)) }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityAddTraits(area == muscle.area ? .isSelected : [])
+                        .accessibilityIdentifier("muscles.moveTo.\(area)")
+                    }
+                }
+            }
+            .formStyle(.grouped).navigationTitle("Move \(muscle.name)").inlineTitle()
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("muscles.move.cancel") } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

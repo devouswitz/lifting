@@ -2,6 +2,37 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Build 38 feedback and motion, build 39 on branch claude/gestures (December 9, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`, private to Spencer on TestFlight.
+
+- Spencer, on build 38:
+  - the pinned note could not be reached, since a tap on it filled in last time's note;
+  - the Duplicate tile was a rough square and the long swipe's takeover was not smooth;
+  - a tap on the ring did not choose an area as a tap on the list does;
+  - he wanted to choose which muscles sit under each area, perhaps by swiping;
+  - the color choices are a nice touch;
+  - the UI should move smoothly, for example the Muscles chart snapping from Chest to Core.
+- Pinned note: the line had no tap of its own, so iOS gave a tap there to the nearest button, last time's note just above. That button's 44-point hit area also reached seven points over the line. The pinned line now takes a tap (and still a hold) to edit in place, and last time's note keeps to its own 30 points.
+- Swipe strips: every action is a rounded tile, four points from the row and from the next tile, and the tiles grow with the swipe. Past the point of no return, the action that will run grows over the others as they fold away (they stay in place rather than being removed), and its icon keeps to the row's edge. Remove over an exercise name sits on the card's color.
+- Muscles:
+  - A tap on a slice of the ring chooses that area; a second tap shows every area again.
+  - Every area stays a series of the chart, so a new choice moves the bars instead of redrawing them.
+  - The choice is held as state, so the bars, the ring, the row washes, and the rolling figures animate together.
+  - A swipe right on a muscle offers Move (a long swipe opens it): a sheet of the areas and Other in their colors.
+  - A moved muscle counts in its new area in the ring, the bars, the list, and the lifts behind a row. The move is kept in Settings by the muscle's name, and the undo pill puts it back.
+- Cardio pace counts only intervals that logged both time and distance, so a time-only cool-down no longer slows the Fastest pace tile or the Cardio list (`testCardioPaceLeavesOutIntervalsWithoutADistance`). Core tests: 240.
+- Motion: most snapping came from writes made outside an animation (a `Binding(get:set:)` with `.animation()` drops its transaction). `Binding.animatedSet()` wraps those, and about 70 changes across Progress, Cardio, Body, History, the calendar, Train, programs, editors, Settings, and the workout and day cards now animate. The lift chart lost an `.id` that rebuilt it on every lift or plan change; its selection now resets on change instead. Cardio bars are keyed by period start and exercise, so they grow in place when the range changes. Typing, keypads, steppers, check marks, and scrub selection stay immediate.
+
+- Tests:
+  - 240 core tests pass under `./scripts/check.sh`, 2 of them new: a moved muscle counting in its new area, and cardio pace leaving out intervals without a distance.
+  - The full UI suite, 42 tests, ran once with 40 passing. The two failures were in the tests and pass after the fixes:
+    - The long-swipe Skip test: the pinned line's taller tap area put set 4 under the rest bar, so its tap landed on the bar's Skip. The test now scrolls the sets up first; in the app, the list still scrolls set 4 clear of the bar.
+    - The Move test: it searched for the pill's label in one word order. A diagnostic run with screenshots every half second showed the pill on screen throughout. The test now searches for "Moved Biceps to Back", as the other undo tests search for their text.
+  - New UI tests: a tap on a ring slice choosing an area and a second tap clearing it; a swipe right on a muscle, Move to Back, the fold showing it under Back, and Undo putting it back; a tap on the pinned line editing it while last time's note stays untouched.
+
+Not verified: a physical iPhone, how smooth the new transitions feel on a device, VoiceOver on the ring tap and the Move sheet, and moved muscles on a second device (Settings stay on the device, as before).
+
 ## Skip, notes, and one Muscles screen, build 38 on branch claude/gestures (December 9, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`, private to Spencer on TestFlight.

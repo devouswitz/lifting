@@ -437,6 +437,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var muscleTargets: [String: MuscleTarget]?
     /// The targeted muscles' target. Nil is 10 to 20 sets a week.
     public var muscleTargetDefault: MuscleTarget?
+    /// Muscles the lifter moved to another area on the Muscles screen, keyed by `ExerciseCategory.key`: the area's
+    /// name. A muscle not here is in the area its name gives (`MuscleGroups.area(of:)`).
+    public var muscleAreas: [String: String]?
     /// Secondary muscles count as half a set. Nil is on.
     public var countsSecondary: Bool?
     /// 1 once the starter exercises have their specific muscles.

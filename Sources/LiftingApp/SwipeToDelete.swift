@@ -16,6 +16,8 @@ struct SwipeAction {
 
 /// Swipe actions for rows that live inside cards rather than a List: set rows and exercise headers.
 /// A swipe left reveals Delete, and swiping on past it deletes. A swipe right reveals the row's named actions.
+/// Each action is a rounded tile a little apart from the row and the others. Past the point where letting go acts,
+/// the action that will run grows over the others, which fold away, and its icon keeps to the row's edge.
 struct SwipeToDelete<Content: View>: View {
     @Environment(\.palette) private var palette
     var deleteLabel = "Delete set"
@@ -32,7 +34,8 @@ struct SwipeToDelete<Content: View>: View {
     var fullSwipe = true
     /// Given, the row slides open and shut once, to each side it has, to show its swipes are there, then calls this.
     var lesson: (() -> Void)? = nil
-    let action: () -> Void
+    /// Delete. A row without it only swipes right.
+    var action: (() -> Void)? = nil
     @ViewBuilder let content: Content
     @State private var offset: CGFloat = 0
     @State private var origin: CGFloat = 0
@@ -43,6 +46,8 @@ struct SwipeToDelete<Content: View>: View {
     /// True while the lesson moves the row. The row still takes touches then.
     @State private var teaching = false
     private let slot: CGFloat = 76
+    /// The space between tiles, and between the tiles and the row.
+    private let gap: CGFloat = 4
     /// Where the row rests with its actions showing, and how far a swipe must go to act outright.
     private var open: CGFloat { secondary == nil ? slot : slot * 2 }
     private var full: CGFloat { max(open + 44, min(220, width * 0.6)) }
@@ -60,61 +65,82 @@ struct SwipeToDelete<Content: View>: View {
             .background(alignment: .trailing) { if !covers { trailingStrip } }
             .background(alignment: .leading) { leadingStrip }
             .overlay(alignment: .trailing) { if covers { trailingStrip } }
-            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             .background { GeometryReader { proxy in Color.clear.onAppear { width = proxy.size.width }.onChange(of: proxy.size.width) { width = $1 } } }
-            .modifier(HorizontalSwipe(begins: { rightward in !rightward || offset < 0 || !leading.isEmpty }, changed: { _, translation in changed(translation) }, ended: ended))
-            .accessibilityAction(named: deleteLabel, action)
+            // A swipe begins only toward a side with something on it, or to shut a side that is open.
+            .modifier(HorizontalSwipe(begins: { rightward in rightward ? offset < 0 || !leading.isEmpty : offset > 0 || action != nil },
+                                      changed: { _, translation in changed(translation) }, ended: ended))
+            .modifier(DeleteAccessibilityAction(label: deleteLabel, action: action))
             .modifier(SwipeAccessibilityActions(actions: leading + (secondary.map { [$0] } ?? [])))
             .task(id: lesson != nil) { await teach() }
     }
 
     /// Delete, and the second action beside it when there is one. The strip is as wide as the swipe so far and
-    /// keeps to the row's edge, so it follows the row out.
+    /// keeps to the row's edge, so it follows the row out. Over a row that stays put it sits on the card's color.
     @ViewBuilder private var trailingStrip: some View {
-        if offset < 0 {
+        if offset < 0, action != nil {
             let reveal = -offset
             // Past the full-swipe point Delete takes the whole strip, showing what letting go will do.
-            let side = fullSwipe && reveal >= full ? 0 : min(slot, reveal / 2)
+            let all = fullSwipe && reveal >= full
+            let room = max(0, reveal - gap * (secondary == nil ? 1 : 2))
+            let side = secondary == nil || all ? 0 : max(0, min(slot, room / 2))
             HStack(spacing: 0) {
-                if let secondary, side > 0 {
-                    Button { close(); secondary.run() } label: { face(secondary, width: side) }.buttonStyle(.plain).accessibilityLabel(secondary.title)
+                if let secondary {
+                    Button { close(); secondary.run() } label: {
+                        tile(secondary.neutral ? Color.gray : palette.color(secondary.role), foreground: secondary.neutral ? .white : palette.on(secondary.role),
+                             symbol: secondary.symbol, label: secondary.label, width: side, alignment: .center)
+                    }.buttonStyle(.plain).accessibilityLabel(secondary.title)
+                    .padding(.leading, side > 0 ? gap : 0)
                 }
                 Button(role: .destructive, action: remove) {
-                    Image(systemName: "trash.fill").foregroundStyle(.white)
-                        .frame(width: max(slot, reveal - (secondary == nil ? 0 : side))).frame(maxHeight: .infinity)
-                        .background(Color.red)
+                    tile(.red, foreground: .white, symbol: "trash.fill", label: nil,
+                         width: max(0, reveal - gap - (side > 0 ? side + gap : 0)), alignment: all ? .leading : .center)
                 }.buttonStyle(.plain).accessibilityLabel(deleteLabel)
+                .padding(.leading, gap)
             }
-            .frame(width: reveal, alignment: .leading).clipped()
-            .animation(.snappy(duration: 0.2), value: armed)
+            .frame(width: reveal, alignment: .trailing)
+            .background(covers ? palette.card : .clear)
+            .clipped()
+            .animation(.snappy(duration: 0.22), value: all)
         }
     }
 
     /// The named actions a swipe right reveals, the first at the outer edge. Past the full-swipe point the first
-    /// takes the whole strip.
+    /// takes the whole strip and the others fold away under it.
     @ViewBuilder private var leadingStrip: some View {
         if offset > 0, !leading.isEmpty {
             let all = leadingCommits && offset >= leadingFull
+            let count = CGFloat(leading.count)
+            // The tiles share what the swipe has opened, so they grow with it; at rest each is a slot wide.
+            let each = max(0, (offset - gap * count) / count)
             HStack(spacing: 0) {
                 ForEach(Array(leading.enumerated()), id: \.offset) { index, item in
-                    let width = all ? (index == 0 ? offset : 0) : max(slot, offset / CGFloat(leading.count))
-                    if width > 0 {
-                        Button { close(); item.run() } label: { face(item, width: width) }.buttonStyle(.plain).accessibilityLabel(item.title)
-                    }
+                    let width = all ? (index == 0 ? max(0, offset - gap) : 0) : each
+                    Button { close(); item.run() } label: {
+                        tile(item.neutral ? Color.gray : palette.color(item.role), foreground: item.neutral ? .white : palette.on(item.role),
+                             symbol: item.symbol, label: item.label, width: width, alignment: all ? .trailing : .center)
+                    }.buttonStyle(.plain).accessibilityLabel(item.title)
+                    .padding(.trailing, width > 0 ? gap : 0)
                 }
             }
             .frame(width: offset, alignment: .trailing).clipped()
-            .animation(.snappy(duration: 0.2), value: armed)
+            .animation(.snappy(duration: 0.22), value: all)
         }
     }
 
-    private func face(_ item: SwipeAction, width: CGFloat) -> some View {
+    /// One action: a rounded tile in the action's color with its icon and name. Narrowing to nothing, it fades.
+    private func tile(_ color: Color, foreground: Color, symbol: String, label: String?, width: CGFloat, alignment: Alignment) -> some View {
         VStack(spacing: 2) {
-            Image(systemName: item.symbol).font(.system(size: 16, weight: .semibold))
-            if let label = item.label { Text(label).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7) }
+            Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
+            if let label { Text(label).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7) }
         }
-        .foregroundStyle(item.neutral ? Color.white : palette.on(item.role)).padding(.horizontal, 4)
-        .frame(width: width).frame(maxHeight: .infinity).background(item.neutral ? Color.gray : palette.color(item.role))
+        .foregroundStyle(foreground)
+        .padding(.horizontal, 8)
+        .frame(width: width, alignment: alignment)
+        .frame(maxHeight: .infinity)
+        .background(color, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .opacity(min(1, width / 28))
     }
 
     /// The first direction decides, so a scroll never nudges the row sideways.
@@ -128,10 +154,10 @@ struct SwipeToDelete<Content: View>: View {
         teaching = false
         let raw = origin + translation.width
         // A side that will not act on a longer swipe gives a little past its strip and no more.
-        let low = fullSwipe ? -width : -open, high = leading.isEmpty ? 0 : leadingCommits ? width : leadingOpen
+        let low = action == nil ? 0 : fullSwipe ? -width : -open, high = leading.isEmpty ? 0 : leadingCommits ? width : leadingOpen
         let give: CGFloat = 0.2
         offset = raw < low ? low + (raw - low) * give : raw > high ? high + (leading.isEmpty ? 0 : (raw - high) * give) : raw
-        let ready = (fullSwipe && -offset >= full) || (leadingCommits && offset >= leadingFull)
+        let ready = (action != nil && fullSwipe && -offset >= full) || (leadingCommits && offset >= leadingFull)
         if ready != armed {
             armed = ready
             if ready { Haptic.light.play() }
@@ -141,7 +167,7 @@ struct SwipeToDelete<Content: View>: View {
         defer { axis = nil; armed = false }
         guard axis == .horizontal else { return }
         if offset < 0 {
-            if fullSwipe, -offset >= full { used?(); remove(); return }
+            if action != nil, fullSwipe, -offset >= full { used?(); remove(); return }
             settle(offset < -38 ? -open : 0)
         } else if offset > 0 {
             if leadingCommits, offset >= leadingFull, let first = leading.first { used?(); close(); first.run(); return }
@@ -159,6 +185,7 @@ struct SwipeToDelete<Content: View>: View {
 
     private func close() { withAnimation(.snappy) { offset = 0; origin = 0 } }
     private func remove() {
+        guard let action else { return }
         Haptic.warning.play()
         withAnimation(.snappy) { action(); offset = 0; origin = 0 }
     }
@@ -172,8 +199,10 @@ struct SwipeToDelete<Content: View>: View {
             guard offset == 0, axis == nil else { return }
             teaching = true
             Haptic.light.play()
-            withAnimation(.snappy(duration: 0.4)) { offset = -slot }
-            try await Task.sleep(for: .milliseconds(800))
+            if action != nil {
+                withAnimation(.snappy(duration: 0.4)) { offset = -slot }
+                try await Task.sleep(for: .milliseconds(800))
+            }
             if !leading.isEmpty, teaching {
                 withAnimation(.snappy(duration: 0.5)) { offset = leadingOpen }
                 try await Task.sleep(for: .milliseconds(900))
@@ -183,6 +212,14 @@ struct SwipeToDelete<Content: View>: View {
         } catch {
             if teaching { teaching = false; offset = 0; origin = 0 }
         }
+    }
+}
+
+private struct DeleteAccessibilityAction: ViewModifier {
+    let label: String
+    let action: (() -> Void)?
+    func body(content: Content) -> some View {
+        if let action { content.accessibilityAction(named: label, action) } else { content }
     }
 }
 

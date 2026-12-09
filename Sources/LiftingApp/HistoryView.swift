@@ -16,7 +16,7 @@ struct HistoryView: View {
         let index = HistoryIndex.current(store.data)
         VStack(spacing: 0) {
             // Choosing Calendar during a search ends the search.
-            Picker("History view", selection: Binding(get: { mode }, set: { savedMode = $0; if $0 != .log { search = "" } })) {
+            Picker("History view", selection: Binding(get: { mode }, set: { value in withAnimation(.snappy(duration: 0.35)) { savedMode = value; if value != .log { search = "" } } })) {
                 ForEach(HistoryMode.allCases) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 14).readableWidth()
                 .accessibilityIdentifier("history.mode")
@@ -261,7 +261,7 @@ struct SessionDetail: View {
             } else { EmptyState(symbol: "clock", text: "Workout unavailable.") }
         }
         .navigationTitle(session.map { store.data.title(for: $0) } ?? "Workout").inlineTitle()
-        .toolbar { if session != nil { Button(editing ? "Done" : "Edit") { editing.toggle() }.fontWeight(editing ? .semibold : .regular).accessibilityIdentifier("history.edit") } }
+        .toolbar { if session != nil { Button(editing ? "Done" : "Edit") { withAnimation(.snappy(duration: 0.3)) { editing.toggle() } }.fontWeight(editing ? .semibold : .regular).accessibilityIdentifier("history.edit") } }
         .alert("Delete this workout?", isPresented: $deleting) {
             Button("Delete Workout", role: .destructive) {
                 store.deleteSession(sessionID)
@@ -270,7 +270,7 @@ struct SessionDetail: View {
             Button("Cancel", role: .cancel) {}
         }
         .alert("Remove \(removing?.name ?? "exercise") from this workout?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-            Button("Remove", role: .destructive) { if let removing { update { $0.removeExercise(removing.id) } }; removing = nil }
+            Button("Remove", role: .destructive) { if let removing { withAnimation(.snappy(duration: 0.35)) { update { $0.removeExercise(removing.id) } } }; removing = nil }
             Button("Cancel", role: .cancel) { removing = nil }
         }
     }
@@ -422,7 +422,7 @@ struct SessionDetail: View {
                         let ids = Set(offsets.map { exercise.sets[$0].id })
                         update { $0.removeSets(ids, from: exercise.id) }
                     }
-                    AddRow(title: "Add Set") { update { _ = $0.addSet(to: exercise.id) } }
+                    AddRow(title: "Add Set") { withAnimation(.snappy(duration: 0.35)) { update { _ = $0.addSet(to: exercise.id) } } }
                     DeferredTextField(title: "Note for this exercise", value: exercise.notes, axis: .vertical) { value in
                         update { session in
                             if let index = session.exercises.firstIndex(where: { $0.id == exercise.id }) { session.exercises[index].notes = value }

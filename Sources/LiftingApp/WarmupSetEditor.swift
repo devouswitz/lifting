@@ -35,7 +35,7 @@ struct WarmupSetEditor: View {
                 }
             }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             Section {
-                Picker("Warm-up weight", selection: $plan.load) {
+                Picker("Warm-up weight", selection: $plan.load.animatedSet()) {
                     Text("% of working").tag(LoadRule.percent)
                     Text("Fixed weight").tag(LoadRule.fixed)
                     if plan.load == .working { Text("Working").tag(LoadRule.working) }
@@ -84,7 +84,7 @@ struct WarmupSetEditor: View {
         Button { action?() } label: {
             VStack(spacing: 4) {
                 Text(title).font(.footnote).foregroundStyle(.secondary)
-                Text(value).font(.figure(34)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.6)
+                Text(value).font(.figure(34)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.6).contentTransition(.numericText())
                 Text(caption).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }.frame(maxWidth: .infinity).padding(.vertical, 14)
                 .background(palette.card, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))

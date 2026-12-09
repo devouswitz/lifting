@@ -34,9 +34,9 @@ struct WorkoutView: View {
                     LazyVStack(spacing: 12) {
                         WorkoutSummaryHeader(session: session)
                         if session.pausedAt != nil {
-                            Button { store.pauseWorkout(false) } label: { Label("Resume Workout", systemImage: "play.fill") }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.unpause")
+                            Button { withAnimation(.snappy(duration: 0.35)) { store.pauseWorkout(false) } } label: { Label("Resume Workout", systemImage: "play.fill") }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.unpause")
                         }
-                        // The day's own note, read from the day: it is not this workout's note. A hold edits it for the day.
+                        // The day's own note, read from the day: it is not this workout's note. A tap or a hold edits it for the day.
                         if let dayID = session.routineID, let day = store.data.routine(dayID), !day.notes.isEmpty || dayNoteEditing {
                             PinnedNote(text: day.notes, editing: $dayNoteEditing, identifier: "workout.dayNote", name: "Day note",
                                        read: { [store] in store.data.routine(dayID)?.notes ?? "" }) { [store] value in
@@ -86,7 +86,7 @@ struct WorkoutView: View {
                 }
             }
             #endif
-            .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in store.perform { data in for exercise in exercises { try data.addExerciseToSession(exercise.id) } } }).environmentObject(store).sheetSize() }
+            .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.perform { data in for exercise in exercises { try data.addExerciseToSession(exercise.id) } } } }).environmentObject(store).sheetSize() }
             .sheet(item: $weightEntry) { NumberEditor(edit: $0).environmentObject(store) }
             .task(id: store.weightRequest) {
                 guard let request = store.weightRequest else { return }
@@ -173,7 +173,7 @@ struct WorkoutView: View {
     }
     private var workoutMenu: some View {
         Menu {
-            Button(store.data.activeSession?.pausedAt == nil ? "Pause Workout" : "Resume Workout", systemImage: store.data.activeSession?.pausedAt == nil ? "pause" : "play") { store.pauseWorkout(store.data.activeSession?.pausedAt == nil) }
+            Button(store.data.activeSession?.pausedAt == nil ? "Pause Workout" : "Resume Workout", systemImage: store.data.activeSession?.pausedAt == nil ? "pause" : "play") { withAnimation(.snappy(duration: 0.35)) { store.pauseWorkout(store.data.activeSession?.pausedAt == nil) } }
             Button("Name and Note", systemImage: "note.text") { sessionNotes = true }.accessibilityIdentifier("workout.note")
             Button("Save All to Plan", systemImage: "square.and.arrow.down.on.square") {
                 if store.perform({ try $0.saveSessionPlans() }) { store.announce("Saved \(store.data.activeSession?.name ?? "the workout") to the plan") }
@@ -450,11 +450,13 @@ struct WorkoutExerciseCard: View {
                     }
                     .accessibilityAction(named: "Pin Note") { store.pinNote(exerciseID) }
                 if let last = lastNote(item) {
-                    // Last time's note on this day's plan: a tap copies it into today's note, a hold pins it.
+                    // Last time's note on this day's plan: a tap copies it into today's note, a hold pins it. Its
+                    // hit area is its own 30 points, so it never reaches over the pinned line under it.
                     Button { store.copyLastNote(exerciseID, last) } label: {
                         Label(last, systemImage: "clock.arrow.circlepath").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).padding(.vertical, 7).contentShape(Rectangle())
-                    }.buttonStyle(.plain).padding(.vertical, -7) // A 44-point hit area that takes the line's 30 points.
+                            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                         .longPress("Pin Note", teaches: .note) { store.pinNote(exerciseID, text: last) }
                         .accessibilityLabel("Last time's note: \(last)").accessibilityHint("Copies it into today's note")
                         .accessibilityIdentifier("workout.\(exerciseID).lastNote")

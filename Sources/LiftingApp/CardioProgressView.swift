@@ -47,7 +47,7 @@ struct CardioProgressView: View {
         let start: Date
         let name: String
         let value: Double
-        var id: String { "\(index).\(name)" }
+        var id: String { "\(start.timeIntervalSinceReferenceDate).\(name)" }
     }
 
     var body: some View {
@@ -69,7 +69,7 @@ struct CardioProgressView: View {
             amounts.enumerated().map { Segment(index: $0.offset, start: buckets.indices.contains($0.offset) ? buckets[$0.offset].start : .now, name: row.exercise.name, value: $0.element) }
         }
         VStack(alignment: .leading, spacing: 16) {
-            Picker("Measure", selection: $distance) { Text("Time").tag(false); Text("Distance").tag(true) }
+            Picker("Measure", selection: $distance.animatedSet()) { Text("Time").tag(false); Text("Distance").tag(true) }
                 .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("cardio.measure")
             if all.isEmpty {
                 EmptyState(symbol: "figure.run", text: "No cardio logged in this range.", compact: true)
@@ -77,8 +77,8 @@ struct CardioProgressView: View {
                 if all.count > 1 {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            Button("All cardio") { self.exerciseID = nil }.buttonStyle(ChipStyle(selected: exerciseID == nil, onCard: true))
-                            ForEach(all) { row in Button(row.exercise.name) { self.exerciseID = row.id }.buttonStyle(ChipStyle(selected: exerciseID == row.id, onCard: true)) }
+                            Button("All cardio") { withAnimation(.snappy(duration: 0.35)) { self.exerciseID = nil } }.buttonStyle(ChipStyle(selected: exerciseID == nil, onCard: true))
+                            ForEach(all) { row in Button(row.exercise.name) { withAnimation(.snappy(duration: 0.35)) { self.exerciseID = row.id } }.buttonStyle(ChipStyle(selected: exerciseID == row.id, onCard: true)) }
                         }.padding(.horizontal, 1)
                     }
                 }
@@ -108,9 +108,9 @@ struct CardioProgressView: View {
         let selected = selectedDate.flatMap { date in buckets.lastIndex { $0.start <= date } } ?? (values.lastIndex { $0 > 0 } ?? max(buckets.count - 1, 0))
         let span = (buckets.last?.start ?? .now).timeIntervalSince(buckets.first?.start ?? .now)
         VStack(alignment: .leading, spacing: 2) {
-            Text(amount(values[selected])).font(.figure(28)).foregroundStyle(.primary)
+            Text(amount(values[selected])).font(.figure(28)).foregroundStyle(.primary).contentTransition(.numericText())
             Text(caption(buckets, index: selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
-            Text("Average \(amount(average)) a \(monthly ? "month" : "week")").font(.caption).foregroundStyle(.secondary)
+            Text("Average \(amount(average)) a \(monthly ? "month" : "week")").font(.caption).foregroundStyle(.secondary).contentTransition(.numericText())
         }
         Chart {
             ForEach(segments) { segment in

@@ -284,7 +284,7 @@ final class AppStore: ObservableObject {
     func removeSet(_ exerciseID: UUID, _ setID: UUID) {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
         let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
-        undoable("Deleted set \(label)") { $0.removeSessionSet(exerciseID: exerciseID, setID: setID) }
+        withAnimation(.snappy) { _ = undoable("Deleted set \(label)") { $0.removeSessionSet(exerciseID: exerciseID, setID: setID) } }
     }
     /// Copies last time's note into today's note for an exercise, under anything already written; the undo pill
     /// takes it back out.

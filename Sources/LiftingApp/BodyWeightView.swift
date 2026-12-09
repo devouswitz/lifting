@@ -24,7 +24,7 @@ struct BodyWeightView: View {
                         let today = history.entries.last { Calendar.current.isDateInToday($0.date) }
                         Button { editing = today ?? BodyWeightEntry(date: .now, kilograms: latest.kilograms) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text("\(number(unit.display(latest.kilograms))) \(unit.rawValue)").font(.figure(28)).foregroundStyle(Color.primary)
+                                Text("\(number(unit.display(latest.kilograms))) \(unit.rawValue)").font(.figure(28)).foregroundStyle(Color.primary).contentTransition(.numericText())
                                 Image(systemName: today == nil ? "plus.circle.fill" : "pencil.circle.fill").font(.title3).foregroundStyle(palette.action)
                             }
                             // At least 44 points to tap, taking no extra room.
@@ -37,7 +37,7 @@ struct BodyWeightView: View {
                         Spacer()
                         Text(latest.date, format: .dateTime.month(.abbreviated).day().year()).font(.subheadline).foregroundStyle(.secondary)
                     }
-                    if let summary = trendSummary(trend, unit: unit) { Text(summary).font(.subheadline).foregroundStyle(.secondary) }
+                    if let summary = trendSummary(trend, unit: unit) { Text(summary).font(.subheadline).foregroundStyle(.secondary).contentTransition(.numericText()) }
                 }
             }
             if entries.isEmpty {
@@ -87,7 +87,7 @@ struct BodyWeightView: View {
                             Text("\(number(unit.display(entry.kilograms))) \(unit.rawValue)").monospacedDigit().foregroundStyle(.secondary)
                         }.frame(minHeight: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                    .contextMenu { Button("Delete", systemImage: "trash", role: .destructive) { store.perform { $0.removeBodyWeight(entry.id) } } }
+                    .contextMenu { Button("Delete", systemImage: "trash", role: .destructive) { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.removeBodyWeight(entry.id) } } } }
                 }
             }
         }
@@ -144,7 +144,7 @@ struct BodyWeightEditor: View {
     var body: some View {
         let unit = store.data.settings.unit
         DraftEditor(valid: entry.isValid && !deleted, changed: !deleted && (isNew || store.data.bodyWeights.first { $0.id == entry.id } != entry),
-                    saveID: "bodyweight.save", confirmation: isNew ? "Add" : nil, save: { store.perform { try $0.saveBodyWeight(entry) } }) {
+                    saveID: "bodyweight.save", confirmation: isNew ? "Add" : nil, save: { withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.saveBodyWeight(entry) } } }) {
             ThemedForm {
                 StoreErrorRow()
                 Section {
@@ -152,7 +152,7 @@ struct BodyWeightEditor: View {
                     DatePicker("Date", selection: $entry.date)
                 }
                 if !isNew {
-                    Section { Button("Delete Weigh-in", role: .destructive) { if store.perform({ $0.removeBodyWeight(entry.id) }) { deleted = true; dismiss() } } }
+                    Section { Button("Delete Weigh-in", role: .destructive) { if withAnimation(.snappy(duration: 0.35), { store.perform { $0.removeBodyWeight(entry.id) } }) { deleted = true; dismiss() } } }
                 }
             }.formStyle(.grouped).navigationTitle(isNew ? "Log Body Weight" : "Weigh-in").inlineTitle()
         }.presentationDetents([.medium, .large])

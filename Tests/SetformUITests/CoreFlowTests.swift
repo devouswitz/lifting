@@ -59,6 +59,7 @@ final class CoreFlowTests: XCTestCase {
         app.segmentedControls.buttons["Sets"].firstMatch.tap()
     }
 
+
     func testTheMuscleListFoldsAnAreaAndRemembersIt() {
         launch()
         openMuscleSets()
@@ -98,6 +99,55 @@ final class CoreFlowTests: XCTestCase {
         for _ in 0..<6 where !row.isHittable { app.swipeUp() }
         row.tap()
         XCTAssertFalse(headline.label.contains("Biceps"))
+    }
+
+    func testATapOnTheRingShowsItsAreaAlone() {
+        launch()
+        openMuscleSets()
+        let headline = element("muscles.headline")
+        XCTAssertTrue(headline.waitForExistence(timeout: 5))
+        let frame = headline.frame
+        // The first slice starts at the top of the ring: a tap just clockwise of it, partway into the ring's band.
+        let ring = headline.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.width / 2 + 14, dy: 95 - 78))
+        // Every muscle to start with: a choice kept from before is that slice's area after one tap, and none after two.
+        for _ in 0..<2 where headline.label.contains(" · ") { ring.tap(); sleep(1) }
+        XCTAssertFalse(headline.label.contains(" · "))
+        ring.tap()
+        let chosen = NSPredicate(format: "label CONTAINS ' · '")
+        expectation(for: chosen, evaluatedWith: headline)
+        waitForExpectations(timeout: 5)
+        // The same slice again shows every area.
+        ring.tap()
+        expectation(for: NSPredicate(format: "NOT (label CONTAINS ' · ')"), evaluatedWith: headline)
+        waitForExpectations(timeout: 5)
+    }
+
+    func testAMuscleSwipedRightMovesToAnotherAreaAndUndoPutsItBack() {
+        launch()
+        openMuscleSets()
+        let row = element("muscles.muscle.Biceps")
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        // A swipe right shows Move; it lists the areas and puts Biceps in the one tapped.
+        drag(row, by: 110, from: 0.2)
+        tap("Move Biceps")
+        tap("muscles.moveTo.Back")
+        expect("Moved Biceps to Back")
+        // Biceps is now under Back: folding Back hides it.
+        let back = element("muscles.fold.Back")
+        for _ in 0..<6 where !back.isHittable { app.swipeUp() }
+        back.tap()
+        expectGone("muscles.muscle.Biceps")
+        back.tap()
+        expect("muscles.muscle.Biceps")
+        // Undo puts it back under Arms, where Back's fold no longer reaches it.
+        tap("notice.undo")
+        let arms = element("muscles.fold.Arms")
+        for _ in 0..<6 where !arms.isHittable { app.swipeUp() }
+        arms.tap()
+        expectGone("muscles.muscle.Biceps")
+        arms.tap()
+        expect("muscles.muscle.Biceps")
     }
 
     func testWorkoutSwapRemoveUndoLogAndFinishReachesHistory() {
@@ -299,6 +349,9 @@ final class CoreFlowTests: XCTestCase {
 
         // With every other set logged, a skipped set counts as done: the exercise is finished and closes.
         drag(expect("change set type"), by: 270)
+        // The rest bar covers the bottom of the screen once a set is logged, so bring the sets up clear of it first.
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -180)))
         for _ in 0..<5 { tap("Complete w") }
         expect("5 of 18")
         expectValue(expect("Expand Bench press"), "Collapsed, 5 of 5 sets, 1 skipped")
@@ -416,6 +469,28 @@ final class CoreFlowTests: XCTestCase {
         tap("notice.undo")
         expectLabel(pinned, holds: "Seat 4", false)
         expectValue(field, "Seat 4")
+    }
+
+    func testATapOnThePinnedNoteEditsItAndLeavesLastTimesNoteAlone() {
+        launch()
+        startWorkout()
+        // Overhead press shows last time's note; pin today's note so its pinned line sits under that one.
+        tap("Expand Overhead press")
+        let last = setCell("lastNote"), field = setCell("noteField"), pinned = setCell("pinned")
+        XCTAssertTrue(last.waitForExistence(timeout: 5), "Expected last time's note on the card")
+        field.tap()
+        app.typeText("Seat 4")
+        let done = app.buttons["Done"].firstMatch
+        if done.waitForExistence(timeout: 3) { done.tap() } else { app.typeText("\n") }
+        expectValue(field, "Seat 4")
+        field.press(forDuration: 1.2)
+        expectLabel(pinned, holds: "Seat 4")
+        XCTAssertTrue(last.exists, "Expected last time's note to stay above the pinned line")
+        // A tap on the pinned line makes it a field to type in; last time's note is not copied into today's.
+        pinned.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Expected the pinned line to become a field")
+        XCTAssertFalse(element("Copied last note").exists)
+        expectValue(field, "Elbows under the bar. Last set was a grind.", differs: true)
     }
 
     func testAnExercisesSetupLineShowsOnItsCardAndAHoldOpensItsEditor() {

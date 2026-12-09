@@ -128,21 +128,21 @@ struct SetTypeEditor: View {
                             SetBadge(text: type.badge.isEmpty ? "?" : type.badge, plan: SetPlan(customTypeID: type.id)).environment(\.palette, preview)
                         }
                     }
-                    Toggle("Use the Drop and MYO color", isOn: Binding(get: { type.color == nil }, set: { type.color = $0 ? nil : ColorTheme.format(ColorRole.technique.defaultHex(dark: palette.dark)) }))
+                    Toggle("Use the Drop and MYO color", isOn: Binding(get: { type.color == nil }, set: { type.color = $0 ? nil : ColorTheme.format(ColorRole.technique.defaultHex(dark: palette.dark)) }).animatedSet())
                     if type.color != nil {
                         ColorPicker("Color", selection: Binding(get: { type.color.flatMap(ColorTheme.parse).map { Color(hex: UInt($0)) } ?? palette.technique }, set: { type.color = $0.hexValue.map(ColorTheme.format) }), supportsOpacity: false)
                     }
                     if isNew {
                         Picker("Start From", selection: Binding<CustomSetType.Preset?>(get: { nil }, set: { preset in
                             if let preset { type = type.starting(from: preset, setup: store.data.settings.techniques ?? TechniqueDefaults()) }
-                        })) {
+                        }).animatedSet()) {
                             Text("Choose").tag(CustomSetType.Preset?.none)
                             ForEach(CustomSetType.Preset.allCases) { Text($0.rawValue).tag(Optional($0)) }
                         }.accessibilityIdentifier("settype.start")
                     }
                 }
                 Section {
-                    Picker("Weight", selection: weight) {
+                    Picker("Weight", selection: weight.animatedSet()) {
                         Text("Working weight").tag(SetTypeWeight.working)
                         Text("% of working weight").tag(SetTypeWeight.ofWorking)
                         if type.counts { Text("Lighter than the set before").tag(SetTypeWeight.lighter) }
@@ -166,7 +166,10 @@ struct SetTypeEditor: View {
                 } header: { Text("Each set") }
                 Section {
                     Toggle("No rest before it", isOn: Binding(get: { type.noRestBefore == true }, set: { type.noRestBefore = $0 ? true : nil })).accessibilityIdentifier("settype.noRest")
-                    Stepper(value: Binding(get: { type.more ?? 0 }, set: { type.more = $0 > 0 ? $0 : nil }), in: 0...20) {
+                    // The rows under it come in or leave as the count passes zero; other steps change at once.
+                    Stepper(value: Binding(get: { type.more ?? 0 }, set: { value in
+                        withAnimation(((type.more ?? 0) > 0) != (value > 0) ? .snappy(duration: 0.35) : nil) { type.more = value > 0 ? value : nil }
+                    }), in: 0...20) {
                         LabeledContent("More sets after it", value: (type.more ?? 0) > 0 ? "\(type.more ?? 0)" : "None")
                     }.accessibilityIdentifier("settype.more")
                     if (type.more ?? 0) > 0 {

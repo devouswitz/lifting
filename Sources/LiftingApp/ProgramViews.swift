@@ -23,7 +23,7 @@ struct ProgramsView: View {
             Section {
                 ForEach(store.data.programs) { program in
                     HStack(spacing: 12) {
-                        Button { store.perform { try $0.loadProgram(program.id) } } label: {
+                        Button { withAnimation(.snappy(duration: 0.3)) { _ = store.perform { try $0.loadProgram(program.id) } } } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(palette.action)
                                     .opacity(program.id == store.data.activeProgramID ? 1 : 0).frame(width: 20)
@@ -40,7 +40,7 @@ struct ProgramsView: View {
                             .buttonStyle(.borderless).accessibilityLabel("Open \(program.name)").accessibilityIdentifier("programs.info.\(program.id)")
                     }
                     .contextMenu {
-                        Button("Duplicate", systemImage: "plus.square.on.square") { store.perform { _ = try $0.duplicateProgram(program.id) } }
+                        Button("Duplicate", systemImage: "plus.square.on.square") { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { _ = try $0.duplicateProgram(program.id) } } }
                         Button("Delete", systemImage: "trash", role: .destructive) { deleting = program }
                     }
                 }
@@ -68,7 +68,7 @@ struct ProgramsView: View {
         .sheet(isPresented: $creatingProgram) { NewProgramView { detail = $0 }.environmentObject(store).sheetSize() }
         .alert("Delete \(deleting?.name ?? "program") and its days?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Cancel", role: .cancel) { deleting = nil }
-            Button("Delete Program", role: .destructive) { if let deleting { store.perform { $0.removeProgram(deleting.id) } }; deleting = nil }
+            Button("Delete Program", role: .destructive) { if let deleting { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.removeProgram(deleting.id) } } }; deleting = nil }
         }
     }
 }
@@ -179,7 +179,7 @@ struct ProgramEditor: View {
                             }
                             .modifier(ReorderActions(canMoveUp: index > 0, canMoveDown: index + 1 < program.dayIDs.count) { move(id, by: $0) })
                             .swipeActions(edge: .leading) {
-                                if program.nextDayID != id { Button("Make Next") { store.perform { try $0.selectNextDay(id, in: programID) } }.tint(palette.action) }
+                                if program.nextDayID != id { Button("Make Next") { withAnimation(.snappy(duration: 0.3)) { _ = store.perform { try $0.selectNextDay(id, in: programID) } } }.tint(palette.action) }
                             }
                             .swipeActions(edge: .trailing) {
                                 Button("Delete", role: .destructive) { deletingDay = day }.tint(.red)
@@ -195,7 +195,7 @@ struct ProgramEditor: View {
                 }
                 Section {
                     if store.data.activeProgramID == programID { Label("Current program", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary) }
-                    else { AddRow(title: "Make Current Program", symbol: "checkmark.circle") { store.perform { try $0.loadProgram(programID) } }.accessibilityIdentifier("program.load") }
+                    else { AddRow(title: "Make Current Program", symbol: "checkmark.circle") { withAnimation(.snappy(duration: 0.3)) { _ = store.perform { try $0.loadProgram(programID) } } }.accessibilityIdentifier("program.load") }
                     AddRow(title: "Duplicate Program", symbol: "plus.square.on.square") { store.perform { _ = try $0.duplicateProgram(programID) } }
                     AddRow(title: "Export CSV", symbol: "square.and.arrow.up") { do { export = try .program(programID, in: store.data) } catch { store.error = error.localizedDescription } }
                 }
@@ -220,7 +220,7 @@ struct ProgramEditor: View {
         }
         .alert("Delete program and its days?", isPresented: $deleting) { Button("Cancel", role: .cancel) {} ; Button("Delete Program", role: .destructive) { if store.perform({ $0.removeProgram(programID) }) { dismiss() } } }
         .alert("Delete \(deletingDay?.name ?? "day")?", isPresented: Binding(get: { deletingDay != nil }, set: { if !$0 { deletingDay = nil } })) {
-            Button("Delete", role: .destructive) { if let deletingDay { store.perform { $0.removeDay(deletingDay.id) } }; deletingDay = nil }
+            Button("Delete", role: .destructive) { if let deletingDay { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.removeDay(deletingDay.id) } } }; deletingDay = nil }
             Button("Cancel", role: .cancel) { deletingDay = nil }
         }
         .modifier(CSVExportModifier(request: $export))

@@ -47,7 +47,7 @@ struct HistoryCalendar: View {
             VStack(alignment: .leading, spacing: 12) {
                 Divider()
                 Menu {
-                    Picker("Period", selection: $period) { ForEach(ComparisonPeriod.allCases) { Text($0.title).tag($0) } }
+                    Picker("Period", selection: $period.animatedSet()) { ForEach(ComparisonPeriod.allCases) { Text($0.title).tag($0) } }
                 } label: {
                     Label(period.title, systemImage: "chevron.up.chevron.down")
                 }.compactMenu().font(.subheadline.weight(.semibold)).accessibilityIdentifier("history.period")
@@ -100,8 +100,8 @@ struct HistoryCalendar: View {
                                 Capsule().fill(palette.action.opacity(0.35)).frame(width: max(2, proxy.size.width * (current[name] ?? 0) / top), height: 6)
                                     .frame(maxHeight: .infinity, alignment: .center)
                             }.frame(height: 18).accessibilityHidden(true)
-                            Text(grouped(unit.display(current[name] ?? 0))).font(.figure(15)).gridColumnAlignment(.trailing)
-                            Text(delta(unit.display((current[name] ?? 0) - (previous[name] ?? 0)))).font(.caption.weight(.medium).monospacedDigit()).foregroundStyle(.secondary)
+                            Text(grouped(unit.display(current[name] ?? 0))).font(.figure(15)).contentTransition(.numericText()).gridColumnAlignment(.trailing)
+                            Text(delta(unit.display((current[name] ?? 0) - (previous[name] ?? 0)))).font(.caption.weight(.medium).monospacedDigit()).foregroundStyle(.secondary).contentTransition(.numericText())
                                 .frame(minWidth: changeWidth, alignment: .leading)
                         }.accessibilityElement(children: .combine)
                     }
@@ -114,8 +114,8 @@ struct HistoryCalendar: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(value).font(.figure(19)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
-                Text(delta).font(.caption.weight(.medium).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                Text(value).font(.figure(19)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8).contentTransition(.numericText())
+                Text(delta).font(.caption.weight(.medium).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).contentTransition(.numericText())
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)

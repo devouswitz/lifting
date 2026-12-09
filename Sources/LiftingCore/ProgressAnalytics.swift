@@ -29,8 +29,11 @@ public struct CardioEffort: Equatable, Sendable {
     public var date: Date
     public var seconds: Double
     public var meters: Double
-    /// Seconds per kilometer, when both time and distance were logged.
-    public var pace: Double? { seconds > 0 && meters > 0 ? seconds / meters * 1000 : nil }
+    /// The time and distance of the sets that logged both, so a time-only interval never slows the pace.
+    public var pacedSeconds: Double = 0
+    public var pacedMeters: Double = 0
+    /// Seconds per kilometer over the sets that logged both time and distance.
+    public var pace: Double? { pacedSeconds > 0 && pacedMeters > 0 ? pacedSeconds / pacedMeters * 1000 : nil }
 }
 
 public struct BodyWeightTrend: Equatable, Sendable {
@@ -73,7 +76,9 @@ public extension TrainingData {
                 .flatMap(\.sets).filter { $0.completedAt != nil && $0.plan.kind != .warmup }
             let seconds = sets.compactMap(\.seconds).reduce(0, +), meters = sets.compactMap(\.meters).reduce(0, +)
             guard seconds > 0 || meters > 0 else { return nil }
-            return CardioEffort(sessionID: session.id, date: session.startedAt, seconds: seconds, meters: meters)
+            let timed = sets.filter { ($0.seconds ?? 0) > 0 && ($0.meters ?? 0) > 0 }
+            return CardioEffort(sessionID: session.id, date: session.startedAt, seconds: seconds, meters: meters,
+                                pacedSeconds: timed.compactMap(\.seconds).reduce(0, +), pacedMeters: timed.compactMap(\.meters).reduce(0, +))
         }
     }
 

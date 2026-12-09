@@ -86,7 +86,7 @@ struct LiveSetRow: View {
             SetTypeButton(plan: set.plan, change: { plan in
                 store.perform { try $0.replaceSetPlan(exerciseID: exerciseID, setID: setID, plan: plan) }
             }, convert: { technique in
-                store.perform { try $0.convertSessionSet(exerciseID: exerciseID, setID: setID, to: technique) }
+                withAnimation(.snappy) { _ = store.perform { try $0.convertSessionSet(exerciseID: exerciseID, setID: setID, to: technique) } }
             }, details: { present(.details(setID)) }, duplicate: duplicate, delete: removeSet, spokenName: "\(palette.title(set.plan)), set \(setLabel(item))",
                 reorder: reorder.map { (setID, $0.reordering, $0.canMoveUp || $0.canMoveDown) }) {
                 SetBadge(text: setLabel(item), plan: set.plan)
