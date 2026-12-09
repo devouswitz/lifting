@@ -2,6 +2,18 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Skip, notes, and one Muscles screen, build 38 on branch claude/gestures (December 9, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`, private to Spencer on TestFlight.
+
+- Spencer: a swipe that strikes a set through instead of deleting it, better notes, the Muscles areas with their muscles indented under them, then "skip on a set basis for now" and the Volume redesign in his build without screenshots first.
+- Skip is per set: a long swipe right skips a set, its strip names Skip and Duplicate, the forward mark restores it, and sets still unchecked at Finish are saved as skipped. The exercise header swipes right for Swap and Link only, as in build 37.
+- Muscles: one layout for Sets and Volume, the ring, weekly bars stacked by area, and the list of areas with their muscles indented; a tap on a row shows it alone in the chart, a drag picks a week for the whole screen, every figure a week follows one rule, Volume rows read in weight with no shares, weekly set targets are a Settings switch that starts off, and a hold on a row lists the lifts behind it.
+- Fixed while testing: a hold in the middle of the setup line was matched to the rest time just above it and opened rest settings, so the line now sits ten points clear; the header's three-action strip put its point of no return 17 points past its open position, which went away with the header's Skip.
+- Tests: 238 core tests pass under `./scripts/check.sh`; the full UI suite, 39 tests, passes with no retries.
+
+Not verified: a physical iPhone, the Lock Screen with a skipped set, VoiceOver, and the new Muscles screens beyond what the UI tests drive.
+
 ## Skip and notes, on branch claude/gestures after build 37 (December 9, 2026)
 
 Branch `claude/gestures`. Core tests and type-checks only; the UI suite was not run for this entry.
