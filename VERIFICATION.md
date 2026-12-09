@@ -2,6 +2,17 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Gesture-first pass, build 37 on branch claude/gestures (December 8, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`, for Spencer to try before it joins `claude/best-pass`.
+
+- Spencer: holds, swipes, drags and taps are the best part of the app; simplify by removing duplicate buttons, never a gesture or a capability, and clean up the warm-up rows in the ⋯ menus. A map of every control (~550) and a consolidation review are in ~/setform/delayer/; a gesture designer and a lifter-in-the-gym reviewer gave second opinions; the spec is ~/setform/delayer/GESTURES_SPEC.md.
+- Workout: one undo at the bottom of the screen for a deleted set (which had none), a removed exercise, filling from Previous, a duplicated set, linking and unlinking, and a skipped rest, lasting until the next logged set; a logged set is not deleted by a long swipe; drag across the keypad's number to step it; Previous fills only sets still to do and its heading fills them all; swipe a set right to duplicate it; an exercise header swipes left to remove and right for Swap and Link or Unlink; hold and drag a set number to reorder sets; drag across the rest time to change it; pull the top bar down to minimize; one Warm-ups row and one fold row in the menus, no Plate Calculator or workout-level Warm-ups rows; Swap is off once every set is logged; Name and Note has Done; Set Details' Type converts as the set number's list does; swipe hints are taught by motion.
+- Elsewhere: swipe the History calendar between months and tap the title for this month; one range control across Progress; tap the latest figure to cycle the measure; tap the body weight to log today's weigh-in; swipe Train's next workout to reveal Skip, with undo; Train's cards hold today's actions; New Program asks for a name; one Import in Settings and Copy Day for days; Delete Workout only in Edit; This Week chosen on Train; quick-add buttons assigned by holding them; Colors labelled; the saved plan is Plan Settings everywhere; dead code removed.
+- Tests: 225 core tests pass under `./scripts/check.sh`; the full UI suite, 33 tests (16 new for the gestures and changes), passes. Two new tests first failed on their own setup, not the app: one held the hint line whose identifier also contains ".weight", and one swiped across a single day cell, shorter than the distance that turns the month.
+
+Not verified: a physical iPhone, gloves or sweaty hands, VoiceOver, and how each gesture feels.
+
 ## Range sets without an assumed count, weights as last lifted, Save All to Plan, and a review, build 36 (December 6, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/best-pass`.
