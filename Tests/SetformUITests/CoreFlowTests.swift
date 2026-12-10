@@ -38,6 +38,12 @@ final class CoreFlowTests: XCTestCase {
     }
     /// Drags sideways from an element by a number of points: a swipe that stops, not a flick. It starts at the
     /// element's middle, or `from` of the way across it, for a long swipe that would otherwise leave the screen.
+    /// The undo pill, found by its identifier: a search of every element by label can time out while a sheet closes.
+    private func expectUndo(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        let pill = app.buttons["notice.undo"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 10), "Expected the undo pill", file: file, line: line)
+        XCTAssertEqual(pill.label, "Undo, \(text)", file: file, line: line)
+    }
     private func drag(_ element: XCUIElement, by distance: CGFloat, from: CGFloat = 0.5) {
         let start = element.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: distance, dy: 0)))
@@ -122,6 +128,33 @@ final class CoreFlowTests: XCTestCase {
         waitForExpectations(timeout: 5)
     }
 
+    func testVolumeShowsEachAreasShareInTheRingAndTheRows() {
+        launch()
+        app.tabBars.buttons["Progress"].tap()
+        app.segmentedControls.buttons["Muscles"].firstMatch.tap()
+        app.segmentedControls.buttons["Volume"].firstMatch.tap()
+        let headline = element("muscles.headline")
+        XCTAssertTrue(headline.waitForExistence(timeout: 5))
+        // The ring's first slice takes a tap in Volume as it does in Sets.
+        let frame = headline.frame
+        let ring = headline.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.width / 2 + 14, dy: 95 - 78))
+        for _ in 0..<2 where headline.label.contains(" · ") { ring.tap(); sleep(1) }
+        XCTAssertFalse(headline.label.contains(" · "))
+        ring.tap()
+        expectation(for: NSPredicate(format: "label CONTAINS ' · '"), evaluatedWith: headline)
+        waitForExpectations(timeout: 5)
+        ring.tap()
+        expectation(for: NSPredicate(format: "NOT (label CONTAINS ' · ')"), evaluatedWith: headline)
+        waitForExpectations(timeout: 5)
+        // Areas and muscles each carry their share of the volume.
+        let area = element("muscles.area.Arms"), muscle = element("muscles.muscle.Biceps")
+        for _ in 0..<6 where !muscle.isHittable { app.swipeUp() }
+        XCTAssertTrue((area.value as? String ?? "").contains("percent"), "Expected Arms to carry its share")
+        XCTAssertTrue((muscle.value as? String ?? "").contains("percent"), "Expected Biceps to carry its share")
+        app.swipeDown(); app.swipeDown()
+        app.segmentedControls.buttons["Sets"].firstMatch.tap()
+    }
+
     private func openCardioDistance(track style: String) {
         app.terminate()
         launch(["--showcase", "-cardio.track", style])
@@ -160,7 +193,7 @@ final class CoreFlowTests: XCTestCase {
         drag(row, by: 110, from: 0.2)
         tap("Move Biceps")
         tap("muscles.moveTo.Back")
-        expect("Moved Biceps to Back")
+        expectUndo("Moved Biceps to Back")
         // Biceps is now under Back: folding Back hides it.
         let back = element("muscles.fold.Back")
         for _ in 0..<6 where !back.isHittable { app.swipeUp() }
@@ -585,7 +618,7 @@ final class CoreFlowTests: XCTestCase {
         // iOS lists an alert's buttons twice in its accessibility tree.
         app.alerts.buttons["Rename"].firstMatch.tap()
         expect("muscles.muscle.Biceps Brachii")
-        expect("Renamed Biceps to Biceps Brachii")
+        expectUndo("Renamed Biceps to Biceps Brachii")
         tap("notice.undo")
         expectGone("Biceps Brachii")
         expect("muscles.muscle.Biceps")

@@ -2,7 +2,7 @@ import SwiftUI
 import Charts
 import LiftingCore
 
-/// Training by muscle, in sets or in volume a week: a ring of each area's share (sets only), weeks or months as
+/// Training by muscle, in sets or in volume a week: a ring of each area's share, weeks or months as
 /// bars stacked by area, and the areas with their muscles under them. Sets and Volume share the one layout; the
 /// switch changes the unit. Every figure a week is `weeklyAverage`, and picking a week on the chart turns every
 /// figure into that week's own.
@@ -243,28 +243,15 @@ struct MuscleAnalyticsView: View {
 
     // MARK: Headline
 
-    /// The figure the chart is of: the average a week, or the picked period's own. In Sets it sits in the ring.
+    /// The figure the chart is of, in the ring: the average a week, or the picked period's own.
     /// A tap returns a picked period to the average; VoiceOver steps through the periods from here.
     private func headline(_ board: Board) -> some View {
         let value = board.value(board.selection), rate = isRate(board)
-        return Group {
-            if volume {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("\(short(value)) \(unit.rawValue)").font(.figure(28)).monospacedDigit().contentTransition(.numericText(value: value))
-                        if rate { Text("a week").font(.subheadline).foregroundStyle(.secondary) }
-                    }
-                    Text(caption(board)).font(.caption).foregroundStyle(.secondary).contentTransition(.interpolate)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                VStack(spacing: 6) {
-                    ring(board, value: value, rate: rate)
-                    Text(caption(board)).font(.caption).foregroundStyle(.secondary).contentTransition(.interpolate)
-                }
-                .frame(maxWidth: .infinity)
-            }
+        return VStack(spacing: 6) {
+            ring(board, value: value, rate: rate)
+            Text(caption(board)).font(.caption).foregroundStyle(.secondary).contentTransition(.interpolate)
         }
+        .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .onTapGesture { selectedDate = nil }
         .accessibilityElement(children: .ignore)
@@ -281,7 +268,7 @@ struct MuscleAnalyticsView: View {
         selectedDate = next < count ? board.periods[next].start : nil
     }
 
-    /// Each area's share of the sets as a ring, the figure in the middle. With the chart narrowed, the other
+    /// Each area's share of the sets or the volume as a ring, the figure in the middle. With the chart narrowed, the other
     /// areas' slices fade. A tap on a slice shows that area alone, as a tap on its row does; a tap on the chosen
     /// slice shows every area again.
     private func ring(_ board: Board, value: Double, rate: Bool) -> some View {
@@ -290,7 +277,7 @@ struct MuscleAnalyticsView: View {
             // A week off has no slices; a faint ring holds its place.
             if slices.isEmpty { Circle().strokeBorder(Color.primary.opacity(0.06), lineWidth: 34).frame(width: 190, height: 190) }
             Chart(slices) { slice in
-                SectorMark(angle: .value("Sets", slice.value), innerRadius: .ratio(0.64), angularInset: 1.5)
+                SectorMark(angle: .value(volume ? "Volume" : "Sets", slice.value), innerRadius: .ratio(0.64), angularInset: 1.5)
                     .cornerRadius(3).foregroundStyle(areaColor(slice.name))
                     .opacity(board.selection.map { $0.area(in: placement) == slice.name } ?? true ? 1 : 0.3)
             }
@@ -304,7 +291,7 @@ struct MuscleAnalyticsView: View {
                 }
             }
             VStack(spacing: 0) {
-                Text(number(value, decimals: 1)).font(.figure(24)).monospacedDigit().contentTransition(.numericText(value: value))
+                Text(figure(value)).font(.figure(24)).monospacedDigit().contentTransition(.numericText(value: value))
                 Text(unitName(value) + (rate ? " a week" : "")).font(.caption).foregroundStyle(.secondary)
             }
             .allowsHitTesting(false)
@@ -426,8 +413,8 @@ struct MuscleAnalyticsView: View {
 
     /// Each area as a row with its color, and under it, indented, the muscles that make it up, each with a bar
     /// drawn to the list's one scale. A tap on a row shows it alone in the chart, a hold lists the lifts behind it,
-    /// and the chevron folds an area's muscles away. An area that is one muscle of the same name has no row under it. Sets rows carry their share
-    /// of the total; Volume rows do not, since a share of pounds mostly measures how heavy a lift is.
+    /// and the chevron folds an area's muscles away. An area that is one muscle of the same name has no row under it. Each row carries its
+    /// share of the total.
     private func areaTree(_ board: Board) -> some View {
         let total = board.value(nil)
         return VStack(spacing: 0) {
@@ -460,7 +447,7 @@ struct MuscleAnalyticsView: View {
     private var chevronWidth: CGFloat { 20 }
 
     private func share(_ value: Double, of total: Double) -> String? {
-        volume ? nil : "\(number(total > 0 ? value / total * 100 : 0, decimals: 0))%"
+        "\(number(total > 0 ? value / total * 100 : 0, decimals: 0))%"
     }
 
     private func areaRow(_ area: Row, board: Board, total: Double, color: Color, opens: Bool, open: Bool, chosen: Bool) -> some View {

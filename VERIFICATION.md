@@ -2,6 +2,14 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Volume shares, build 41 for every tester (December 10, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`, which becomes the main line: `claude/best-pass` and `codex/torque-workout` move to it, and Build 41 goes to the Beta testers group.
+
+- Spencer asked for percentages in Volume as in Sets. Volume now opens with the same ring of each area's share, with the pounds or kilograms a week in its middle, and every area and muscle row carries its share of the volume. The ring takes a tap in Volume as in Sets.
+- Checks: `./scripts/check.sh` 245 test cases, 0 failures. UI suite 48 passed, 2 failed on the first run: the Move and Rename tests searched every element by label for the undo pill while the sheet or alert closed, and the search timed out although the pill was on screen (a dump one second after the tap showed it). Both now find the pill by its identifier; they and the new `testVolumeShowsEachAreasShareInTheRingAndTheRows` passed twice in a row. The full suite was not run again after that test-only change.
+- Not checked: Volume's ring with a single area, km, VoiceOver.
+
 ## Muscles follow their lift, RPE column, targets, bar on the plates line, rename muscles, picker hold, app icons, cardio track, build 40 on branch claude/gestures (December 9, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`, private to Spencer on TestFlight.
