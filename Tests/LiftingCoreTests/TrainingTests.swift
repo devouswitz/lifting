@@ -5816,4 +5816,19 @@ extension TrainingTests {
         other = try right.merge([left], into: other)
         XCTAssertNil(other.exercise(id)?.setup)
     }
+
+    func testAWorkoutFinishedWhilePausedLoadsAgainAtAnyFractionOfASecond() throws {
+        // A pause is stored as start and duration, so its end is recomputed on load; a workout finished while
+        // paused closes the pause at the finish itself, and the file must still load whatever the fraction.
+        for step in 0..<400 {
+            var data = TrainingData.starter()
+            let start = Date(timeIntervalSinceReferenceDate: 800_000_000 + Double(step) * 61.123457 + Double(step % 7) * 0.000_311)
+            try data.start(routineID: data.dayTemplates[0].id, now: start)
+            let item = try XCTUnwrap(data.activeSession?.exercises.first)
+            try data.toggleSet(exerciseID: item.id, setID: try XCTUnwrap(item.sets.first).id, now: start.addingTimeInterval(60.4))
+            data.setWorkoutPaused(true, now: start.addingTimeInterval(120.789_123))
+            try data.finish(now: start.addingTimeInterval(300.456_789 + Double(step) * 0.000_001_7))
+            XCTAssertNoThrow(try LocalRepository.decode(LocalRepository.encode(data)))
+        }
+    }
 }

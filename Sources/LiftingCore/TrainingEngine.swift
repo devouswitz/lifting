@@ -322,18 +322,21 @@ public extension TrainingData {
               variants.allSatisfy({ v in exerciseIDs.contains(v.exerciseID) && !v.label.isEmpty && v.label.count <= 200 && number(v.workingWeight) && number(v.rounding) && (0...86400).contains(v.restSeconds) && (0...1000).contains(v.sets.count) && unique(v.sets) && v.sets.allSatisfy(\.isValid) && number(v.progression.increment) && number(v.progression.deloadPercent, max: 100) && (0...100).contains(v.progression.deloadAfter) && (0...1000).contains(v.progression.failures) }),
               routines.allSatisfy({ r in !r.name.isEmpty && r.name.count <= 200 && unique(r.slots) && r.slots.allSatisfy { variantByID[$0.variantID] != nil } }),
               number(settings.barWeight), (settings.platesLB + settings.platesKG).allSatisfy({ number($0) && $0 > 0 }), ["system", "light", "dark"].contains(settings.theme), settings.colors?.isValid ?? true else { throw TrainingError.invalid("The backup contains invalid exercises or prescriptions.") }
+        // A pause is stored as its start and duration, so its end is recomputed on decode and can land a fraction of
+        // a microsecond past the moment it was closed at, such as the finish of a workout finished while paused.
+        let slack: TimeInterval = 0.001
         for session in sessions + [activeSession].compactMap({ $0 }) {
             let pauses = session.pauses ?? []
             var previousEnd = session.startedAt
             guard pauses.count <= 1000 else { throw TrainingError.invalid("Too many workout pauses.") }
             for pause in pauses {
-                guard pause.start >= previousEnd, pause.duration.isFinite, pause.duration >= 0,
-                      (session.endedAt ?? session.pausedAt).map({ pause.end <= $0 }) ?? true else {
+                guard pause.start >= previousEnd.addingTimeInterval(-slack), pause.duration.isFinite, pause.duration >= 0,
+                      (session.endedAt ?? session.pausedAt).map({ pause.end <= $0.addingTimeInterval(slack) }) ?? true else {
                     throw TrainingError.invalid("Invalid workout pauses.")
                 }
                 previousEnd = pause.end
             }
-            guard session.pausedAt.map({ $0 >= previousEnd && session.endedAt == nil }) ?? true,
+            guard session.pausedAt.map({ $0 >= previousEnd.addingTimeInterval(-slack) && session.endedAt == nil }) ?? true,
                   (session.programName?.count ?? 0) <= 200, unique(session.exercises),
                   session.endedAt.map({ $0 >= session.startedAt }) ?? true, session.health?.isValid ?? true,
                   session.bodyWeight.map({ $0.isFinite && (1...1000).contains($0) }) ?? true else {
