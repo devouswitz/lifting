@@ -5442,6 +5442,23 @@ extension TrainingTests {
         XCTAssertNoThrow(try data.validated())
     }
 
+    func testAShorterPartnersLastSetLoggedFromTheLockScreenLeavesOnlyItsPartnerOpen() throws {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let row = data.activeSession!.exercises[1], raise = data.activeSession!.exercises[2]
+        try data.linkSessionExercises([row.id, raise.id], rest: 90)
+        // The raise has a set fewer than the row.
+        data.removeSessionSet(exerciseID: raise.id, setID: raise.sets[2].id)
+        for (a, b) in zip(row.sets.prefix(2), raise.sets.prefix(2)) {
+            try data.toggleSet(exerciseID: row.id, setID: a.id)
+            try data.toggleSet(exerciseID: raise.id, setID: b.id)
+        }
+        // The flow has closed the raise and moved on to the row's last set; closing the raise again opens nothing else.
+        XCTAssertEqual(data.activeSession!.exercises.filter { $0.collapsed != true }.map(\.id), [row.id])
+        XCTAssertNil(data.collapseCompletedExercise(raise.id))
+        XCTAssertEqual(data.activeSession!.exercises.filter { $0.collapsed != true }.map(\.id), [row.id])
+    }
+
     func testFillFromPreviousSkipsLoggedSetsAndUndoRestoresThem() throws {
         var data = TrainingData.starter()
         try data.start(routineID: data.routines[0].id)

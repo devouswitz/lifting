@@ -63,10 +63,11 @@ public extension TrainingData {
         activeSession = session
     }
 
-    /// Closes an exercise with every set done or skipped and opens the next one with a set still to do.
+    /// Closes an exercise with every set done or skipped and opens the next one with a set still to do. One already
+    /// closed is left as it is: a superset's flow closes it as it moves on to a partner, which stays the one open.
     @discardableResult mutating func collapseCompletedExercise(_ exerciseID: UUID) -> UUID? {
         guard settings.collapsesCompletedExercises, var session = activeSession,
-              let index = session.exercises.firstIndex(where: { $0.id == exerciseID }),
+              let index = session.exercises.firstIndex(where: { $0.id == exerciseID }), session.exercises[index].collapsed != true,
               session.exercises[index].isSettled, session.exercises[index].keepExpanded != true else { return nil }
         session.exercises[index].collapsed = true
         let pending = session.exercises.indices.filter { i in session.exercises[i].sets.contains(where: \.isPending) }
