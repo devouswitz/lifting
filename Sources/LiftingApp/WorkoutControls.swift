@@ -17,7 +17,7 @@ extension WorkoutControl {
 
     /// Carries out a Live Activity button in the app's process, then waits for the activity to redraw and the
     /// change to be written, since the app can be suspended as soon as the intent returns.
-    @MainActor func run() async {
+    @MainActor func run() async throws {
         let store = AppStore.shared
         switch self {
         case .skipRest: if Self.takesStep() { store.skipRest() }
@@ -36,7 +36,7 @@ extension WorkoutControl {
         // Redrawn even when nothing changed, so a button drawn from an older state brings the activity up to date.
         store.refreshLiveActivity()
         await store.liveActivitySettled()
-        store.saver?.flush()
+        try store.saver?.flush()
     }
 }
 

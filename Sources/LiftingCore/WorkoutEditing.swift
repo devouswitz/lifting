@@ -421,3 +421,27 @@ public extension Variant {
         return variant
     }
 }
+
+/// Last completed sets on each plan. Only a workout started without a day may borrow
+/// another plan's history. The same lookup drives Previous, tap-to-fill and automatic reps.
+public struct PreviousSets {
+    private var byVariant: [UUID: [LoggedSet]] = [:]
+    private var byExercise: [UUID: [LoggedSet]] = [:]
+
+    public init(sessions: [Session]) {
+        for session in sessions.filter({ $0.skipped != true }).sorted(by: { $0.startedAt > $1.startedAt }) {
+            for item in session.exercises where item.sets.contains(where: { $0.completedAt != nil }) {
+                if byVariant[item.variantID] == nil { byVariant[item.variantID] = item.sets }
+                if byExercise[item.exerciseID] == nil { byExercise[item.exerciseID] = item.sets }
+            }
+        }
+    }
+
+    public func set(matching set: LoggedSet, in item: SessionExercise, unplanned: Bool) -> LoggedSet? {
+        guard let prior = byVariant[item.variantID] ?? (unplanned ? byExercise[item.exerciseID] : nil),
+              let index = item.sets.firstIndex(where: { $0.id == set.id }) else { return nil }
+        let ordinal = item.sets.prefix(index).filter { $0.plan.kind == set.plan.kind }.count
+        let match = prior.lazy.filter { $0.plan.kind == set.plan.kind }.dropFirst(ordinal).first
+        return match?.completedAt == nil ? nil : match
+    }
+}

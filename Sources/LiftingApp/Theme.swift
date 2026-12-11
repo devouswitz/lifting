@@ -419,7 +419,7 @@ struct DeferredTextField: View {
                 guard now != .active else { return }
                 commit()
                 // The app's own flush may already have run; this save has to finish before suspension too.
-                store.saver?.flush()
+                try? store.saver?.flush()
             }
             .onDisappear { commit() }
             .onSubmit { focused = false }

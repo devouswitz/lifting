@@ -20,8 +20,7 @@ final class AppStore: ObservableObject {
             if oldValue.restDeadline != data.restDeadline { restAlerts.schedule(data.restDeadline); clearRestDone() }
         }
     }
-    /// The latest logged sets of each day track and of each exercise, and every exercise's best set, built on first use.
-    private var previous: (byVariant: [UUID: [LoggedSet]], byExercise: [UUID: [LoggedSet]])?
+    private var previous: PreviousSets?
     /// The note on each plan's exercise in its last workout (`TrainingData.lastExerciseNotes`), built on first use.
     private var lastNotes: [UUID: String]?
     /// Each lift's saved workouts, built when first needed, and the running workout's records for the workout as
@@ -108,13 +107,17 @@ final class AppStore: ObservableObject {
         do {
             let loaded = try repository!.load()
             data = loaded?.data ?? (showcase ? .showcase() : demo ? .demo() : .starter(unit: Locale.current.measurementSystem == .us ? .lb : .kg))
+            // Even without local revisions, the saved device ID can resume a published replica.
+            if loaded == nil, [syncStateURL, syncConfigURL].compactMap({ $0 }).contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+                data.needsSyncRecovery = true
+            }
             if loaded?.recoveredBackup == true { error = "Recovered the previous local save. Export a backup now." }
         } catch {
             data = TrainingData(); storageBlocked = true; self.error = error.localizedDescription
         }
     }
 
-    @discardableResult func perform(_ change: (inout TrainingData) throws -> Void) -> Bool {
+    @discardableResult func perform(saveBeforePublishing: Bool = false, _ change: (inout TrainingData) throws -> Void) -> Bool {
         guard !storageBlocked else { error = "Use Restore Backup in Settings to recover your preserved data."; return false }
         var next = data
         do {
@@ -128,7 +131,11 @@ final class AppStore: ObservableObject {
             let workoutChanged = next.activeSession != data.activeSession
             if workoutChanged, next.activeSession != nil { next.activeSession?.lastActivityAt = Date() }
             _ = try next.validated()
-            saver?.schedule(next) { [weak self] error in Task { @MainActor in self?.error = "Could not save. \(error.localizedDescription)" } }
+            if saveBeforePublishing {
+                try saver?.write(next)
+            } else {
+                saver?.schedule(next) { [weak self] error in Task { @MainActor in self?.error = "Could not save. \(error.localizedDescription)" } }
+            }
             let remindersChanged = next.settings.workoutReminders != data.settings.workoutReminders
             data = next
             if workoutChanged || remindersChanged { refreshWorkoutReminders() }
@@ -138,28 +145,9 @@ final class AppStore: ObservableObject {
         } catch { self.error = error.localizedDescription; return false }
     }
 
-    /// Last time's set in the same place as `set`: the same kind of set, counted from the top.
     func previousSet(_ set: LoggedSet, in item: SessionExercise) -> LoggedSet? {
-        guard let index = item.sets.firstIndex(where: { $0.id == set.id }) else { return nil }
-        let sets = previousSets(for: item).filter { $0.plan.kind == set.plan.kind }
-        let ordinal = item.sets.prefix(index).filter { $0.plan.kind == set.plan.kind }.count
-        return sets.indices.contains(ordinal) && sets[ordinal].completedAt != nil ? sets[ordinal] : nil
-    }
-
-    /// What was logged last time: on this day's own track, or, when that track has no history yet
-    /// (a swapped or added exercise, a copied day), the last time the exercise was done anywhere.
-    func previousSets(for item: SessionExercise) -> [LoggedSet] {
-        if previous == nil {
-            var byVariant: [UUID: [LoggedSet]] = [:], byExercise: [UUID: [LoggedSet]] = [:]
-            for session in data.sessions.filter({ $0.skipped != true }).sorted(by: { $0.startedAt > $1.startedAt }) {
-                for logged in session.exercises where logged.sets.contains(where: { $0.completedAt != nil }) {
-                    if byVariant[logged.variantID] == nil { byVariant[logged.variantID] = logged.sets }
-                    if byExercise[logged.exerciseID] == nil { byExercise[logged.exerciseID] = logged.sets }
-                }
-            }
-            previous = (byVariant, byExercise)
-        }
-        return previous?.byVariant[item.variantID] ?? previous?.byExercise[item.exerciseID] ?? []
+        if previous == nil { previous = PreviousSets(sessions: data.sessions) }
+        return previous?.set(matching: set, in: item, unplanned: data.activeSession?.routineID == nil)
     }
 
     /// The note written on this plan's exercise the last time it was in a workout, when that workout had one.
@@ -559,6 +547,8 @@ final class AppStore: ObservableObject {
         // Apple Health access is granted per device, so a restore keeps this device's Health choices.
         var next = incoming
         next.settings.health = data.settings.health
+        // Restore was explicitly confirmed, including its deletion count.
+        next.needsSyncRecovery = nil
         do {
             var next = next
             next.keepRestoredHealthValues()
@@ -595,39 +585,6 @@ final class AppStore: ObservableObject {
         pendingText = [:]
         saves.forEach { $0() }
     }
-}
-
-/// Saves the library off the main thread, so an edit never waits while years of history are encoded.
-/// Only the newest state is written. `flush` waits for it before the app is suspended, and before a sync writes
-/// the replica of a merge; `write` saves at once, for a restore that replaces the library.
-final class SaveQueue: @unchecked Sendable {
-    private let repository: LocalRepository
-    private let queue = DispatchQueue(label: "training-save", qos: .userInitiated)
-    private let lock = NSLock()
-    private var pending: TrainingData?
-    private var draining = false
-    init(_ repository: LocalRepository) { self.repository = repository }
-
-    func schedule(_ data: TrainingData, failed: @escaping @Sendable (Error) -> Void) {
-        lock.lock(); pending = data; let idle = !draining; draining = true; lock.unlock()
-        guard idle else { return }
-        queue.async {
-            while let next = self.takePending() {
-                do { try self.repository.save(next) } catch { failed(error) }
-            }
-        }
-    }
-    private func takePending() -> TrainingData? {
-        lock.lock(); defer { lock.unlock() }
-        let next = pending; pending = nil
-        if next == nil { draining = false }
-        return next
-    }
-    func write(_ data: TrainingData) throws {
-        lock.lock(); pending = nil; lock.unlock()
-        try queue.sync { try repository.save(data) }
-    }
-    func flush() { queue.sync {} }
 }
 
 /// One set of one exercise in the workout.

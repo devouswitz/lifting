@@ -274,6 +274,12 @@ extension AppStore {
             if !syncing { syncing = true }
             // Capturing, merging and encoding years of history happen off the main thread, on a snapshot.
             let snapshot = data, pull = wantsPull && snapshot.activeSession == nil, remote = read?.replicas
+            // A workout can start while the folder is being read. Keep the last good
+            // replica and backup until the recovered snapshot can actually merge.
+            if configuration.deviceSync, snapshot.needsSyncRecovery == true, !pull {
+                showSyncStatus("Device merge waits until the workout ends.")
+                return
+            }
             let state = syncState ?? DeviceSyncState(deviceID: configuration.deviceID), beforeSync = repository?.url.appendingPathExtension("before-sync"), resumed = syncMemory.resumed
             let pass = try await Task.detached(priority: .utility) { try SyncPass(snapshot: snapshot, state: state, remote: pull ? remote : nil, resumed: resumed, backup: backup, beforeSync: beforeSync) }.value
             guard generation == syncGeneration else { return }
@@ -289,9 +295,9 @@ extension AppStore {
             }
             syncState = pass.state
             if pull, remote != nil { syncMemory.resumed = true }
-            let target = syncConfiguration, stateURL = syncStateURL, saver = pass.merged == nil ? nil : saver, saved = syncMemory.savedState
+            let target = syncConfiguration, stateURL = syncStateURL, saver = self.saver, saved = syncMemory.savedState
             let written = try await Task.detached(priority: .utility) {
-                saver?.flush()
+                try saver?.flush()
                 if let stateURL, let bytes = pass.stateBytes, pass.state != saved { try bytes.write(to: stateURL, options: .atomic) }
                 return try SyncFolderIO.write(target, state: target.deviceSync ? pass.stateBytes : nil, backup: pass.backup, recovery: pass.recovery)
             }.value
@@ -309,6 +315,8 @@ extension AppStore {
         } catch {
             guard generation == syncGeneration else { return }
             let message = error.localizedDescription
+            // Never replace a replica or its latest backup with an unreconciled fallback.
+            if configuration.deviceSync, data.needsSyncRecovery == true { showSyncStatus(message); return }
             // A folder that can't be read or merged still gets this device's own changes and its backup; a replica
             // that can't be captured still leaves the backup. The replica first takes up this device's own copy in
             // the folder, if it hasn't yet; while that copy can't be read, only the backup is written.
@@ -329,8 +337,9 @@ extension AppStore {
                     syncState = pass.state
                     if own != nil { syncMemory.resumed = true }
                 }
-                let target = syncConfiguration
+                let target = syncConfiguration, saver = self.saver
                 let written = try await Task.detached(priority: .utility) {
+                    try saver?.flush()
                     if let pass, let stateURL, let bytes = pass.stateBytes, pass.state != saved { try bytes.write(to: stateURL, options: .atomic) }
                     let copy = pass == nil && backup ? try LocalRepository.encode(snapshot.withoutHealthData) : pass?.backup
                     return try SyncFolderIO.write(target, state: target.deviceSync ? pass?.stateBytes : nil, backup: copy, recovery: nil)
@@ -361,20 +370,16 @@ private struct SyncPass: Sendable {
     /// `resumed` says the replica already took up this device's own copy in the folder, as a pass given `remote` does.
     init(snapshot: TrainingData, state: DeviceSyncState, remote: [DeviceSyncState]?, resumed: Bool, backup: Bool, beforeSync: URL?) throws {
         var state = state
-        // This device's own copy in the folder comes first: a replica that starts over resumes from it, and one that
-        // another install wrote ahead of this replica moves this device to a new identity.
-        if let remote { state.resume(from: remote) }
-        // Until then the replica captures nothing, so it never numbers this device's records below the copy it
-        // published before, or at revisions another install wrote under its identity, nor writes over that copy.
         let waiting = remote == nil && !resumed
-        if !waiting { try state.capture(snapshot) }
         if let remote {
-            let merged = try state.merge(remote, into: snapshot)
+            let merged = try state.synchronize(snapshot, with: remote)
             if merged != snapshot {
                 self.merged = merged
                 if let beforeSync { try LocalRepository.encode(snapshot).write(to: beforeSync, options: .atomic) }
                 recovery = try LocalRepository.encode(snapshot.withoutHealthData)
             }
+        } else if !waiting {
+            try state.capture(snapshot)
         }
         self.state = state
         stateBytes = waiting ? nil : try state.encoded()

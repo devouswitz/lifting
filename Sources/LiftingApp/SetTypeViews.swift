@@ -155,7 +155,11 @@ struct SetTypeEditor: View {
                         }.accessibilityIdentifier("settype.percent")
                     }
                     LabeledContent("Reps") {
-                        TextField("As planned", text: count($type.reps)).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                        TextField("As planned", text: count($type.reps))
+                            #if os(iOS)
+                            .keyboardType(.numberPad)
+                            #endif
+                            .multilineTextAlignment(.trailing)
                     }.accessibilityIdentifier("settype.reps")
                     Toggle("To failure", isOn: toFailure).accessibilityIdentifier("settype.failure")
                     Picker("RPE", selection: $type.rpe) {
@@ -174,7 +178,11 @@ struct SetTypeEditor: View {
                     }.accessibilityIdentifier("settype.more")
                     if (type.more ?? 0) > 0 {
                         LabeledContent("Reps each") {
-                            TextField("Same as the first", text: count($type.moreReps)).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                            TextField("Same as the first", text: count($type.moreReps))
+                                #if os(iOS)
+                                .keyboardType(.numberPad)
+                                #endif
+                                .multilineTextAlignment(.trailing)
                         }
                         DurationRow("Rest between", seconds: $type.restBetween, placeholder: type.isDrop ? "None" : "Usual", presets: [0, 10, 15, 20, 30, 60])
                     }

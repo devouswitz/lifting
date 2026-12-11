@@ -173,8 +173,7 @@ public extension TrainingData {
               let exercise = exercise(exerciseID), let source = variant(activeSession!.exercises[index].variantID) else { throw TrainingError.invalid("Exercise unavailable.") }
         let old = activeSession!.exercises[index]
         guard old.exerciseID != exerciseID else { return }
-        let pending = old.sets.filter { $0.completedAt == nil }
-        guard !pending.isEmpty else { throw TrainingError.invalid("All sets are complete. Add another exercise instead.") }
+        guard old.sets.contains(where: { $0.completedAt == nil }) else { throw TrainingError.invalid("All sets are complete. Add another exercise instead.") }
         let replacement = substitutionVariant(from: source, to: exercise)
         let plates = plateSet(for: exercise.id)
         var item = SessionExercise(variant: replacement, exercise: exercise, slotID: old.slotID, plates: plates)
@@ -186,12 +185,30 @@ public extension TrainingData {
         if completed.isEmpty { item.notes = old.notes }
         if exercise.mode == old.mode {
             // Preserve today's structure, including edited targets, drop sets, and MYO mini-sets.
-            item.sets = pending.map { logged in
-                var plan = logged.plan; plan.id = UUID(); plan.weightOverride = nil
+            // Match each kind by its position in the full exercise, including sets already
+            // done. Finish uses the replacement's plan IDs to carry each weight forward.
+            let replacementSets = Dictionary(grouping: item.sets, by: { $0.plan.kind })
+            var counts: [SetKind: Int] = [:]
+            item.sets = old.sets.compactMap { logged in
+                let kind = logged.plan.kind
+                let position = counts[kind, default: 0]
+                counts[kind] = position + 1
+                guard logged.completedAt == nil else { return nil }
+                let match = replacementSets[kind].flatMap { $0.indices.contains(position) ? $0[position] : nil }
+                var plan = logged.plan
+                plan.id = match?.plan.id ?? UUID()
+                plan.weightOverride = nil
                 plan.seconds = logged.seconds; plan.meters = logged.meters
                 if plan.load == .fixed { plan.fixedWeight = 0 }
+                if let match, match.plan.load == plan.load || exercise.mode == .bodyweight {
+                    plan.load = match.plan.load
+                    plan.fixedWeight = match.plan.fixedWeight
+                    plan.weightOverride = match.plan.weightOverride
+                }
                 var replacementSet = LoggedSet(plan: plan, variant: replacement, plates: plates)
+                if let match, plan.load == .working { replacementSet.weight = match.weight }
                 replacementSet.reps = logged.reps; replacementSet.rpe = logged.rpe
+                replacementSet.skipped = logged.skipped
                 // A substitute with no working weight yet has an unknown load, not an empty bar.
                 if replacementSet.weight == 0 { replacementSet.weight = nil }
                 return replacementSet

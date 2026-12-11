@@ -40,8 +40,17 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
             return UUID(uuidString: String(key.dropFirst("session/".count)))
         })
     }
+    /// Untouched starter records are seeds, even on a device that already has
+    /// unrelated edits. They must lose to any real edit regardless of device ID.
+    private static let starters = [TrainingData.starter(unit: .lb), TrainingData.starter(unit: .kg)]
+
     public mutating func capture(_ data: TrainingData) throws {
+        guard data.needsSyncRecovery != true else {
+            throw TrainingError.invalid("Waiting for device sync to recover the library.")
+        }
         _ = try data.validated()
+        let first = records.isEmpty && clock == 0
+        var seeds = Set<String>()
         let encoder = Self.encoder(), decoder = Self.decoder()
         var payloads: [String: Data] = [:], values: [String: any Sendable] = [:]
         func add<T: Codable & Equatable & Sendable>(_ items: [T], kind: String, id: (T) -> UUID) throws {
@@ -56,6 +65,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
                     if captured[key] == nil, let recorded = records[key]?.payload, recorded != payload, (try? decoder.decode(T.self, from: recorded)) == item { payload = recorded }
                     payloads[key] = payload
                 }
+                if first, Self.isStarter(item) { seeds.insert(key) }
                 values[key] = item
             }
         }
@@ -68,8 +78,48 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         guard !changed.isEmpty else { captured = values; return }
         guard clock < Int64.max - 1 else { throw TrainingError.invalid("Sync revision limit reached.") }
         clock += 1
-        for key in changed { records[key] = SyncRecord(revision: SyncRevision(counter: clock, device: deviceID), payload: payloads[key]) }
+        for key in changed {
+            let revision = SyncRevision(counter: seeds.contains(key) ? 0 : clock, device: deviceID)
+            records[key] = SyncRecord(revision: revision, payload: payloads[key])
+        }
         captured = values
+    }
+
+    private static func isStarter<T>(_ item: T) -> Bool {
+        switch item {
+        case let exercise as Exercise: return starters.contains { $0.exercise(exercise.id) == exercise }
+        case let variant as Variant: return starters.contains { $0.variant(variant.id) == variant }
+        case let routine as Routine: return starters.contains { $0.routine(routine.id) == routine }
+        case let program as TrainingProgram: return starters.contains { $0.program(program.id) == program }
+        default: return false
+        }
+    }
+
+    /// A fallback is an older snapshot, not a series of edits. Keep all records
+    /// already known to any replica (including deletions) and add local-only
+    /// records. A failed read or merge leaves both the marker and revisions intact.
+    public mutating func synchronize(_ snapshot: TrainingData, with replicas: [DeviceSyncState]) throws -> TrainingData {
+        var next = self
+        next.resume(from: replicas)
+        var local = snapshot
+        if local.needsSyncRecovery == true {
+            guard local.activeSession == nil else { throw TrainingError.invalid("Device merge waits until the workout ends.") }
+            local.needsSyncRecovery = nil
+            var additions = DeviceSyncState(deviceID: next.deviceID)
+            additions.clock = next.clock
+            try additions.capture(local)
+            var known = Set(next.records.keys)
+            for replica in replicas { known.formUnion(replica.records.keys) }
+            for (key, record) in additions.records where !known.contains(key) {
+                next.records[key] = record
+                next.clock = max(next.clock, additions.clock)
+            }
+        } else {
+            try next.capture(local)
+        }
+        let merged = try next.merge(replicas, into: local)
+        self = next
+        return merged
     }
     /// Takes up this device's own replica as the folder holds it, before a pass that reads the folder captures.
     /// A replica that starts over, because its file was lost or could not be read, resumes from that copy: records

@@ -489,6 +489,9 @@ public struct HistoryImportLink: Codable, Equatable, Sendable {
 
 public struct TrainingData: Codable, Equatable, Sendable {
     public var schemaVersion: Int = 1
+    /// A fallback save may predate the local sync revisions. This follows local
+    /// edits and relaunches until a successful pull or an explicit restore.
+    public var needsSyncRecovery: Bool?
     public var exercises: [Exercise] = []
     public var variants: [Variant] = []
     public var routines: [Routine] = []
@@ -506,10 +509,11 @@ public struct TrainingData: Codable, Equatable, Sendable {
     /// deletes them. Local to this device, like the Health values themselves.
     public var healthCopiesToDelete: [UUID]?
     public init() {}
-    enum CodingKeys: String, CodingKey { case schemaVersion, exercises, variants, routines, programs, warmupPresets, customSetTypes, bodyWeights, activeProgramID, sessions, historyImports, activeSession, restDeadline, settings, healthCopiesToDelete }
+    enum CodingKeys: String, CodingKey { case schemaVersion, needsSyncRecovery, exercises, variants, routines, programs, warmupPresets, customSetTypes, bodyWeights, activeProgramID, sessions, historyImports, activeSession, restDeadline, settings, healthCopiesToDelete }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
+        needsSyncRecovery = try c.decodeIfPresent(Bool.self, forKey: .needsSyncRecovery)
         exercises = try c.decode([Exercise].self, forKey: .exercises)
         variants = try c.decode([Variant].self, forKey: .variants)
         routines = try c.decode([Routine].self, forKey: .routines)

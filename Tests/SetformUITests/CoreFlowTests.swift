@@ -225,7 +225,7 @@ final class CoreFlowTests: XCTestCase {
         expect("Expand Overhead press")
 
         // A swipe right shows Swap, named. Swap it for another exercise, today only.
-        expect("Expand Overhead press").swipeRight()
+        drag(expect("Expand Overhead press"), by: 120, from: 0.25)
         tap("Swap Overhead press")
         tap("exercise.search")
         app.typeText("Seated dumbbell")
@@ -966,6 +966,12 @@ final class CoreFlowTests: XCTestCase {
         // The Lock Screen redraws at the system's pace, slowly on a busy Mac, so these waits are long.
         // During the rest: − and + by the rest step, and Skip.
         XCTAssertTrue(button("Add ").waitForExistence(timeout: 20), "Expected the rest buttons on the Lock Screen")
+        #if targetEnvironment(simulator)
+        // A clean test simulator asks about this app on the first Live Activity.
+        if board.staticTexts["Allow Live Activities from Setform?"].exists {
+            board.buttons["Allow"].firstMatch.tap()
+        }
+        #endif
         XCTAssertTrue(button("Subtract ").exists)
         button("Add ").tap()
         button("Skip rest").tap()
@@ -1181,13 +1187,15 @@ final class CoreFlowTests: XCTestCase {
         let directory = NSTemporaryDirectory() + "setform-uitest-" + UUID().uuidString
         launch(["--data-directory", directory])
         startWorkout(collapsed: false)
-        tap(".complete")
+        // The first warm-up slides sideways to demonstrate swipes on a fresh install.
+        tap("Complete working set 1")
         expect("1 of 11")
         // Killed with no chance to tidy up: the set must already be on disk.
         app.terminate()
         launch(["--data-directory", directory])
         tap("workout.resume")
         expect("1 of 11")
+        expect("Undo working set 1")
     }
 
     /// Moves the saved workout in a data directory back in time, as if the phone had been put down that long ago.

@@ -344,7 +344,9 @@ private struct CompareCard: View {
                 ForEach(choices) { lift in
                     Toggle(lift.name, isOn: Binding(get: { compared.contains(lift.id) }, set: { setCompared(lift.id, $0) }))
                         .disabled(full && !compared.contains(lift.id))
+                        #if os(iOS)
                         .menuActionDismissBehavior(.disabled)
+                        #endif
                 }
             }
         } label: {

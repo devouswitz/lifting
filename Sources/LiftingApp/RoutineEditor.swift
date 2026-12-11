@@ -192,7 +192,9 @@ struct ExercisePicker: View {
             }
             // One surface from the title to the last row, as the keypad's.
             .background(palette.card)
+            #if os(iOS)
             .toolbarBackground(palette.card, for: .navigationBar)
+            #endif
             .navigationTitle(title).inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { if selected.isEmpty { dismiss() } else { discarding = true } } }

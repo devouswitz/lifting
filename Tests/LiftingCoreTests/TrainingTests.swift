@@ -7813,4 +7813,186 @@ extension TrainingTests {
             XCTAssertEqual(restored.exercises.flatMap(\.sets).compactMap(\.completedAt), completed.compactMap { $0 })
         }
     }
+
+    func testRecoveredLibraryCannotDeleteSyncedWorkoutsEvenAfterRelaunch() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("training.json"))
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var data = TrainingData.starter()
+        try data.start(routineID: data.dayTemplates[0].id, now: start)
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[2].id, now: start + 60)
+        try repo.save(data)
+        try data.finish(now: start + 120)
+        try repo.save(data)
+        var phone = DeviceSyncState(), tablet = DeviceSyncState()
+        try phone.capture(data)
+        let original = try tablet.merge([phone], into: TrainingData())
+        try Data("broken".utf8).write(to: repo.url)
+        var fallback = try XCTUnwrap(repo.load()).data
+        XCTAssertThrowsError(try phone.synchronize(fallback, with: [tablet]))
+        fallback.activeSession = nil
+        fallback.restDeadline = nil
+        try fallback.logBodyWeight(175, at: start + 3600)
+        try repo.save(fallback)
+        let reopened = try XCTUnwrap(LocalRepository(url: repo.url).load()).data
+        XCTAssertThrowsError(try phone.capture(reopened))
+        let recovered = try phone.synchronize(reopened, with: [tablet])
+        XCTAssertNil(recovered.needsSyncRecovery)
+        // The first weigh-in also applies to older workouts on both devices.
+        var expected = original
+        try expected.saveBodyWeight(XCTUnwrap(reopened.bodyWeights.first))
+        XCTAssertEqual(recovered.sessions, expected.sessions)
+        XCTAssertEqual(recovered.bodyWeights, expected.bodyWeights)
+        let other = try tablet.merge([phone], into: original)
+        XCTAssertEqual(other.sessions, expected.sessions)
+        // Once reconciled, an intentional deletion travels as usual.
+        var edited = recovered
+        edited.deleteSession(edited.sessions[0].id)
+        try phone.capture(edited)
+        XCTAssertTrue(try tablet.merge([phone], into: other).sessions.isEmpty)
+    }
+
+    func testMissingPrimaryRecoversRemoteOnlyWorkoutsAndKeepsDeletions() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("training.json"))
+        var data = TrainingData.starter()
+        let first = try finishSession(&data, day: 0, at: Date(timeIntervalSince1970: 1_800_000_000), minutes: 30)
+        try repo.save(data)
+        var remote = DeviceSyncState()
+        try remote.capture(data)
+        data.deleteSession(first)
+        let second = try finishSession(&data, day: 1, at: Date(timeIntervalSince1970: 1_800_086_400), minutes: 30)
+        try remote.capture(data)
+        try repo.save(data)
+        try FileManager.default.removeItem(at: repo.url)
+        let fallback = try XCTUnwrap(repo.load()).data
+        var fresh = DeviceSyncState()
+        let merged = try fresh.synchronize(fallback, with: [remote])
+        XCTAssertEqual(merged.sessions.map(\.id), [second])
+        XCTAssertEqual(fresh.sessionIDs, [second])
+    }
+
+    func testFirstSyncStarterNeverWinsOverTrainedPlanOrRotation() throws {
+        let low = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        let high = UUID(uuidString: "FFFFFFFF-0000-0000-0000-000000000002")!
+        for (phoneID, tabletID) in [(low, high), (high, low)] {
+            var data = TrainingData.starter(unit: .kg)
+            let day = try XCTUnwrap(data.activeProgram?.nextDayID)
+            try data.start(routineID: day)
+            let bench = data.activeSession!.exercises[0]
+            try data.setLoggedWeight(85, exerciseID: bench.id, setID: bench.sets[2].id)
+            try data.toggleSet(exerciseID: bench.id, setID: bench.sets[2].id)
+            try data.finish()
+            var phone = DeviceSyncState(deviceID: phoneID), tablet = DeviceSyncState(deviceID: tabletID)
+            try phone.capture(data)
+            let remote = try DeviceSyncState.decode(phone.encoded())
+            var fresh = TrainingData.starter(unit: .kg)
+            try fresh.logBodyWeight(80)
+            let received = try tablet.synchronize(fresh, with: [remote])
+            let back = try phone.synchronize(data, with: [DeviceSyncState.decode(tablet.encoded())])
+            for result in [received, back] {
+                XCTAssertEqual(result.variant(bench.variantID)?.workingWeight, 85)
+                XCTAssertEqual(result.activeProgram?.nextDayID, data.activeProgram?.nextDayID)
+                XCTAssertEqual(result.bodyWeights.count, 1)
+                XCTAssertEqual(result.sessions.count, 1)
+            }
+            // A deliberate edit back to a default is still an edit.
+            var reset = received
+            let index = try XCTUnwrap(reset.variants.firstIndex { $0.id == bench.variantID })
+            reset.variants[index] = try XCTUnwrap(fresh.variant(bench.variantID))
+            try tablet.capture(reset)
+            XCTAssertEqual(try phone.merge([tablet], into: back).variant(bench.variantID)?.workingWeight, 40)
+        }
+    }
+
+    func testPreviousAndAutoFillStayOnTheBenchDay() throws {
+        let bench = Exercise(name: "Bench press")
+        let low = Variant(exerciseID: bench.id, label: "Heavy", workingWeight: 100, sets: [SetPlan(reps: 5, repCeiling: nil)])
+        let high = Variant(exerciseID: bench.id, label: "Volume", workingWeight: 70, sets: [SetPlan(reps: 10, repCeiling: 12)])
+        var (data, heavy) = oneDayLibrary([bench], [low])
+        let volume = Routine(name: "Volume", slots: [RoutineSlot(variantID: high.id)])
+        data.variants.append(high)
+        data.routines.append(volume)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func log(_ day: Routine, count: Int, time: Date) throws {
+            try data.start(routineID: day.id, now: time)
+            let item = data.activeSession!.exercises[0]
+            data.activeSession!.exercises[0].sets[0].reps = count
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: time + 60)
+            try data.finish(now: time + 120)
+        }
+        try log(heavy, count: 5, time: now)
+        let lookup = PreviousSets(sessions: data.sessions)
+        let item = SessionExercise(variant: high, exercise: bench, slotID: volume.slots[0].id)
+        let prior = lookup.set(matching: item.sets[0], in: item, unplanned: false)
+        XCTAssertNil(prior)
+        XCTAssertNil(item.sets[0].filledReps(previous: prior))
+        let free = SessionExercise(variant: high, exercise: bench)
+        XCTAssertEqual(lookup.set(matching: free.sets[0], in: free, unplanned: true)?.reps, 5)
+        try log(volume, count: 11, time: now + 86400)
+        try log(heavy, count: 5, time: now + 172800)
+        let latest = PreviousSets(sessions: data.sessions).set(matching: item.sets[0], in: item, unplanned: false)
+        XCTAssertEqual(latest?.weight, 70)
+        XCTAssertEqual(item.sets[0].filledReps(previous: latest), 11)
+    }
+
+    func testFutureSwapRemembersTheWeightsLiftedWithoutSaveToPlan() throws {
+        var data = TrainingData.starter(unit: .kg)
+        let day = data.dayTemplates[0]
+        let target = try XCTUnwrap(data.exercises.first { $0.name == "Seated cable row" })
+        try data.start(routineID: day.id)
+        let original = data.activeSession!.exercises[1]
+        try data.substitute(sessionExerciseID: original.id, with: target.id, future: true)
+        let row = data.activeSession!.exercises[1]
+        for (set, weight) in zip(row.sets, [50.0, 55, 45]) {
+            try data.setLoggedWeight(weight, exerciseID: row.id, setID: set.id)
+            try data.toggleSet(exerciseID: row.id, setID: set.id)
+        }
+        try data.finish()
+        data = try LocalRepository.decode(LocalRepository.encode(data))
+        try data.start(routineID: day.id)
+        XCTAssertEqual(data.activeSession!.exercises[1].sets.compactMap(\.weight), [50, 55, 45])
+        XCTAssertEqual(data.variant(original.variantID)?.workingWeight, 30)
+    }
+
+    func testSaveAllGivesRepeatedLiftsSeparatePrescriptionsInEitherOrder() throws {
+        for addedFirst in [false, true] {
+            let lift = Exercise(name: "Row")
+            let plan = Variant(exerciseID: lift.id, label: "Day", workingWeight: 50)
+            var (data, day) = oneDayLibrary([lift], [plan])
+            try data.start(routineID: day.id)
+            try data.addExerciseToSession(lift.id)
+            let extra = data.activeSession!.exercises[1]
+            try data.setLoggedWeight(35, exerciseID: extra.id, setID: extra.sets[0].id)
+            if addedFirst { data.activeSession!.exercises.swapAt(0, 1) }
+            try data.saveSessionPlans()
+            try data.saveSessionPlans()
+            data = try LocalRepository.decode(LocalRepository.encode(data))
+            XCTAssertEqual(data.variants.count, 2)
+            XCTAssertEqual(data.variant(plan.id)?.workingWeight, 50)
+            let slots = try XCTUnwrap(data.routine(day.id)).slots
+            XCTAssertEqual(slots.compactMap { data.variant($0.variantID)?.workingWeight }, addedFirst ? [35, 50] : [50, 35])
+            XCTAssertEqual(data.activeSession!.exercises.map(\.variantID), slots.map(\.variantID))
+        }
+    }
+
+    func testSaveQueueReportsFailedWritesAndClearsTheErrorAfterSuccess() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("training.json"))
+        let queue = SaveQueue(repo)
+        let data = TrainingData.starter()
+        // A regular file in the parent's place makes both writes fail.
+        try Data().write(to: dir)
+        queue.schedule(data) { _ in }
+        XCTAssertThrowsError(try queue.flush())
+        XCTAssertThrowsError(try queue.write(data))
+        try FileManager.default.removeItem(at: dir)
+        queue.schedule(data) { _ in }
+        XCTAssertNoThrow(try queue.flush())
+        XCTAssertEqual(try repo.load()?.data, data)
+    }
 }

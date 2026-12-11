@@ -27,10 +27,15 @@ public struct LocalRepository {
         data.separateSharedPlans()
         return try data.validated()
     }
+    private func recovered(_ backup: TrainingData) -> LoadResult {
+        var data = backup
+        data.needsSyncRecovery = true
+        return LoadResult(data: data, recoveredBackup: true)
+    }
     public func load() throws -> LoadResult? {
         guard FileManager.default.fileExists(atPath: url.path) else {
             guard FileManager.default.fileExists(atPath: backupURL.path) else { return nil }
-            do { return LoadResult(data: try Self.decode(Data(contentsOf: backupURL)), recoveredBackup: true) }
+            do { return recovered(try Self.decode(Data(contentsOf: backupURL))) }
             catch { keepUnreadable(backupURL); throw error }
         }
         do {
@@ -45,7 +50,7 @@ public struct LocalRepository {
                 keepUnreadable(backupURL)
                 throw TrainingError.invalid("Local data could not be read. Your files were preserved. Use Restore Backup in Settings to recover.")
             }
-            return LoadResult(data: backup, recoveredBackup: true)
+            return recovered(backup)
         }
     }
     /// Copies a file `load` refused next to it, under a name no save or restore writes: its own name and its
@@ -108,5 +113,54 @@ private final class KnownFile: @unchecked Sendable {
         guard let current = Self.stamp(url) else { return false }
         lock.lock(); defer { lock.unlock() }
         return stamp == current
+    }
+}
+
+/// Saves the library off the main thread, so an edit never waits while years of history are encoded.
+/// Only the newest state is written. `flush` waits for it before the app is suspended, and before a sync writes
+/// the replica of a merge; `write` saves at once, for a restore that replaces the library.
+public final class SaveQueue: @unchecked Sendable {
+    private let repository: LocalRepository
+    private let queue = DispatchQueue(label: "training-save", qos: .userInitiated)
+    private let lock = NSLock()
+    private struct Pending {
+        let data: TrainingData
+        let failed: @Sendable (Error) -> Void
+    }
+    private var pending: Pending?
+    // Accessed only on queue. A barrier reports the result of the newest write.
+    private var lastFailure: Error?
+    private var draining = false
+    public init(_ repository: LocalRepository) { self.repository = repository }
+
+    public func schedule(_ data: TrainingData, failed: @escaping @Sendable (Error) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        pending = Pending(data: data, failed: failed)
+        guard !draining else { return }
+        draining = true
+        queue.async {
+            while let next = self.takePending() {
+                do { try self.repository.save(next.data); self.lastFailure = nil }
+                catch { self.lastFailure = error; next.failed(error) }
+            }
+        }
+    }
+    private func takePending() -> Pending? {
+        lock.lock(); defer { lock.unlock() }
+        let next = pending; pending = nil
+        if next == nil { draining = false }
+        return next
+    }
+    /// A synchronous replacement waits for earlier edits. If it fails, those edits
+    /// still reached disk and the caller retains its previous in-memory state.
+    public func write(_ data: TrainingData) throws {
+        try queue.sync {
+            try repository.save(data)
+            lastFailure = nil
+        }
+    }
+    public func flush() throws {
+        try queue.sync { if let lastFailure { throw lastFailure } }
     }
 }

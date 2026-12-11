@@ -271,16 +271,23 @@ public extension TrainingData {
     /// before it. A planned exercise taken out of the workout and added again is already in the day: it takes its
     /// own place back rather than a second one.
     mutating func saveSessionPlan(_ exerciseID: UUID) throws {
-        guard let item = activeSession?.exercises.first(where: { $0.id == exerciseID }),
-              let index = variants.firstIndex(where: { $0.id == item.variantID }) else {
+        guard let position = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
+              var item = activeSession?.exercises[position], let source = variant(item.variantID) else {
             throw TrainingError.invalid("Exercise unavailable.")
+        }
+        // A repeated lift shares a plan until saved. The original slot keeps
+        // it, or the first occurrence if the lift was added during the workout.
+        let uses = activeSession!.exercises.filter { $0.variantID == item.variantID }
+        let owner = uses.first { $0.slotID != nil } ?? uses.first
+        if owner?.id != item.id {
+            item.variantID = copyPlan(source, label: source.label)
+            activeSession!.exercises[position].variantID = item.variantID
         }
         if let routineID = activeSession!.routineID, let r = routines.firstIndex(where: { $0.id == routineID }) {
             if let slotID = item.slotID {
                 if let s = routines[r].slots.firstIndex(where: { $0.id == slotID }) { routines[r].slots[s].variantID = item.variantID }
             } else {
                 let exercises = activeSession!.exercises
-                let position = exercises.firstIndex { $0.id == exerciseID } ?? exercises.count
                 let held = Set(exercises.compactMap(\.slotID))
                 let slotID: UUID
                 if let own = routines[r].slots.first(where: { $0.variantID == item.variantID && !held.contains($0.id) }) {
@@ -296,8 +303,11 @@ public extension TrainingData {
                     routines[r].slots.insert(slot, at: before.map { $0 + 1 } ?? 0)
                     slotID = slot.id
                 }
-                if position < exercises.count { activeSession!.exercises[position].slotID = slotID }
+                activeSession!.exercises[position].slotID = slotID
             }
+        }
+        guard let index = variants.firstIndex(where: { $0.id == item.variantID }) else {
+            throw TrainingError.invalid("Exercise unavailable.")
         }
         // A cluster a missed mini-set ended today is saved as planned, with the mini-sets the miss took out.
         var today = item

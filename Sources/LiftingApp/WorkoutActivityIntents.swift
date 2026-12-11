@@ -14,7 +14,7 @@ struct SkipRestIntent: LiveActivityIntent {
     static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
     init() {}
     func perform() async throws -> some IntentResult {
-        await WorkoutControl.skipRest.run()
+        try await WorkoutControl.skipRest.run()
         return .result()
     }
 }
@@ -28,7 +28,7 @@ struct AdjustRestIntent: LiveActivityIntent {
     init() {}
     init(seconds: Int) { self.seconds = seconds }
     func perform() async throws -> some IntentResult {
-        await WorkoutControl.adjustRest(seconds).run()
+        try await WorkoutControl.adjustRest(seconds).run()
         return .result()
     }
 }
@@ -44,7 +44,7 @@ struct CompleteSetIntent: LiveActivityIntent {
     init(exerciseID: UUID, setID: UUID) { self.exerciseID = exerciseID.uuidString; self.setID = setID.uuidString }
     func perform() async throws -> some IntentResult {
         if let exercise = UUID(uuidString: exerciseID), let set = UUID(uuidString: setID) {
-            await WorkoutControl.completeSet(exerciseID: exercise, setID: set).run()
+            try await WorkoutControl.completeSet(exerciseID: exercise, setID: set).run()
         }
         return .result()
     }

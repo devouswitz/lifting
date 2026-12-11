@@ -48,13 +48,12 @@ struct LogBodyWeightIntent: AppIntent {
         let unit = store.data.settings.unit.rawValue
         // Asked here rather than in the parameter, so the question names the unit.
         guard let weight else { throw $weight.needsValueError("What is your body weight in \(unit)?") }
-        guard store.perform({ try $0.logBodyWeight(weight) }) else {
+        guard store.perform(saveBeforePublishing: true, { try $0.logBodyWeight(weight) }) else {
             // Said by Siri instead of waiting as an alert for the next time the app opens.
             let message = store.error ?? "Could not log the weigh-in."
             store.error = nil
             throw ShortcutError(message)
         }
-        store.saver?.flush()
         return .result(dialog: "Logged \(number(weight)) \(unit).")
     }
 }

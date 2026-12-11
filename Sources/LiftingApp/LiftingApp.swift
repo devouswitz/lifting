@@ -24,7 +24,7 @@ struct SetformApp: App {
                     if value == .active { store.refreshLiveActivity(); store.watchForForgottenWorkout(); Task { await store.syncNow(); await store.refreshHealth() } }
                     // Edits are written in the background; finish before the app can be suspended, with any text still being typed.
                     else {
-                        store.commitPendingText(); store.saver?.flush()
+                        store.commitPendingText(); try? store.saver?.flush()
                         #if os(iOS)
                         if value == .background { store.syncBeforeSuspend() }
                         #endif
