@@ -82,7 +82,8 @@ public struct TechniqueDefaults: Codable, Equatable, Sendable {
         }
         set.kind = continuing ? .myoMini : .myoActivation
         if set.load == .percent { set.load = .working }
-        set.restSeconds = myoRest
+        // A mini-set that ends the cluster takes the exercise's rest after it, as a cluster's last mini-set does.
+        set.restSeconds = continuing && !followedByMini ? nil : myoRest
         guard !continuing, !followedByMini else { return (set, []) }
         return (set, Array(plans(.myo).dropFirst()))
     }
@@ -107,6 +108,10 @@ public extension TrainingData {
         let defaults = techniqueDefaults(for: item.exerciseID)
         let result = defaults.convert(converting, to: technique, after: s > 0 ? item.sets[s - 1].plan : nil, followedByMini: followed)
         try replaceSetPlan(exerciseID: exerciseID, setID: setID, plan: result.set)
+        // A set that continues a cluster puts the cluster's rest on the mini-set before it, as Add Set does.
+        if technique == .myo, s > 0, [.myoActivation, .myoMini].contains(item.sets[s - 1].plan.kind), item.sets[s - 1].plan.restSeconds == nil {
+            activeSession!.exercises[e].sets[s - 1].plan.restSeconds = item.sets.prefix(s).last(where: { $0.plan.kind == .myoActivation })?.plan.restSeconds ?? defaults.myoRest
+        }
         if technique == .drop {
             // A weight typed for the drop before this one is what this drop comes off.
             if result.set.load == .percent, s > 0, item.sets[s - 1].plan.kind == .drop, item.sets[s - 1].weightIsEdited == true, let previous = item.sets[s - 1].weight {
@@ -210,6 +215,9 @@ public extension Variant {
         }
         sets[index] = result.set
         if technique == .drop, index > 0, sets[index - 1].kind != .warmup { sets[index - 1].restSeconds = 0 }
+        if technique == .myo, index > 0, [.myoActivation, .myoMini].contains(sets[index - 1].kind), sets[index - 1].restSeconds == nil {
+            sets[index - 1].restSeconds = sets.prefix(index).last(where: { $0.kind == .myoActivation })?.restSeconds ?? defaults.myoRest
+        }
         sets.insert(contentsOf: result.following, at: index + 1)
     }
 }

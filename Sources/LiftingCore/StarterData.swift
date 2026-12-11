@@ -1,29 +1,33 @@
 import Foundation
 
 public extension TrainingData {
-    static func starter() -> TrainingData {
+    /// The library a new install starts with. In kilograms its weights are ones a kilogram gym loads (a 40 kg
+    /// bench press), not pounds converted.
+    static func starter(unit: WeightUnit = .lb) -> TrainingData {
         var data = TrainingData()
         // The same ids on every install, so two devices that sync share one of each exercise.
         data.exercises = StarterExercises.list.map { Exercise(id: ExerciseCatalog.id(named: $0.0), name: $0.0, muscle: $0.1, equipment: $0.2, mode: $0.3) }
         // The list holds the muscles first shipped; this gives each its specific and secondary muscles.
         data.refineStarterMuscles()
-        func add(_ name: String, day: String, pounds: Double, reps: Int, upper: Int, count: Int, warmup: Bool = false) -> RoutineSlot {
+        func add(_ name: String, day: String, pounds: Double, kilograms: Double, reps: Int, upper: Int, count: Int, warmup: Bool = false) -> RoutineSlot {
             let exercise = data.exercises.first { $0.name == name }!
             var plans = (0..<count).map { _ in SetPlan(load: exercise.mode == .strength ? .working : .none, reps: reps, repCeiling: upper) }
             if warmup { plans.insert(contentsOf: [SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 5, repCeiling: nil), SetPlan(kind: .warmup, load: .percent, percent: 75, reps: 3, repCeiling: nil)], at: 0) }
-            let variant = Variant(exerciseID: exercise.id, label: day, workingWeight: WeightUnit.lb.kilograms(pounds), restSeconds: name == "Squat" || name == "Bench press" ? 180 : 90, sets: plans)
+            let variant = Variant(exerciseID: exercise.id, label: day, workingWeight: unit == .kg ? kilograms : WeightUnit.lb.kilograms(pounds), restSeconds: name == "Squat" || name == "Bench press" ? 180 : 90, sets: plans)
             data.variants.append(variant)
             return RoutineSlot(variantID: variant.id)
         }
-        let upper = Routine(name: "Upper", slots: [add("Bench press", day: "Upper", pounds: 95, reps: 5, upper: 5, count: 3, warmup: true), add("Barbell row", day: "Upper", pounds: 65, reps: 8, upper: 10, count: 3), add("Cable lateral raise", day: "Upper", pounds: 10, reps: 12, upper: 15, count: 3)])
-        var lower = Routine(name: "Lower", slots: [add("Squat", day: "Lower", pounds: 95, reps: 5, upper: 5, count: 3, warmup: true), add("Romanian deadlift", day: "Lower", pounds: 65, reps: 8, upper: 10, count: 3)])
+        let upper = Routine(name: "Upper", slots: [add("Bench press", day: "Upper", pounds: 95, kilograms: 40, reps: 5, upper: 5, count: 3, warmup: true), add("Barbell row", day: "Upper", pounds: 65, kilograms: 30, reps: 8, upper: 10, count: 3), add("Cable lateral raise", day: "Upper", pounds: 10, kilograms: 5, reps: 12, upper: 15, count: 3)])
+        var lower = Routine(name: "Lower", slots: [add("Squat", day: "Lower", pounds: 95, kilograms: 40, reps: 5, upper: 5, count: 3, warmup: true), add("Romanian deadlift", day: "Lower", pounds: 65, kilograms: 30, reps: 8, upper: 10, count: 3)])
         let run = data.exercises.first { $0.name == "Run" }!
         let runVariant = Variant(exerciseID: run.id, label: "Lower", restSeconds: 0, sets: [SetPlan(load: .none, reps: nil, repCeiling: nil, seconds: 1200, rpe: 6)])
         data.variants.append(runVariant); lower.slots.append(RoutineSlot(variantID: runVariant.id))
-        let push = Routine(name: "Push", slots: [add("Incline dumbbell press", day: "Push", pounds: 30, reps: 8, upper: 12, count: 3), add("Cable lateral raise", day: "Push", pounds: 15, reps: 8, upper: 10, count: 3), add("Triceps pressdown", day: "Push", pounds: 30, reps: 10, upper: 15, count: 3)])
+        let push = Routine(name: "Push", slots: [add("Incline dumbbell press", day: "Push", pounds: 30, kilograms: 12.5, reps: 8, upper: 12, count: 3), add("Cable lateral raise", day: "Push", pounds: 15, kilograms: 7.5, reps: 8, upper: 10, count: 3), add("Triceps pressdown", day: "Push", pounds: 30, kilograms: 12.5, reps: 10, upper: 15, count: 3)])
         data.routines = [upper, lower, push]
         data.activeProgramID = try? data.createProgram(name: "Starter", templateIDs: [upper.id, lower.id, push.id])
         data.giveStarterStableIDs()
+        // Plans round and progress by the unit's steps, and the bar follows it.
+        data.setAppUnit(unit)
         return data
     }
 

@@ -62,7 +62,7 @@ struct LiveSetRow: View {
                     }
                 }
                 // A set's own rest, or none before a drop, which follows straight on.
-                if let rest = set.plan.restSeconds ?? (item.dropFollows(set) ? 0 : nil) {
+                if let rest = item.setRest(after: set) {
                     // The hit area runs to the row's edge and 6 points above and below the label, behind the values so they keep their taps.
                     Button { open(.rest) } label: {
                         Label(rest == 0 ? "No rest" : "\(clockText(Double(rest))) rest", systemImage: "timer")

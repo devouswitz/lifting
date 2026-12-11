@@ -12,18 +12,19 @@ public enum WeightUnit: String, Codable, CaseIterable, Identifiable, Sendable {
     public var defaultBar: Double { self == .kg ? 20 : kilograms(45) }
 
     /// A rounding or progression step, in kilograms, carried from this unit to `unit` when an exercise changes unit.
-    /// This unit's standard (`\.defaultRounding` or `\.defaultIncrement`) becomes the other's. Any other step becomes
-    /// the nearest step lifters use in the other unit, leaving out its standard, so a step switched there and back
-    /// is the step it was: 5 lb rounding is 2 kg, and 2 kg is 5 lb again. Zero, no rounding, stays zero.
+    /// This unit's standard (`\.defaultRounding` or `\.defaultIncrement`) becomes the other's. A common step becomes
+    /// its partner in the other unit (`stepPairs`, leaving out the pair that holds a standard), and any other step
+    /// keeps its weight, so a step switched there and back is the step it was: 5 lb rounding is 2 kg, and 2 kg is
+    /// 5 lb again; 25 lb stays 11.34 kg. Zero, no rounding, stays zero.
     public func step(_ kilograms: Double, standard: KeyPath<WeightUnit, Double>, to unit: WeightUnit) -> Double {
         guard unit != self, kilograms > 0, kilograms.isFinite else { return kilograms }
         if sameWeight(kilograms, self[keyPath: standard]) { return unit[keyPath: standard] }
-        let value = unit.display(kilograms)
-        let steps: [Double] = unit == .lb ? [0.5, 1, 1.25, 2, 2.5, 5, 10, 20, 25, 50] : [0.25, 0.5, 1, 1.25, 2, 2.5, 4, 5, 10, 20, 25]
-        let nearest = steps.filter { !sameWeight(unit.kilograms($0), unit[keyPath: standard]) }
-            .min { abs(log($0 / value)) < abs(log($1 / value)) } ?? value
-        return unit.kilograms(nearest)
+        let pairs = Self.stepPairs.filter { !sameWeight(WeightUnit.lb.kilograms($0.lb), WeightUnit.lb[keyPath: standard]) && !sameWeight($0.kg, WeightUnit.kg[keyPath: standard]) }
+        guard let pair = pairs.first(where: { sameWeight(self.kilograms(self == .lb ? $0.lb : $0.kg), kilograms) }) else { return kilograms }
+        return unit.kilograms(unit == .lb ? pair.lb : pair.kg)
     }
+    /// Steps lifters use in pounds and the step each pairs with in kilograms, one to one so a switch can be undone.
+    private static let stepPairs: [(lb: Double, kg: Double)] = [(0.5, 0.25), (1, 0.5), (2, 1), (2.5, 1.25), (5, 2), (10, 5), (20, 10), (50, 25)]
 }
 
 public enum ExerciseMode: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -303,18 +304,32 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
         guard mode != .bodyweight else { return workingWeight ?? fallback }
         return sets.first(where: { $0.plan.kind != .warmup && $0.plan.load != .none })?.weight ?? workingWeight ?? fallback
     }
-    /// Rest after a logged set: its own rest, else warm-up rest, else none before a drop, else the longer rest
-    /// after a missed target when one is set, else the exercise's rest.
+    /// Rest after a logged set: its own rest or none before a drop (`setRest`), else warm-up rest, else the longer
+    /// rest after a missed target when one is set, else the exercise's rest.
     public func rest(after set: LoggedSet, settings: Settings) -> Int {
-        if let own = set.plan.restSeconds { return own }
+        if let own = setRest(after: set) { return own }
         if set.plan.kind == .warmup { return warmupRestSeconds ?? settings.warmupRestDefault }
-        if dropFollows(set) { return 0 }
         return max(restSeconds, failRest(after: set, settings: settings) ?? 0)
     }
+    /// The rest a set has of its own, shown under it, or none before a drop. A rest that only leads into drops
+    /// (none) or MYO mini-sets (the cluster's rest) gives way when every one of them was skipped. Nil is the
+    /// exercise's rest.
+    public func setRest(after set: LoggedSet) -> Int? {
+        let myo = [.myoActivation, .myoMini].contains(set.plan.kind)
+        if let own = set.plan.restSeconds, !((own == 0 || myo) && onlySkipped(myo ? .myoMini : .drop, after: set)) { return own }
+        return dropFollows(set) ? 0 : nil
+    }
     /// A drop comes straight after the set before it, so that set has no rest unless it was given its own.
+    /// Drops skipped today do not follow it.
     public func dropFollows(_ set: LoggedSet) -> Bool {
         guard set.plan.restSeconds == nil, set.plan.kind != .warmup, let index = sets.firstIndex(where: { $0.id == set.id }) else { return false }
-        return sets.indices.contains(index + 1) && sets[index + 1].plan.kind == .drop
+        return sets[(index + 1)...].prefix { $0.plan.kind == .drop }.contains { !$0.isSkipped }
+    }
+    /// The sets of a kind straight after a set were all skipped. False when none follow it.
+    private func onlySkipped(_ kind: SetKind, after set: LoggedSet) -> Bool {
+        guard let index = sets.firstIndex(where: { $0.id == set.id }) else { return false }
+        let run = sets[(index + 1)...].prefix { $0.plan.kind == kind }
+        return !run.isEmpty && run.allSatisfy(\.isSkipped)
     }
     /// The longer rest after a set logged below its target. A MYO mini-set that falls short ends its cluster
     /// as planned, and drops chain without rest, so neither counts as a miss here.

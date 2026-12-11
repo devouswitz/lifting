@@ -5198,17 +5198,99 @@ extension TrainingTests {
         XCTAssertFalse(data.activeSession!.exercises[0].dropFollows(data.activeSession!.exercises[0].sets[1]))
     }
 
+    func testASkippedDropOrMyoChainLeavesTheExercisesRestBeforeIt() throws {
+        let lift = Exercise(name: "Curl", equipment: "Dumbbell")
+        let now = Date(timeIntervalSince1970: 3_000_000)
+        // The set a Drop quick-add or a conversion comes off has no rest; with its drop skipped it rests as usual.
+        let quickAdded = Variant(exerciseID: lift.id, label: "Day", workingWeight: 20, restSeconds: 90,
+                                 sets: [SetPlan(reps: 10, repCeiling: nil, restSeconds: 0)] + SetTechniques.drops(workingWeight: 20, rounding: 1) + [SetPlan(reps: 10, repCeiling: nil)])
+        var (data, day) = oneDayLibrary([lift], [quickAdded])
+        try data.start(routineID: day.id)
+        var item = data.activeSession!.exercises[0]
+        XCTAssertEqual(item.setRest(after: item.sets[0]), 0)
+        data.skipSessionSet(exerciseID: item.id, setID: item.sets[1].id)
+        item = data.activeSession!.exercises[0]
+        XCTAssertNil(item.setRest(after: item.sets[0]))
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(90))
+
+        // A planned chain of two drops still follows straight on while one of them is left.
+        let planned = Variant(exerciseID: lift.id, label: "Day", workingWeight: 20, restSeconds: 90,
+                              sets: [SetPlan(reps: 10, repCeiling: nil)] + SetTechniques.drops(workingWeight: 20, rounding: 1, count: 2) + [SetPlan(reps: 10, repCeiling: nil)])
+        (data, day) = oneDayLibrary([lift], [planned])
+        try data.start(routineID: day.id)
+        item = data.activeSession!.exercises[0]
+        data.skipSessionSet(exerciseID: item.id, setID: item.sets[1].id)
+        XCTAssertTrue(data.activeSession!.exercises[0].dropFollows(item.sets[0]))
+        data.skipSessionSet(exerciseID: item.id, setID: item.sets[2].id)
+        item = data.activeSession!.exercises[0]
+        XCTAssertFalse(item.dropFollows(item.sets[0])); XCTAssertNil(item.setRest(after: item.sets[0]))
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(90))
+
+        // MYO: the cluster's rest follows the activation while a mini-set is left, the exercise's once all are skipped.
+        let cluster = Variant(exerciseID: lift.id, label: "Day", workingWeight: 20, restSeconds: 90, sets: SetTechniques.myo(miniSets: 3, rest: 20) + [SetPlan(reps: 10, repCeiling: nil)])
+        (data, day) = oneDayLibrary([lift], [cluster])
+        try data.start(routineID: day.id)
+        item = data.activeSession!.exercises[0]
+        for mini in item.sets.filter({ $0.plan.kind == .myoMini }).dropFirst() { data.skipSessionSet(exerciseID: item.id, setID: mini.id) }
+        XCTAssertEqual(data.activeSession!.exercises[0].rest(after: item.sets[0], settings: data.settings), 20)
+        data.skipSessionSet(exerciseID: item.id, setID: item.sets[1].id)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(90))
+        XCTAssertNil(data.activeSession!.exercises[0].setRest(after: data.activeSession!.exercises[0].sets[0]))
+    }
+
+    func testMyoOnTheSetAfterAClusterRestsTheMiniSetBeforeIt() throws {
+        let lift = Exercise(name: "Curl", equipment: "Dumbbell")
+        var defaults = TechniqueDefaults(); defaults.myoRest = 15
+        let plan = Variant(exerciseID: lift.id, label: "Day", workingWeight: 20, restSeconds: 90,
+                           sets: SetTechniques.myo(miniSets: 2, rest: 20) + [SetPlan(reps: 10, repCeiling: nil), SetPlan(reps: 10, repCeiling: nil)])
+        var (data, day) = oneDayLibrary([lift], [plan])
+        data.settings.techniques = defaults
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        // The first working set continues the cluster: the mini-set before it gets the cluster's rest, and the
+        // new last mini-set takes the exercise's rest after it.
+        try data.convertSessionSet(exerciseID: item.id, setID: item.sets[3].id, to: .myo)
+        let sets = data.activeSession!.exercises[0].sets
+        XCTAssertEqual(sets.map(\.plan.kind), [.myoActivation, .myoMini, .myoMini, .myoMini, .working])
+        XCTAssertEqual(sets[2].plan.restSeconds, 20); XCTAssertNil(sets[3].plan.restSeconds)
+        // The same in a saved day.
+        var saved = plan
+        saved.convertSet(saved.sets[3].id, to: .myo, defaults: defaults)
+        XCTAssertEqual(saved.sets.map(\.kind), [.myoActivation, .myoMini, .myoMini, .myoMini, .working])
+        XCTAssertEqual(saved.sets[2].restSeconds, 20); XCTAssertNil(saved.sets[3].restSeconds)
+        // A set converted inside a cluster keeps the MYO rest, as a mini-set with another after it.
+        let pair = SetTechniques.myo(miniSets: 1, rest: 20)
+        var inside = Variant(exerciseID: lift.id, label: "Day", sets: [pair[0], SetPlan(reps: 10, repCeiling: nil), pair[1]])
+        inside.convertSet(inside.sets[1].id, to: .myo, defaults: defaults)
+        XCTAssertEqual(inside.sets.map(\.kind), [.myoActivation, .myoMini, .myoMini])
+        XCTAssertEqual(inside.sets.map(\.restSeconds), [20, 15, nil])
+    }
+
     func testEveryLiftReadsInTheAppUnitAndALiftsOwnUnitIsCleared() throws {
         let kg = WeightUnit.kg, lb = WeightUnit.lb
         // Steps carry between units: each unit's standard becomes the other's, and other steps come back unchanged.
         XCTAssertEqual(lb.step(lb.defaultRounding, standard: \.defaultRounding, to: .kg), 2.5)
         XCTAssertEqual(kg.step(2.5, standard: \.defaultIncrement, to: .lb), lb.defaultIncrement, accuracy: 0.000001)
-        for pounds in [1.0, 2.5, 5, 10, 20] {
-            for standard in [\WeightUnit.defaultRounding, \WeightUnit.defaultIncrement] {
-                let there = lb.step(lb.kilograms(pounds), standard: standard, to: .kg)
-                XCTAssertEqual(lb.display(kg.step(there, standard: standard, to: .lb)), pounds, accuracy: 0.000001)
+        // Every step lifters use in either unit, and a step typed by hand, comes back after a switch there and back.
+        let lists: [(WeightUnit, WeightUnit, [Double])] = [(lb, kg, [0.5, 1, 1.25, 2, 2.5, 5, 10, 20, 25, 50, 3.3]), (kg, lb, [0.25, 0.5, 1, 1.25, 2, 2.5, 4, 5, 10, 20, 25, 1.7])]
+        for (unit, other, values) in lists {
+            for value in values {
+                for standard in [\WeightUnit.defaultRounding, \WeightUnit.defaultIncrement] {
+                    let there = unit.step(unit.kilograms(value), standard: standard, to: other)
+                    XCTAssertEqual(unit.display(other.step(there, standard: standard, to: unit)), value, accuracy: 0.000001)
+                }
             }
         }
+        // A common step becomes its partner; any other keeps its weight.
+        XCTAssertEqual(lb.step(lb.kilograms(5), standard: \.defaultRounding, to: .kg), 2)
+        XCTAssertEqual(lb.step(lb.kilograms(2.5), standard: \.defaultIncrement, to: .kg), 1.25)
+        XCTAssertEqual(lb.display(kg.step(25, standard: \.defaultIncrement, to: .lb)), 50, accuracy: 0.000001)
+        XCTAssertEqual(kg.step(4, standard: \.defaultIncrement, to: .lb), 4)
+        XCTAssertEqual(kg.step(2, standard: \.defaultIncrement, to: .lb), 2)
+        XCTAssertEqual(lb.step(lb.kilograms(25), standard: \.defaultRounding, to: .kg), lb.kilograms(25), accuracy: 0.000001)
         // A pound library from build 28 with a machine press switched to kilograms: its plan steps in kilograms.
         var press = Exercise(name: "Machine shoulder press", equipment: "Machine"); press.unit = .kg
         var plan = Variant(exerciseID: press.id, label: "Day", workingWeight: 40, rounding: 2.5,
@@ -6455,5 +6537,90 @@ extension TrainingTests {
         try workout(reps: 2)
         XCTAssertEqual(weights(), [92.5, 97.5, 102.5])
         XCTAssertNoThrow(try data.validated())
+    }
+
+    func testAKilogramStarterHasWeightsAKilogramGymLoads() throws {
+        let data = TrainingData.starter(unit: .kg)
+        XCTAssertEqual(data.settings.unit, .kg); XCTAssertEqual(data.settings.barWeight, 20)
+        let lifts = data.variants.filter { data.exercise($0.exerciseID)?.mode == .strength }
+        XCTAssertFalse(lifts.isEmpty)
+        for plan in lifts {
+            XCTAssertEqual(plan.workingWeight.truncatingRemainder(dividingBy: 2.5), 0)
+            XCTAssertEqual(plan.rounding, 2.5); XCTAssertEqual(plan.progression.increment, 2.5)
+        }
+        XCTAssertEqual(data.variants.first { data.exercise($0.exerciseID)?.name == "Bench press" }?.workingWeight, 40)
+        XCTAssertNoThrow(try data.validated())
+        // Pounds stay the default, and both share the starter's ids, so two new devices still sync onto one library.
+        let pounds = TrainingData.starter()
+        XCTAssertEqual(pounds.settings.unit, .lb)
+        XCTAssertEqual(WeightUnit.lb.display(pounds.variants.first { pounds.exercise($0.exerciseID)?.name == "Bench press" }?.workingWeight ?? 0), 95, accuracy: 0.000001)
+        XCTAssertEqual(data.variants.map(\.id), pounds.variants.map(\.id)); XCTAssertEqual(data.routines.map(\.id), pounds.routines.map(\.id))
+    }
+
+    func testStartFromDropKeepsASteepDropSetupSaveable() {
+        var steep = TechniqueDefaults(); steep.dropPercent = 97
+        XCTAssertTrue(steep.isValid)
+        let type = CustomSetType(name: "Strip", badge: "S").starting(from: .drop, setup: steep)
+        XCTAssertTrue(type.isValid); XCTAssertEqual(type.percent, 95)
+    }
+
+    func testCSVSetTypesGetABadgeAndNeverTakeABuiltInName() throws {
+        var data = TrainingData.starter()
+        let paused = try XCTUnwrap(data.csvSetType(name: "Paused", badge: "   ", color: "", countsAs: .working))
+        XCTAssertEqual(data.setType(paused)?.badge, "P")
+        let tempo = try XCTUnwrap(data.csvSetType(name: "Tempo", badge: " ab", color: "", countsAs: .working))
+        XCTAssertEqual(data.setType(tempo)?.badge, "AB")
+        XCTAssertNoThrow(try data.validated())
+        // A built-in name is that built-in kind, whatever kind the row gives.
+        for name in ["Failure", "drop set", " Warm-up ", "MYO mini-set"] { XCTAssertNil(data.csvSetType(name: name, badge: "", color: "", countsAs: .working)) }
+        XCTAssertEqual(data.customSetTypes.map(\.name), ["Paused", "Tempo"])
+    }
+
+    func testKeypadSignAndDeleteLeaveNoFalseEdits() {
+        // Deleting the digits of a negative value leaves the field empty, not a lone sign.
+        var assisted = NumericEntry(value: -5, maximum: 100, integer: false, signed: true)
+        assisted.backspace(); XCTAssertEqual(assisted.text, ""); XCTAssertTrue(assisted.isValid); XCTAssertNil(assisted.value)
+        var signOnly = NumericEntry(value: nil, maximum: 100, integer: false, signed: true)
+        signOnly.toggleSign(); signOnly.backspace(); XCTAssertEqual(signOnly.text, ""); XCTAssertTrue(signOnly.isValid)
+        // The sign key twice gives back what was there: an empty field stays empty, and a 0 stays 0.
+        var empty = NumericEntry(value: nil, maximum: 100, integer: false, signed: true)
+        empty.toggleSign(); XCTAssertEqual(empty.text, "-0"); empty.toggleSign(); XCTAssertEqual(empty.text, "")
+        var zero = NumericEntry(value: 0, maximum: 100, integer: false, signed: true)
+        zero.toggleSign(); zero.toggleSign(); XCTAssertEqual(zero.text, "0"); XCTAssertEqual(zero.value, 0)
+        var typed = NumericEntry(value: nil, maximum: 100, integer: false, signed: true)
+        typed.insert("0"); typed.toggleSign(); typed.toggleSign(); XCTAssertEqual(typed.value, 0)
+        // Deleting or clearing in an empty field is no edit, so closing the keypad saves and confirms nothing.
+        var reps = NumericEntry(value: nil, maximum: 10000, integer: true)
+        reps.backspace(); XCTAssertFalse(reps.changed)
+        reps.clear(); XCTAssertFalse(reps.changed)
+        reps.insert("8"); reps.backspace(); XCTAssertTrue(reps.changed); XCTAssertEqual(reps.text, "")
+    }
+
+    func testAShowcaseMadeBeforeSevenHasTodaysWeighInAndNoneAfterNow() {
+        let now = Calendar(identifier: .gregorian).startOfDay(for: Date(timeIntervalSince1970: 1_792_300_000)).addingTimeInterval(3 * 3600)
+        let data = TrainingData.showcase(now: now)
+        XCTAssertTrue(data.bodyWeights.allSatisfy { $0.date <= now })
+        // Progress > Body opens today's weigh-in from the weight, at any hour.
+        XCTAssertTrue(data.bodyWeights.contains { Calendar(identifier: .gregorian).isDate($0.date, inSameDayAs: now) })
+    }
+
+    func testASupersetSetWhoseRestGaveWayToASkippedDropTakesTheLongerRestAfterAMiss() throws {
+        let curl = Exercise(name: "Curl", muscle: "Biceps", equipment: "Dumbbell")
+        let pushdown = Exercise(name: "Pushdown", muscle: "Triceps", equipment: "Cable")
+        // The set a Drop quick-add comes off has no rest of its own; with its drop skipped, a miss rests as any other.
+        let curlPlan = Variant(exerciseID: curl.id, label: "Day", workingWeight: 15,
+                               sets: [SetPlan(reps: 10, repCeiling: nil, restSeconds: 0)] + SetTechniques.drops(workingWeight: 15, rounding: 1) + [SetPlan(reps: 10, repCeiling: nil)])
+        let pushPlan = Variant(exerciseID: pushdown.id, label: "Day", workingWeight: 20, sets: [SetPlan(reps: 10, repCeiling: nil)])
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        for group in ["", "g"] {
+            var (data, day) = oneDayLibrary([curl, pushdown], [curlPlan, pushPlan], group: group)
+            data.settings.failRest = 180
+            try data.start(routineID: day.id)
+            let item = data.activeSession!.exercises[0]
+            data.skipSessionSet(exerciseID: item.id, setID: item.sets[1].id)
+            data.activeSession!.exercises[0].sets[0].reps = 7
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+            XCTAssertEqual(data.restDeadline, now.addingTimeInterval(180))
+        }
     }
 }
