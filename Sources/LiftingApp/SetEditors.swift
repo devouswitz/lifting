@@ -6,6 +6,11 @@ struct PlanSettingsEditor: View {
     @EnvironmentObject private var store: AppStore
     @State var variant: Variant
     private var unit: WeightUnit { store.data.unit(for: variant.exerciseID) }
+    /// Progression adds to a strength plan's working weight, so it needs a working or failure set at that weight.
+    private var progresses: Bool {
+        store.data.exercise(variant.exerciseID)?.mode == .strength
+            && variant.sets.contains { ($0.kind == .working || $0.kind == .failure) && $0.load == .working }
+    }
     private var valid: Bool {
         !variant.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && variant.label.count <= 200
             && variant.rounding.isFinite && variant.rounding >= 0
@@ -19,12 +24,14 @@ struct PlanSettingsEditor: View {
             return store.saveVariant(current)
         }) {
             ThemedForm {
-                Section("Progression") {
-                    Picker("Rule", selection: $variant.progression.mode.animatedSet()) { ForEach(ProgressionMode.allCases) { Text($0.title).tag($0) } }
-                    if variant.progression.mode != .manual {
-                        NumberRow("Increase (\(unit.rawValue))", value: $variant.progression.increment, factor: unit.kilograms(1))
-                        Stepper(variant.progression.deloadAfter == 0 ? "Never deload" : "Deload after \(counted(variant.progression.deloadAfter, "miss", plural: "misses"))", value: $variant.progression.deloadAfter, in: 0...10)
-                        if variant.progression.deloadAfter > 0 { NumberRow("Deload by (%)", value: $variant.progression.deloadPercent) }
+                if progresses {
+                    Section("Progression") {
+                        Picker("Rule", selection: $variant.progression.mode.animatedSet()) { ForEach(ProgressionMode.allCases) { Text($0.title).tag($0) } }
+                        if variant.progression.mode != .manual {
+                            NumberRow("Increase (\(unit.rawValue))", value: $variant.progression.increment, factor: unit.kilograms(1))
+                            Stepper(variant.progression.deloadAfter == 0 ? "Never deload" : "Deload after \(counted(variant.progression.deloadAfter, "miss", plural: "misses"))", value: $variant.progression.deloadAfter, in: 0...10)
+                            if variant.progression.deloadAfter > 0 { NumberRow("Deload by (%)", value: $variant.progression.deloadPercent) }
+                        }
                     }
                 }
                 Section {

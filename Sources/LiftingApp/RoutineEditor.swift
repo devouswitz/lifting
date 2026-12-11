@@ -217,7 +217,7 @@ struct ExercisePicker: View {
                 // A built-in exercise not yet in the library joins it, with its own id, when saved.
                 ExerciseEditor(initialExercise: exercise) { value in
                     store.perform { data in
-                        if let index = data.exercises.firstIndex(where: { $0.id == value.id }) { data.exercises[index] = value }
+                        if data.exercise(value.id) != nil { data.updateExercise(value) }
                         else { data.exercises.append(value) }
                     }
                 }.sheetSize()

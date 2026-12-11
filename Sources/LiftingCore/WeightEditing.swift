@@ -7,6 +7,12 @@ public extension Variant {
             .resolvedWeight(working: workingWeight, increment: rounding) ?? workingWeight
     }
 
+    /// The first working set's weight, which progression judges against, adds to and deloads from. A percentage or
+    /// fixed set ahead of it leads `referenceWeight` but is not the working weight.
+    var workingSetWeight: Double {
+        sets.first(where: { $0.kind != .warmup && $0.load == .working })?.weightOverride ?? workingWeight
+    }
+
     var resolvedWeights: [Double?] { resolvedWeights(plates: nil) }
 
     /// Each set's load. `plates` rounds percentages for a lift loaded on a bar, as the workout does.
@@ -37,7 +43,7 @@ public extension Variant {
     /// weight done after a skipped top set is not taken for the working weight. Then each working set done takes
     /// its own weight only where it differs from the set before it, so a weight typed on the first set still flows
     /// down next time, and a set not done keeps what it had. Fixed loads take the weight lifted, and a bodyweight
-    /// set its added or assisted load. Percentages follow the working weight.
+    /// set its added or assisted load (`takeFixedLoadsLifted`). Percentages follow the working weight.
     mutating func takeWeightsLifted(in item: SessionExercise) {
         var lifted: [UUID: Double?] = [:]
         for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup { lifted[set.plan.id] = set.weight }
@@ -72,6 +78,14 @@ public extension Variant {
                 inherited = weight
             }
         }
+        takeFixedLoadsLifted(in: item)
+    }
+
+    /// Moves fixed loads to the weight lifted, and a bodyweight set to its added or assisted load. Progression does
+    /// not judge them, so a plan that progressed or deloaded takes these too, as the back-offs were done.
+    mutating func takeFixedLoadsLifted(in item: SessionExercise) {
+        var lifted: [UUID: Double?] = [:]
+        for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup { lifted[set.plan.id] = set.weight }
         for index in sets.indices where sets[index].kind != .warmup {
             guard let done = lifted[sets[index].id] else { continue }
             switch (item.mode, sets[index].load) {
@@ -110,11 +124,18 @@ public extension Variant {
     }
 
     /// Progression changes matching anchors as well as the legacy base. A typed weight matches when it is the
-    /// same load, as `finish` judges it, even if it differs from the progressed one in the last bit.
-    mutating func progressWeight(to weight: Double) {
-        let previous = referenceWeight
-        for index in sets.indices where sets[index].load == .working && sets[index].weightOverride.map({ sameWeight($0, previous) }) == true {
-            sets[index].weightOverride = weight
+    /// same load, as `finish` judges it, even if it differs from the progressed one in the last bit. `shiftingHeld`,
+    /// for a progression or deload, moves the working sets held at weights of their own by as much, so a ramp or a
+    /// back-off keeps its spacing; one the move would take to nothing keeps its weight.
+    mutating func progressWeight(to weight: Double, shiftingHeld: Bool = false) {
+        let previous = workingSetWeight
+        for index in sets.indices where sets[index].load == .working {
+            guard let own = sets[index].weightOverride else { continue }
+            if sameWeight(own, previous) {
+                sets[index].weightOverride = weight
+            } else if shiftingHeld, sets[index].kind != .warmup, own + weight - previous > 0 {
+                sets[index].weightOverride = own + weight - previous
+            }
         }
         workingWeight = weight
     }
@@ -167,12 +188,14 @@ public extension SessionExercise {
     }
 
     /// Percentage loads still to do that nobody typed, worked out again after the rounding, plates, or bar changed:
-    /// warm-ups from the working load, other sets from the working set before them.
+    /// other sets from the working set before them, or from the plan's working weight (`fallback`) with none before,
+    /// as the plan works them out, then warm-ups from the working load those give.
     fileprivate mutating func resolvePendingPercentages(fallback: Double, plates: PlateSet?) {
-        for index in sets.indices where sets[index].completedAt == nil && sets[index].plan.load == .percent && sets[index].weightIsEdited != true {
+        let pending = sets.indices.filter { sets[$0].completedAt == nil && sets[$0].plan.load == .percent && sets[$0].weightIsEdited != true }
+        for index in pending.filter({ sets[$0].plan.kind != .warmup }) + pending.filter({ sets[$0].plan.kind == .warmup }) {
             let plan = sets[index].plan
             let base = plan.kind == .warmup ? workingLoad(fallback: fallback)
-                : sets.prefix(index).last(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.weight ?? workingLoad(fallback: fallback)
+                : sets.prefix(index).last(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.weight ?? fallback
             // A load from an unset working weight is unknown, not zero.
             sets[index].weight = plan.resolvedWeight(working: base, increment: roundingIncrement ?? 0, plates: plates).flatMap { $0 == 0 ? nil : $0 }
         }
@@ -276,7 +299,10 @@ public extension TrainingData {
                 if position < exercises.count { activeSession!.exercises[position].slotID = slotID }
             }
         }
-        variants[index].sets = item.sets.map { set in
+        // A cluster a missed mini-set ended today is saved as planned, with the mini-sets the miss took out.
+        var today = item
+        for key in item.removedMiniSets?.keys.sorted() ?? [] { if let id = UUID(uuidString: key) { today.restoreMiniSets(removedBy: id) } }
+        variants[index].sets = today.sets.map { set in
             var plan = set.plan
             switch plan.load {
             case .working: plan.weightOverride = set.weightIsEdited == true ? set.weight : nil
@@ -290,7 +316,13 @@ public extension TrainingData {
             }
             return plan
         }
-        variants[index].workingWeight = item.workingLoad(fallback: variants[index].workingWeight)
+        // The working weight is a working set's. A percentage or fixed set ahead of them is not it, so a plan of
+        // percentages keeps the weight they are worked out from.
+        if item.mode == .bodyweight {
+            variants[index].workingWeight = item.workingLoad(fallback: variants[index].workingWeight)
+        } else if let lead = item.sets.first(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.weight {
+            variants[index].workingWeight = lead
+        }
         variants[index].rounding = item.roundingIncrement ?? variants[index].rounding
         variants[index].restSeconds = item.restSeconds
         variants[index].warmupRestSeconds = item.warmupRestSeconds
