@@ -3344,6 +3344,21 @@ final class TrainingTests: XCTestCase {
 
     private func lb(_ pounds: Double) -> Double { WeightUnit.lb.kilograms(pounds) }
 
+    func testRepRecordsJudgeEachWeightByTheMostRepsDoneAtItOrHeavier() {
+        // Sets over 12 reps have no estimate, so only weight and rep records come up. 50 × 15 and 50 × 13, then 50 × 14
+        // (fewer than 15), 50 × 16 (reps), 60 × 13 (weight), 50 × 17 (reps over 16), 50 × 15 with 60 × 14 (reps at
+        // 60), 55 × 16 (a new weight), 55 × 17 (reps over 16 at 55), 50 × 17 (60 and 55 held as many), 50 × 18 (reps).
+        let workouts: [[(Double, Int)]] = [[(50, 15), (50, 13)], [(50, 14)], [(50, 16)], [(60, 13)], [(50, 17)], [(50, 15), (60, 14)],
+                                           [(55, 16)], [(55, 17)], [(50, 17)], [(50, 18)]]
+        let (data, id) = liftHistory(workouts.map { $0.map { (Optional($0.0), $0.1, SetKind.working) } })
+        let sessions = data.liftSessions(exerciseID: id)
+        let records = TrainingData.liftRecords(sessions, exerciseID: id, mode: .strength)
+        XCTAssertEqual(records.map(\.sessionID), [2, 3, 4, 5, 7, 9].map { sessions[$0].id })
+        XCTAssertEqual(records.map(\.kind), [.reps, .weight, .reps, .reps, .reps, .reps])
+        XCTAssertEqual(records.map(\.value), [16, 60, 17, 14, 17, 18])
+        XCTAssertEqual(records.map(\.previous), [15, 50, 16, 13, 16, 17])
+    }
+
     func testEstimatedMaxUsesEpleyUpToTheRepCap() {
         XCTAssertEqual(estimatedMax(load: 100, reps: 10) ?? 0, 133.333, accuracy: 0.001)
         XCTAssertEqual(estimatedMax(load: 100, reps: 1), 100)
