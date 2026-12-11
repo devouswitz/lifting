@@ -5831,4 +5831,188 @@ extension TrainingTests {
             XCTAssertNoThrow(try LocalRepository.decode(LocalRepository.encode(data)))
         }
     }
+
+    func testImportSendsDatedLogsToTheColumnMapperAndKeepsOwnFiles() throws {
+        func reader(_ bytes: Data) throws -> String {
+            switch try CSVImport.read(bytes) { case .routines: return "routines"; case .history: return "history"; case .external: return "external" }
+        }
+        // A spreadsheet log with a Day column is history, not a saved day.
+        XCTAssertEqual(try reader(CSVCodec.render([["Date", "Day", "Exercise", "Weight", "Reps"], ["2026-10-01", "Push", "Bench press", "80", "5"]])), "external")
+        XCTAssertEqual(try reader(CSVCodec.render([["When", "Day", "Move", "Load", "Count"], ["2026-10-01", "Push", "Bench press", "80", "5"]])), "external")
+        // Logged-set columns with dates the logged-set reader cannot read go to the mapper, which imports them.
+        let generic = CSVCodec.render([["date", "workout", "exercise", "weight_kg", "reps"], ["2026-10-01", "Push", "Bench press", "80", "5"], ["2026-10-01", "Push", "Bench press", "80", "4"]])
+        XCTAssertEqual(try reader(generic), "external")
+        var fresh = TrainingData()
+        XCTAssertEqual(try fresh.importHistory(ExternalHistoryCSV.decode(generic, options: ExternalHistoryCSV.detect(CSVCodec.header(generic)))), 1)
+        // Another app's own workout ids are the mapper's Workout ID column.
+        XCTAssertEqual(try reader(CSVCodec.render([["date", "workout", "exercise", "weight_kg", "reps", "session_id"], ["2026-10-01", "Push", "Bench press", "80", "5", "17"]])), "external")
+        // Strong's Set Order column does not make a day file.
+        XCTAssertEqual(try reader(CSVCodec.render([["Date", "Workout Name", "Exercise Name", "Set Order", "Weight", "Reps"], ["2026-10-18 09:30:00", "Upper", "Bench press", "1", "135", "5"]])), "external")
+        // This app's own files and a hand-made day read as before.
+        let (data, _, _) = try healthLibrary()
+        XCTAssertEqual(try reader(RoutineCSV.export(data, dayID: data.dayTemplates[0].id)), "routines")
+        XCTAssertEqual(try reader(Data("day,exercise,reps_min\nUpper,Press,5".utf8)), "routines")
+        let own = HistoryCSV.export(data)
+        XCTAssertEqual(try reader(own), "history")
+        // A logged-set CSV from this app with a broken date says so, rather than reaching the mapper as new workouts.
+        var table = try CSVCodec.parse(own)
+        table[1][try XCTUnwrap(table[0].firstIndex(of: "date"))] = "2026-10-01"
+        XCTAssertThrowsError(try CSVImport.read(CSVCodec.render(table)))
+    }
+
+    func testCSVReadsLongHistoriesAndExcelLatinText() throws {
+        // A long Strong export, past the 50,000 rows an earlier limit allowed.
+        let rows = (0..<60_000).map { n in ["2026-10-\(n % 28 + 10) 09:30:00", "Upper", "Bench press", String(n % 5 + 1), "135", "5"] }
+        let long = CSVCodec.render([["Date", "Workout Name", "Exercise Name", "Set Order", "Weight", "Reps"]] + rows)
+        XCTAssertEqual(try CSVCodec.parse(long).count, 60_001)
+        // Past the limit, the message gives it.
+        let tooLong = Data(("Exercise\n" + String(repeating: "Squat\n", count: CSVCodec.rowLimit + 1)).utf8)
+        do { _ = try CSVCodec.parse(tooLong); XCTAssertTrue(false) }
+        catch { XCTAssertTrue(error.localizedDescription.contains(CSVCodec.rowLimit.formatted())) }
+        // Excel's plain CSV save is Windows Latin 1: a smart apostrophe is byte 0x92.
+        var latin = try XCTUnwrap("day,exercise,exercise_notes\r\nUpper,D\u{E9}velopp\u{E9},didn".data(using: .windowsCP1252))
+        latin.append(0x92); latin.append(contentsOf: "t lock out".utf8)
+        let day = try RoutineCSV.decode(latin).content
+        XCTAssertEqual(day.exercises[0].name, "D\u{E9}velopp\u{E9}")
+        XCTAssertEqual(day.variants[0].notes, "didn\u{2019}t lock out")
+        // UTF-16 with a byte order mark.
+        let wide = try XCTUnwrap("day,exercise\nUpper,D\u{E9}velopp\u{E9} couch\u{E9}".data(using: .utf16))
+        XCTAssertEqual(try RoutineCSV.decode(wide).content.exercises[0].name, "D\u{E9}velopp\u{E9} couch\u{E9}")
+        XCTAssertEqual(try CSVCodec.header(wide), ["day", "exercise"])
+    }
+
+    func testCSVLeavesNegativeLoadsAsNumbersAndStillDefusesFormulas() throws {
+        let parsed = try CSVCodec.parse(CSVCodec.render([["weight_kg", "sum", "formula", "spaced"], ["-20.0", "-2+3", "=1", " -5"]]))
+        XCTAssertEqual(parsed[1], ["-20.0", "'-2+3", "'=1", "' -5"])
+        // Files exported before still read their loads.
+        XCTAssertEqual(CSVCodec.unprotect("'-20.0"), "-20.0")
+        var (data, id, _) = try healthLibrary()
+        let index = try XCTUnwrap(data.sessions.firstIndex { $0.id == id })
+        data.sessions[index].exercises[0].sets[0].weight = -20
+        let csv = String(decoding: HistoryCSV.export(data), as: UTF8.self)
+        XCTAssertTrue(csv.contains("\"-20.0\""))
+        XCTAssertEqual(try HistoryCSV.decode(Data(csv.utf8)).content.sessions.first { $0.id == id }?.exercises[0].sets[0].weight, -20)
+    }
+
+    func testImportCountsOnlyTheWorkoutsItWillAdd() throws {
+        let header = ["Date", "Workout Name", "Exercise Name", "Set Order", "Weight", "Reps"]
+        let first = ["2026-10-18 09:30:00", "Upper", "Bench press", "1", "135", "5"], second = ["2026-10-20 09:30:00", "Upper", "Bench press", "1", "140", "5"]
+        let earlier = CSVCodec.render([header, first]), later = CSVCodec.render([header, first, second])
+        let options = ExternalHistoryCSV.detect(try CSVCodec.header(earlier))
+        // An earlier build imported the first workout under the id it gave.
+        var data = TrainingData()
+        let old = try ExternalHistoryCSV.decode(earlier, options: options)
+        XCTAssertEqual(try data.importHistory(old), 1)
+        data.sessions[0].id = try XCTUnwrap(old.previousSessionIDs[data.sessions[0].id])
+        let bundle = try ExternalHistoryCSV.decode(later, options: options)
+        let new = data.newSessions(in: bundle)
+        XCTAssertEqual(new.map(\.startedAt), [bundle.content.sessions.map(\.startedAt).max()!])
+        XCTAssertEqual(try data.importHistory(bundle), new.count)
+        XCTAssertEqual(data.newSessions(in: bundle).count, 0)
+    }
+
+    func testTwoDevicesImportingOneFileMakeOneExerciseAndTrack() throws {
+        let bytes = CSVCodec.render([
+            ["Date", "Workout Name", "Exercise Name", "Set Order", "Weight", "Reps"],
+            ["2026-10-18 09:30:00", "Upper", "Atlas stone carry", "1", "135", "5"],
+            ["2026-10-18 09:30:00", "Upper", "Bench press", "1", "135", "5"]])
+        let bundle = try ExternalHistoryCSV.decode(bytes, options: ExternalHistoryCSV.detect(CSVCodec.header(bytes)))
+        let original = TrainingData.starter()
+        var phone = original, pad = original
+        var phoneSync = DeviceSyncState(), padSync = DeviceSyncState()
+        try phoneSync.capture(original); _ = try padSync.merge([phoneSync], into: original)
+        // Both import the file before either has the other's copy.
+        XCTAssertEqual(try phone.importHistory(bundle), 1); XCTAssertEqual(try pad.importHistory(bundle), 1)
+        XCTAssertEqual(phone.exercises.map(\.id), pad.exercises.map(\.id))
+        XCTAssertEqual(phone.variants.map(\.id), pad.variants.map(\.id))
+        try phoneSync.capture(phone); try padSync.capture(pad)
+        phone = try phoneSync.merge([padSync], into: phone); pad = try padSync.merge([phoneSync], into: pad)
+        for data in [phone, pad] {
+            XCTAssertEqual(data.exercises.filter { $0.name == "Atlas stone carry" }.count, 1)
+            XCTAssertEqual(data.exercises.count, original.exercises.count + 1)
+            XCTAssertEqual(data.variants.count, original.variants.count + 2)
+            XCTAssertEqual(data.sessions.count, 1)
+        }
+        // Importing it again on one device adds nothing.
+        XCTAssertEqual(try phone.importHistory(bundle), 0)
+    }
+
+    func testCSVKeepsAMuscleNamedWithABarAsOneMuscle() throws {
+        XCTAssertEqual(ExerciseCategory.resolve("Rotator|Cuff", choices: ExerciseCategory.muscle.defaults), "Rotator/Cuff")
+        var (data, id, _) = try healthLibrary()
+        let index = try XCTUnwrap(data.sessions.firstIndex { $0.id == id })
+        // Named in an earlier build, or brought in by a backup.
+        data.sessions[index].exercises[0].secondaryMuscles = ["Rotator|Cuff", "Biceps"]
+        let exerciseID = data.sessions[index].exercises[0].exerciseID
+        data.exercises[try XCTUnwrap(data.exercises.firstIndex { $0.id == exerciseID })].secondaryMuscles = ["Rotator|Cuff", "Biceps"]
+        let history = try HistoryCSV.decode(HistoryCSV.export(data)).content
+        XCTAssertEqual(history.sessions.first { $0.id == id }?.exercises[0].secondaryMuscles, ["Rotator/Cuff", "Biceps"])
+        let day = try RoutineCSV.decode(RoutineCSV.export(data, dayID: data.dayTemplates[0].id)).content
+        XCTAssertEqual(day.exercise(exerciseID)?.secondaryMuscles, ["Rotator/Cuff", "Biceps"])
+    }
+
+    func testCSVReadsBlankChoicesAsTheirDefaults() throws {
+        let day = try RoutineCSV.decode(Data("day,exercise,mode,progression,record_type,set_type,load_rule\nUpper,Press,,,,,\n".utf8)).content
+        XCTAssertEqual(day.exercises[0].mode, .strength)
+        XCTAssertEqual(day.variants[0].progression.mode, .manual)
+        XCTAssertEqual(day.variants[0].sets.map(\.kind), [.working]); XCTAssertEqual(day.variants[0].sets.map(\.load), [.working])
+        let history = try HistoryCSV.decode(Data("date,workout,exercise,weight_kg,reps,kind\n2026-10-01T09:00:00Z,Push,Press,50,5,\n".utf8)).content
+        XCTAssertEqual(history.sessions[0].exercises[0].sets[0].plan.kind, .working)
+    }
+
+    func testRoutineCSVTrimsNamesSoAReimportFindsTheSameLift() throws {
+        var data = TrainingData()
+        try data.importRoutines(RoutineCSV.decode(Data("day,exercise\nLegs,Stress squat".utf8)))
+        let count = data.exercises.count
+        // A hand edit leaves spaces at the ends of the names.
+        try data.importRoutines(RoutineCSV.decode(Data("program,day,exercise,variant\n Block , Legs ,Stress squat , Heavy \n".utf8)))
+        XCTAssertEqual(data.exercises.count, count)
+        XCTAssertEqual(data.programs.map(\.name), ["Block"])
+        XCTAssertEqual(data.programs[0].dayIDs.compactMap(data.routine).map(\.name), ["Legs"])
+        XCTAssertTrue(data.variants.contains { $0.label == "Heavy" })
+    }
+
+    func testRecentExercisesWithNoRoomAreNone() throws {
+        var (data, _, start) = try healthLibrary()
+        try data.start(routineID: data.dayTemplates[1].id, now: start.addingTimeInterval(86_400))
+        let item = try XCTUnwrap(data.activeSession?.exercises.first)
+        try data.toggleSet(exerciseID: item.id, setID: try XCTUnwrap(item.sets.first).id, now: start.addingTimeInterval(86_460))
+        try data.finish(now: start.addingTimeInterval(87_000))
+        XCTAssertEqual(data.recentExerciseIDs(limit: 1).count, 1)
+        XCTAssertEqual(data.recentExerciseIDs(limit: 0), [])
+        XCTAssertEqual(data.recentExerciseIDs(limit: -1), [])
+    }
+
+    func testCategoriesIgnoreInvisibleCharacters() throws {
+        let equipment = ExerciseCategory.equipment.defaults
+        XCTAssertEqual(ExerciseCategory.resolve("Bar\u{200B}bell", choices: equipment), "Barbell")
+        XCTAssertEqual(ExerciseCategory.resolve("\u{FEFF}Smith\u{2060} Machine\u{200D}", choices: equipment), "Smith Machine")
+        let pasted = Exercise(name: "Pasted", muscle: "Chest", equipment: "Bar\u{200B}bell")
+        XCTAssertEqual(ExerciseCategory.equipment.choices(in: [pasted]).filter { ExerciseCategory.key($0) == "barbell" }, ["Barbell"])
+    }
+
+    func testLoggedSetCSVReadsEveryDateAsTheFormatterDoes() throws {
+        // Dates are read with a faster parser; they must be the very values the formatter gives, or a pause that
+        // ends with the workout would end past it.
+        let format = ISO8601DateFormatter(); format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var data = TrainingData.starter()
+        for n in 0..<40 {
+            let start = Date(timeIntervalSinceReferenceDate: 800_000_000 + Double(n) * 86_400.123_457 + Double(n % 7) * 0.000_311)
+            try data.start(routineID: data.dayTemplates[n % 2].id, now: start)
+            let item = try XCTUnwrap(data.activeSession?.exercises.first)
+            try data.toggleSet(exerciseID: item.id, setID: try XCTUnwrap(item.sets.first).id, now: start.addingTimeInterval(60.4 + Double(n) * 0.0137))
+            data.setWorkoutPaused(true, now: start.addingTimeInterval(120.789_123))
+            try data.finish(now: start.addingTimeInterval(300.456_789 + Double(n) * 0.000_001_7))
+        }
+        let imported = try HistoryCSV.decode(HistoryCSV.export(data)).content
+        XCTAssertNoThrow(try imported.validated())
+        for session in data.sessions {
+            let restored = try XCTUnwrap(imported.sessions.first { $0.id == session.id })
+            XCTAssertEqual(restored.startedAt, format.date(from: format.string(from: session.startedAt)))
+            XCTAssertEqual(restored.endedAt, session.endedAt.flatMap { format.date(from: format.string(from: $0)) })
+            XCTAssertEqual(restored.pauses?.last?.end, restored.endedAt)
+            let completed = session.exercises.flatMap(\.sets).compactMap(\.completedAt).map { format.date(from: format.string(from: $0)) }
+            XCTAssertEqual(restored.exercises.flatMap(\.sets).compactMap(\.completedAt), completed.compactMap { $0 })
+        }
+    }
 }

@@ -9,6 +9,7 @@ struct ExternalImportSetup: View {
     @State private var options = ExternalCSVOptions()
     @State private var preview: HistoryBundle?
     @State private var error: String?
+    @State private var reading = false
     var body: some View {
         Group {
             if let preview { CSVImportPreview(routines: nil, history: preview, onBack: { self.preview = nil }) }
@@ -36,18 +37,29 @@ struct ExternalImportSetup: View {
                     }.formStyle(.grouped).navigationTitle("Import \(options.source)").inlineTitle()
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                        ToolbarItem(placement: .confirmationAction) { Button("Preview") {
-                            do { preview = try ExternalHistoryCSV.decode(bytes, options: options); error = nil } catch { self.error = error.localizedDescription }
-                        }.disabled(options.columns[.date] == nil || options.columns[.exercise] == nil).accessibilityIdentifier("csv.previewExternal") }
+                        ToolbarItem(placement: .confirmationAction) {
+                            if reading { SwiftUI.ProgressView() }
+                            else { Button("Preview", action: readPreview).disabled(options.columns[.date] == nil || options.columns[.exercise] == nil).accessibilityIdentifier("csv.previewExternal") }
+                        }
                     }
                 }
             }
         }.onAppear {
             guard headers.isEmpty else { return }
             do {
-                headers = try CSVCodec.parse(bytes)[0]; options = ExternalHistoryCSV.detect(headers)
+                headers = try CSVCodec.header(bytes); options = ExternalHistoryCSV.detect(headers)
                 if let column = options.columns[.weight], !ExternalHistoryCSV.normalized(column).contains("kg"), !ExternalHistoryCSV.normalized(column).contains("lb") { options.weightUnit = store.data.settings.unit }
             } catch { self.error = error.localizedDescription }
+        }
+    }
+    /// Years of history take seconds to read, so the file is read off the main thread.
+    private func readPreview() {
+        reading = true
+        let bytes = bytes, options = options
+        Task {
+            do { preview = try await Task.detached(priority: .userInitiated) { try ExternalHistoryCSV.decode(bytes, options: options) }.value; error = nil }
+            catch { self.error = error.localizedDescription }
+            reading = false
         }
     }
     private func column(_ field: ImportField) -> some View {
