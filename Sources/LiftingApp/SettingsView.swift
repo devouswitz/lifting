@@ -141,7 +141,7 @@ struct SettingsView: View {
             folderSyncSection
             Section {
                 Button {
-                    do { document = BackupDocument(bytes: try LocalRepository.encode(store.data)); contentType = .json; exportName = "Setform-\(Date().formatted(.iso8601.year().month().day().dateSeparator(.dash)))"; exporting = true } catch { store.error = error.localizedDescription }
+                    do { document = BackupDocument(bytes: try LocalRepository.encode(store.data)); contentType = .json; exportName = "Setform-\(SyncFolderIO.day())"; exporting = true } catch { store.error = error.localizedDescription }
                 } label: { TileLabel(title: "Export Backup", symbol: "square.and.arrow.up.fill", role: .completed) }.accessibilityIdentifier("settings.export")
                 Button { document = BackupDocument(bytes: LocalRepository.csv(store.data)); contentType = .commaSeparatedText; exportName = "Setform-sets"; exporting = true } label: { TileLabel(title: "Export Logged Sets as CSV", symbol: "tablecells.fill", role: .completed) }
                 Button { importingCSV = true } label: { TileLabel(title: "Import Workout Data", symbol: "square.and.arrow.down.fill", role: .action) }.accessibilityIdentifier("settings.importCSV")
@@ -231,7 +231,7 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(get: { store.syncConfiguration.automaticBackup }, set: { value in withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.automaticBackup = value } } })) { TileLabel(title: "Automatic Backup", symbol: "externaldrive.fill", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.autoBackup")
                 Toggle(isOn: Binding(get: { store.syncConfiguration.deviceSync }, set: { value in withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.deviceSync = value } } })) { TileLabel(title: "Sync Between Devices", symbol: "arrow.triangle.2.circlepath", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.deviceSync")
                 if store.syncConfiguration.automaticBackup || store.syncConfiguration.deviceSync {
-                    Button(store.syncing ? "Syncing…" : "Sync Now") { Task { await store.syncNow() } }.disabled(store.syncing).accessibilityIdentifier("settings.syncNow")
+                    Button(store.syncing ? "Syncing…" : "Sync Now") { Task { await store.syncNow(force: true) } }.disabled(store.syncing).accessibilityIdentifier("settings.syncNow")
                     Text(store.syncStatus).font(.caption).foregroundStyle(.secondary)
                     if let date = store.lastFolderSync { Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
                 }
