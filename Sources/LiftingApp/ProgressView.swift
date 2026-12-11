@@ -523,7 +523,9 @@ private struct LiftCard: View {
                 lead = Text("No change \(phrase)").foregroundStyle(Color.secondary)
             }
         } else if points.isEmpty {
-            lead = Text(series.points.last.map { "Last trained \(shortDate($0.date))" } ?? "").foregroundStyle(Color.secondary)
+            // The lift's own last workout, which the measure may have no value for.
+            let last = variantID == nil ? history.latestSession(lift.id) : history.data(for: lift.id).liftSessions(exerciseID: lift.id, variantID: variantID).last
+            lead = Text(last.map { "Last trained \(shortDate($0.date))" } ?? "").foregroundStyle(Color.secondary)
         } else {
             lead = Text(points.count == 1 ? "One session \(phrase)" : "Too few sessions to compare").foregroundStyle(Color.secondary)
         }
@@ -595,7 +597,7 @@ private struct LiftChart: View {
             if points.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "chart.xyaxis.line").font(.title)
-                    Text("No sessions in this range.").font(.subheadline)
+                    Text("No logged values in this range.").font(.subheadline)
                 }
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity).frame(height: Self.height)
@@ -1527,7 +1529,8 @@ private struct ProgressStatistics: View {
     // Results are kept, so an unchanged screen is handed the same values and redraws nothing.
     private var trackCache: [TrackKey: [ProgressTrack]] = [:]
     private var seriesCache: [SeriesKey: LiftSeries] = [:]
-    private var latestCache: [UUID: LiftSession?] = [:]
+    private var measureCache: [UUID: [Metric]] = [:]
+    private var liftSessionCache: [UUID: [LiftSession]] = [:]
     private var recentCache: [Exercise]?
     private var lightCache: [LightKey: Set<UUID>] = [:]
     private var liftRecordCache: [UUID: [LiftRecord]] = [:]
@@ -1621,13 +1624,16 @@ private struct ProgressStatistics: View {
         return recent
     }
 
-    /// A lift's latest workout in scope (`TrainingData.liftSessions`).
-    func latestSession(_ exerciseID: UUID) -> LiftSession? {
-        if let cached = latestCache[exerciseID] { return cached }
-        let latest = data(for: exerciseID).liftSessions(exerciseID: exerciseID).last
-        latestCache[exerciseID] = .some(latest)
-        return latest
+    /// A lift's workouts in scope, oldest first (`TrainingData.liftSessions`).
+    func liftSessions(_ exerciseID: UUID) -> [LiftSession] {
+        if let cached = liftSessionCache[exerciseID] { return cached }
+        let sessions = data(for: exerciseID).liftSessions(exerciseID: exerciseID)
+        liftSessionCache[exerciseID] = sessions
+        return sessions
     }
+
+    /// A lift's latest workout in scope.
+    func latestSession(_ exerciseID: UUID) -> LiftSession? { liftSessions(exerciseID).last }
 
     /// The library with only the sessions that include an exercise.
     func data(for exerciseID: UUID) -> TrainingData {
@@ -1696,18 +1702,22 @@ private struct ProgressStatistics: View {
     }
 
     /// The measures a lift's card offers, those it has values for: estimated 1RM, top weight, and volume, and for a
-    /// bodyweight lift most reps in a set. A lift with none of them offers most reps.
+    /// bodyweight lift most reps in a set. A lift with none of them offers most reps. Found without building the
+    /// series, so a row builds only the one it shows.
     func measures(for lift: Exercise) -> [Metric] {
+        if let cached = measureCache[lift.id] { return cached }
         let offered: [Metric] = lift.mode == .bodyweight ? [.estimatedMax, .weight, .volume, .topReps] : [.estimatedMax, .weight, .volume, .bodyWeightRatio]
-        let logged = offered.filter { !series(lift.id, metric: $0).points.isEmpty }
-        return logged.isEmpty ? [.topReps] : logged
+        let found = data(for: lift.id).loggedMetrics(exerciseID: lift.id)
+        let logged = offered.filter(found.contains)
+        let measures = logged.isEmpty ? [Metric.topReps] : logged
+        measureCache[lift.id] = measures
+        return measures
     }
 
-    /// Estimated 1RM, or most reps in a set for a bodyweight lift done without added weight.
+    /// The measure the lift's workouts carry (`TrainingData.defaultMeasure`): estimated 1RM, or top weight for a
+    /// lift trained above 12 reps, or most reps in a set for a bodyweight lift done without added weight.
     func defaultMeasure(for lift: Exercise) -> Metric {
-        let measures = measures(for: lift)
-        let preferred: Metric = lift.mode == .bodyweight && !measures.contains(.weight) ? .topReps : .estimatedMax
-        return measures.contains(preferred) ? preferred : measures[0]
+        TrainingData.defaultMeasure(liftSessions(lift.id), mode: lift.mode, measures: measures(for: lift))
     }
 
     /// An exercise's points, across all its tracks or for one, in the unit shown.

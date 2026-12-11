@@ -3349,6 +3349,67 @@ final class TrainingTests: XCTestCase {
         XCTAssertTrue(drops.points(exerciseID: id, metric: .estimatedMax).isEmpty)
     }
 
+    func testALiftCardOpensOnTheMeasureItsWorkoutsCarry() {
+        // The measures the card offers, those with values, and the one it opens on.
+        func opening(_ workouts: [[(Double?, Int, SetKind)]], exercise: String, bodyWeight: Double? = nil) -> (measures: [Metric], opens: Metric) {
+            let (data, id) = liftHistory(workouts, exercise: exercise, bodyWeight: bodyWeight)
+            let mode = data.exercise(id)!.mode
+            let offered: [Metric] = mode == .bodyweight ? [.estimatedMax, .weight, .volume, .topReps] : [.estimatedMax, .weight, .volume, .bodyWeightRatio]
+            let logged = data.loggedMetrics(exerciseID: id)
+            let measures = offered.filter(logged.contains)
+            return (measures, TrainingData.defaultMeasure(data.liftSessions(exerciseID: id), mode: mode, measures: measures))
+        }
+        // Twenty weeks at 60 × 15 and one early day at 10 reps: the estimate has only that day, so the card opens on
+        // top weight, which every workout has.
+        let isolation = opening([[(60, 10, .working)]] + Array(repeating: [(60, 15, .working)], count: 20), exercise: "Leg extension")
+        XCTAssertTrue(isolation.measures.contains(.estimatedMax))
+        XCTAssertEqual(isolation.opens, .weight)
+        XCTAssertEqual(opening(Array(repeating: [(100, 5, .working)], count: 3), exercise: "Bench press").opens, .estimatedMax)
+        // Bodyweight lifts: most reps without added weight, the estimate at low reps, and most reps again when the
+        // added weight is the odd day out among sets above 12.
+        XCTAssertEqual(opening(Array(repeating: [(nil, 10, .working)], count: 3), exercise: "Chin-up", bodyWeight: 80).opens, .topReps)
+        XCTAssertEqual(opening([[(nil, 8, .working)], [(10, 6, .working)], [(nil, 9, .working)]], exercise: "Chin-up", bodyWeight: 80).opens, .estimatedMax)
+        let dips = opening([[(10, 8, .working)]] + Array(repeating: [(nil, 15, .working)], count: 4), exercise: "Dip", bodyWeight: 80)
+        XCTAssertTrue(dips.measures.contains(.weight))
+        XCTAssertEqual(dips.opens, .topReps)
+        // Weighted every time but never weighed in: no load to estimate from, so its added weight.
+        XCTAssertEqual(opening(Array(repeating: [(20, 6, .working)], count: 3), exercise: "Pull-up").opens, .weight)
+    }
+
+    func testLoggedMetricsAreTheMetricsWithPoints() {
+        func check(_ data: TrainingData, _ id: UUID, variantID: UUID? = nil) {
+            let logged = data.loggedMetrics(exerciseID: id, variantID: variantID)
+            for metric in Metric.allCases {
+                XCTAssertEqual(logged.contains(metric), !data.points(exerciseID: id, variantID: variantID, metric: metric).isEmpty)
+            }
+        }
+        let showcase = TrainingData.showcase(now: Date(timeIntervalSince1970: 1_792_300_000))
+        for exercise in showcase.exercises { check(showcase, exercise.id) }
+        for variant in showcase.variants { check(showcase, variant.exerciseID, variantID: variant.id) }
+        // A drop set of 12 after a set of 15 gives no estimate; a set with weight and no reps gives a top weight only.
+        let (drops, dropID) = liftHistory([[(20, 15, .working), (14, 12, .drop)], [(20, 0, .working)]], exercise: "Cable lateral raise")
+        XCTAssertFalse(drops.loggedMetrics(exerciseID: dropID).contains(.estimatedMax))
+        check(drops, dropID)
+        var weightOnly = drops
+        weightOnly.sessions[1].exercises[0].sets[0].reps = nil
+        check(weightOnly, dropID)
+        // A bodyweight lift has a load only with the workout's body weight. A workout with none divides its estimate
+        // by the first weigh-in, logged after it here.
+        let (unweighed, chinID) = liftHistory(Array(repeating: [(nil, 8, .working)], count: 2), exercise: "Chin-up")
+        XCTAssertFalse(unweighed.loggedMetrics(exerciseID: chinID).contains(.volume))
+        check(unweighed, chinID)
+        let (chins, weighedChinID) = liftHistory(Array(repeating: [(nil, 8, .working)], count: 2), exercise: "Chin-up", bodyWeight: 80)
+        XCTAssertTrue(chins.loggedMetrics(exerciseID: weighedChinID).contains(.bodyWeightRatio))
+        check(chins, weighedChinID)
+        let (benchHistory, benchID) = liftHistory(Array(repeating: [(100, 5, .working)], count: 2))
+        var bench = benchHistory
+        bench.bodyWeights = []
+        XCTAssertFalse(bench.loggedMetrics(exerciseID: benchID).contains(.bodyWeightRatio))
+        bench.bodyWeights = [BodyWeightEntry(date: Date(timeIntervalSince1970: 1_800_000_000), kilograms: 80)]
+        XCTAssertTrue(bench.loggedMetrics(exerciseID: benchID).contains(.bodyWeightRatio))
+        check(bench, benchID)
+    }
+
     func testLightDaysOnEstimatesTellADeloadFromAHigherRepDay() {
         let (deload, id) = liftHistory([[(100, 5, .working)], [(100, 5, .working)], [(60, 5, .working)]])
         let points = TrainingData.liftPoints(deload.liftSessions(exerciseID: id), basis: .estimatedMax)

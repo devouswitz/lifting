@@ -270,6 +270,36 @@ public extension TrainingData {
         }
     }
 
+    /// The metrics `points` has a point for, found in one pass over the sets rather than by building each
+    /// metric's points.
+    func loggedMetrics(exerciseID: UUID, variantID: UUID? = nil) -> Set<Metric> {
+        let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms
+        var found: Set<Metric> = []
+        for session in sessions {
+            for item in session.exercises where item.exerciseID == exerciseID && (variantID == nil || item.variantID == variantID) {
+                for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup {
+                    let load = item.load(of: set, bodyWeight: session.bodyWeight)
+                    let fatigued = set.plan.kind == .drop || set.plan.kind == .myoMini
+                    if set.weight != nil { found.insert(.weight) }
+                    if let reps = set.reps {
+                        found.insert(.reps)
+                        if load != nil { found.insert(.volume) }
+                        if !fatigued { found.insert(.topReps) }
+                        if !fatigued, let load, estimatedMax(load: load, reps: reps) != nil {
+                            found.insert(.estimatedMax)
+                            if let body = session.bodyWeight ?? firstWeighIn, body > 0 { found.insert(.bodyWeightRatio) }
+                        }
+                    }
+                    if set.seconds != nil { found.insert(.duration) }
+                    if set.meters != nil { found.insert(.distance) }
+                    if (set.seconds ?? 0) > 0 && (set.meters ?? 0) > 0 { found.insert(.pace) }
+                    if set.rpe != nil { found.insert(.rpe) }
+                }
+            }
+        }
+        return found
+    }
+
     /// A set about to be logged: its values are in range and something was entered or targeted.
     static func validateLoggedSet(_ set: LoggedSet) throws {
         try validateSetValues(set)

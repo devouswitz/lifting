@@ -160,6 +160,19 @@ public extension TrainingData {
         return .reps
     }
 
+    /// The measure a lift's card opens on, of the `measures` it has values for (`sessions` from `liftSessions`):
+    /// estimated 1RM when that is the lift's basis, so a lift trained above 12 reps never opens on its few
+    /// lower-rep days; otherwise top weight. A bodyweight lift opens on most reps in a set when it was done without
+    /// added weight, or, off the estimate, when fewer than half its workouts added or took off weight.
+    static func defaultMeasure(_ sessions: [LiftSession], mode: ExerciseMode, measures: [Metric]) -> Metric {
+        let preferred: Metric
+        if mode == .bodyweight && !measures.contains(.weight) { preferred = .topReps }
+        else if liftBasis(sessions) == .estimatedMax { preferred = .estimatedMax }
+        else if mode == .bodyweight { preferred = 2 * sessions.filter { $0.sets.contains { ($0.weight ?? 0) != 0 } }.count >= sessions.count ? .weight : .topReps }
+        else { preferred = .weight }
+        return measures.contains(preferred) ? preferred : measures.first ?? .topReps
+    }
+
     /// The trend's points. Sessions with no value for the basis are left off. Light days are judged on the
     /// estimates, so a deload reads light and a higher-rep day at a lighter weight does not.
     static func liftPoints(_ sessions: [LiftSession], basis: LiftBasis) -> [LiftPoint] {
