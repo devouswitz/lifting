@@ -17,13 +17,9 @@ private struct Hold: ViewModifier {
     func body(content: Content) -> some View {
         let held = { if let hint { store.learn(hint) }; action() }
         #if os(iOS)
-        if #available(iOS 18, *) {
-            // UIKit's long press gives way once the finger moves, so a swipe that starts on the value still scrolls.
-            // SwiftUI's LongPressGesture held the touch and the scroll never started.
-            content.gesture(PressRecognizer(action: held)).accessibilityAction(named: label, held)
-        } else {
-            content.highPriorityGesture(LongPressGesture().onEnded { _ in held() }).accessibilityAction(named: label, held)
-        }
+        // UIKit's long press gives way once the finger moves, so a swipe that starts on the value still scrolls.
+        // SwiftUI's LongPressGesture held the touch and the scroll never started.
+        content.gesture(PressRecognizer(action: held)).accessibilityAction(named: label, held)
         #else
         content.highPriorityGesture(LongPressGesture().onEnded { _ in held() }).accessibilityAction(named: label, held)
         #endif
@@ -31,7 +27,6 @@ private struct Hold: ViewModifier {
 }
 
 #if os(iOS)
-@available(iOS 18, *)
 private struct PressRecognizer: UIGestureRecognizerRepresentable {
     let action: () -> Void
     /// The value's own tap waits for the hold to fail, so a hold doesn't also fire the tap on release.

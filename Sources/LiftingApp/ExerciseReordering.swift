@@ -117,11 +117,9 @@ private struct ReorderHandle: ViewModifier {
 
     @ViewBuilder private func holdToDrag(_ content: Content) -> some View {
         #if os(iOS)
-        if #available(iOS 18, *) {
-            // UIKit's long press runs alongside the scroll view. SwiftUI's LongPressGesture keeps a swipe that starts on
-            // the handle from scrolling, which made a day of collapsed exercises nearly impossible to scroll.
-            content.gesture(HoldRecognizer(space: reordering.space, moved: move, released: release))
-        } else { swiftUIHold(content) }
+        // UIKit's long press runs alongside the scroll view. SwiftUI's LongPressGesture keeps a swipe that starts on
+        // the handle from scrolling, which made a day of collapsed exercises nearly impossible to scroll.
+        content.gesture(HoldRecognizer(space: reordering.space, moved: move, released: release))
         #else
         swiftUIHold(content)
         #endif
@@ -159,7 +157,6 @@ private struct ReorderHandle: ViewModifier {
 
 #if os(iOS)
 /// One UIKit long press covers the hold, the drag after it, and the release, reported in the stack's coordinate space.
-@available(iOS 18, *)
 private struct HoldRecognizer: UIGestureRecognizerRepresentable {
     let space: String
     let moved: (CGPoint, CGFloat) -> Void

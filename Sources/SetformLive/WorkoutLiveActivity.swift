@@ -58,21 +58,16 @@ struct WorkoutLiveActivity: Widget {
 }
 
 private extension WidgetConfiguration {
-    /// Adds the small layout, which the Apple Watch Smart Stack shows, from iOS 18.
-    func smallFamily() -> some WidgetConfiguration {
-        if #available(iOS 18.0, *) { return supplementalActivityFamilies([.small]) } else { return self }
-    }
+    /// Adds the small layout, which the Apple Watch Smart Stack shows.
+    func smallFamily() -> some WidgetConfiguration { supplementalActivityFamilies([.small]) }
 }
 
-/// The Lock Screen layout, or from iOS 18 the small one where the system asks for it.
+/// The Lock Screen layout, or the small one where the system asks for it.
 struct ActivityLayout: View {
     let context: ActivityViewContext<WorkoutActivityAttributes>
-    var body: some View {
-        if #available(iOS 18.0, *) { FamilyContent(context: context) } else { LockScreenWorkout(context: context) }
-    }
+    var body: some View { FamilyContent(context: context) }
 }
 
-@available(iOS 18.0, *)
 private struct FamilyContent: View {
     @Environment(\.activityFamily) private var family
     let context: ActivityViewContext<WorkoutActivityAttributes>

@@ -237,7 +237,7 @@ private struct SwipeAccessibilityActions: ViewModifier {
     }
 }
 
-/// A sideways drag, reported as the finger's location and how far it has moved. On iOS 18 and later it is a UIKit
+/// A sideways drag, reported as the finger's location and how far it has moved. On iOS it is a UIKit
 /// pan that only begins when the finger moves more sideways than up or down, so a vertical swipe goes to the scroll
 /// view untouched. SwiftUI's DragGesture ran alongside the scroll view and made swipes that started on a set row
 /// or a chart stutter or stall.
@@ -249,7 +249,7 @@ struct HorizontalSwipe: ViewModifier {
     let ended: () -> Void
     func body(content: Content) -> some View {
         #if os(iOS)
-        if #available(iOS 18, *) { content.gesture(SidewaysPan(begins: begins, changed: changed, ended: ended)) } else { dragGesture(content) }
+        content.gesture(SidewaysPan(begins: begins, changed: changed, ended: ended))
         #else
         dragGesture(content)
         #endif
@@ -262,7 +262,6 @@ struct HorizontalSwipe: ViewModifier {
 }
 
 #if os(iOS)
-@available(iOS 18, *)
 private struct SidewaysPan: UIGestureRecognizerRepresentable {
     let begins: ((Bool) -> Bool)?
     let changed: (CGPoint, CGSize) -> Void
