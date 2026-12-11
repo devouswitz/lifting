@@ -586,9 +586,10 @@ private struct LiftChart: View {
         guard let selectedDate else { return nil }
         return points.min { abs($0.date.timeIntervalSince(selectedDate)) < abs($1.date.timeIntervalSince(selectedDate)) }
     }
-    /// The range itself, so a lift trained twice in three months is not stretched across the chart.
+    /// The axis's length, which picks its date labels: the range, or across all of history the drawn axis, which
+    /// runs on to today however long ago the lift was last trained.
     private var span: TimeInterval {
-        range == .all ? (points.last?.date ?? .now).timeIntervalSince(points.first?.date ?? .now) : Double(range.rawValue) * 86_400
+        range == .all ? dateDomain.upperBound.timeIntervalSince(dateDomain.lowerBound) : Double(range.rawValue) * 86_400
     }
     private var dateDomain: ClosedRange<Date> {
         let end = max(Date.now, points.last?.date ?? .now)

@@ -152,7 +152,9 @@ private struct MonthPager: View {
     private var days: [Date?] {
         guard let range = calendar.range(of: .day, in: .month, for: monthStart) else { return [] }
         let offset = (calendar.component(.weekday, from: monthStart) - calendar.firstWeekday + 7) % 7
-        let dates = range.compactMap { calendar.date(byAdding: .day, value: $0 - 1, to: monthStart) }
+        // Each day's own start, the key History's days are kept by: a month whose first midnight was skipped for
+        // daylight saving starts at 1:00, and adding days to that keeps 1:00.
+        let dates = range.compactMap { calendar.date(byAdding: .day, value: $0 - 1, to: monthStart).map(calendar.startOfDay(for:)) }
         return Array(repeating: nil, count: offset) + dates.map(Optional.some)
     }
     private var weekdaySymbols: [String] {

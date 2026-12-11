@@ -155,7 +155,7 @@ struct BodyWeightEditor: View {
                 StoreErrorRow()
                 Section {
                     NumberRow("Weight (\(unit.rawValue))", value: $entry.kilograms, factor: unit.kilograms(1))
-                    DatePicker("Date", selection: $entry.date)
+                    DatePicker("Date", selection: $entry.date, in: ...Date.now)
                 }
                 if !isNew {
                     Section { Button("Delete Weigh-in", role: .destructive) { if withAnimation(.snappy(duration: 0.35), { store.perform { $0.removeBodyWeight(entry.id) } }) { deleted = true; dismiss() } } }
