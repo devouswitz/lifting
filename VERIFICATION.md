@@ -2,6 +2,28 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Release audit and fixes, build 42 for Spencer only (December 11, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`. Spencer called this the full release branch and asked for stress tests of bugs, code quality and features, the App Store paperwork, and a build for him alone.
+
+- Audit: reviewers covered persistence, sync, the engine, the workout, Apple Health, analytics, import and export, UI state, accessibility, compliance, design and code quality. Stress agents also ran scale tests (10 years of history), progression runs, simulator passes at the largest text size, and a completeness critic. A skeptic re-checked every finding against the code: 155 confirmed (2 blockers, 19 major, 134 minor) and 35 refuted. Both blockers were the paused-finish bug fixed in 49a6599.
+- Fixes: 13 branches `claude/fix-*`, one per area, each from 49a6599 in its own worktree, with core tests that fail without the fix. An adversarial reviewer read each branch's diff, and a repair pass fixed what it found. All were merged here; the conflicts in Settings export, the CSV importer (duplicate checks from one branch, speed from another), device sync, the root tab and the iPad window were merged by hand.
+- What changed for a lifter, by area (README and DESIGN describe each one):
+  - Restore and export: the real reason a backup is refused; this device's settings and Health switches kept; the Device sync warning with a count; Export Backup while the library is unreadable saves the preserved file; refused files kept as `.unreadable-<time>`; files prepared off the main thread.
+  - Sync: a restored or migrated phone takes a new identity and carries the clock on; newer-version fields kept; a lost replica resumes; renamed or deleted folders; local-date file names; a finished workout synced on leaving the app; fewer full passes.
+  - Plans: Save to Plan keeps the working weight; percentages from the plan's weight; one plan per lift done twice; progression with percentage and fixed back-offs; deloads to the plates; the exercise timer logged at Finish; MYO clusters kept whole.
+  - Entry: kilograms and a kilogram starter in metric regions; keypad sign and delete rules; the region's decimal separator; rest after skipped drops and mini-sets.
+  - Workout: unlinking out of a superset; rest and record alerts open the workout; the last tab kept; Discard asks first; Lock Screen fixes; hints for VoiceOver; Edit Setup always reachable.
+  - Apple Health: one copy and one calorie count per stretch of time; deletions retried; saved at Finish when no Watch is paired.
+  - Progress: Muscles and Cardio weekly figures over the days with history; the lift card's default measure; records in linear time; layouts at accessibility sizes; Increase Contrast.
+  - Import: no duplicates when the Program name is typed again; thousands separators; blank and duplicate columns; Windows-1252 and Mac Roman files; a 70,000-row limit (was 50,000); faster parsing.
+  - New: delete a library exercise nothing uses; add an exercise to a finished workout in History.
+  - App Store: privacy manifests for the app and LiftingCore; a Privacy Policy row linking to the hosted page; the Ko-fi row on the US storefront only; one window on iPad; Health permission text covers cardio.
+- Minimum iOS is now 18.0. The critic found that the iOS 17 gesture fallbacks open a row on a back swipe and leave rows open past their actions, and no iOS 17 runtime is installed to check a fix. iOS 18 supports every iPhone iOS 17 does. Those fallbacks are removed.
+- Left for after 1.0, with reasons in the fix reports: opening a CSV from Files, merging duplicate exercises, decoding the library off the main thread at launch (0.73 s at 10 years, behind the launch screen), whole-record last-writer-wins in sync, time-sensitive rest alerts (needs an entitlement).
+- Checks: `./scripts/check.sh` 329 test cases, 0 failures. The merged branch before the iOS 18 change: UI suite 50 passed, 0 failed. Build 42 itself (iOS 18 minimum): UI suite 50 passed, 0 failed.
+- Not checked: a real device (Health, the Live Activity, two-device sync, a restored phone's new sync identity), iOS 18 to 25, iPad after the single-window change, VoiceOver in use, the Privacy Policy link (its page is not published yet).
+
 ## Volume shares, build 41 for every tester (December 10, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`, which becomes the main line: `claude/best-pass` and `codex/torque-workout` move to it, and Build 41 goes to the Beta testers group.
