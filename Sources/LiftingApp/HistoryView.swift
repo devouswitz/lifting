@@ -111,6 +111,8 @@ struct HistoryView: View {
     private var allMonths: [HistoryMonth]?
     private var searchTexts: [String]?
     private var comparisons: [ComparisonKey: HistoryComparison] = [:]
+    /// Every workout's muscle credits, built once for all the comparisons and sliced by date for each.
+    private lazy var credits: [MuscleCredit] = data.muscleCredits()
 
     private init(_ data: TrainingData, calendar: Calendar, generation: Int) {
         self.data = data; self.calendar = calendar; self.generation = generation
@@ -169,7 +171,7 @@ struct HistoryView: View {
         let previous = HistoryPeriodStats(interval: ranges.previous, sessions: data.sessions, calendar: calendar, now: now)
         func averages(_ interval: DateInterval, workouts: Int) -> [String: Double] {
             guard workouts > 0 else { return [:] }
-            let rows = data.muscleSummary(since: interval.start, until: interval.end).filter { $0.volume > 0 }
+            let rows = credits.summary(since: interval.start, until: interval.end).filter { $0.volume > 0 }
             return Dictionary(rows.map { ($0.name, $0.volume / Double(workouts)) }, uniquingKeysWith: +)
         }
         let result = HistoryComparison(ranges: ranges, current: current, previous: previous,
@@ -396,7 +398,7 @@ struct SessionDetail: View {
             Section {
                 DatePicker("Date", selection: Binding(get: { self.session?.startedAt ?? .now }, set: { date in
                     update { $0.changeStart(to: date) }
-                }))
+                }), in: ...Date.now)
                 DurationRow(title: "Duration", seconds: Binding(get: { self.session?.duration() }, set: { value in
                     if let value { update { $0.changeDuration(to: value) } }
                 }))

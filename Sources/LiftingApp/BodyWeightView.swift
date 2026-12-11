@@ -8,6 +8,7 @@ struct BodyWeightView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
     @Environment(\.colorScheme) var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let since: Date
     @State private var editing: BodyWeightEntry?
     var body: some View {
@@ -19,12 +20,15 @@ struct BodyWeightView: View {
         VStack(alignment: .leading, spacing: 14) {
             if let latest = history.entries.last {
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline) {
+                    // At accessibility text sizes the date goes under the weight, so the weight has the card's width.
+                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+                    layout {
                         // The weight is the way in to today's weigh-in: the one logged today, or a new one.
                         let today = history.entries.last { Calendar.current.isDateInToday($0.date) }
                         Button { editing = today ?? BodyWeightEntry(date: .now, kilograms: latest.kilograms) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text("\(number(unit.display(latest.kilograms))) \(unit.rawValue)").font(.figure(28)).foregroundStyle(Color.primary).contentTransition(.numericText())
+                                    .lineLimit(1).minimumScaleFactor(0.5)
                                 Image(systemName: today == nil ? "plus.circle.fill" : "pencil.circle.fill").font(.title3).foregroundStyle(palette.action)
                             }
                             // At least 44 points to tap, taking no extra room.
@@ -34,7 +38,7 @@ struct BodyWeightView: View {
                         .accessibilityLabel(today == nil ? "Log Body Weight" : "Edit Today's Weigh-in")
                         .accessibilityValue("\(number(unit.display(latest.kilograms))) \(unit.rawValue)")
                         .accessibilityIdentifier("bodyweight.latest")
-                        Spacer()
+                        if !typeSize.isAccessibilitySize { Spacer() }
                         Text(latest.date, format: .dateTime.month(.abbreviated).day().year()).font(.subheadline).foregroundStyle(.secondary)
                     }
                     if let summary = trendSummary(trend, unit: unit) { Text(summary).font(.subheadline).foregroundStyle(.secondary).contentTransition(.numericText()) }
@@ -62,6 +66,8 @@ struct BodyWeightView: View {
                 .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { AxisGridLine().foregroundStyle(.primary.opacity(0.1)); AxisValueLabel() } }
                 .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisGridLine().foregroundStyle(.primary.opacity(0.06)); AxisValueLabel(format: axisDateFormat(span: span)) } }
                 .chartYAxisLabel(unit.rawValue, position: .topLeading)
+                // The height is fixed, so past the largest standard text size the axis labels would run into each other.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(height: 200)
                 .accessibilityLabel("Body weight: weigh-ins and 7-day average").accessibilityIdentifier("bodyweight.chart")
                 if entries.count > 1 {
@@ -149,7 +155,7 @@ struct BodyWeightEditor: View {
                 StoreErrorRow()
                 Section {
                     NumberRow("Weight (\(unit.rawValue))", value: $entry.kilograms, factor: unit.kilograms(1))
-                    DatePicker("Date", selection: $entry.date)
+                    DatePicker("Date", selection: $entry.date, in: ...Date.now)
                 }
                 if !isNew {
                     Section { Button("Delete Weigh-in", role: .destructive) { if withAnimation(.snappy(duration: 0.35), { store.perform { $0.removeBodyWeight(entry.id) } }) { deleted = true; dismiss() } } }

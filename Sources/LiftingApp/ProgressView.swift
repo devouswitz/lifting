@@ -382,7 +382,7 @@ private struct CompareCard: View {
                     HStack(spacing: 7) {
                         Circle().fill(lift.on ? color : .clear).overlay(Circle().strokeBorder(lift.on ? color : Color.secondary.opacity(0.6), lineWidth: 1.5)).frame(width: 9, height: 9)
                         Text(lift.exercise.name).font(.footnote).foregroundStyle(lift.on ? Color.primary : Color.secondary).lineLimit(1)
-                    }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).contentShape(Rectangle())
+                    }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(lift.exercise.name).accessibilityValue(lift.on ? "Shown" : "Hidden").accessibilityHint("Shows or hides this lift on the chart")
@@ -391,7 +391,7 @@ private struct CompareCard: View {
                 HStack(spacing: 7) {
                     Circle().strokeBorder(Color.secondary, lineWidth: 1.5).frame(width: 9, height: 9)
                     Text("Light day").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).accessibilityElement(children: .combine)
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).accessibilityElement(children: .combine)
             }
         }
     }
@@ -401,6 +401,7 @@ private struct CompareCard: View {
 private struct LiftCard: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.palette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
     let lift: Exercise
     /// The lifts in the menu, A to Z.
     let lifts: [Exercise]
@@ -424,13 +425,13 @@ private struct LiftCard: View {
         let points = series.points(since: range.since)
         VStack(alignment: .leading, spacing: 16) {
             if standalone {
-                HStack(alignment: .firstTextBaseline, spacing: 12) { latest(series); Spacer(minLength: 0); measureMenu }
+                figureRow(series)
                 summary(series, points: points).font(.subheadline).contentTransition(.numericText()).padding(.top, -12)
             } else {
                 liftMenu(lines: nil)
                 VStack(alignment: .leading, spacing: 4) {
                     // The measure's name sits beside the figure it names; tapping the figure moves to the next measure.
-                    HStack(alignment: .firstTextBaseline, spacing: 12) { latest(series); Spacer(minLength: 0); measureMenu }
+                    figureRow(series)
                     summary(series, points: points).font(.subheadline).contentTransition(.numericText())
                 }
             }
@@ -463,13 +464,25 @@ private struct LiftCard: View {
         .accessibilityLabel("Lift").accessibilityValue(lift.name).accessibilityIdentifier("progress.lift")
     }
 
+    /// The figure with its measure's menu beside it. At accessibility text sizes the menu goes under the figure, so
+    /// the figure has the card's width.
+    private func figureRow(_ series: LiftSeries) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
+            latest(series)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            measureMenu
+        }
+    }
+
     @ViewBuilder private var measureMenu: some View {
         let measures = history.measures(for: lift)
         let label = HStack(spacing: 4) {
             Text(measure == .estimatedMax ? "Est. 1RM" : measure.title)
             if measures.count > 1 { Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)) }
         }
-        .font(.subheadline).foregroundStyle(Color.secondary).fixedSize()
+        // Under the figure at accessibility sizes, a long name wraps rather than running past the card.
+        .font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
         if measures.count > 1 {
             Menu { Picker("Measure", selection: $measure.animatedSet()) { ForEach(measures) { Text($0.title).tag($0) } } } label: { label }
                 .compactMenu()
@@ -523,7 +536,9 @@ private struct LiftCard: View {
                 lead = Text("No change \(phrase)").foregroundStyle(Color.secondary)
             }
         } else if points.isEmpty {
-            lead = Text(series.points.last.map { "Last trained \(shortDate($0.date))" } ?? "").foregroundStyle(Color.secondary)
+            // The lift's own last workout, which the measure may have no value for.
+            let last = variantID == nil ? history.latestSession(lift.id) : history.data(for: lift.id).liftSessions(exerciseID: lift.id, variantID: variantID).last
+            lead = Text(last.map { "Last trained \(shortDate($0.date))" } ?? "").foregroundStyle(Color.secondary)
         } else {
             lead = Text(points.count == 1 ? "One session \(phrase)" : "Too few sessions to compare").foregroundStyle(Color.secondary)
         }
@@ -571,9 +586,10 @@ private struct LiftChart: View {
         guard let selectedDate else { return nil }
         return points.min { abs($0.date.timeIntervalSince(selectedDate)) < abs($1.date.timeIntervalSince(selectedDate)) }
     }
-    /// The range itself, so a lift trained twice in three months is not stretched across the chart.
+    /// The axis's length, which picks its date labels: the range, or across all of history the drawn axis, which
+    /// runs on to today however long ago the lift was last trained.
     private var span: TimeInterval {
-        range == .all ? (points.last?.date ?? .now).timeIntervalSince(points.first?.date ?? .now) : Double(range.rawValue) * 86_400
+        range == .all ? dateDomain.upperBound.timeIntervalSince(dateDomain.lowerBound) : Double(range.rawValue) * 86_400
     }
     private var dateDomain: ClosedRange<Date> {
         let end = max(Date.now, points.last?.date ?? .now)
@@ -595,7 +611,7 @@ private struct LiftChart: View {
             if points.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "chart.xyaxis.line").font(.title)
-                    Text("No sessions in this range.").font(.subheadline)
+                    Text("No logged values in this range.").font(.subheadline)
                 }
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity).frame(height: Self.height)
@@ -649,6 +665,8 @@ private struct LiftChart: View {
             }
         }
         .chartOverlay { proxy in GeometryReader { ChartScrub(proxy: proxy, geometry: $0, date: $selectedDate) } }
+        // The height is fixed, so past the largest standard text size the axis labels would run into each other.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: Self.height)
         .accessibilityLabel("\(lift.name), \(series.metric.title) by date")
     }
@@ -1387,6 +1405,8 @@ private struct ProgressLineChart: View {
                 }.allowsHitTesting(false)
             }
         }
+        // The height is fixed, so past the largest standard text size the axis labels would run into each other.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: height)
         .accessibilityLabel("\(metricTitle(metric)) by date")
     }
@@ -1525,7 +1545,8 @@ private struct ProgressStatistics: View {
     // Results are kept, so an unchanged screen is handed the same values and redraws nothing.
     private var trackCache: [TrackKey: [ProgressTrack]] = [:]
     private var seriesCache: [SeriesKey: LiftSeries] = [:]
-    private var latestCache: [UUID: LiftSession?] = [:]
+    private var measureCache: [UUID: [Metric]] = [:]
+    private var liftSessionCache: [UUID: [LiftSession]] = [:]
     private var recentCache: [Exercise]?
     private var lightCache: [LightKey: Set<UUID>] = [:]
     private var liftRecordCache: [UUID: [LiftRecord]] = [:]
@@ -1619,13 +1640,16 @@ private struct ProgressStatistics: View {
         return recent
     }
 
-    /// A lift's latest workout in scope (`TrainingData.liftSessions`).
-    func latestSession(_ exerciseID: UUID) -> LiftSession? {
-        if let cached = latestCache[exerciseID] { return cached }
-        let latest = data(for: exerciseID).liftSessions(exerciseID: exerciseID).last
-        latestCache[exerciseID] = .some(latest)
-        return latest
+    /// A lift's workouts in scope, oldest first (`TrainingData.liftSessions`).
+    func liftSessions(_ exerciseID: UUID) -> [LiftSession] {
+        if let cached = liftSessionCache[exerciseID] { return cached }
+        let sessions = data(for: exerciseID).liftSessions(exerciseID: exerciseID)
+        liftSessionCache[exerciseID] = sessions
+        return sessions
     }
+
+    /// A lift's latest workout in scope.
+    func latestSession(_ exerciseID: UUID) -> LiftSession? { liftSessions(exerciseID).last }
 
     /// The library with only the sessions that include an exercise.
     func data(for exerciseID: UUID) -> TrainingData {
@@ -1694,18 +1718,22 @@ private struct ProgressStatistics: View {
     }
 
     /// The measures a lift's card offers, those it has values for: estimated 1RM, top weight, and volume, and for a
-    /// bodyweight lift most reps in a set. A lift with none of them offers most reps.
+    /// bodyweight lift most reps in a set. A lift with none of them offers most reps. Found without building the
+    /// series, so a row builds only the one it shows.
     func measures(for lift: Exercise) -> [Metric] {
+        if let cached = measureCache[lift.id] { return cached }
         let offered: [Metric] = lift.mode == .bodyweight ? [.estimatedMax, .weight, .volume, .topReps] : [.estimatedMax, .weight, .volume, .bodyWeightRatio]
-        let logged = offered.filter { !series(lift.id, metric: $0).points.isEmpty }
-        return logged.isEmpty ? [.topReps] : logged
+        let found = data(for: lift.id).loggedMetrics(exerciseID: lift.id)
+        let logged = offered.filter(found.contains)
+        let measures = logged.isEmpty ? [Metric.topReps] : logged
+        measureCache[lift.id] = measures
+        return measures
     }
 
-    /// Estimated 1RM, or most reps in a set for a bodyweight lift done without added weight.
+    /// The measure the lift's workouts carry (`TrainingData.defaultMeasure`): estimated 1RM, or top weight for a
+    /// lift trained above 12 reps, or most reps in a set for a bodyweight lift done without added weight.
     func defaultMeasure(for lift: Exercise) -> Metric {
-        let measures = measures(for: lift)
-        let preferred: Metric = lift.mode == .bodyweight && !measures.contains(.weight) ? .topReps : .estimatedMax
-        return measures.contains(preferred) ? preferred : measures[0]
+        TrainingData.defaultMeasure(liftSessions(lift.id), mode: lift.mode, measures: measures(for: lift))
     }
 
     /// An exercise's points, across all its tracks or for one, in the unit shown.
