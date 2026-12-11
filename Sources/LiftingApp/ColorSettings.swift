@@ -9,11 +9,12 @@ import AppKit
 struct ColorSettingsView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) var scheme
+    @Environment(\.colorSchemeContrast) var contrast
     @State private var dark = false
     @State private var theme = ColorTheme()
     @State private var loaded = false
     @State private var resetting = false
-    private var palette: Palette { Palette(colors: theme, dark: dark, setTypes: store.data.customSetTypes) }
+    private var palette: Palette { Palette(colors: theme, dark: dark, increased: contrast == .increased, setTypes: store.data.customSetTypes) }
 
     var body: some View {
         ThemedForm {
@@ -66,7 +67,7 @@ struct ColorSettingsView: View {
     }
 
     private func binding(_ role: ColorRole) -> Binding<Color> {
-        Binding(get: { palette.color(role) }, set: { color in if let hex = color.hexValue { theme.set(role, dark: dark, hex: hex) } })
+        Binding(get: { palette.color(role) }, set: { color in if let hex = color.hexValue { theme.set(role, dark: dark, increased: palette.increased, hex: hex) } })
     }
 }
 

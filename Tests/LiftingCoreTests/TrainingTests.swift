@@ -1803,6 +1803,15 @@ final class TrainingTests: XCTestCase {
         XCTAssertTrue(theme.isCustomized(.warmup, dark: true))
         theme.set(.warmup, dark: true, hex: ColorRole.warmup.defaultHex(dark: true))
         XCTAssertFalse(theme.isCustomized(.warmup, dark: true))
+        // Under Increase Contrast, Settings > Colors shows the increased default, and picking it stores nothing, so the
+        // role still follows the setting when it is turned off. The standard default is then a color of the lifter's own.
+        theme.set(.action, dark: false, increased: true, hex: ColorRole.action.defaultHex(dark: false, increased: true))
+        XCTAssertFalse(theme.isCustomized(.action, dark: false))
+        XCTAssertTrue(theme.light.isEmpty)
+        XCTAssertEqual(theme.hex(.action, dark: false), ColorRole.action.defaultHex(dark: false))
+        theme.set(.action, dark: false, increased: true, hex: ColorRole.action.defaultHex(dark: false))
+        XCTAssertEqual(theme.hex(.action, dark: false, increased: true), ColorRole.action.defaultHex(dark: false))
+        theme.set(.action, dark: false, hex: nil)
         XCTAssertEqual(ColorTheme.parse("#0A84FF"), 0x0A84FF)
         XCTAssertNil(ColorTheme.parse("#12345"))
         // A sign is not a digit, though UInt32(_:radix:) would read "+FFFFF" as 0x0FFFFF.
@@ -3690,6 +3699,16 @@ final class TrainingTests: XCTestCase {
         var press = Exercise(name: "Press", muscle: "Chest"); press.secondaryMuscles = ["Triceps", " "]
         library.exercises = [press]
         XCTAssertEqual(library.musclesInUse(), ["Chest", "Triceps"])
+        // Renaming Other names the exercise whose muscle is Other, never the blank entry.
+        let neck = Exercise(name: "Neck curl", muscle: "Other")
+        library.exercises.append(neck)
+        let before = library
+        let rename = try XCTUnwrap(library.renameMuscle("Other", to: "Neck"))
+        XCTAssertEqual(library.exercise(neck.id)?.muscle, "Neck")
+        XCTAssertEqual(library.exercise(press.id)?.secondaryMuscles, ["Triceps", " "])
+        XCTAssertEqual(library.musclesInUse(), ["Chest", "Triceps", "Neck"])
+        library.undoRename(rename)
+        XCTAssertEqual(library, before)
     }
 
     func testAMuscleTakesItsOwnTargetOrNone() {
@@ -5250,6 +5269,29 @@ extension TrainingTests {
         XCTAssertTrue(data.records(inRunning: data.activeSession!) { data.liftSessions(exerciseID: $0) }.isEmpty)
     }
 
+    func testRunningBodyweightRecordsUseTheFirstWeighInBeforeAny() throws {
+        let pullUp = Exercise(name: "Pull-up", muscle: "Back", equipment: "Bodyweight", mode: .bodyweight)
+        var (data, day) = oneDayLibrary([pullUp], [Variant(exerciseID: pullUp.id, label: "Day", sets: [SetPlan(reps: 8, repCeiling: nil)])])
+        let start = Date(timeIntervalSince1970: 1_800_000_000), now = start.addingTimeInterval(7 * 86_400)
+        func log(at date: Date, reps: Int) throws {
+            try data.start(routineID: day.id, now: date)
+            let item = data.activeSession!.exercises[0]
+            data.activeSession!.exercises[0].sets[0].reps = reps
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: date.addingTimeInterval(60))
+        }
+        try log(at: start, reps: 8)
+        try data.finish(now: start.addingTimeInterval(600))
+        // The only weigh-in is dated after both workouts, so the saved one is weighed at it.
+        try data.saveBodyWeight(BodyWeightEntry(date: now.addingTimeInterval(86_400), kilograms: 80))
+        XCTAssertEqual(data.sessions[0].bodyWeight, 80)
+        // More reps at body weight beat the estimated 1RM while lifting, as they will once the workout is saved.
+        try log(at: now.addingTimeInterval(-600), reps: 10)
+        let running = data.records(inRunning: data.activeSession!, now: now) { data.liftSessions(exerciseID: $0) }
+        XCTAssertEqual(running.map(\.kind), [.estimatedMax])
+        try data.finish(now: now)
+        XCTAssertEqual(data.records(in: data.sessions.last!), running)
+    }
+
     func testSetBeforeADropHasNoRestUnlessItHasItsOwn() throws {
         let lift = Exercise(name: "Curl", equipment: "Dumbbell")
         let plan = Variant(exerciseID: lift.id, label: "Day", workingWeight: 20, restSeconds: 90,
@@ -5376,23 +5418,40 @@ extension TrainingTests {
     func testCardioAverageAMonthCountsAFirstMonthFromTheFirstRun() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
-        func day(_ month: Int, _ day: Int) -> Date { calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 10))! }
-        var data = TrainingData()
+        func day(_ month: Int, _ day: Int, hour: Int = 10) -> Date { calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))! }
         let run = Exercise(name: "Run", mode: .cardio)
-        data.exercises = [run]; data.variants = [Variant.standard(for: run, label: "Cardio")]
-        for (date, meters) in [(day(10, 20), 12_000.0), (day(11, 10), 40_000), (day(12, 3), 5000)] {
-            var item = SessionExercise(variant: data.variants[0], exercise: run)
-            item.sets[0].meters = meters; item.sets[0].completedAt = date
-            data.sessions.append(Session(name: "Run", startedAt: date, endedAt: date.addingTimeInterval(1800), exercises: [item]))
+        func history(_ runs: [(Date, Double)]) -> TrainingData {
+            var data = TrainingData()
+            data.exercises = [run]; data.variants = [Variant.standard(for: run, label: "Cardio")]
+            for (date, meters) in runs {
+                var item = SessionExercise(variant: data.variants[0], exercise: run)
+                item.sets[0].meters = meters; item.sets[0].completedAt = date
+                data.sessions.append(Session(name: "Run", startedAt: date, endedAt: date.addingTimeInterval(1800), exercises: [item]))
+            }
+            return data
         }
-        // October from the 20th is 12 of its 31 days, so its 12 km do not read as a month's worth.
+        let data = history([(day(10, 20), 12_000), (day(11, 10), 40_000), (day(12, 3), 5000)])
+        // October from the 20th is 12 of its 31 days, so its 12 km do not read as a month's worth. December, in
+        // progress, has the 9 days up to the 10th.
         let months = data.cardioBuckets(since: .distantPast, until: day(12, 10), distance: true, monthly: true, calendar: calendar)
         XCTAssertEqual(months.count, 3)
-        XCTAssertEqual(months[0].share, 12.0 / 31, accuracy: 0.0001); XCTAssertEqual(months[1].share, 1); XCTAssertEqual(months[2].share, 1)
+        XCTAssertEqual(months[0].share, 12.0 / 31, accuracy: 0.0001); XCTAssertEqual(months[1].share, 1); XCTAssertEqual(months[2].share, 9.0 / 31, accuracy: 0.0001)
         XCTAssertEqual(months.averagePerPeriod(months.map(\.volume)), 52_000 / (1 + 12.0 / 31), accuracy: 0.01)
-        // Weeks are whole from the first, and a lone period in progress is its own figure.
+        // Weeks are whole from the first.
         XCTAssertTrue(data.cardioBuckets(since: .distantPast, until: day(12, 10), distance: true, monthly: false, calendar: calendar).allSatisfy { $0.share == 1 })
-        XCTAssertEqual(Array(months.suffix(1)).averagePerPeriod([5000]), 5000)
+        // A first month still in progress counts its days so far, so the figure does not jump when it ends: a first
+        // run on Nov 20 and 10 km by the 30th are about 30 km a month that evening and 27.3 the next morning.
+        let runner = history([(day(11, 20), 4000), (day(11, 30), 6000)])
+        func average(at now: Date) -> Double {
+            let months = runner.cardioBuckets(since: .distantPast, until: now, distance: true, monthly: true, calendar: calendar)
+            return months.averagePerPeriod(months.map(\.volume))
+        }
+        XCTAssertEqual(average(at: day(11, 30, hour: 20)), 10_000 / (10.0 / 30), accuracy: 0.01)
+        XCTAssertEqual(average(at: day(12, 1, hour: 8)), 10_000 / (11.0 / 30), accuracy: 0.01)
+        // A lone week in progress is its own figure, as a week is never counted under a whole one.
+        let lone = runner.cardioBuckets(since: .distantPast, until: day(11, 21), distance: true, monthly: false, calendar: calendar)
+        XCTAssertEqual(lone.count, 1)
+        XCTAssertEqual(lone.averagePerPeriod(lone.map(\.volume)), 4000)
     }
 
     func testCardioPaceLeavesOutIntervalsWithoutADistance() throws {

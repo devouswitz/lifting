@@ -128,7 +128,7 @@ struct SetTypeEditor: View {
                             SetBadge(text: type.badge.isEmpty ? "?" : type.badge, plan: SetPlan(customTypeID: type.id)).environment(\.palette, preview)
                         }
                     }
-                    Toggle("Use the Drop and MYO color", isOn: Binding(get: { type.color == nil }, set: { type.color = $0 ? nil : ColorTheme.format(ColorRole.technique.defaultHex(dark: palette.dark)) }).animatedSet())
+                    Toggle("Use the Drop and MYO color", isOn: Binding(get: { type.color == nil }, set: { type.color = $0 ? nil : ColorTheme.format(palette.colors.hex(.technique, dark: palette.dark, increased: palette.increased)) }).animatedSet())
                     if type.color != nil {
                         ColorPicker("Color", selection: Binding(get: { type.color.flatMap(ColorTheme.parse).map { Color(hex: UInt($0)) } ?? palette.technique }, set: { type.color = $0.hexValue.map(ColorTheme.format) }), supportsOpacity: false)
                     }

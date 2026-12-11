@@ -21,16 +21,20 @@ public struct VolumeBucket: Equatable, Sendable {
     public var start: Date
     public var volume: Double
     /// The part of the period with history, a week at least: 1, but less for a first month the first workout came
-    /// partway through, so an average a month is not pulled down by the days before it.
+    /// partway through, so an average a month is not pulled down by the days before it, and for the month in
+    /// progress, up to now.
     public var share: Double = 1
 }
 
 public extension Array where Element == VolumeBucket {
     /// The average a week or month of `values`, one for each bucket: the complete periods' total over the part of
     /// them with history (`share`). The period in progress is left out; before any is complete, it is the one in
-    /// progress, counted whole.
+    /// progress over its share so far, so the figure does not jump when that period ends.
     func averagePerPeriod(_ values: [Double]) -> Double {
-        guard count > 1 else { return values.first ?? 0 }
+        guard count > 1 else {
+            let share = first?.share ?? 1
+            return share > 0 ? (values.first ?? 0) / share : 0
+        }
         let complete = indices.dropLast()
         let shares = complete.reduce(0.0) { $0 + self[$1].share }
         let total = complete.reduce(0.0) { $0 + (values.indices.contains($1) ? values[$1] : 0) }
@@ -140,7 +144,8 @@ public extension TrainingData {
 
     /// Cardio time in seconds, or distance in meters, per week (or month), from completed sets of cardio
     /// exercises. Each period is drawn whole, so the first bar is never a partial week; a first month the first
-    /// cardio came partway through has the share of it since that day. Empty periods are kept so gaps show.
+    /// cardio came partway through has the share of it since that day, and the month in progress the share up to
+    /// `until`, as the Muscles periods count their days. Empty periods are kept so gaps show.
     /// `exerciseID` limits the amounts to one exercise; the periods are the same for every exercise, so one
     /// exercise's bars stack on another's.
     func cardioBuckets(programID: UUID? = nil, since: Date, until: Date = .now, exerciseID: UUID? = nil, distance: Bool, monthly: Bool, calendar: Calendar = .current) -> [VolumeBucket] {
@@ -164,7 +169,7 @@ public extension TrainingData {
             guard let end = calendar.date(byAdding: unit, value: 1, to: start) else { break }
             let amount = cardio.filter { $0.date >= start && $0.date < end }.reduce(0) { $0 + $1.amount }
             let length = max(1, calendar.dateComponents([.day], from: start, to: end).day ?? 7)
-            let days = max(7, calendar.dateComponents([.day], from: max(start, origin), to: end).day ?? length)
+            let days = max(7, calendar.dateComponents([.day], from: max(start, origin), to: min(end, until)).day ?? length)
             buckets.append(VolumeBucket(start: start, volume: amount, share: min(1, Double(days) / Double(length))))
             start = end
         }

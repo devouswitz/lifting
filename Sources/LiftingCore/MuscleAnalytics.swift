@@ -339,12 +339,15 @@ public extension TrainingData {
         let from = MuscleGroups.clean(old), to = MuscleGroups.clean(name)
         guard !name.isEmpty, name.count <= 200, from != to else { return nil }
         func names(_ value: String?) -> Bool { value.map { MuscleGroups.clean($0) == from } ?? false }
+        // A blank secondary entry, as a file's "Triceps|" left in earlier builds, names no muscle, so renaming Other
+        // never turns it into one; a blank primary is Other.
+        func namesSecondary(_ value: String) -> Bool { !ExerciseCategory.clean(value).isEmpty && names(value) }
         func renamed(_ list: [String]?) -> [String]? {
             guard let list else { return nil }
             var seen = Set<String>()
-            return list.map { MuscleGroups.clean($0) == from ? to : $0 }.filter { seen.insert(MuscleGroups.clean($0)).inserted }
+            return list.map { namesSecondary($0) ? to : $0 }.filter { seen.insert(MuscleGroups.clean($0)).inserted }
         }
-        let named = Dictionary(exercises.filter { names($0.muscle) || ($0.secondaryMuscles ?? []).contains(where: names) }
+        let named = Dictionary(exercises.filter { names($0.muscle) || ($0.secondaryMuscles ?? []).contains(where: namesSecondary) }
             .map { ($0.id, MuscleRename.Muscles(primary: $0.muscle, secondary: $0.secondaryMuscles)) }, uniquingKeysWith: { first, _ in first })
         guard !named.isEmpty else { return nil }
         let merged = musclesInUse().contains(to)

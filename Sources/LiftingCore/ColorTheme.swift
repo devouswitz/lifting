@@ -84,8 +84,9 @@ public struct ColorTheme: Codable, Equatable, Sendable {
     public func hex(_ role: ColorRole, dark isDark: Bool, increased: Bool = false) -> UInt32 {
         (isDark ? dark : light)[role.rawValue].flatMap(Self.parse) ?? role.defaultHex(dark: isDark, increased: increased)
     }
-    public mutating func set(_ role: ColorRole, dark isDark: Bool, hex value: UInt32?) {
-        let text = value.flatMap { $0 == role.defaultHex(dark: isDark) ? nil : Self.format($0) }
+    /// Picking the default being shown, the increased-contrast one under `increased`, stores nothing.
+    public mutating func set(_ role: ColorRole, dark isDark: Bool, increased: Bool = false, hex value: UInt32?) {
+        let text = value.flatMap { $0 == role.defaultHex(dark: isDark, increased: increased) ? nil : Self.format($0) }
         if isDark { dark[role.rawValue] = text } else { light[role.rawValue] = text }
     }
     public func isCustomized(_ role: ColorRole, dark isDark: Bool) -> Bool { (isDark ? dark : light)[role.rawValue] != nil }
