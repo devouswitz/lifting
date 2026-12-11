@@ -5937,6 +5937,31 @@ extension TrainingTests {
         XCTAssertNil(try LocalRepository.restoring(replica, onto: running).activeSession)
     }
 
+    func testARestoreCountsTheWorkoutsTheNextSyncDeletesFromOtherDevices() throws {
+        var (library, _, start) = try healthLibrary()
+        func train(_ days: Double) throws {
+            try library.start(routineID: library.dayTemplates[0].id, now: start.addingTimeInterval(days * 86_400))
+            let item = library.activeSession!.exercises[0]
+            try library.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(days * 86_400 + 120))
+            try library.finish(now: start.addingTimeInterval(days * 86_400 + 4_200))
+        }
+        try train(1); try train(2)
+        let synced = library.sessions.map(\.id)
+        XCTAssertEqual(synced.count, 3)
+        var state = DeviceSyncState()
+        try state.capture(library)
+        // A workout logged since that sync never reached the other devices, so they cannot lose it.
+        try train(3)
+        // An older backup holds the first workout. On a blocked launch the library here is empty, and the workouts
+        // the other devices lose are the ones this device last synced.
+        var backup = library; backup.sessions = [library.sessions[0]]
+        XCTAssertEqual(state.sessionIDs.subtracting(backup.sessions.map(\.id)), Set(synced.dropFirst()))
+        // The next sync records exactly those deletions.
+        try state.capture(backup)
+        XCTAssertEqual(Set(state.records.filter { $0.value.payload == nil }.keys), Set(synced.dropFirst().map { "session/\($0.uuidString)" }))
+        XCTAssertEqual(state.sessionIDs, [synced[0]])
+    }
+
     func testAssistanceOnABodyweightLiftsFirstWorkingSetLeavesTheWorkingWeightAlone() throws {
         let pullup = Exercise(name: "Assisted pull-up", muscle: "Back", equipment: "Machine", mode: .bodyweight)
         // Working chosen in Weight Settings, so the sets follow an entered load.

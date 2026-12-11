@@ -223,13 +223,14 @@ struct SettingsView: View {
         }
     }
     /// What the backup holds. With Sync Between Devices on, a restore replaces the other devices' data too, and the
-    /// workouts it does not have are deleted from them.
+    /// workouts it does not have are deleted from them: the next sync records a deletion for each workout this
+    /// device last synced that the backup lacks. The sync state is read even when the library here could not be;
+    /// before the first sync there is none, and that sync deletes nothing.
     private var restoreMessage: String {
         let preview = importPreview ?? TrainingData()
         let counts = [counted(preview.sessions.count, "workout"), counted(preview.programs.count, "program"), counted(preview.routines.count, "day"), counted(preview.exercises.count, "exercise")].joined(separator: ", ")
         guard store.syncConfiguration.deviceSync else { return counts }
-        let kept = Set(preview.sessions.map(\.id))
-        let lost = store.data.sessions.filter { !kept.contains($0.id) }.count
+        let lost = (store.syncState?.sessionIDs ?? []).subtracting(preview.sessions.map(\.id)).count
         return counts + "\n\nSync Between Devices is on, so this replaces the data on your other devices too."
             + (lost > 0 ? " \(counted(lost, "workout")) not in this backup will be deleted from them." : "")
     }
