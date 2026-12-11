@@ -104,11 +104,11 @@ struct CardioProgressView: View {
         .onChange(of: savedExercise) { _, _ in selectedDate = nil }
     }
 
-    /// The average of the complete periods, and the period the figure is of. The period in progress is shown but
-    /// left out of the average. The figure starts on the latest period with any cardio, so a week off never reads as 0.
+    /// The average of the complete periods (`averagePerPeriod`), and the period the figure is of. The period in
+    /// progress is shown but left out of the average. The figure starts on the latest period with any cardio, so a
+    /// week off never reads as 0.
     private func figures(_ buckets: [VolumeBucket], values: [Double]) -> (average: Double, selected: Int) {
-        let complete = buckets.count > 1 ? Array(values.dropLast()) : values
-        let average = complete.reduce(0, +) / Double(max(complete.count, 1))
+        let average = buckets.averagePerPeriod(values)
         let selected = selectedDate.flatMap { date in buckets.lastIndex { $0.start <= date } } ?? (values.lastIndex { $0 > 0 } ?? max(buckets.count - 1, 0))
         return (average, selected)
     }
@@ -153,11 +153,10 @@ struct CardioProgressView: View {
     private func track(_ history: ProgressHistory, all: [Summary], first: Date, buckets: [VolumeBucket], values: [Double], exerciseID: UUID?, monthly: Bool) -> some View {
         let figures = figures(buckets, values: values)
         let average = figures.average, selected = figures.selected
-        let complete = buckets.count > 1 ? buckets.count - 1 : buckets.count
         let parts = all.filter { $0.meters > 0 }.sorted { $0.meters > $1.meters }.map { row in
             let amounts = history.cardioBuckets(since: first, exerciseID: row.id, distance: true, monthly: monthly).map { DistanceDisplay.value($0.volume) }
             let value = amounts.indices.contains(selected) ? amounts[selected] : 0
-            let own = amounts.prefix(complete).reduce(0, +) / Double(max(complete, 1))
+            let own = buckets.averagePerPeriod(amounts)
             return CardioTrackPart(id: row.id, name: row.exercise.name, color: progressColor(row.colorIndex, scheme: scheme), value: value,
                                    average: own, figure: amount(value), averageFigure: "\(amount(own)) a \(monthly ? "month" : "week")")
         }

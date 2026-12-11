@@ -4012,6 +4012,34 @@ final class TrainingTests: XCTestCase {
         XCTAssertNil(([credit(week: -5, "Back", sets: 2)] + credits).weeklyBefore(week(-4), days: 28, measure: sets))
     }
 
+    func testAMonthTheFirstWorkoutCamePartwayThroughCountsFromThatDay() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!; calendar.firstWeekday = 2
+        func day(_ month: Int, _ day: Int, hour: Int = 10) -> Date { calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))! }
+        func credit(_ date: Date) -> MuscleCredit {
+            MuscleCredit(date: date, sessionID: UUID(), exerciseID: UUID(), primary: "Chest", secondary: [], sets: 5, reps: 0, volume: 0)
+        }
+        let sets = MuscleMeasure.sets(includeSecondary: false), now = day(12, 10, hour: 12)
+        // Five sets on Mondays, Wednesdays, and Fridays from Friday, November 20, looked at on December 10. November
+        // counts its 11 days from the first workout, not all 30, so its 25 sets are 15.9 a week, not 5.8.
+        let credits = [day(11, 20), day(11, 23), day(11, 25), day(11, 27), day(11, 30), day(12, 2), day(12, 4), day(12, 7), day(12, 9)].map(credit)
+        let months = credits.periods(since: .distantPast, until: now, monthly: true, calendar: calendar)
+        XCTAssertEqual(months.map(\.days), [11, 9])
+        XCTAssertEqual(months.weeklyAverage(sets)["Chest"] ?? 0, 25 / (11.0 / 7), accuracy: 0.001)
+        // December, still running, is drawn at its rate so far.
+        XCTAssertEqual(months[1].weekly(sets, muscle: "Chest"), 20 / (9.0 / 7), accuracy: 0.001)
+        // A first month still running and alone is its days so far, December 2 to 10, never under a week.
+        let fresh = credits.filter { $0.date >= day(12, 1) }.periods(since: .distantPast, until: now, monthly: true, calendar: calendar)
+        XCTAssertEqual(fresh.map(\.days), [8])
+        XCTAssertEqual(fresh.weeklyAverage(sets)["Chest"] ?? 0, 20 / (8.0 / 7), accuracy: 0.001)
+        XCTAssertEqual([credit(day(12, 9))].periods(since: .distantPast, until: now, monthly: true, calendar: calendar).map(\.days), [7])
+        // A range starting partway through a month trained from its start counts that month whole.
+        let year = ([credit(day(10, 5))] + credits).periods(since: day(11, 25), until: now, monthly: true, calendar: calendar)
+        XCTAssertEqual(year.first?.start, day(11, 1, hour: 0)); XCTAssertEqual(year.first?.days, 30)
+        // Weeks are whole: a first week that began on the Friday is still a week.
+        XCTAssertEqual(credits.periods(since: .distantPast, until: now, monthly: false, calendar: calendar).first?.days, 7)
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")
@@ -5186,6 +5214,28 @@ extension TrainingTests {
             XCTAssertEqual(all.first?.start, Calendar.current.dateInterval(of: monthly ? .month : .weekOfYear, for: start)?.start)
             XCTAssertEqual(rows.reduce(0) { $0 + $1.volume }, 2000)
         }
+    }
+
+    func testCardioAverageAMonthCountsAFirstMonthFromTheFirstRun() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func day(_ month: Int, _ day: Int) -> Date { calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 10))! }
+        var data = TrainingData()
+        let run = Exercise(name: "Run", mode: .cardio)
+        data.exercises = [run]; data.variants = [Variant.standard(for: run, label: "Cardio")]
+        for (date, meters) in [(day(10, 20), 12_000.0), (day(11, 10), 40_000), (day(12, 3), 5000)] {
+            var item = SessionExercise(variant: data.variants[0], exercise: run)
+            item.sets[0].meters = meters; item.sets[0].completedAt = date
+            data.sessions.append(Session(name: "Run", startedAt: date, endedAt: date.addingTimeInterval(1800), exercises: [item]))
+        }
+        // October from the 20th is 12 of its 31 days, so its 12 km do not read as a month's worth.
+        let months = data.cardioBuckets(since: .distantPast, until: day(12, 10), distance: true, monthly: true, calendar: calendar)
+        XCTAssertEqual(months.count, 3)
+        XCTAssertEqual(months[0].share, 12.0 / 31, accuracy: 0.0001); XCTAssertEqual(months[1].share, 1); XCTAssertEqual(months[2].share, 1)
+        XCTAssertEqual(months.averagePerPeriod(months.map(\.volume)), 52_000 / (1 + 12.0 / 31), accuracy: 0.01)
+        // Weeks are whole from the first, and a lone period in progress is its own figure.
+        XCTAssertTrue(data.cardioBuckets(since: .distantPast, until: day(12, 10), distance: true, monthly: false, calendar: calendar).allSatisfy { $0.share == 1 })
+        XCTAssertEqual(Array(months.suffix(1)).averagePerPeriod([5000]), 5000)
     }
 
     func testCardioPaceLeavesOutIntervalsWithoutADistance() throws {

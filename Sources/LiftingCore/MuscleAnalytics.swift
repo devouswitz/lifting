@@ -275,7 +275,8 @@ public enum MuscleSelection: Equatable, Sendable {
 public struct MusclePeriod: Equatable, Sendable {
     public var start: Date
     public var end: Date
-    /// Length of the whole period.
+    /// The days of the period with history, a week at least: its whole length, but for a first month from the
+    /// first workout's day and for the one in progress up to now.
     public var days: Int
     /// The week or month still running: drawn, never averaged.
     public var inProgress: Bool
@@ -291,7 +292,7 @@ public struct MusclePeriod: Equatable, Sendable {
 
 public extension Array where Element == MusclePeriod {
     /// The periods every "a week" figure is the mean of: each complete one, so the week or month in progress is
-    /// left out and a week off counts as zero. Before any is complete, the one in progress, counted whole.
+    /// left out and a week off counts as zero. Before any is complete, the one in progress, over its days so far.
     var averaged: [MusclePeriod] {
         let complete = filter { !$0.inProgress }
         return complete.isEmpty ? self : complete
@@ -508,10 +509,12 @@ public extension Array where Element == MuscleCredit {
     }
 
     /// The Muscles chart: calendar weeks, or months when `monthly`, as `buckets` lays them out (from the one holding
-    /// `since` or the first credit, whichever is later, each counted whole, empty ones kept), with every muscle's
-    /// sets and volume in each. The one holding `until` is in progress.
+    /// `since` or the first credit, whichever is later, empty ones kept), with every muscle's sets and volume in
+    /// each. The one holding `until` is in progress. Each counts its days with history, never under a week: a month
+    /// the first workout came partway through counts from that day, and the one in progress up to `until`.
     func periods(since: Date, until: Date, monthly: Bool, calendar: Calendar) -> [MusclePeriod] {
         let first = Swift.max(since, self.first?.date ?? until)
+        let origin = calendar.startOfDay(for: self.first?.date ?? until)
         let unit: Calendar.Component = monthly ? .month : .weekOfYear
         guard var start = calendar.dateInterval(of: unit, for: first)?.start else { return [] }
         var periods: [MusclePeriod] = []
@@ -523,8 +526,8 @@ public extension Array where Element == MuscleCredit {
                 muscles[credit.primary, default: MuscleAmount()].volume += credit.volume
                 for name in credit.secondary { muscles[name, default: MuscleAmount()].secondary += credit.sets }
             }
-            periods.append(MusclePeriod(start: start, end: end, days: calendar.dateComponents([.day], from: start, to: end).day ?? 7,
-                                        inProgress: end > until, muscles: muscles))
+            let days = calendar.dateComponents([.day], from: Swift.max(start, origin), to: Swift.min(end, until)).day ?? 7
+            periods.append(MusclePeriod(start: start, end: end, days: Swift.max(7, days), inProgress: end > until, muscles: muscles))
             start = end
         }
         return periods
