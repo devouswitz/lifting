@@ -5831,4 +5831,33 @@ extension TrainingTests {
             XCTAssertNoThrow(try LocalRepository.decode(LocalRepository.encode(data)))
         }
     }
+
+    func testAssistanceOnABodyweightLiftsFirstWorkingSetLeavesTheWorkingWeightAlone() throws {
+        let pullup = Exercise(name: "Assisted pull-up", muscle: "Back", equipment: "Machine", mode: .bodyweight)
+        // Working chosen in Weight Settings, so the sets follow an entered load.
+        let plan = Variant(exerciseID: pullup.id, label: "Day", sets: [SetPlan(), SetPlan(), SetPlan()])
+        var (data, day) = oneDayLibrary([pullup], [plan])
+        // Entered in the day editor.
+        var edited = plan
+        edited.setWeight(-20, for: plan.sets[0].id)
+        XCTAssertEqual(edited.sets[0].weightOverride, -20)
+        XCTAssertEqual(edited.workingWeight, 0)
+        // Logged in a workout and saved to the day, then the rest changed in the day editor, which saves the plan
+        // through AppStore.saveVariant: the working weight follows the first set unless it is assistance.
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(-20, exerciseID: item.id, setID: item.sets[0].id)
+        try data.saveSessionPlan(item.id)
+        var saved = try XCTUnwrap(data.variant(plan.id))
+        XCTAssertEqual(saved.sets[0].weightOverride, -20)
+        saved.restSeconds = 120
+        saved.followFirstWorkingSet()
+        XCTAssertEqual(saved.workingWeight, 0)
+        data.variants[0] = saved
+        XCTAssertNoThrow(try data.validated())
+        // Added weight still becomes the working weight.
+        saved.sets[0].weightOverride = 10
+        saved.followFirstWorkingSet()
+        XCTAssertEqual(saved.workingWeight, 10)
+    }
 }

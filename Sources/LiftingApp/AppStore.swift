@@ -472,7 +472,7 @@ final class AppStore: ObservableObject {
     }
     @discardableResult func saveVariant(_ variant: Variant) -> Bool {
         var variant = variant
-        if let first = variant.sets.first(where: { $0.kind != .warmup && $0.load == .working }), let weight = first.weightOverride { variant.workingWeight = weight }
+        variant.followFirstWorkingSet()
         return perform { d in
             if let i = d.variants.firstIndex(where: { $0.id == variant.id }) { d.variants[i] = variant }
             else { d.variants.append(variant) }
