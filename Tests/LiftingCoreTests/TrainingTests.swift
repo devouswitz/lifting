@@ -586,14 +586,37 @@ final class TrainingTests: XCTestCase {
         var data = TrainingData.starter(), state = DeviceSyncState()
         try state.capture(data)
         var remote = state
-        let key = "exercise/\(data.exercises[0].id.uuidString)"
-        remote.clock += 1; remote.records[key]!.payload = nil; remote.records[key]!.revision.counter = remote.clock
+        // A plan of an exercise no device has.
+        var broken = data.variants[0]; broken.exerciseID = UUID()
+        remote.clock += 1
+        remote.records["variant/\(broken.id.uuidString)"] = SyncRecord(revision: SyncRevision(counter: remote.clock, device: remote.deviceID), payload: try JSONEncoder().encode(broken))
         let before = state
         XCTAssertThrowsError(try state.merge([remote], into: data))
         XCTAssertEqual(state, before)
         try data.start(routineID: data.dayTemplates[0].id)
         var same = before; let restored = try same.merge([before], into: data)
         XCTAssertEqual(restored.activeSession?.id, data.activeSession?.id)
+    }
+
+    func testSyncKeepsAnExerciseOneDeviceDeletedWhileAnotherPutItToUse() throws {
+        var a = TrainingData.starter(), b = a
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(a); b = try right.merge([left], into: b)
+        let press = a.exercises.first { $0.name == "Seated dumbbell press" }!, curl = a.exercises.first { $0.name == "Dumbbell curl" }!
+        let template = a.dayTemplates[0].id
+        // One device deletes two unused exercises while the other puts one of them in a saved day.
+        try a.deleteExercise(press.id); try a.deleteExercise(curl.id); try left.capture(a)
+        try b.addExercises([press.id], to: template); try right.capture(b)
+        b = try right.merge([left], into: b)
+        XCTAssertNotNil(b.exercise(press.id))
+        XCTAssertNil(b.exercise(curl.id))
+        // Its next capture gives the one in use back to the device that deleted it.
+        try right.capture(b)
+        a = try left.merge([right], into: a)
+        XCTAssertNotNil(a.exercise(press.id))
+        XCTAssertNil(a.exercise(curl.id))
+        XCTAssertEqual(a.routine(template)?.slots, b.routine(template)?.slots)
+        XCTAssertEqual(Set(a.exercises.map(\.id)), Set(b.exercises.map(\.id)))
     }
 
     func testRepRangesCanBeCompletedWithoutInventingAnActualCount() throws {

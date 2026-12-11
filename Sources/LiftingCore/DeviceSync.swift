@@ -101,6 +101,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
             guard key == "import/\(value.sourceVariantID.uuidString)" else { throw TrainingError.invalid("Sync import identity mismatch.") }; return value
         }
         if result.activeProgramID.flatMap(result.program) == nil { result.activeProgramID = result.programs.first?.id }
+        result.keepDeletedInUse(from: local)
         result.refreshSessionBodyWeights()
         result.separateSharedPlans()
         result.settleConcurrentEdits()
@@ -143,6 +144,19 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
 }
 
 extension TrainingData {
+    /// An exercise one device deleted while another put it in a day or a workout stays on the device that used it:
+    /// the exercise, and any plan of it in use, come back from `local`. That device's next capture writes them
+    /// again, newer than the deletion, so the device that deleted them gets them back from it.
+    mutating func keepDeletedInUse(from local: TrainingData) {
+        let items = (sessions + [activeSession].compactMap { $0 }).flatMap(\.exercises)
+        let plans = Set(variants.map(\.id))
+        let usedPlans = Set(routines.flatMap(\.slots).map(\.variantID) + items.map(\.variantID) + historyImports.map(\.variantID) + variants.compactMap(\.substitutionSourceID))
+        variants += local.variants.filter { usedPlans.contains($0.id) && !plans.contains($0.id) }
+        let library = Set(exercises.map(\.id))
+        let usedExercises = Set(variants.map(\.exerciseID) + items.map(\.exerciseID) + historyImports.map(\.exerciseID))
+        exercises += local.exercises.filter { usedExercises.contains($0.id) && !library.contains($0.id) }
+    }
+
     /// Two devices can each make a valid edit that the other's contradicts: one deletes a program's day while the
     /// other finishes that program's workout, or both create a set type with the same name. A merge settles these
     /// the same way on every device, so sync never stops over them.
