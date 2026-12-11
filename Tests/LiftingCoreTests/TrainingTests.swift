@@ -3526,6 +3526,25 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual([LoggedSet]().countedSets(.half), 0)
     }
 
+    func testOncePerClusterCountsAClusterWhoseTopSetWasSkipped() throws {
+        var data = TrainingData.starter(); let day = data.dayTemplates[0]
+        try data.start(routineID: day.id)
+        var session = data.activeSession!; session.endedAt = session.startedAt
+        session.exercises = [session.exercises[0]]
+        // A top set and its drop, then a second top set skipped with its drop done.
+        let template = session.exercises[0].sets[0]
+        session.exercises[0].sets = [(SetKind.working, true), (.drop, true), (.working, false), (.drop, true)].map { kind, done in
+            var set = template; set.id = UUID(); set.plan.id = UUID(); set.plan.kind = kind
+            set.completedAt = done ? session.startedAt : nil; set.skipped = done ? nil : true; set.weight = 100; set.reps = 5
+            return set
+        }
+        data.sessions = [session]; data.activeSession = nil
+        let sets = session.exercises[0].sets
+        XCTAssertEqual(sets.countedSets(.each), 3); XCTAssertEqual(sets.countedSets(.half), 2); XCTAssertEqual(sets.countedSets(.cluster), 2)
+        data.settings.clusterSets = .cluster
+        XCTAssertEqual(data.muscleCredits().first?.sets, 2)
+    }
+
     func testRenamingAMuscleRelabelsItEverywhereAndMergingJoinsTwo() throws {
         var data = TrainingData()
         var raise = Exercise(name: "Lateral raise", muscle: "Delts"); raise.secondaryMuscles = ["Traps"]
@@ -3574,6 +3593,78 @@ final class TrainingTests: XCTestCase {
         XCTAssertNil(data.renameMuscle("Delts", to: "delts"))
         XCTAssertNil(data.renameMuscle("Delts", to: "  "))
         XCTAssertNil(data.renameMuscle("Calves", to: "Lower legs"))
+    }
+
+    func testStress_muscles_renameCollapsesInternalSpacesSoItMergesWithTheSameMuscle() throws {
+        var data = TrainingData()
+        let raise = Exercise(name: "Lateral raise", muscle: "Delts"), cable = Exercise(name: "Cable raise", muscle: "Side Delts")
+        data.exercises = [raise, cable]
+        // Two spaces typed or pasted name the muscle already in use, so the two become one row.
+        let rename = try XCTUnwrap(data.renameMuscle("Delts", to: "side  delts"))
+        XCTAssertTrue(rename.merged)
+        XCTAssertEqual(data.exercise(raise.id)?.muscle, "Side Delts")
+        XCTAssertEqual(data.musclesInUse(), ["Side Delts"])
+        // A name saved with a run of spaces reads as the same muscle.
+        data.exercises[1].muscle = "Side \t Delts"
+        XCTAssertEqual(data.musclesInUse(), ["Side Delts"])
+        XCTAssertEqual(MuscleGroups.clean("  rear   delts "), "Rear Delts")
+    }
+
+    func testStress_muscles_undoKeepsAnExercisePrimaryMuscleChangedAfterTheRename() throws {
+        var data = TrainingData()
+        let raise = Exercise(name: "Lateral raise", muscle: "Delts")
+        var press = Exercise(name: "Overhead press", muscle: "Delts"); press.secondaryMuscles = ["Triceps"]
+        var row = Exercise(name: "Upright row", muscle: "Traps"); row.secondaryMuscles = ["Delts", "Biceps"]
+        data.exercises = [raise, press, row]
+        let rename = try XCTUnwrap(data.renameMuscle("Delts", to: "Side Delts"))
+        // With the pill still up, the press is given Chest and the row's secondary muscles are edited.
+        data.exercises[1].muscle = "Chest"
+        data.exercises[2].secondaryMuscles = ["Side Delts", "Forearms"]
+        data.undoRename(rename)
+        XCTAssertEqual(data.exercise(press.id)?.muscle, "Chest")
+        XCTAssertEqual(data.exercise(press.id)?.secondaryMuscles, ["Triceps"])
+        XCTAssertEqual(data.exercise(row.id)?.secondaryMuscles, ["Side Delts", "Forearms"])
+        XCTAssertEqual(data.exercise(row.id)?.muscle, "Traps")
+        // What was left as the rename made it goes back.
+        XCTAssertEqual(data.exercise(raise.id)?.muscle, "Delts")
+    }
+
+    func testStress_muscles_undoLeavesAnUnrelatedMuscleTargetAlone() throws {
+        var data = TrainingData()
+        data.exercises = [Exercise(name: "Lateral raise", muscle: "Delts"), Exercise(name: "Pulldown", muscle: "Lats")]
+        data.settings.setMuscleTarget(MuscleTarget(low: 6, high: 12), for: "Delts")
+        data.moveMuscle("Delts", to: "Arms")
+        let rename = try XCTUnwrap(data.renameMuscle("Delts", to: "Side Delts"))
+        // Lats is given a target and moved while the pill is up; Undo puts Delts back and leaves Lats as set.
+        data.settings.setMuscleTarget(MuscleTarget(low: 8, high: 16), for: "Lats")
+        data.moveMuscle("Lats", to: "Shoulders")
+        data.undoRename(rename)
+        XCTAssertEqual(data.settings.muscleTarget(for: "Lats"), MuscleTarget(low: 8, high: 16))
+        XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Lats"), "Shoulders")
+        XCTAssertEqual(data.settings.muscleTarget(for: "Delts"), MuscleTarget(low: 6, high: 12))
+        XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Delts"), "Arms")
+        XCTAssertNil(data.settings.muscleTarget(for: "Side Delts"))
+        XCTAssertFalse(data.settings.muscleAreaMap.isMoved("Side Delts"))
+    }
+
+    func testABlankSecondaryMuscleNamesNoMuscle() throws {
+        // A file's "Triceps|" or "Triceps||Biceps" leaves blank entries: import drops them and trims the rest.
+        var data = TrainingData.starter(); let day = data.dayTemplates[0]
+        let exerciseID = data.variant(day.slots[0].variantID)!.exerciseID
+        let e = data.exercises.firstIndex { $0.id == exerciseID }!
+        data.exercises[e].secondaryMuscles = ["Triceps", "", " Biceps "]
+        XCTAssertEqual(try RoutineCSV.decode(RoutineCSV.export(data, dayID: day.id)).content.exercise(exerciseID)?.secondaryMuscles, ["Triceps", "Biceps"])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.finish()
+        XCTAssertEqual(try HistoryCSV.decode(HistoryCSV.export(data)).content.sessions[0].exercises[0].secondaryMuscles, ["Triceps", "Biceps"])
+        // One already saved is no muscle, rather than half a set of Other.
+        XCTAssertEqual(data.muscles(of: data.sessions[0].exercises[0]).secondary, ["Triceps", "Biceps"])
+        var library = TrainingData()
+        var press = Exercise(name: "Press", muscle: "Chest"); press.secondaryMuscles = ["Triceps", " "]
+        library.exercises = [press]
+        XCTAssertEqual(library.musclesInUse(), ["Chest", "Triceps"])
     }
 
     func testAMuscleTakesItsOwnTargetOrNone() {
@@ -3862,7 +3953,7 @@ final class TrainingTests: XCTestCase {
             ("Adductors", "Legs"), ("Abductors", "Legs"), ("Hip flexors", "Legs"), ("Legs", "Legs"),
             ("Chest", "Chest"), ("Upper chest", "Chest"), ("Pecs", "Chest"),
             ("Shoulders", "Shoulders"), ("Rear delts", "Shoulders"), ("Lateral delts", "Shoulders"),
-            ("Back", "Back"), ("Lats", "Back"), ("Lower back", "Back"), ("Traps", "Back"),
+            ("Back", "Back"), ("Lats", "Back"), ("Latissimus dorsi", "Back"), ("Lower back", "Back"), ("Traps", "Back"),
             ("Core", "Core"), ("Abs", "Core"), ("Obliques", "Core"),
             ("Full Body", "Other"), ("Cardio", "Other"), ("Other", "Other")]
         for (muscle, area) in expected { XCTAssertEqual(MuscleGroups.area(of: muscle), area) }
