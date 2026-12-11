@@ -36,17 +36,18 @@ public struct PlateSet: Equatable, Sendable {
         return Loading(plates: side.plates.map { Double($0) / Self.scale }, short: max(0, total - made))
     }
 
-    /// Weights are worked in hundredths of the unit, so 1.25 and 2.5 add up exactly.
-    private static let scale = 100.0
+    /// Weights are worked in thousandths of the unit, so 1.25 and 2.5, and plates as small as 0.625 or 0.125,
+    /// add up exactly.
+    private static let scale = 1000.0
 
-    /// The heaviest per-side load up to the target, in hundredths, with its plates. Of the ways to make it, the one
+    /// The heaviest per-side load up to the target, in thousandths, with its plates. Of the ways to make it, the one
     /// with the heaviest plates first, as a lifter loads a bar: 45 + 10 + 5 rather than 35 + 25.
     private func bestSide(_ kilograms: Double) -> (load: Int, plates: [Int])? {
         let total = unit.display(kilograms), barWeight = unit.display(bar)
         guard total.isFinite, barWeight.isFinite, total >= barWeight - 0.005 else { return nil }
         let sizes = Array(Set(plates.filter { $0.isFinite && $0 > 0 }.map { Int(($0 * Self.scale).rounded()) }.filter { $0 > 0 })).sorted(by: >)
-        // A little allowance, so a pound weight stored in kilograms still reaches the plates that make it.
-        let target = Int(((total - barWeight) / 2 * Self.scale + 0.5).rounded(.down))
+        // A little allowance, half a hundredth, so a pound weight stored in kilograms still reaches the plates that make it.
+        let target = Int(((total - barWeight) / 2 * Self.scale + Self.scale / 200).rounded(.down))
         guard target > 0, !sizes.isEmpty else { return (0, []) }
         // Every per-side load is a multiple of the sizes' common divisor, so the table counts in those steps.
         let step = sizes.reduce(0) { gcd($0, $1) }

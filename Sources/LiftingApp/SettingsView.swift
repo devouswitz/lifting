@@ -300,7 +300,11 @@ struct PlateCalculatorView: View {
     @State private var target = 135.0
     var unit: WeightUnit { exerciseUnit ?? store.data.settings.unit }
     private var bar: Double { store.data.settings.bar(in: unit) }
-    var result: (plates: [Double], remainder: Double) { PlateCalculator.plates(total: target, bar: unit.display(bar), available: store.data.settings.plates(in: unit)) }
+    /// The plates the keypad's plates line shows for the same weight, and what they leave out.
+    var result: (plates: [Double], remainder: Double) {
+        guard let loading = PlateSet(bar: bar, plates: store.data.settings.plates(in: unit), unit: unit).loading(unit.kilograms(target)) else { return ([], 0) }
+        return (loading.plates, loading.short)
+    }
     var body: some View {
         ThemedForm {
             Section {

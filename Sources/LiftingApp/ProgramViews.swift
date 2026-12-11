@@ -111,7 +111,7 @@ struct ExerciseLibraryView: View {
         }
         .sheet(item: $editing) { exercise in
             ExerciseEditor(initialExercise: exercise) { value in
-                store.perform { data in if let index = data.exercises.firstIndex(where: { $0.id == value.id }) { data.exercises[index] = value } }
+                store.perform { data in data.updateExercise(value) }
             }.environmentObject(store).sheetSize()
         }
     }

@@ -18,11 +18,12 @@ public extension TrainingData {
 
     /// A plan for an exercise new to a day. It starts as a copy of the plan the exercise was last done with,
     /// so set types, targets, loads and rests carry over; an exercise never planned starts from the standard plan.
+    /// The other day's pinned note stays with that day.
     func newVariant(for exercise: Exercise, label: String) -> Variant {
         let lastDone = sessions.filter { $0.skipped != true }.sorted { $0.startedAt > $1.startedAt }.lazy.flatMap(\.exercises)
             .first { $0.exerciseID == exercise.id && $0.mode == exercise.mode }.flatMap { variant($0.variantID) }
         guard var plan = lastDone ?? variants.last(where: { $0.exerciseID == exercise.id }) else { return .standard(for: exercise, label: label, unit: settings.unit) }
-        plan.id = UUID(); plan.label = label; plan.substitutionSourceID = nil; plan.progression.failures = 0
+        plan.id = UUID(); plan.label = label; plan.substitutionSourceID = nil; plan.progression.failures = 0; plan.notes = ""
         plan.sets = plan.sets.map { set in var copy = set; copy.id = UUID(); return copy }
         return plan
     }
@@ -87,8 +88,9 @@ public extension TrainingData {
             let loadChanged = previous.plan.load != plan.load || previous.plan.weightOverride != plan.weightOverride
                 || previous.plan.fixedWeight != plan.fixedWeight || previous.plan.percent != plan.percent
             if loadChanged {
+                // With no working set before it, a set's percentage is of the plan's working weight, as the plan reads it.
                 let base = plan.kind == .warmup ? item.workingLoad(fallback: variant.workingWeight)
-                    : item.sets.prefix(s).last(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.weight ?? item.workingLoad(fallback: variant.workingWeight)
+                    : item.sets.prefix(s).last(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.weight ?? variant.workingWeight
                 let weight = plan.resolvedWeight(working: base, increment: item.roundingIncrement ?? variant.rounding, plates: plateSet(for: item.exerciseID))
                 try setLoggedWeight(weight, exerciseID: exerciseID, setID: setID)
                 activeSession!.exercises[e].sets[s].weightIsEdited = plan.load == .working ? plan.weightOverride != nil : false
@@ -350,6 +352,29 @@ public extension TrainingData {
         guard let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
         let setup = text.trimmingCharacters(in: .whitespacesAndNewlines)
         exercises[index].setup = setup.isEmpty ? nil : String(setup.prefix(500))
+    }
+
+    /// Saves an edit to an exercise in the library. A change of type gives its plans the loads the new type reads, as
+    /// a swap does: a bodyweight set's weight is the added or assisted load, so working weights and percentages
+    /// become bodyweight only, and a strength set with no weight follows the working weight, a warm-up a percentage
+    /// of it. Fixed loads stay, and a change to cardio, which carries no load, leaves the plans as they are.
+    mutating func updateExercise(_ value: Exercise) {
+        guard let index = exercises.firstIndex(where: { $0.id == value.id }) else { return }
+        let old = exercises[index].mode
+        exercises[index] = value
+        guard value.mode != old, value.mode != .cardio else { return }
+        for v in variants.indices where variants[v].exerciseID == value.id {
+            for s in variants[v].sets.indices {
+                switch (value.mode, variants[v].sets[s].load) {
+                case (.bodyweight, .working), (.bodyweight, .percent):
+                    variants[v].sets[s].load = .none; variants[v].sets[s].weightOverride = nil; variants[v].sets[s].fixedWeight = 0
+                case (.strength, .none):
+                    variants[v].sets[s].load = variants[v].sets[s].kind == .warmup ? .percent : .working
+                default:
+                    continue
+                }
+            }
+        }
     }
 }
 

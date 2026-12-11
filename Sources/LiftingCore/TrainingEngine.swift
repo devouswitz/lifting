@@ -52,21 +52,7 @@ public extension TrainingData {
     /// Unchecking the mini-set whose miss ended a cluster puts back the mini-sets the miss removed,
     /// so a mistyped count can be corrected and logged again. A cluster that ran its course stays as it is.
     private mutating func resumeMyoCluster(exercise e: Int, set s: Int) {
-        let sets = activeSession!.exercises[e].sets
-        let key = sets[s].id.uuidString
-        guard let missing = activeSession!.exercises[e].removedMiniSets?[key] else { return }
-        activeSession!.exercises[e].removedMiniSets![key] = nil
-        if activeSession!.exercises[e].removedMiniSets!.isEmpty { activeSession!.exercises[e].removedMiniSets = nil }
-        guard missing > 0, let start = sets.prefix(s).lastIndex(where: { $0.plan.kind != .myoMini }), sets[start].plan.kind == .myoActivation else { return }
-        let rest = sets[start].plan.restSeconds
-        activeSession!.exercises[e].sets[s].plan.restSeconds = rest
-        let added = (0..<missing).map { index -> LoggedSet in
-            var set = sets[s]
-            set.id = UUID(); set.plan.id = UUID(); set.completedAt = nil; set.skipped = nil; set.reps = set.plan.initialReps
-            set.plan.restSeconds = index == missing - 1 ? nil : rest
-            return set
-        }
-        activeSession!.exercises[e].sets.insert(contentsOf: added, at: s + 1)
+        activeSession!.exercises[e].restoreMiniSets(removedBy: activeSession!.exercises[e].sets[s].id)
     }
 
     /// When an exercise's first set is logged, it moves up to follow the exercises already worked on,
@@ -107,6 +93,15 @@ public extension TrainingData {
         session.endedAt = max(now, session.startedAt)
         for index in session.exercises.indices {
             session.exercises[index].removedMiniSets = nil
+            // A timer still running or holding time is logged as Log time logs it, into the first set still to do,
+            // stopped at the finish.
+            let item = session.exercises[index]
+            let elapsed = item.timerElapsed + (item.timerStartedAt.map { max(0, session.endedAt!.timeIntervalSince($0)) } ?? 0)
+            if elapsed > 0, let s = item.sets.firstIndex(where: \.isPending) {
+                session.exercises[index].sets[s].seconds = elapsed
+                session.exercises[index].sets[s].completedAt = session.endedAt
+            }
+            session.exercises[index].timerStartedAt = nil; session.exercises[index].timerElapsed = 0
             // A set still unchecked was not done: it is saved as skipped, so History shows one look for both.
             for s in session.exercises[index].sets.indices where session.exercises[index].sets[s].completedAt == nil { session.exercises[index].sets[s].skipped = true }
         }
@@ -116,12 +111,16 @@ public extension TrainingData {
         var progressed = Set<UUID>()
         for variantID in eligible.map(\.variantID).reduce(into: [UUID](), { if !$0.contains($1) { $0.append($1) } }) {
             guard let v = variants.firstIndex(where: { $0.id == variantID }), variants[v].progression.mode != .manual else { continue }
-            let reference = variants[v].referenceWeight
+            let reference = variants[v].workingSetWeight
             let all = eligible.filter { $0.variantID == variantID }.flatMap(\.sets)
-            let sets = all.filter { $0.plan.kind == .working || $0.plan.kind == .failure }
+            // Only sets planned at the working weight are judged, each against its own planned weight, so a set held
+            // at a weight of its own does not stop the plan. Percentage and fixed sets, such as back-offs, have to be
+            // done, but their weights and counts do not decide; a plan of percentages alone is not judged.
+            let sets = all.filter { ($0.plan.kind == .working || $0.plan.kind == .failure) && $0.plan.load == .working }
+            let planned = Dictionary(zip(variants[v].sets.map(\.id), variants[v].resolvedWeights), uniquingKeysWith: { first, _ in first })
             guard !sets.isEmpty, all.filter({ $0.plan.kind != .warmup }).allSatisfy({ $0.completedAt != nil }),
-                  sets.allSatisfy({ ($0.reps != nil || $0.plan.amrap) && $0.weight != nil && $0.plan.load == .working }),
-                  sets.allSatisfy({ sameWeight($0.weight ?? 0, reference) }) else { continue }
+                  sets.allSatisfy({ ($0.reps != nil || $0.plan.amrap) && $0.weight != nil }),
+                  sets.allSatisfy({ sameWeight($0.weight ?? 0, planned[$0.plan.id].flatMap { $0 } ?? $0.plan.weightOverride ?? reference) }) else { continue }
             let mode = variants[v].progression.mode
             func target(_ plan: SetPlan) -> Int { mode == .double ? (plan.repCeiling ?? plan.reps ?? 1) : (plan.reps ?? 1) }
             // AMRAP sets count as done when completed; a logged count only has to reach the goal.
@@ -138,17 +137,25 @@ public extension TrainingData {
                 else { variants[v].progression.failures = 0 }
                 let limit = variants[v].progression.deloadAfter
                 if limit > 0 && variants[v].progression.failures >= limit {
-                    variants[v].progressWeight(to: roundDown(reference * (1 - variants[v].progression.deloadPercent / 100), to: variants[v].rounding))
+                    // A deload rounds as a percentage does, down to the plates on a bar, and never takes the load
+                    // away: when one step is already the lightest it goes, the plan stays where it is.
+                    var deloaded = roundDown(reference * (1 - variants[v].progression.deloadPercent / 100), to: variants[v].rounding)
+                    if deloaded > 0, let plates = plateSet(for: variants[v].exerciseID), plates.loading(deloaded) != nil { deloaded = plates.loadable(atMost: deloaded) }
+                    variants[v].progressWeight(to: deloaded > 0 || reference <= 0 ? deloaded : reference)
                     variants[v].progression.failures = 0
                     progressed.insert(variantID)
                 }
             }
         }
         // Progression judges only sets done at the planned weight and leaves the rest alone. Every other plan takes
-        // the weights lifted today, set by set, so the next workout starts as the Previous column reads.
-        for item in session.exercises where !progressed.contains(item.variantID) {
+        // the weights lifted today, set by set, so the next workout starts as the Previous column reads. A plan done
+        // twice takes them once, from the day's own copy, or from the first copy done when that one was not.
+        var taken = progressed
+        for item in session.exercises.filter({ $0.slotID != nil }) + session.exercises.filter({ $0.slotID == nil })
+        where !taken.contains(item.variantID) && item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
             guard let v = variants.firstIndex(where: { $0.id == item.variantID }) else { continue }
             variants[v].takeWeightsLifted(in: item)
+            taken.insert(item.variantID)
         }
         session.bodyWeight = bodyWeight(at: session.endedAt!)
         sessions.append(session)
@@ -244,7 +251,8 @@ public extension TrainingData {
             guard !sets.isEmpty else { return nil }
             let values: [Double]
             switch metric {
-            case .weight: values = sets.compactMap(\.weight)
+            // A top weight needs a rep, as records do: a missed attempt or a set without a count is not one.
+            case .weight: values = sets.filter { ($0.reps ?? 0) >= 1 }.compactMap(\.weight)
             case .volume: values = completed.compactMap { s in guard let w = s.load, let reps = s.set.reps else { return nil }; return w * Double(reps) }
             // Estimates and most reps leave out drop and MYO mini-sets, which are done fatigued.
             case .estimatedMax, .bodyWeightRatio:
@@ -254,8 +262,9 @@ public extension TrainingData {
                 else { values = [] }
             case .topReps: values = sets.filter { ![.drop, .myoMini].contains($0.plan.kind) }.compactMap { $0.reps.map(Double.init) }
             case .reps: values = sets.compactMap { $0.reps.map(Double.init) }
-            case .duration: values = sets.compactMap { $0.seconds.map { $0 / 60 } }
-            case .distance: values = sets.compactMap { $0.meters.map { $0 / 1000 } }
+            // A zero time or distance is none, as the cardio efforts read it.
+            case .duration: values = sets.compactMap { s in s.seconds.flatMap { $0 > 0 ? $0 / 60 : nil } }
+            case .distance: values = sets.compactMap { s in s.meters.flatMap { $0 > 0 ? $0 / 1000 : nil } }
             // Seconds per kilometer over the sets that logged both time and distance.
             case .pace:
                 let timed = sets.filter { ($0.seconds ?? 0) > 0 && ($0.meters ?? 0) > 0 }
@@ -354,14 +363,24 @@ public extension TrainingData {
     }
 }
 
-public enum PlateCalculator {
-    public static func plates(total: Double, bar: Double, available: [Double]) -> (plates: [Double], remainder: Double) {
-        guard total.isFinite, bar.isFinite, total >= bar, bar >= 0 else { return ([], max(0, total - bar)) }
-        var perSide = (total - bar) / 2
-        var result: [Double] = []
-        for plate in available.filter({ $0.isFinite && $0 > 0 }).sorted(by: >) {
-            while perSide + 0.00001 >= plate && result.count < 200 { result.append(plate); perSide -= plate }
+extension SessionExercise {
+    /// Puts back the mini-sets the missed mini-set `setID` took out of its MYO cluster: copies of it, still to do,
+    /// right after it, with the activation's rest between them again and none after the last.
+    mutating func restoreMiniSets(removedBy setID: UUID) {
+        let key = setID.uuidString
+        guard let missing = removedMiniSets?[key] else { return }
+        removedMiniSets![key] = nil
+        if removedMiniSets!.isEmpty { removedMiniSets = nil }
+        guard missing > 0, let s = sets.firstIndex(where: { $0.id == setID }),
+              let start = sets.prefix(s).lastIndex(where: { $0.plan.kind != .myoMini }), sets[start].plan.kind == .myoActivation else { return }
+        let rest = sets[start].plan.restSeconds
+        sets[s].plan.restSeconds = rest
+        let added = (0..<missing).map { index -> LoggedSet in
+            var set = sets[s]
+            set.id = UUID(); set.plan.id = UUID(); set.completedAt = nil; set.skipped = nil; set.reps = set.plan.initialReps
+            set.plan.restSeconds = index == missing - 1 ? nil : rest
+            return set
         }
-        return (result, max(0, perSide * 2))
+        sets.insert(contentsOf: added, at: s + 1)
     }
 }
