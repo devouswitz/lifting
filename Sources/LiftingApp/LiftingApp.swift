@@ -5,6 +5,8 @@ import LiftingCore
 struct SetformApp: App {
     @StateObject private var store = AppStore.shared
     @Environment(\.scenePhase) private var phase
+    // Notifications need their delegate before launch finishes, or the tap that launched the app may never arrive.
+    init() { AppStore.shared.prepareNotificationDelegate() }
     var body: some Scene {
         WindowGroup("Setform") {
             RootView().environmentObject(store)

@@ -481,7 +481,9 @@ final class AppStore: ObservableObject {
     @discardableResult func add(_ exercises: [Exercise], to routineID: UUID) -> Bool {
         perform { try $0.addExercises(exercises.map(\.id), to: routineID) }
     }
-    func prepareNotifications() {
+    /// Answers tapped notifications. Runs as the app launches, so a Rest complete alert or reminder tapped while the
+    /// app was closed still opens the workout.
+    func prepareNotificationDelegate() {
         notifications.configure()
         notifications.openWorkout = { [weak self] id in
             guard let self, self.data.activeSession?.id == id else { return }
@@ -494,6 +496,8 @@ final class AppStore: ObservableObject {
         }
         // The workout screen's rest bar shows and vibrates at the end of a rest; anywhere else in the app, the alert does.
         notifications.restBarShowing = { [weak self] in self?.workoutPresented == true }
+    }
+    func prepareNotifications() {
         refreshWorkoutReminders()
         refreshLiveActivity()
         watchForForgottenWorkout()
