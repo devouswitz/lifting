@@ -4124,9 +4124,14 @@ final class TrainingTests: XCTestCase {
         // A weigh-in between the two is in effect for the second only; the first is weighed at it too, so the
         // week before the first weigh-in does not read as no volume.
         try data.saveBodyWeight(BodyWeightEntry(date: data.sessions[1].startedAt.addingTimeInterval(-3600), kilograms: 80))
-        XCTAssertNil(data.sessions[0].bodyWeight); XCTAssertEqual(data.sessions[1].bodyWeight, 80)
+        XCTAssertEqual(data.sessions[0].bodyWeight, 80); XCTAssertEqual(data.sessions[1].bodyWeight, 80)
         XCTAssertEqual(data.muscleCredits().map(\.volume), [800, 900])
         XCTAssertEqual(data.muscleSummary().first { $0.name == "Back" }?.volume, 1700)
+        // The lift's card, its records, and History weigh it the same way, so they agree with Muscles.
+        let pullUp = data.sessions[0].exercises[0].exerciseID
+        XCTAssertEqual(data.points(exerciseID: pullUp, metric: .volume).map(\.value), [800, 900])
+        XCTAssertEqual(data.liftSessions(exerciseID: pullUp).map(\.volume), [800, 900])
+        XCTAssertEqual(data.sessions.map(\.volume), [800, 900])
         // A workout with its own weigh-in keeps it when an earlier one is logged later.
         try data.saveBodyWeight(BodyWeightEntry(date: data.sessions[0].startedAt.addingTimeInterval(-86_400), kilograms: 70))
         XCTAssertEqual(data.muscleCredits().map(\.volume), [700, 900])
@@ -4134,6 +4139,32 @@ final class TrainingTests: XCTestCase {
         var (bench, _) = liftHistory([[(100, 5, .working)]])
         try bench.saveBodyWeight(BodyWeightEntry(date: bench.sessions[0].startedAt.addingTimeInterval(86_400), kilograms: 80))
         XCTAssertEqual(bench.muscleCredits().map(\.volume), [500])
+        // A workout finished before the earliest weigh-in is saved with it, as a refresh would give it.
+        var early = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        try early.saveBodyWeight(BodyWeightEntry(date: start.addingTimeInterval(86_400), kilograms: 75))
+        try early.start(routineID: early.dayTemplates[0].id, now: start)
+        let item = early.activeSession!.exercises[0]
+        try early.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(60))
+        try early.finish(now: start.addingTimeInterval(600))
+        XCTAssertEqual(early.sessions.last?.bodyWeight, 75)
+    }
+
+    func testWorkoutsTakeTheWeighInInEffectHoweverTheLogIsOrdered() {
+        var (data, _) = liftHistory([[(nil, 10, .working)], [(nil, 10, .working)], [(nil, 10, .working)]], exercise: "Pull-up")
+        let ends = data.sessions.map { $0.endedAt! }
+        // A later weigh-in listed first and two on one date, as a sync or an import can leave them.
+        data.bodyWeights = [BodyWeightEntry(date: ends[2].addingTimeInterval(-60), kilograms: 90),
+                            BodyWeightEntry(date: ends[1].addingTimeInterval(-60), kilograms: 80),
+                            BodyWeightEntry(date: ends[1].addingTimeInterval(-60), kilograms: 82)]
+        data.refreshSessionBodyWeights()
+        // The first of two on a date is the one used, as `bodyWeight(at:)` reads it, and a workout before any takes it.
+        XCTAssertEqual(data.sessions.map(\.bodyWeight), [80, 80, 90])
+        XCTAssertEqual(ends.map { data.sessionBodyWeight(at: $0) }, [80, 80, 90])
+        XCTAssertEqual(ends.dropFirst().map { data.bodyWeight(at: $0) }, [80, 90])
+        data.bodyWeights = []
+        data.refreshSessionBodyWeights()
+        XCTAssertEqual(data.sessions.map(\.bodyWeight), [nil, nil, nil])
     }
 
     func testWeeklySetsDivideByTheWeeksTrainedAndCompareWithTheWeeksBefore() {

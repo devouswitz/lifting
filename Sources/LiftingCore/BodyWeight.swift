@@ -23,6 +23,12 @@ public extension TrainingData {
         bodyWeights.filter { $0.date <= date }.max { $0.date < $1.date }?.kilograms
     }
 
+    /// The body weight a workout ending at `date` is saved with: the weigh-in in effect then, or the first weigh-in
+    /// for a workout before any, so its bodyweight sets have a load everywhere it is counted.
+    func sessionBodyWeight(at date: Date) -> Double? {
+        bodyWeight(at: date) ?? bodyWeights.min { $0.date < $1.date }?.kilograms
+    }
+
     mutating func saveBodyWeight(_ entry: BodyWeightEntry) throws {
         guard entry.isValid else { throw TrainingError.invalid("Enter a body weight between 1 and 1,000 kg.") }
         if let index = bodyWeights.firstIndex(where: { $0.id == entry.id }) { bodyWeights[index] = entry } else { bodyWeights.append(entry) }
@@ -35,11 +41,23 @@ public extension TrainingData {
         refreshSessionBodyWeights()
     }
 
-    /// Each finished workout uses the weigh-in in effect when it ended, so a late or corrected entry
-    /// updates bodyweight volume for the workouts it covers.
+    /// Each finished workout uses the weigh-in in effect when it ended, or the first weigh-in for one before any
+    /// (`sessionBodyWeight`), so a late or corrected entry updates bodyweight volume for the workouts it covers.
+    /// The weigh-ins are sorted once and searched, since a long log of both would otherwise stall a finish.
     mutating func refreshSessionBodyWeights() {
+        // A stable sort keeps the order of weigh-ins on the same date, so the first of them is used, as `bodyWeight(at:)` does.
+        let sorted = bodyWeights.sorted { $0.date < $1.date }
         for index in sessions.indices {
-            let weight = bodyWeight(at: sessions[index].endedAt ?? sessions[index].startedAt)
+            let date = sessions[index].endedAt ?? sessions[index].startedAt
+            // The first weigh-in after the date.
+            var low = 0, high = sorted.count
+            while low < high {
+                let middle = (low + high) / 2
+                if sorted[middle].date <= date { low = middle + 1 } else { high = middle }
+            }
+            var latest = Swift.max(low - 1, 0)
+            while latest > 0, sorted[latest - 1].date == sorted[latest].date { latest -= 1 }
+            let weight = sorted.isEmpty ? nil : sorted[latest].kilograms
             if sessions[index].bodyWeight != weight { sessions[index].bodyWeight = weight }
         }
     }

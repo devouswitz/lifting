@@ -150,7 +150,7 @@ public extension TrainingData {
             guard let v = variants.firstIndex(where: { $0.id == item.variantID }) else { continue }
             variants[v].takeWeightsLifted(in: item)
         }
-        session.bodyWeight = bodyWeight(at: session.endedAt!)
+        session.bodyWeight = sessionBodyWeight(at: session.endedAt!)
         sessions.append(session)
         if session.advancesProgram == true, let programID = session.programID, let dayID = session.routineID,
            let p = programs.firstIndex(where: { $0.id == programID }), programs[p].nextDayID == dayID, let day = programs[p].dayIDs.firstIndex(of: dayID) {
