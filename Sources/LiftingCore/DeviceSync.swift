@@ -34,14 +34,20 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     static func kind(of key: String) -> String { String(key.prefix { $0 != "/" }) }
     public mutating func capture(_ data: TrainingData) throws {
         _ = try data.validated()
-        let encoder = Self.encoder()
+        let encoder = Self.encoder(), decoder = Self.decoder()
         var payloads: [String: Data] = [:], values: [String: any Sendable] = [:]
-        func add<T: Encodable & Equatable & Sendable>(_ items: [T], kind: String, id: (T) -> UUID) throws {
+        func add<T: Codable & Equatable & Sendable>(_ items: [T], kind: String, id: (T) -> UUID) throws {
             for item in items {
                 let key = "\(kind)/\(id(item).uuidString)"
                 // A value equal to the one last captured keeps the payload already recorded for it.
                 if let old = captured[key] as? T, old == item, let payload = records[key]?.payload { payloads[key] = payload }
-                else { payloads[key] = try encoder.encode(item) }
+                else {
+                    var payload = try encoder.encode(item)
+                    // With nothing remembered, as after a relaunch, a recorded payload that still reads as this value
+                    // is kept too. It can hold fields a newer app version wrote that this build does not read.
+                    if captured[key] == nil, let recorded = records[key]?.payload, recorded != payload, (try? decoder.decode(T.self, from: recorded)) == item { payload = recorded }
+                    payloads[key] = payload
+                }
                 values[key] = item
             }
         }
@@ -57,6 +63,17 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         for key in changed { records[key] = SyncRecord(revision: SyncRevision(counter: clock, device: deviceID), payload: payloads[key]) }
         captured = values
     }
+    /// Takes up this device's own replica as the folder holds it, before a pass that reads the folder captures.
+    /// A replica that starts over, because its file was lost or could not be read, resumes from that copy: records
+    /// this device has not changed keep their revisions, and its edits are numbered above every revision it published.
+    /// A copy further ahead than this replica was written by another install with the same identity, such as an old
+    /// phone beside a restored copy of it. This device then goes on under a new identity, above that copy's counters,
+    /// and the copy merges as another device's.
+    public mutating func resume(from replicas: [DeviceSyncState]) {
+        guard let own = replicas.first(where: { $0.deviceID == deviceID }) else { return }
+        if records.isEmpty { self = own }
+        else if own.clock > clock { deviceID = UUID(); clock = own.clock }
+    }
     public mutating func merge(_ incoming: [DeviceSyncState], into local: TrainingData) throws -> TrainingData {
         var next = self
         for remote in incoming {
@@ -71,13 +88,16 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
             }
         }
         let decoder = Self.decoder(); var result = local
-        func values<T: Decodable & Identifiable>(_ kind: String, as type: T.Type) throws -> [T] where T.ID == UUID {
+        func values<T: Decodable & Identifiable & Sendable>(_ kind: String, as type: T.Type) throws -> [T] where T.ID == UUID {
             try next.records.keys.sorted().filter { $0.hasPrefix(kind + "/") }.compactMap { key in
                 guard let payload = next.records[key]?.payload else { return nil }
                 // A record no other device changed still holds the value this device captured.
                 if let known = next.captured[key] as? T { return known }
                 let value = try decoder.decode(type, from: payload)
                 guard key == "\(kind)/\(value.id.uuidString)" else { throw TrainingError.invalid("Sync record identity mismatch.") }
+                // Remembered as read, so the next capture keeps the other device's payload, fields this build does
+                // not know included, unless the value really changes here.
+                next.captured[key] = value
                 return value
             }
         }
@@ -98,9 +118,12 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         result.historyImports = try next.records.keys.sorted().filter { $0.hasPrefix("import/") }.compactMap { key in
             guard let payload = next.records[key]?.payload else { return nil }
             let value = try decoder.decode(HistoryImportLink.self, from: payload)
-            guard key == "import/\(value.sourceVariantID.uuidString)" else { throw TrainingError.invalid("Sync import identity mismatch.") }; return value
+            guard key == "import/\(value.sourceVariantID.uuidString)" else { throw TrainingError.invalid("Sync import identity mismatch.") }
+            next.captured[key] = value; return value
         }
-        if result.activeProgramID.flatMap(result.program) == nil { result.activeProgramID = result.programs.first?.id }
+        // Another device deleted the current program: the first of the rest in this device's order takes its place,
+        // as when it is deleted here.
+        if result.activeProgramID.flatMap(result.program) == nil { result.activeProgramID = Self.ordered(result.programs, like: local.programs, by: \.id).first?.id }
         result.refreshSessionBodyWeights()
         result.separateSharedPlans()
         result.settleConcurrentEdits()
