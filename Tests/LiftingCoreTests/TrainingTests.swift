@@ -5887,6 +5887,56 @@ extension TrainingTests {
         XCTAssertEqual(try keptCopies(of: "data.json.previous", in: dir), [previous])
     }
 
+    func testRestoreBackupReadsEachKindOfFileWithItsOwnDecoder() throws {
+        func reason(_ body: () throws -> TrainingData) -> String? {
+            do { _ = try body(); return nil } catch { return error.localizedDescription }
+        }
+        // A library backup this build refuses gives its own reason, not the sync replica decoder's.
+        let newer = try newerLibrary("")
+        XCTAssertEqual(reason { try LocalRepository.restoring(newer, onto: .starter()) }, "This backup uses an unsupported version.")
+        // A damaged replica gives the replica's reason.
+        var damaged = DeviceSyncState(); damaged.version = 2
+        let replica = try damaged.encoded()
+        XCTAssertEqual(reason { try LocalRepository.restoring(replica, onto: .starter()) }, "Unsupported or invalid sync file.")
+        // A library backup restores as it was saved, whatever this device holds.
+        var data = TrainingData.starter(); data.settings.unit = .kg
+        let backup = try LocalRepository.encode(data)
+        XCTAssertEqual(try LocalRepository.restoring(backup, onto: TrainingData()), try LocalRepository.decode(backup))
+    }
+
+    func testRestoringAReplicaKeepsThisDevicesSettingsAndHealthLinks() throws {
+        var (here, id, start) = try healthLibrary()
+        // The other device has the first workout, and a note on a day.
+        var there = here
+        let day = there.routines[0].id
+        there.routines[0].notes = "From the iPad"
+        // This device has a second workout too, and saved both to Apple Health.
+        try here.start(routineID: here.dayTemplates[0].id, now: start.addingTimeInterval(86_400))
+        let item = here.activeSession!.exercises[0]
+        try here.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(86_520))
+        try here.finish(now: start.addingTimeInterval(90_000))
+        here.recordSavedHealthWorkout(UUID(), for: id)
+        here.recordSavedHealthWorkout(UUID(), for: here.sessions.last!.id)
+        here.settings.unit = .kg
+        here.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        var device = DeviceSyncState()
+        try device.capture(there)
+        let replica = try device.encoded()
+        let restored = try LocalRepository.restoring(replica, onto: here)
+        // The library is the replica's; this device's units, Health switches and Health links stay.
+        XCTAssertEqual(restored.sessions.map(\.id), [id])
+        XCTAssertEqual(restored.routine(day)?.notes, "From the iPad")
+        XCTAssertEqual(restored.settings, here.settings)
+        XCTAssertEqual(restored.sessions[0].health, here.sessions.first { $0.id == id }?.health)
+        // The workout the replica lacks is replaced, so its Apple Health copy is not deleted.
+        XCTAssertNil(restored.healthCopiesToDelete)
+        XCTAssertNoThrow(try restored.validated())
+        // A workout running here does not carry over into the restored library.
+        var running = here
+        try running.start(routineID: running.dayTemplates[0].id, now: start.addingTimeInterval(200_000))
+        XCTAssertNil(try LocalRepository.restoring(replica, onto: running).activeSession)
+    }
+
     func testAssistanceOnABodyweightLiftsFirstWorkingSetLeavesTheWorkingWeightAlone() throws {
         let pullup = Exercise(name: "Assisted pull-up", muscle: "Back", equipment: "Machine", mode: .bodyweight)
         // Working chosen in Weight Settings, so the sets follow an entered load.

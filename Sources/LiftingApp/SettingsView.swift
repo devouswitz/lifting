@@ -20,6 +20,8 @@ struct SettingsView: View {
     @State private var importPreview: TrainingData?
     @State private var confirmingImport = false
     @State private var exportName = "Setform-backup"
+    /// True while an export's bytes are made or a picked backup is read, which can take a moment with years of history.
+    @State private var preparingFile = false
     @State private var notificationStatus = ""
     #if os(iOS)
     /// The Home Screen icon, read from iOS, which keeps it; nil is the app's own.
@@ -141,11 +143,23 @@ struct SettingsView: View {
             folderSyncSection
             Section {
                 Button {
-                    do { document = BackupDocument(bytes: try LocalRepository.encode(store.data)); contentType = .json; exportName = "Setform-\(Date().formatted(.iso8601.year().month().day().dateSeparator(.dash)))"; exporting = true } catch { store.error = error.localizedDescription }
-                } label: { TileLabel(title: "Export Backup", symbol: "square.and.arrow.up.fill", role: .completed) }.accessibilityIdentifier("settings.export")
-                Button { document = BackupDocument(bytes: LocalRepository.csv(store.data)); contentType = .commaSeparatedText; exportName = "Setform-sets"; exporting = true } label: { TileLabel(title: "Export Logged Sets as CSV", symbol: "tablecells.fill", role: .completed) }
+                    let name = "Setform-\(Date().formatted(.iso8601.year().month().day().dateSeparator(.dash)))"
+                    if store.storageBlocked, let repository = store.repository {
+                        // The library could not be read, so the backup is the preserved file itself, unchanged.
+                        let file = repository.url, previous = repository.backupURL
+                        export(.json, name: name) {
+                            if let raw = try? Data(contentsOf: file), !raw.isEmpty { return raw }
+                            return try Data(contentsOf: previous)
+                        }
+                    } else {
+                        let snapshot = store.data
+                        export(.json, name: name) { try LocalRepository.encode(snapshot) }
+                    }
+                } label: { TileLabel(title: "Export Backup", symbol: "square.and.arrow.up.fill", role: .completed) }.disabled(preparingFile).accessibilityIdentifier("settings.export")
+                Button { let snapshot = store.data; export(.commaSeparatedText, name: "Setform-sets") { LocalRepository.csv(snapshot) } } label: { TileLabel(title: "Export Logged Sets as CSV", symbol: "tablecells.fill", role: .completed) }
+                    .disabled(preparingFile || store.storageBlocked)
                 Button { importingCSV = true } label: { TileLabel(title: "Import Workout Data", symbol: "square.and.arrow.down.fill", role: .action) }.accessibilityIdentifier("settings.importCSV")
-                Button { importing = true } label: { TileLabel(title: "Restore Backup", symbol: "clock.arrow.circlepath", role: .warmup) }.accessibilityIdentifier("settings.import")
+                Button { importing = true } label: { TileLabel(title: "Restore Backup", symbol: "clock.arrow.circlepath", role: .warmup) }.disabled(preparingFile).accessibilityIdentifier("settings.import")
                 if store.storageBlocked { Text("Your local files were preserved. Restore a valid backup to recover.").foregroundStyle(.red) }
             } header: { Text("Data") } footer: {
                 if let date = store.data.settings.lastBackupAt { Text("Last exported \(date.formatted(date: .abbreviated, time: .omitted)).") }
@@ -158,22 +172,10 @@ struct SettingsView: View {
             }
         }.formStyle(.grouped).tabBarClearance().navigationTitle("Settings")
         .fileExporter(isPresented: $exporting, document: document, contentType: contentType, defaultFilename: exportName) { result in
-            switch result { case .success: if contentType == .json { store.perform { $0.settings.lastBackupAt = Date() } }; case .failure(let error): store.error = error.localizedDescription }
+            switch result { case .success: if contentType == .json, !store.storageBlocked { store.perform { $0.settings.lastBackupAt = Date() } }; case .failure(let error): store.error = error.localizedDescription }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
-            do {
-                guard let url = try result.get().first else { return }
-                let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
-                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                guard size <= 100_000_000 else { throw TrainingError.invalid("The backup is too large.") }
-                let bytes = try Data(contentsOf: url)
-                if let library = try? LocalRepository.decode(bytes) { importPreview = library }
-                else {
-                    let replica = try DeviceSyncState.decode(bytes)
-                    var restoring = DeviceSyncState(); importPreview = try restoring.merge([replica], into: TrainingData())
-                }
-                confirmingImport = true
-            } catch { store.error = "Import failed. \(error.localizedDescription)" }
+            do { if let url = try result.get().first { readBackup(url) } } catch { store.error = "Import failed. \(error.localizedDescription)" }
         }
         .alert("Replace all data with this backup?", isPresented: $confirmingImport) {
             Button("Replace All Data", role: .destructive) {
@@ -182,8 +184,7 @@ struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) { importPreview = nil }
         } message: {
-            let preview = importPreview ?? TrainingData()
-            Text("\([counted(preview.sessions.count, "workout"), counted(preview.programs.count, "program"), counted(preview.routines.count, "day"), counted(preview.exercises.count, "exercise")].joined(separator: ", "))")
+            Text(restoreMessage)
         }
         .modifier(CSVImportModifier(isPresented: $importingCSV))
         .background {
@@ -191,6 +192,46 @@ struct SettingsView: View {
                 do { if let url = try result.get().first { store.chooseSyncFolder(url) } } catch { store.syncStatus = error.localizedDescription }
             }
         }
+    }
+
+    /// Makes an export's bytes off the main thread, so years of history never hold up the screen, then opens the exporter.
+    private func export(_ type: UTType, name: String, _ bytes: @escaping @Sendable () throws -> Data) {
+        preparingFile = true
+        Task {
+            defer { preparingFile = false }
+            do {
+                document = BackupDocument(bytes: try await Task.detached(priority: .userInitiated) { try bytes() }.value)
+                contentType = type; exportName = name; exporting = true
+            } catch { store.error = error.localizedDescription }
+        }
+    }
+    /// Reads and decodes a picked backup off the main thread, then asks before it replaces the library.
+    private func readBackup(_ url: URL) {
+        let local = store.data
+        preparingFile = true
+        Task {
+            defer { preparingFile = false }
+            do {
+                importPreview = try await Task.detached(priority: .userInitiated) {
+                    let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    guard size <= 100_000_000 else { throw TrainingError.invalid("The backup is too large.") }
+                    return try LocalRepository.restoring(Data(contentsOf: url), onto: local)
+                }.value
+                confirmingImport = true
+            } catch { store.error = "Import failed. \(error.localizedDescription)" }
+        }
+    }
+    /// What the backup holds. With Sync Between Devices on, a restore replaces the other devices' data too, and the
+    /// workouts it does not have are deleted from them.
+    private var restoreMessage: String {
+        let preview = importPreview ?? TrainingData()
+        let counts = [counted(preview.sessions.count, "workout"), counted(preview.programs.count, "program"), counted(preview.routines.count, "day"), counted(preview.exercises.count, "exercise")].joined(separator: ", ")
+        guard store.syncConfiguration.deviceSync else { return counts }
+        let kept = Set(preview.sessions.map(\.id))
+        let lost = store.data.sessions.filter { !kept.contains($0.id) }.count
+        return counts + "\n\nSync Between Devices is on, so this replaces the data on your other devices too."
+            + (lost > 0 ? " \(counted(lost, "workout")) not in this backup will be deleted from them." : "")
     }
 
     /// "1.0 (17)": the version and build the bundle was made with.

@@ -66,6 +66,31 @@ public struct LocalRepository {
     public static func csv(_ data: TrainingData) -> Data {
         HistoryCSV.export(data)
     }
+    /// The library a file picked in Restore Backup holds. A library backup has `schemaVersion` at its top level and
+    /// a sync replica has `deviceID`, so each is read by its own decoder and a refused backup gives its own reason.
+    /// A replica holds only the records devices share: the library is the replica's, and this device's settings,
+    /// list order and Apple Health links stay as `local` has them.
+    public static func restoring(_ bytes: Data, onto local: TrainingData) throws -> TrainingData {
+        guard (try? JSONDecoder().decode(BackupFileKind.self, from: bytes))?.isReplica == true else { return try decode(bytes) }
+        let replica = try DeviceSyncState.decode(bytes)
+        // A replica carries no running workout, so the restored library has none.
+        var base = local; base.activeSession = nil; base.restDeadline = nil
+        var restoring = DeviceSyncState()
+        var restored = try restoring.merge([replica], into: base)
+        // Workouts the replica lacks are replaced, not deleted on another device, so their Apple Health copies stay.
+        restored.healthCopiesToDelete = local.healthCopiesToDelete
+        return restored
+    }
+}
+
+/// Whether a file is a sync replica rather than a library backup, read from its top-level keys alone.
+private struct BackupFileKind: Decodable {
+    let isReplica: Bool
+    enum CodingKeys: String, CodingKey { case schemaVersion, deviceID }
+    init(from decoder: Decoder) throws {
+        let keys = try decoder.container(keyedBy: CodingKeys.self)
+        isReplica = !keys.contains(.schemaVersion) && keys.contains(.deviceID)
+    }
 }
 
 /// A file's size and modification date when it was last read or written as a valid library. Shared by copies of
