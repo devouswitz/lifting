@@ -95,8 +95,9 @@ struct LiveSetRow: View {
                 store.perform { $0.moveSessionSet(exerciseID: exerciseID, setID: setID, offset: offset) }
             })
             if set.plan.load == .percent {
-                Button("\(number(set.plan.percent))%") { open(.percent) }
-                    .font(.caption).frame(minWidth: 44, minHeight: 20)
+                // The whole cell under the badge takes the tap and the hold, not only the text.
+                Button { open(.percent) } label: { Text("\(number(set.plan.percent))%").frame(minWidth: 44, minHeight: 20).contentShape(Rectangle()) }
+                    .font(.caption)
                     .longPress("Weight settings", teaches: .weight) { present(.load(setID)) }
             }
         }

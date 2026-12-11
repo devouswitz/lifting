@@ -139,8 +139,9 @@ struct TemplateExerciseCard: View {
                 }.accessibilityLabel("\(palette.title(plan)), set \(index + 1), change set type")
                 .modifier(ReorderActions(canMoveUp: index > 0, canMoveDown: index + 1 < variant.sets.count) { moveSet(plan.id, by: $0) })
                 if plan.load == .percent {
-                    Button("\(number(plan.percent))%") { open(plan.id, .percent) }
-                        .font(.caption).frame(minWidth: 44, minHeight: 20)
+                    // The whole cell under the badge takes the tap and the hold, not only the text.
+                    Button { open(plan.id, .percent) } label: { Text("\(number(plan.percent))%").frame(minWidth: 44, minHeight: 20).contentShape(Rectangle()) }
+                        .font(.caption)
                         .longPress("Weight settings", teaches: .weight) { sheet = .load(plan) }
                 }
             }
