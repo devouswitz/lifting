@@ -160,7 +160,9 @@ struct SettingsView: View {
                         HStack { TileLabel(title: "Support Setform on Ko-fi", symbol: "heart.fill", color: .pink); Spacer(); Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
                     }.accessibilityIdentifier("settings.kofi")
                 }
-                NavigationLink { PrivacyPolicyView() } label: { TileLabel(title: "Privacy Policy", symbol: "hand.raised.fill", color: .blue) }.accessibilityIdentifier("settings.privacy")
+                Link(destination: URL(string: "https://devouswitz.github.io/lifting-log/privacy.html")!) {
+                    HStack { TileLabel(title: "Privacy Policy", symbol: "hand.raised.fill", color: .blue); Spacer(); Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+                }.accessibilityIdentifier("settings.privacy")
                 LabeledContent("Version", value: appVersion)
             }
         }.formStyle(.grouped).tabBarClearance().navigationTitle("Settings")
