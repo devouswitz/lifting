@@ -5971,10 +5971,31 @@ extension TrainingTests {
         reps.insert("8"); reps.backspace(); XCTAssertTrue(reps.changed); XCTAssertEqual(reps.text, "")
     }
 
-    func testAShowcaseMadeBeforeSevenHasNoWeighInAfterNow() {
+    func testAShowcaseMadeBeforeSevenHasTodaysWeighInAndNoneAfterNow() {
         let now = Calendar(identifier: .gregorian).startOfDay(for: Date(timeIntervalSince1970: 1_792_300_000)).addingTimeInterval(3 * 3600)
         let data = TrainingData.showcase(now: now)
-        XCTAssertFalse(data.bodyWeights.isEmpty)
         XCTAssertTrue(data.bodyWeights.allSatisfy { $0.date <= now })
+        // Progress > Body opens today's weigh-in from the weight, at any hour.
+        XCTAssertTrue(data.bodyWeights.contains { Calendar(identifier: .gregorian).isDate($0.date, inSameDayAs: now) })
+    }
+
+    func testASupersetSetWhoseRestGaveWayToASkippedDropTakesTheLongerRestAfterAMiss() throws {
+        let curl = Exercise(name: "Curl", muscle: "Biceps", equipment: "Dumbbell")
+        let pushdown = Exercise(name: "Pushdown", muscle: "Triceps", equipment: "Cable")
+        // The set a Drop quick-add comes off has no rest of its own; with its drop skipped, a miss rests as any other.
+        let curlPlan = Variant(exerciseID: curl.id, label: "Day", workingWeight: 15,
+                               sets: [SetPlan(reps: 10, repCeiling: nil, restSeconds: 0)] + SetTechniques.drops(workingWeight: 15, rounding: 1) + [SetPlan(reps: 10, repCeiling: nil)])
+        let pushPlan = Variant(exerciseID: pushdown.id, label: "Day", workingWeight: 20, sets: [SetPlan(reps: 10, repCeiling: nil)])
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        for group in ["", "g"] {
+            var (data, day) = oneDayLibrary([curl, pushdown], [curlPlan, pushPlan], group: group)
+            data.settings.failRest = 180
+            try data.start(routineID: day.id)
+            let item = data.activeSession!.exercises[0]
+            data.skipSessionSet(exerciseID: item.id, setID: item.sets[1].id)
+            data.activeSession!.exercises[0].sets[0].reps = 7
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: now)
+            XCTAssertEqual(data.restDeadline, now.addingTimeInterval(180))
+        }
     }
 }

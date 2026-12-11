@@ -116,7 +116,8 @@ public extension TrainingData {
             } else { rest = current.groupRestSeconds ?? current.restSeconds }
         }
         // As unlinked: a set's own rest, warm-up rest, and the step into a drop or mini-set are kept after a miss.
-        if logged.plan.restSeconds == nil, logged.plan.kind != .warmup, !chained, let fail = current.failRest(after: logged, settings: settings) { rest = max(rest, fail) }
+        // A rest that gave way to a skipped chain is not the set's own (`setRest`).
+        if current.setRest(after: logged) == nil, logged.plan.kind != .warmup, !chained, let fail = current.failRest(after: logged, settings: settings) { rest = max(rest, fail) }
         restDeadline = settings.autoRest && rest > 0 ? now.addingTimeInterval(Double(rest)) : nil
         if let target { setExerciseExpanded(target.id, expanded: true, focus: true) }
     }

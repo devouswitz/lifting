@@ -1170,9 +1170,12 @@ final class CoreFlowTests: XCTestCase {
         importLog(["2026-10-18,Push,Bench Press (Barbell),40,8"])
         // A later export holds the old workout and a new one; its program gets its own days.
         importLog(["2026-10-18,Push,Bench Press (Barbell),40,8", "2026-10-25,Push,Bench Press (Barbell),45,8"])
-        XCTAssertEqual(benchWeight(in: "Imported program (2)"), "Working sets, 45 lb")
+        // A new library is in the region's unit, and the weights it imports are too, so only the number is checked.
+        let newer = benchWeight(in: "Imported program (2)")
+        XCTAssertTrue(newer.hasPrefix("Working sets, 45 "), newer)
         launch(["--data-directory", directory])
-        XCTAssertEqual(benchWeight(in: "Imported program"), "Working sets, 40 lb")
+        let older = benchWeight(in: "Imported program")
+        XCTAssertTrue(older.hasPrefix("Working sets, 40 "), older)
     }
 
     func testLoggedSetSurvivesTheAppBeingKilled() {
