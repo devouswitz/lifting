@@ -144,6 +144,8 @@ struct CardioProgressView: View {
         }
         .chartYAxisLabel(distance ? DistanceDisplay.unit.rawValue : "min", position: .topLeading)
         .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: monthly && span <= 366 * 86_400 ? .dateTime.month(.abbreviated) : axisDateFormat(span: span)) } }
+        // The height is fixed, so past the largest standard text size the axis labels would run into each other.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: 200)
         .accessibilityLabel("\(monthly ? "Monthly" : "Weekly") cardio \(distance ? "distance" : "time"), average \(amount(average))")
     }

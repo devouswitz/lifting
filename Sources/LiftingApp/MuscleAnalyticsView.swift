@@ -290,10 +290,14 @@ struct MuscleAnalyticsView: View {
                         }
                 }
             }
+            // Kept inside the ring's hole, about 120 points across, at every text size.
             VStack(spacing: 0) {
                 Text(figure(value)).font(.figure(24)).monospacedDigit().contentTransition(.numericText(value: value))
                 Text(unitName(value) + (rate ? " a week" : "")).font(.caption).foregroundStyle(.secondary)
             }
+            .lineLimit(1).minimumScaleFactor(0.5)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .frame(maxWidth: 90)
             .allowsHitTesting(false)
         }
         .frame(height: 190).frame(maxWidth: .infinity)
@@ -355,6 +359,8 @@ struct MuscleAnalyticsView: View {
             }
         }
         .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: monthly && span <= 366 * 86_400 ? .dateTime.month(.abbreviated) : axisDateFormat(span: span)) } }
+        // The height is fixed, so past the largest standard text size the axis labels would run into each other.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: 200)
         .accessibilityLabel("\(volume ? "Volume" : "Sets") a week by \(monthly ? "month" : "week")\(board.selection.map { ", \($0.name)" } ?? "")")
         .accessibilityIdentifier("muscles.chart")

@@ -382,7 +382,7 @@ private struct CompareCard: View {
                     HStack(spacing: 7) {
                         Circle().fill(lift.on ? color : .clear).overlay(Circle().strokeBorder(lift.on ? color : Color.secondary.opacity(0.6), lineWidth: 1.5)).frame(width: 9, height: 9)
                         Text(lift.exercise.name).font(.footnote).foregroundStyle(lift.on ? Color.primary : Color.secondary).lineLimit(1)
-                    }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).contentShape(Rectangle())
+                    }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(lift.exercise.name).accessibilityValue(lift.on ? "Shown" : "Hidden").accessibilityHint("Shows or hides this lift on the chart")
@@ -391,7 +391,7 @@ private struct CompareCard: View {
                 HStack(spacing: 7) {
                     Circle().strokeBorder(Color.secondary, lineWidth: 1.5).frame(width: 9, height: 9)
                     Text("Light day").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).accessibilityElement(children: .combine)
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).accessibilityElement(children: .combine)
             }
         }
     }
@@ -401,6 +401,7 @@ private struct CompareCard: View {
 private struct LiftCard: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.palette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
     let lift: Exercise
     /// The lifts in the menu, A to Z.
     let lifts: [Exercise]
@@ -424,13 +425,13 @@ private struct LiftCard: View {
         let points = series.points(since: range.since)
         VStack(alignment: .leading, spacing: 16) {
             if standalone {
-                HStack(alignment: .firstTextBaseline, spacing: 12) { latest(series); Spacer(minLength: 0); measureMenu }
+                figureRow(series)
                 summary(series, points: points).font(.subheadline).contentTransition(.numericText()).padding(.top, -12)
             } else {
                 liftMenu(lines: nil)
                 VStack(alignment: .leading, spacing: 4) {
                     // The measure's name sits beside the figure it names; tapping the figure moves to the next measure.
-                    HStack(alignment: .firstTextBaseline, spacing: 12) { latest(series); Spacer(minLength: 0); measureMenu }
+                    figureRow(series)
                     summary(series, points: points).font(.subheadline).contentTransition(.numericText())
                 }
             }
@@ -463,13 +464,25 @@ private struct LiftCard: View {
         .accessibilityLabel("Lift").accessibilityValue(lift.name).accessibilityIdentifier("progress.lift")
     }
 
+    /// The figure with its measure's menu beside it. At accessibility text sizes the menu goes under the figure, so
+    /// the figure has the card's width.
+    private func figureRow(_ series: LiftSeries) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
+            latest(series)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            measureMenu
+        }
+    }
+
     @ViewBuilder private var measureMenu: some View {
         let measures = history.measures(for: lift)
         let label = HStack(spacing: 4) {
             Text(measure == .estimatedMax ? "Est. 1RM" : measure.title)
             if measures.count > 1 { Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)) }
         }
-        .font(.subheadline).foregroundStyle(Color.secondary).fixedSize()
+        // Under the figure at accessibility sizes, a long name wraps rather than running past the card.
+        .font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
         if measures.count > 1 {
             Menu { Picker("Measure", selection: $measure.animatedSet()) { ForEach(measures) { Text($0.title).tag($0) } } } label: { label }
                 .compactMenu()
@@ -651,6 +664,8 @@ private struct LiftChart: View {
             }
         }
         .chartOverlay { proxy in GeometryReader { ChartScrub(proxy: proxy, geometry: $0, date: $selectedDate) } }
+        // The height is fixed, so past the largest standard text size the axis labels would run into each other.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: Self.height)
         .accessibilityLabel("\(lift.name), \(series.metric.title) by date")
     }
@@ -1391,6 +1406,8 @@ private struct ProgressLineChart: View {
                 }.allowsHitTesting(false)
             }
         }
+        // The height is fixed, so past the largest standard text size the axis labels would run into each other.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: height)
         .accessibilityLabel("\(metricTitle(metric)) by date")
     }
