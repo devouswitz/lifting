@@ -4526,6 +4526,113 @@ extension TrainingTests {
         XCTAssertNotNil(newer.records[key]?.payload)
     }
 
+    func testSyncKeepsFieldsANewerAppVersionWroteInRecordsItReads() throws {
+        let original = TrainingData.starter()
+        var newer = DeviceSyncState(), older = DeviceSyncState()
+        try newer.capture(original)
+        var local = try older.merge([newer], into: original)
+        try older.capture(local)
+        // A newer build edits a day and writes it with a field this build does not know.
+        let dayID = original.routines[0].id, key = "routine/\(dayID.uuidString)"
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(newer.records[key]?.payload)) as? [String: Any])
+        fields["notes"] = "from a newer build"; fields["futureField"] = 1
+        let payload = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
+        newer.clock += 1
+        newer.records[key] = SyncRecord(revision: SyncRevision(counter: newer.clock, device: newer.deviceID), payload: payload)
+        local = try older.merge([newer], into: local)
+        XCTAssertEqual(local.routine(dayID)?.notes, "from a newer build")
+        // The older device's next capture, with no edit, leaves the record as the newer build wrote it.
+        let clock = older.clock
+        try older.capture(local)
+        XCTAssertEqual(older.clock, clock)
+        XCTAssertEqual(older.records[key]?.payload, payload)
+        // So does the first capture after a relaunch, with nothing remembered.
+        var relaunched = try DeviceSyncState.decode(older.encoded())
+        try relaunched.capture(local)
+        XCTAssertEqual(relaunched.clock, clock)
+        XCTAssertEqual(relaunched.records[key]?.payload, payload)
+        // An edit here still goes out.
+        local.routines[local.routines.firstIndex { $0.id == dayID }!].notes = "edited here"
+        try relaunched.capture(local)
+        XCTAssertEqual(relaunched.clock, clock + 1)
+    }
+
+    func testSyncMakesTheNextProgramInThisDevicesOrderCurrentWhenAnotherDeviceDeletesTheCurrentOne() throws {
+        var data = TrainingData.starter()
+        // The oldest program has the lowest id, so it comes first in record order.
+        let current = UUID(uuidString: "FFFFFFFF-0000-0000-0000-000000000001")!, next = UUID(uuidString: "EEEEEEEE-0000-0000-0000-000000000001")!
+        let oldest = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        data.programs = [TrainingProgram(id: current, name: "Current"), TrainingProgram(id: next, name: "Next"), TrainingProgram(id: oldest, name: "Oldest")]
+        data.activeProgramID = current
+        var here = DeviceSyncState(), there = DeviceSyncState()
+        try here.capture(data)
+        var other = try there.merge([here], into: data)
+        other.removeProgram(current)
+        try there.capture(other)
+        let merged = try here.merge([there], into: data)
+        XCTAssertNil(merged.program(current))
+        XCTAssertEqual(merged.activeProgramID, next)
+        // The same as deleting it on this device.
+        var deletedHere = data
+        deletedHere.removeProgram(current)
+        XCTAssertEqual(deletedHere.activeProgramID, merged.activeProgramID)
+    }
+
+    func testSyncResumesFromThisDevicesOwnCopyWhenItsReplicaStartsOver() throws {
+        let deviceID = UUID()
+        var data = TrainingData.starter(), device = DeviceSyncState(deviceID: deviceID), other = DeviceSyncState()
+        let dayID = data.routines[0].id, key = "routine/\(dayID.uuidString)"
+        // Several syncs: the other device holds this one's latest note on the day.
+        for note in ["old 1", "old 2", "old 3"] {
+            data.routines[0].notes = note
+            try device.capture(data)
+            let received = try other.merge([device], into: data)
+            try other.capture(received)
+        }
+        let published = device
+        // This device's replica file is lost, and the lifter edits the day before the next sync.
+        var fresh = DeviceSyncState(deviceID: deviceID)
+        data.routines[0].notes = "new after reset"
+        // The pass reads the folder: this device's own copy and the other device's replica.
+        fresh.resume(from: [published, other])
+        XCTAssertEqual(fresh.deviceID, deviceID)
+        try fresh.capture(data)
+        let merged = try fresh.merge([published, other], into: data)
+        XCTAssertEqual(merged.routine(dayID)?.notes, "new after reset")
+        // Only the edit has a new revision; the rest keep the ones already published.
+        XCTAssertEqual(fresh.records[key]?.revision, SyncRevision(counter: published.clock + 1, device: deviceID))
+        XCTAssertEqual(fresh.records.filter { $0.value.revision.counter > published.clock }.count, 1)
+        let exerciseKey = "exercise/\(data.exercises[0].id.uuidString)"
+        XCTAssertEqual(fresh.records[exerciseKey]?.revision, published.records[exerciseKey]?.revision)
+        // The other device takes the edit.
+        XCTAssertEqual(try other.merge([fresh], into: data).routine(dayID)?.notes, "new after reset")
+    }
+
+    func testSyncMovesToANewIdentityWhenAnotherInstallWritesAheadUnderItsOwn() throws {
+        // A phone and a copy restored from its backup share one identity. The old phone syncs a change past the backup.
+        let deviceID = UUID(), data = TrainingData.starter(), program = try XCTUnwrap(data.activeProgram)
+        var phone = DeviceSyncState(deviceID: deviceID)
+        try phone.capture(data)
+        var restored = try DeviceSyncState.decode(phone.encoded())
+        var phoneData = data, restoredData = data
+        phoneData.programs[0].notes = "old phone"
+        try phone.capture(phoneData)
+        // The restored copy changes the same record before it reads the folder.
+        restoredData.programs[0].notes = "restored copy"
+        restored.resume(from: [phone])
+        XCTAssertNotEqual(restored.deviceID, deviceID)
+        try restored.capture(restoredData)
+        let merged = try restored.merge([phone], into: restoredData)
+        XCTAssertEqual(merged.program(program.id)?.notes, "restored copy")
+        // The old phone reads the restored copy's replica as another device's, and both end up the same.
+        let phoneMerged = try phone.merge([restored], into: phoneData)
+        XCTAssertEqual(phoneMerged.programs, merged.programs)
+        // This device's own copy, not ahead of its replica, changes nothing.
+        var same = phone
+        same.resume(from: [phone])
+        XCTAssertEqual(same, phone)
+    }
+
     func testSyncSurvivesADayDeletedWhileAnotherDeviceTrains() throws {
         let original = TrainingData.starter()
         // Fixed device ids so the training device's program edit wins the revision tie.

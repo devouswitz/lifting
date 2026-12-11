@@ -75,6 +75,7 @@ final class AppStore: ObservableObject {
         return max(0, value)
     }()
     var syncState: DeviceSyncState?
+    var syncMemory = FolderSyncMemory()
     var syncGeneration = 0
     var syncConfigurationLoaded = false
     var pendingSync: Task<Void, Never>?
@@ -582,8 +583,8 @@ final class AppStore: ObservableObject {
 }
 
 /// Saves the library off the main thread, so an edit never waits while years of history are encoded.
-/// Only the newest state is written. `flush` waits for it before the app is suspended; `write` saves at once,
-/// for a restore or merge that replaces the library.
+/// Only the newest state is written. `flush` waits for it before the app is suspended, and before a sync writes
+/// the replica of a merge; `write` saves at once, for a restore that replaces the library.
 final class SaveQueue: @unchecked Sendable {
     private let repository: LocalRepository
     private let queue = DispatchQueue(label: "training-save", qos: .userInitiated)

@@ -143,7 +143,7 @@ struct SettingsView: View {
             folderSyncSection
             Section {
                 Button {
-                    let name = "Setform-\(Date().formatted(.iso8601.year().month().day().dateSeparator(.dash)))"
+                    let name = "Setform-\(SyncFolderIO.day())"
                     if store.storageBlocked, let repository = store.repository {
                         // The library could not be read, so the backup is the preserved file itself, unchanged.
                         let file = repository.url, previous = repository.backupURL
@@ -273,7 +273,7 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(get: { store.syncConfiguration.automaticBackup }, set: { value in withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.automaticBackup = value } } })) { TileLabel(title: "Automatic Backup", symbol: "externaldrive.fill", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.autoBackup")
                 Toggle(isOn: Binding(get: { store.syncConfiguration.deviceSync }, set: { value in withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.deviceSync = value } } })) { TileLabel(title: "Sync Between Devices", symbol: "arrow.triangle.2.circlepath", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.deviceSync")
                 if store.syncConfiguration.automaticBackup || store.syncConfiguration.deviceSync {
-                    Button(store.syncing ? "Syncing…" : "Sync Now") { Task { await store.syncNow() } }.disabled(store.syncing).accessibilityIdentifier("settings.syncNow")
+                    Button(store.syncing ? "Syncing…" : "Sync Now") { Task { await store.syncNow(force: true) } }.disabled(store.syncing).accessibilityIdentifier("settings.syncNow")
                     Text(store.syncStatus).font(.caption).foregroundStyle(.secondary)
                     if let date = store.lastFolderSync { Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
                 }
