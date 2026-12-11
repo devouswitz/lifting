@@ -38,7 +38,7 @@ public struct LocalRepository {
             return LoadResult(data: data, recoveredBackup: false)
         }
         catch {
-            guard let backup = try? Self.decode(Data(contentsOf: backupURL)) else { throw TrainingError.invalid("Local data could not be read. Your files were preserved. Import a valid backup to recover.") }
+            guard let backup = try? Self.decode(Data(contentsOf: backupURL)) else { throw TrainingError.invalid("Local data could not be read. Your files were preserved. Use Restore Backup in Settings to recover.") }
             return LoadResult(data: backup, recoveredBackup: true)
         }
     }

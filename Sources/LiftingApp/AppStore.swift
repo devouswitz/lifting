@@ -110,7 +110,7 @@ final class AppStore: ObservableObject {
     }
 
     @discardableResult func perform(_ change: (inout TrainingData) throws -> Void) -> Bool {
-        guard !storageBlocked else { error = "Import a valid backup in Settings to recover your preserved data."; return false }
+        guard !storageBlocked else { error = "Use Restore Backup in Settings to recover your preserved data."; return false }
         var next = data
         do {
             try change(&next)

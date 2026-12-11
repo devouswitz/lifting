@@ -5,9 +5,15 @@ public struct HistoryBundle: Sendable {
     public var content: TrainingData
     public var warnings: [String]
     /// Ids earlier builds gave these workouts, by their id now, so a re-import after an update still skips them.
-    public var previousSessionIDs: [UUID: UUID]
-    public init(content: TrainingData, warnings: [String] = [], previousSessionIDs: [UUID: UUID] = [:]) {
-        self.content = content; self.warnings = warnings; self.previousSessionIDs = previousSessionIDs
+    public var previousSessionIDs: [UUID: [UUID]]
+    /// Ids earlier builds gave these tracks, by their id now, so a re-import still logs to the tracks they made.
+    public var previousVariantIDs: [UUID: [UUID]]
+    public init(content: TrainingData, warnings: [String] = [], previousSessionIDs: [UUID: [UUID]] = [:], previousVariantIDs: [UUID: [UUID]] = [:]) {
+        self.content = content; self.warnings = warnings; self.previousSessionIDs = previousSessionIDs; self.previousVariantIDs = previousVariantIDs
+    }
+    /// Whether a library holding these workout ids already has this workout, under its id now or an earlier build's.
+    public func isImported(_ sessionID: UUID, in known: Set<UUID>) -> Bool {
+        known.contains(sessionID) || (previousSessionIDs[sessionID] ?? []).contains(where: known.contains)
     }
 }
 
@@ -50,7 +56,8 @@ public enum HistoryCSV {
     public static func decode(_ bytes: Data) throws -> HistoryBundle {
         let table = try CSVCodec.parse(bytes)
         let header = table[0].map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "_") }
-        guard Set(header).count == header.count, ["date", "workout", "exercise", "weight_kg"].allSatisfy(header.contains) else { throw TrainingError.invalid("Use a Lifting day/program CSV or logged-set CSV with date, workout, exercise, and weight_kg columns.") }
+        try CSVCodec.requireDistinctColumns(header, titles: table[0])
+        guard ["date", "workout", "exercise", "weight_kg"].allSatisfy(header.contains) else { throw TrainingError.invalid("Use a Setform day/program CSV or logged-set CSV with date, workout, exercise, and weight_kg columns.") }
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .millisecondsSince1970
         let formatter = ISO8601DateFormatter()
         let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -155,7 +162,8 @@ public extension TrainingData {
             let r = routines.firstIndex { $0.id == dayID }!
             routines[r].notes = session.notes
             for item in session.exercises {
-                let mapped = historyImports.first(where: { $0.sourceVariantID == item.variantID })?.variantID ?? item.variantID
+                let sourceIDs = [item.variantID] + (bundle.previousVariantIDs[item.variantID] ?? [])
+                let mapped = sourceIDs.compactMap { id in historyImports.first { $0.sourceVariantID == id }?.variantID }.first ?? item.variantID
                 guard let track = variant(mapped) else { throw TrainingError.invalid("Import the workout history before building its program.") }
                 // A plan that a day already uses stays that day's; this day gets its own.
                 let taken = routines.contains { $0.slots.contains { $0.variantID == track.id } }
@@ -191,7 +199,7 @@ public extension TrainingData {
     @discardableResult mutating func importHistory(_ bundle: HistoryBundle) throws -> Int {
         let source = try bundle.content.validated()
         let known = Set(sessions.map(\.id))
-        let incoming = source.sessions.filter { !known.contains($0.id) && !(bundle.previousSessionIDs[$0.id].map(known.contains) ?? false) }
+        let incoming = source.sessions.filter { !bundle.isImported($0.id, in: known) }
         guard !incoming.isEmpty else { return 0 }
         var next = self
         let priorVariants = Set(next.variants.map(\.id)), priorSessions = Set(next.sessions.map(\.id))
@@ -222,7 +230,8 @@ public extension TrainingData {
             }
         }
         for variant in source.variants where neededVariants.contains(variant.id) {
-            let link = next.historyImports.first { $0.sourceVariantID == variant.id }
+            let sourceIDs = [variant.id] + (bundle.previousVariantIDs[variant.id] ?? [])
+            let link = sourceIDs.compactMap { id in next.historyImports.first { $0.sourceVariantID == id } }.first
             if let link {
                 guard link.sourceExerciseID == variant.exerciseID, link.exerciseID == exerciseMap[variant.exerciseID] else { throw TrainingError.invalid("An imported track refers to a different exercise than its previous import.") }
                 variantMap[variant.id] = link.variantID
@@ -238,7 +247,7 @@ public extension TrainingData {
                 copy.sets = copy.sets.map { value in var plan = value; plan.id = UUID(); return plan }
                 next.variants.append(copy); variantMap[variant.id] = copy.id
             }
-            if link == nil { next.historyImports.append(HistoryImportLink(sourceVariantID: variant.id, variantID: variantMap[variant.id]!, sourceExerciseID: variant.exerciseID, exerciseID: exerciseMap[variant.exerciseID]!)) }
+            if link?.sourceVariantID != variant.id { next.historyImports.append(HistoryImportLink(sourceVariantID: variant.id, variantID: variantMap[variant.id]!, sourceExerciseID: variant.exerciseID, exerciseID: exerciseMap[variant.exerciseID]!)) }
         }
         for var session in incoming {
             session.routineID = nil; session.advancesProgram = nil

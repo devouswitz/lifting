@@ -109,7 +109,7 @@ struct CSVImportPreview: View {
                 }
                 if let bundle = history {
                     let existing = Set(store.data.sessions.map(\.id))
-                    let count = bundle.content.sessions.filter { !existing.contains($0.id) }.count
+                    let count = bundle.content.sessions.filter { !bundle.isImported($0.id, in: existing) }.count
                     Section {
                         LabeledContent("Workouts to add", value: "\(count)")
                         if count != bundle.content.sessions.count { LabeledContent("Already imported", value: "\(bundle.content.sessions.count - count)") }
