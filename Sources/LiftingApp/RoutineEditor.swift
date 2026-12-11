@@ -29,7 +29,7 @@ struct RoutineEditor: View {
                         .lineLimit(1...6).padding(16).card(padding: 0)
                     if !routine.slots.isEmpty {
                         let lifts = routine.slots.contains { store.data.variant($0.variantID).flatMap { store.data.exercise($0.exerciseID) }?.mode != .cardio }
-                        GestureHintRow(hints: GestureHint.day(lifts: lifts))
+                        GestureHintRow(hints: GestureHint.day(lifts: lifts), lifts: lifts)
                     }
                     ForEach(routine.slots) { slot in
                         if let initial = store.data.variant(slot.variantID) {
