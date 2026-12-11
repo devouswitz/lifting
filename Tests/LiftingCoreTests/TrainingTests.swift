@@ -196,6 +196,33 @@ final class TrainingTests: XCTestCase {
         XCTAssertThrowsError(try data.addExercise(curl.id, toSaved: UUID()))
     }
 
+    func testEditingAFinishedWorkoutAddsAnExerciseWithNothingToLogAsOneUncheckedSet() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let template = data.dayTemplates[0].id
+        try data.start(routineID: template, now: start)
+        let bench = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: bench.id, setID: bench.sets.first { $0.plan.kind == .working }!.id, now: start.addingTimeInterval(60))
+        try data.finish(now: start.addingTimeInterval(600))
+        let saved = data.sessions[0]
+        // A bodyweight exercise the day now plans with No count: its set has no reps, weight or RPE to log.
+        let pullUp = data.exercises.first { $0.name == "Pull-up" }!
+        try data.addExercises([pullUp.id], to: template)
+        let plan = data.routine(template)!.slots.last!.variantID
+        let v = data.variants.firstIndex { $0.id == plan }!
+        for s in data.variants[v].sets.indices { data.variants[v].sets[s].reps = nil; data.variants[v].sets[s].repCeiling = nil }
+
+        try data.addExercise(pullUp.id, toSaved: saved.id)
+        let added = try XCTUnwrap(data.sessions[0].exercises.last)
+        XCTAssertEqual(added.exerciseID, pullUp.id)
+        XCTAssertEqual(added.variantID, plan)
+        XCTAssertEqual(added.sets.count, 1)
+        XCTAssertNil(added.sets[0].completedAt)
+        XCTAssertEqual(added.sets[0].skipped, true)
+        XCTAssertEqual(data.sessions[0].completedSets, saved.completedSets)
+        XCTAssertNoThrow(try data.validated())
+    }
+
     func testDeletingAnExerciseNeedsNothingToReferToItAndTakesItsPlansAlong() throws {
         var data = TrainingData.starter()
         let template = data.dayTemplates[0]

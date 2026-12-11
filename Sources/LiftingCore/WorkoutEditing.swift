@@ -13,7 +13,8 @@ public extension TrainingData {
 
     /// Adds an exercise to a finished workout, such as one done but not logged before Finish: one set of its plan,
     /// done at the end of the workout, which the lifter then edits. A skipped day keeps every set not done, so
-    /// there the set is added skipped.
+    /// there the set is added skipped. So is a set with nothing to log yet, such as a No count target with no
+    /// weight, as Add Set adds one with nothing to copy; the lifter fills it in and checks it.
     mutating func addExercise(_ exerciseID: UUID, toSaved sessionID: UUID) throws {
         guard let index = sessions.firstIndex(where: { $0.id == sessionID }), let exercise = exercise(exerciseID) else { throw TrainingError.invalid("Workout or exercise unavailable.") }
         var selected = plan(adding: exercise, to: sessions[index])
@@ -22,11 +23,9 @@ public extension TrainingData {
         if selected.sets.isEmpty { selected.sets = Variant.standard(for: exercise, label: selected.label, unit: settings.unit).sets }
         var item = SessionExercise(variant: selected, exercise: exercise, plates: plateSet(for: exerciseID))
         guard var set = item.sets.first(where: { $0.plan.kind == .working }) ?? item.sets.first(where: { $0.plan.kind != .warmup }) ?? item.sets.first else { throw TrainingError.invalid("Exercise unavailable.") }
-        if sessions[index].skipped == true { set.skipped = true }
-        else {
-            set.completedAt = sessions[index].endedAt ?? sessions[index].startedAt
-            try Self.validateLoggedSet(set)
-        }
+        try Self.validateSetValues(set)
+        var done = set; done.completedAt = sessions[index].endedAt ?? sessions[index].startedAt
+        if sessions[index].skipped != true, (try? Self.validateLoggedSet(done)) != nil { set = done } else { set.skipped = true }
         item.sets = [set]
         sessions[index].exercises.append(item)
     }
