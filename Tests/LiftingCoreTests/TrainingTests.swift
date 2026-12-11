@@ -5839,6 +5839,10 @@ extension TrainingTests {
         // A spreadsheet log with a Day column is history, not a saved day.
         XCTAssertEqual(try reader(CSVCodec.render([["Date", "Day", "Exercise", "Weight", "Reps"], ["2026-10-01", "Push", "Bench press", "80", "5"]])), "external")
         XCTAssertEqual(try reader(CSVCodec.render([["When", "Day", "Move", "Load", "Count"], ["2026-10-01", "Push", "Bench press", "80", "5"]])), "external")
+        // Date columns with other common names.
+        for date in ["Start", "Workout Date", "Date (UTC)", "Datetime"] {
+            XCTAssertEqual(try reader(CSVCodec.render([[date, "Day", "Exercise", "Weight", "Reps"], ["2026-10-01", "Push", "Bench press", "80", "5"]])), "external")
+        }
         // Logged-set columns with dates the logged-set reader cannot read go to the mapper, which imports them.
         let generic = CSVCodec.render([["date", "workout", "exercise", "weight_kg", "reps"], ["2026-10-01", "Push", "Bench press", "80", "5"], ["2026-10-01", "Push", "Bench press", "80", "4"]])
         XCTAssertEqual(try reader(generic), "external")
@@ -5879,6 +5883,47 @@ extension TrainingTests {
         let wide = try XCTUnwrap("day,exercise\nUpper,D\u{E9}velopp\u{E9} couch\u{E9}".data(using: .utf16))
         XCTAssertEqual(try RoutineCSV.decode(wide).content.exercises[0].name, "D\u{E9}velopp\u{E9} couch\u{E9}")
         XCTAssertEqual(try CSVCodec.header(wide), ["day", "exercise"])
+    }
+
+    func testCSVReadsExcelForMacTextAndExportsWithAByteOrderMark() throws {
+        // Excel for Mac's plain CSV save is Mac Roman, where é is byte 0x8E and a smart apostrophe 0xD5.
+        let mac = try XCTUnwrap("day,exercise,exercise_notes\rUpper,D\u{E9}velopp\u{E9} couch\u{E9},didn\u{2019}t lock out".data(using: .macOSRoman))
+        let day = try RoutineCSV.decode(mac).content
+        XCTAssertEqual(day.exercises[0].name, "D\u{E9}velopp\u{E9} couch\u{E9}")
+        XCTAssertEqual(day.variants[0].notes, "didn\u{2019}t lock out")
+        // Exports start with the UTF-8 byte order mark, so Excel opens them as UTF-8, and still read back.
+        var (data, id, _) = try healthLibrary()
+        let index = try XCTUnwrap(data.sessions.firstIndex { $0.id == id })
+        data.sessions[index].name = "D\u{E9}velopp\u{E9} day"
+        let history = HistoryCSV.export(data), routine = try RoutineCSV.export(data, dayID: data.dayTemplates[0].id)
+        XCTAssertEqual(Array(history.prefix(3)), [0xEF, 0xBB, 0xBF]); XCTAssertEqual(Array(routine.prefix(3)), [0xEF, 0xBB, 0xBF])
+        XCTAssertEqual(try CSVCodec.header(history), HistoryCSV.headers); XCTAssertEqual(try CSVCodec.header(routine), RoutineCSV.headers)
+        XCTAssertEqual(try HistoryCSV.decode(history).content.sessions.first { $0.id == id }?.name, "D\u{E9}velopp\u{E9} day")
+        XCTAssertEqual(try RoutineCSV.decode(routine).content.routines.map(\.id), [data.dayTemplates[0].id])
+    }
+
+    func testTheLongestImportStillFitsInTheSyncCopy() throws {
+        // A Hevy export with every row as long as the 25 MB file limit allows at the row limit, in workouts of 20
+        // sets. Each set keeps its row, and the sync copy holds records as base64 inside JSON.
+        let header = ["title", "start_time", "end_time", "description", "exercise_title", "superset_id", "exercise_notes", "set_index", "set_type", "weight_kg", "reps", "distance_km", "duration_seconds", "rpe"]
+        let exercises = ["Bench Press (Barbell)", "Squat (Barbell)", "Deadlift (Barbell)", "Overhead Press (Barbell)"]
+        let format = ISO8601DateFormatter()
+        func row(_ n: Int, padding: Int) -> [String] {
+            let start = Date(timeIntervalSince1970: 1_600_000_000 + Double(n / 20) * 86_400)
+            let note = String(repeating: "x", count: padding / 2)
+            return ["Upper body", format.string(from: start), format.string(from: start.addingTimeInterval(3_600)), note, exercises[n / 5 % 4], "", String(repeating: "y", count: padding - padding / 2), String(n % 5), "normal", "100", "5", "", "", "8"]
+        }
+        let base = CSVCodec.render([row(0, padding: 0)]).count + 2, target = 25_000_000 / CSVCodec.rowLimit
+        func replica(rows: Int) throws -> Int {
+            let bytes = CSVCodec.render([header] + (0..<rows).map { row($0, padding: target - base) })
+            var data = TrainingData.starter()
+            try data.importHistory(ExternalHistoryCSV.decode(bytes, options: ExternalHistoryCSV.detect(CSVCodec.header(bytes))))
+            var sync = DeviceSyncState(); try sync.capture(data)
+            return try sync.encoded(limit: .max).count
+        }
+        let small = try replica(rows: 500), large = try replica(rows: 1_000)
+        let full = Double(large) + Double(large - small) / 500 * Double(CSVCodec.rowLimit - 1_000)
+        XCTAssertLessThan(full, Double(LocalRepository.sizeLimit))
     }
 
     func testCSVLeavesNegativeLoadsAsNumbersAndStillDefusesFormulas() throws {
@@ -5962,14 +6007,25 @@ extension TrainingTests {
 
     func testRoutineCSVTrimsNamesSoAReimportFindsTheSameLift() throws {
         var data = TrainingData()
-        try data.importRoutines(RoutineCSV.decode(Data("day,exercise\nLegs,Stress squat".utf8)))
+        try data.importRoutines(RoutineCSV.decode(Data("day,exercise,equipment\nLegs,Stress squat,Barbell\nPush,Incline bench press,Barbell".utf8)))
         let count = data.exercises.count
         // A hand edit leaves spaces at the ends of the names.
-        try data.importRoutines(RoutineCSV.decode(Data("program,day,exercise,variant\n Block , Legs ,Stress squat , Heavy \n".utf8)))
+        let edited = try RoutineCSV.decode(Data("program,day,exercise,variant,equipment,muscle\n Block , Legs ,Stress squat , Heavy ,Barbell , Quads \n Block ,Push,Incline bench press,,Barbell ,Chest\n".utf8))
+        XCTAssertEqual(edited.content.exercises.map(\.equipment), ["Barbell", "Barbell"])
+        XCTAssertEqual(edited.content.exercises.map(\.muscle), ["Quads", "Chest"])
+        try data.importRoutines(edited)
         XCTAssertEqual(data.exercises.count, count)
+        XCTAssertEqual(data.exercises.filter { $0.name == "Incline bench press" }.count, 1)
         XCTAssertEqual(data.programs.map(\.name), ["Block"])
-        XCTAssertEqual(data.programs[0].dayIDs.compactMap(data.routine).map(\.name), ["Legs"])
+        XCTAssertEqual(data.programs[0].dayIDs.compactMap(data.routine).map(\.name), ["Legs", "Push"])
         XCTAssertTrue(data.variants.contains { $0.label == "Heavy" })
+        // A blank variant cell reads as a missing column does.
+        XCTAssertTrue(data.variants.contains { $0.label == "Block \u{B7} Push" })
+        // A lift an earlier build imported with the spaces still in its name and equipment is the same lift.
+        var earlier = TrainingData()
+        earlier.exercises.append(Exercise(name: "Stress squat ", equipment: " Barbell "))
+        try earlier.importRoutines(RoutineCSV.decode(Data("day,exercise,equipment\nLegs,Stress squat,Barbell".utf8)))
+        XCTAssertEqual(earlier.exercises.count, 1)
     }
 
     func testRecentExercisesWithNoRoomAreNone() throws {

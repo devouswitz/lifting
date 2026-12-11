@@ -1,20 +1,29 @@
 import Foundation
 
 public enum CSVCodec {
-    /// The most rows below the header an imported file may have. 100,000 sets from Strong or Hevy save as about
-    /// 70 MB, within the 100 MB a library may be; the 25 MB file limit alone would allow 300,000 short rows.
-    public static let rowLimit = 100_000
+    /// The most rows below the header an imported file may have. The sync copy holds each record as base64 inside
+    /// JSON, about a third larger than the library: 70,000 Strong or Hevy sets in a 25 MB file make a sync copy
+    /// under 90 MB, within the 100 MB other devices read. The 25 MB file limit alone would allow 300,000 short rows.
+    public static let rowLimit = 70_000
+
+    /// Starts an exported file, so Excel opens it as UTF-8 rather than in the computer's older encoding.
+    static let byteOrderMark = Data([0xEF, 0xBB, 0xBF])
 
     public static func parse(_ data: Data) throws -> [[String]] { try parse(data, headerOnly: false) }
 
     /// The first row alone, to choose how a file is read without reading all of it.
     public static func header(_ data: Data) throws -> [String] { try parse(data, headerOnly: true)[0] }
 
-    /// UTF-8, or UTF-16 with a byte order mark. Excel's plain "Comma Separated Values" save is Windows Latin 1,
-    /// so a file that is not UTF-8 is read as that.
+    /// UTF-8, or UTF-16 with a byte order mark. Excel's plain "Comma Separated Values" save is Windows Latin 1, or
+    /// Mac Roman in Excel for Mac, so a file that is not UTF-8 is read as one of those.
     static func text(_ data: Data) -> String? {
         if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) { return String(data: data, encoding: .utf16) }
-        return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252)
+        if let text = String(data: data, encoding: .utf8) { return text }
+        // Bytes 0x80 to 0x9F are accented letters such as é in Mac Roman. In Windows Latin 1 most are rare letters
+        // and signs; these are its € … ‘ ’ “ ” • – — ™, which a Windows file may well have.
+        let punctuation: Set<UInt8> = [0x80, 0x85, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x99]
+        let macRoman = data.contains { $0 >= 0x80 && $0 <= 0x9F && !punctuation.contains($0) }
+        return String(data: data, encoding: macRoman ? .macOSRoman : .windowsCP1252)
     }
 
     private static func parse(_ data: Data, headerOnly: Bool) throws -> [[String]] {
@@ -86,10 +95,11 @@ public enum CSVImport: Sendable {
     case routines(RoutineBundle), history(HistoryBundle), external(Data)
 
     public static func read(_ bytes: Data) throws -> CSVImport {
-        let header = Set(try CSVCodec.header(bytes).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "_") })
+        let raw = try CSVCodec.header(bytes)
+        let header = Set(raw.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "_") })
         // A day file from this app has these columns; a hand-made one has days and exercises and no dates. A dated
-        // log with a Day column is history.
-        let dated = !header.isDisjoint(with: ["date", "start_time", "started_at", "timestamp"])
+        // log with a Day column is history: its date column is one the mapper finds, or one named like Workout Date.
+        let dated = ExternalHistoryCSV.detect(raw).columns[.date] != nil || header.contains { $0.hasPrefix("date") || $0.hasSuffix("date") }
         if !header.isDisjoint(with: ["format", "record_type", "exercise_order"]) || header.isSuperset(of: ["day", "exercise"]) && !dated {
             return .routines(try RoutineCSV.decode(bytes))
         }
@@ -109,7 +119,7 @@ struct CSVRow {
     let values: [String: String]
     let number: Int
     func text(_ key: String, default fallback: String = "") -> String { CSVCodec.unprotect(values[key] ?? fallback) }
-    /// A named choice such as a mode or set type; a blank cell reads as a missing column.
+    /// A named choice such as a mode, set type or variant; a blank cell reads as a missing column.
     func choice(_ key: String, default fallback: String) -> String {
         let value = text(key).trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? fallback : value

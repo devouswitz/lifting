@@ -44,7 +44,7 @@ public enum HistoryCSV {
                 }
             }
         }
-        return CSVCodec.render(rows)
+        return CSVCodec.byteOrderMark + CSVCodec.render(rows)
     }
 
     public static func decode(_ bytes: Data) throws -> HistoryBundle {

@@ -51,7 +51,7 @@ public enum RoutineCSV {
                 }
             }
         }
-        return CSVCodec.render(rows)
+        return CSVCodec.byteOrderMark + CSVCodec.render(rows)
     }
 
     public static func decode(_ bytes: Data) throws -> RoutineBundle {
@@ -99,16 +99,17 @@ public enum RoutineCSV {
             let exerciseName = r.text("exercise").trimmingCharacters(in: .whitespacesAndNewlines); try required(exerciseName, "exercise", r.number)
             guard let mode = ExerciseMode(rawValue: r.choice("mode", default: "strength")) else { throw TrainingError.invalid("Invalid mode on row \(r.number).") }
             let sourceExerciseID = try r.uuid("exercise_id")
-            let exerciseKey = key(sourceExerciseID, "\(exerciseName)|\(r.text("equipment"))|\(mode.rawValue)")
+            let equipment = r.text("equipment").trimmingCharacters(in: .whitespacesAndNewlines)
+            let exerciseKey = key(sourceExerciseID, "\(exerciseName)|\(equipment)|\(mode.rawValue)")
             let exerciseID = exerciseIDs[exerciseKey] ?? sourceExerciseID ?? UUID(); exerciseIDs[exerciseKey] = exerciseID
-            var exercise = Exercise(id: exerciseID, name: exerciseName, muscle: r.text("muscle", default: "Other"), equipment: r.text("equipment"), mode: mode)
+            var exercise = Exercise(id: exerciseID, name: exerciseName, muscle: r.text("muscle", default: "Other").trimmingCharacters(in: .whitespacesAndNewlines), equipment: equipment, mode: mode)
             exercise.secondaryMuscles = r.text("secondary_muscles").isEmpty ? nil : r.text("secondary_muscles").components(separatedBy: "|")
             // Files from builds 27 and 28 may name a lift's own unit; every lift now reads in the app's.
             _ = try r.weightUnit("weight_unit")
             if let existing = data.exercise(exerciseID) { guard existing == exercise else { throw TrainingError.invalid("Conflicting exercise details on row \(r.number).") } }
             else { data.exercises.append(exercise) }
             let sourceVariantID = try r.uuid("variant_id")
-            let label = r.text("variant", default: [programName, dayName].filter { !$0.isEmpty }.joined(separator: " · ")).trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = r.choice("variant", default: [programName, dayName].filter { !$0.isEmpty }.joined(separator: " · "))
             let variantKey = key(sourceVariantID, "\(dayID)|\(exerciseID)|\(r.text("exercise_order"))|\(label)")
             let variantID = variantIDs[variantKey] ?? sourceVariantID ?? UUID(); variantIDs[variantKey] = variantID
             var progression = Progression()
@@ -154,8 +155,10 @@ public extension TrainingData {
         let existingVariants = Set(next.variants.map(\.id))
         var exerciseMap: [UUID: UUID] = [:], variantMap: [UUID: UUID] = [:], dayMap: [UUID: UUID] = [:], programMap: [UUID: UUID] = [:]
         var catalog = next.catalogExercisesNotInLibrary()
+        // A file's names are trimmed; a lift an earlier build imported may still have a space at either end.
+        func same(_ a: String, _ b: String) -> Bool { a.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(b.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame }
         for exercise in source.exercises {
-            if let existing = next.exercises.first(where: { $0.name.caseInsensitiveCompare(exercise.name) == .orderedSame && $0.mode == exercise.mode && $0.equipment.caseInsensitiveCompare(exercise.equipment) == .orderedSame }) { exerciseMap[exercise.id] = existing.id }
+            if let existing = next.exercises.first(where: { same($0.name, exercise.name) && $0.mode == exercise.mode && same($0.equipment, exercise.equipment) }) { exerciseMap[exercise.id] = existing.id }
             // A catalog exercise of the same name joins the library with its own id, as it does when picked.
             else if let entry = catalog.first(where: { $0.name.caseInsensitiveCompare(exercise.name) == .orderedSame && $0.mode == exercise.mode && (exercise.equipment.isEmpty || $0.equipment.caseInsensitiveCompare(exercise.equipment) == .orderedSame) }) {
                 next.exercises.append(entry); exerciseMap[exercise.id] = entry.id; catalog.removeAll { $0.id == entry.id }
