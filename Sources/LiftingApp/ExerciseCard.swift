@@ -29,14 +29,12 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
     let toggle: () -> Void
     let order: CardOrder
     var accessibilityValue = ""
-    /// Swiping the header left removes the exercise, and nothing else. Swiping it right shows `skipping`, Swap,
-    /// when one is given, and `linking`, each named on the strip.
+    /// Swiping the header left removes the exercise, and nothing else. Swiping it right shows Swap, when one is
+    /// given, and `linking`, each named on the strip.
     var remove: (() -> Void)? = nil
     var swap: (() -> Void)? = nil
     /// Link or Unlink, beside Swap.
     var linking: SwipeAction? = nil
-    /// Skip or Restore, at the strip's outer edge in a workout; a long swipe right runs it.
-    var skipping: SwipeAction? = nil
     /// The name is struck through: every set was skipped and nothing logged.
     var struck = false
     /// Prefix for UI-test identifiers on the header and menu.
@@ -51,8 +49,8 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
                 let swapping = swap.map { SwipeAction(title: "Swap \(name)", symbol: "arrow.triangle.2.circlepath", label: "Swap", run: $0) }
                 // The first exercise's name shows its swipes once, by sliding open and shut.
                 let teaches = !order.canMoveUp && !reduceMotion && !voiceOver && store.teachesSwipe(.swipe)
-                SwipeToDelete(deleteLabel: "Remove \(name)", covers: true, used: { store.learn(.swipe) }, leading: [skipping, swapping, linking].compactMap { $0 },
-                              leadingCommits: skipping != nil, lesson: teaches ? { store.learn(.swipe) } : nil, action: remove) { headerRow }
+                SwipeToDelete(deleteLabel: "Remove \(name)", covers: true, used: { store.learn(.swipe) }, leading: [swapping, linking].compactMap { $0 },
+                              lesson: teaches ? { store.learn(.swipe) } : nil, action: remove) { headerRow }
             } else { headerRow }
             if expanded { content().transition(.opacity) }
         }.card(padding: 16).reorderRow(order.id, order.reordering)
@@ -150,8 +148,11 @@ struct ExerciseInfoRow: View {
                 HStack(spacing: 12) {
                     token("Rest", rest, action: editRest).accessibilityLabel("Rest between sets, \(clockText(Double(rest)))")
                     if let warmupRest { token("Warm-up", warmupRest, action: editWarmupRest).accessibilityLabel("Rest after warm-ups, \(clockText(Double(warmupRest)))") }
-                }.fixedSize().longPress("Rest settings", teaches: .rest, perform: restSettings)
-                if !typeSize.isAccessibilitySize { held(Color.clear.frame(maxWidth: .infinity).frame(height: 30).contentShape(Rectangle()).accessibilityHidden(true)) }
+                }.fixedSize().longPress("Rest settings", teaches: .rest, perform: restSettings).modifier(SetupAction(edit: onlySpace ? editSetup : nil))
+                // The empty space gives way to the load. With nothing else to hold it stays at accessibility sizes, as a row of its own.
+                if !typeSize.isAccessibilitySize || onlySpace {
+                    held(Color.clear.frame(maxWidth: .infinity).frame(height: 30).contentShape(Rectangle()).accessibilityHidden(true)).layoutPriority(-1)
+                }
             }
             if let setup, !setup.isEmpty {
                 held(Label(setup, systemImage: "wrench.adjustable").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
@@ -163,6 +164,17 @@ struct ExerciseInfoRow: View {
     /// A part of the row that takes a still hold for the setup editor, where there is one.
     @ViewBuilder private func held<V: View>(_ view: V) -> some View {
         if let editSetup { view.longPress("Edit Setup", teaches: .setup, perform: editSetup) } else { view }
+    }
+    /// The setup editor has no working load or setup line to hold, only the row's empty space.
+    private var onlySpace: Bool { editSetup != nil && load == nil && (setup ?? "").isEmpty }
+}
+
+/// Edit Setup as an action on the rest, for VoiceOver, which does not reach the row's empty space.
+private struct SetupAction: ViewModifier {
+    @EnvironmentObject private var store: AppStore
+    let edit: (() -> Void)?
+    func body(content: Content) -> some View {
+        if let edit { content.accessibilityAction(named: "Edit Setup") { store.learn(.setup); edit() } } else { content }
     }
 }
 

@@ -874,12 +874,11 @@ final class CoreFlowTests: XCTestCase {
         launch()
         app.swipeUp()
         tap("train.day.")
-        // The day opens on its first exercise: a warm-up, then four working sets.
-        let warmup = expect("Warm-up, set 1, change set type")
-        warmup.press(forDuration: 0.8, thenDragTo: expect("Working, set 3, change set type"))
+        // The day opens on its first exercise: a warm-up, then four working sets. Each set is named by its badge.
+        let warmup = expect("Warm-up, set W1, change set type")
+        warmup.press(forDuration: 0.8, thenDragTo: expect("Working, set 2, change set type"))
         // The warm-up is no longer first, and a working set is.
-        expect("Working, set 1, change set type")
-        expectGone("Warm-up, set 1, change set type")
+        XCTAssertLessThan(expect("Working, set 1, change set type").frame.minY, expect("Warm-up, set W1, change set type").frame.minY)
     }
 
     func testHoldAndDragReordersSetsInAWorkout() {

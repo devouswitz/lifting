@@ -128,6 +128,8 @@ struct TemplateExerciseCard: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
         let labeled = typeSize.isAccessibilitySize
         let load = loadText(weight.flatMap { $0 == 0 && plan.load != .fixed && mode != .bodyweight ? nil : $0 }, mode: mode, unit: unit) ?? "–"
+        // VoiceOver names each set by its badge, W1 or 1, as the workout does.
+        let badge = setBadge(variant.sets, index: index, types: store.data.customSetTypes)
         return layout {
             VStack(spacing: 0) {
                 // Hold the badge and drag to move the set; hold without moving for Set Details.
@@ -135,8 +137,8 @@ struct TemplateExerciseCard: View {
                     withAnimation(.snappy) { var edited = variant; edited.convertSet(plan.id, to: technique, defaults: store.data.techniqueDefaults(for: variant.exerciseID)); variant = edited }
                 }, details: { sheet = .details(plan) }, duplicate: { withAnimation(.snappy) { duplicate(plan) } }, delete: { withAnimation(.snappy) { variant.sets.removeAll { $0.id == plan.id } } },
                     reorder: (plan.id, setReordering, variant.sets.count > 1)) {
-                    SetBadge(text: setBadge(variant.sets, index: index, types: store.data.customSetTypes), plan: plan)
-                }.accessibilityLabel("\(palette.title(plan)), set \(index + 1), change set type")
+                    SetBadge(text: badge, plan: plan)
+                }.accessibilityLabel("\(palette.title(plan)), set \(badge), change set type")
                 .modifier(ReorderActions(canMoveUp: index > 0, canMoveDown: index + 1 < variant.sets.count) { moveSet(plan.id, by: $0) })
                 if plan.load == .percent {
                     Button("\(number(plan.percent))%") { open(plan.id, .percent) }
@@ -147,19 +149,19 @@ struct TemplateExerciseCard: View {
             if mode == .cardio {
                 let time = plan.seconds.map(clockText), distance = plan.meters.map { number(DistanceDisplay.value($0), decimals: 2) }
                 SetValueCell(title: "Time", value: time ?? "–", labeled: labeled) { open(plan.id, .time) }
-                    .accessibilityLabel("Set \(index + 1), time, \(time ?? "none")")
+                    .accessibilityLabel("Set \(badge), time, \(time ?? "none")")
                 SetValueCell(title: "Distance", value: distance ?? "–", labeled: labeled) { open(plan.id, .distance) }
-                    .accessibilityLabel("Set \(index + 1), distance, \(distance.map { "\($0) \(DistanceDisplay.unit.rawValue)" } ?? "none")")
+                    .accessibilityLabel("Set \(badge), distance, \(distance.map { "\($0) \(DistanceDisplay.unit.rawValue)" } ?? "none")")
             } else {
                 SetValueCell(title: "Weight", value: load, labeled: labeled) { open(plan.id, .weight) }
                     .longPress("Weight settings", teaches: .weight) { sheet = .load(plan) }
-                    .accessibilityLabel("Set \(index + 1), weight, \(load)")
+                    .accessibilityLabel("Set \(badge), weight, \(load)")
                 SetValueCell(title: "Reps", value: plan.repTarget.map(displayTarget) ?? "–", labeled: labeled) { sheet = .reps(plan) }
-                    .accessibilityLabel("Set \(index + 1), rep target, \(plan.repTarget ?? "none")")
+                    .accessibilityLabel("Set \(badge), rep target, \(plan.repTarget ?? "none")")
             }
             SetValueCell(title: "RPE", value: plan.rpe.map { number($0) } ?? "–", labeled: labeled) { open(plan.id, .rpe) }
                 .frame(maxWidth: labeled ? .infinity : 50)
-                .accessibilityLabel("Set \(index + 1), RPE, \(plan.rpe.map { number($0) } ?? "none")")
+                .accessibilityLabel("Set \(badge), RPE, \(plan.rpe.map { number($0) } ?? "none")")
         }
         .accessibilityAction(named: "Duplicate Set") { duplicate(plan) }
     }
