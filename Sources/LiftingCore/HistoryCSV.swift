@@ -40,7 +40,7 @@ public enum HistoryCSV {
                     row += [set.plan.restSeconds.map { String($0) } ?? "", String(exercise.restSeconds), set.completedAt.map(format.string) ?? ""]
                     row += [session.programID?.uuidString ?? "", session.programName ?? session.programID.flatMap(data.program)?.name ?? "", set.plan.reps.map(String.init) ?? "", set.plan.repCeiling.map(String.init) ?? ""]
                     let sourceFields = set.sourceFields.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-                    row += [exercise.group ?? "", exercise.groupRestSeconds.map(String.init) ?? "", exercise.transitionSeconds.map(String.init) ?? "", exercise.secondaryMuscles?.joined(separator: "|") ?? "", sourceFields]
+                    row += [exercise.group ?? "", exercise.groupRestSeconds.map(String.init) ?? "", exercise.transitionSeconds.map(String.init) ?? "", exercise.secondaryMuscles?.map(CSVCodec.muscleName).joined(separator: "|") ?? "", sourceFields]
                     row += [data.setType(set.plan.customTypeID)?.name ?? "", data.setType(set.plan.customTypeID)?.badge ?? ""]
                     row += [session.health?.activeKcal.map { String($0) } ?? "", session.health?.averageHeartRate.map { String($0) } ?? "", session.health?.hasData == true ? session.health!.sourceName : ""]
                     row.append(pauses)
@@ -50,7 +50,7 @@ public enum HistoryCSV {
                 }
             }
         }
-        return CSVCodec.render(rows)
+        return CSVCodec.byteOrderMark + CSVCodec.render(rows)
     }
 
     public static func decode(_ bytes: Data) throws -> HistoryBundle {
@@ -61,7 +61,14 @@ public enum HistoryCSV {
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .millisecondsSince1970
         let formatter = ISO8601DateFormatter()
         let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let fastFractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true), fastPlain = Date.ISO8601FormatStyle()
         func date(_ value: String, row: Int) throws -> Date {
+            // The format style reads a date about 40 times faster than the formatter. Rounded to the millisecond it
+            // is the same value the formatter gives and that pause intervals decode to, so a pause that ends with
+            // the workout still ends exactly at its finish.
+            if let parsed = (try? fastFractional.parse(value)) ?? (try? fastPlain.parse(value)) {
+                return Date(timeIntervalSince1970: (parsed.timeIntervalSince1970 * 1000).rounded() / 1000)
+            }
             guard let date = fractional.date(from: value) ?? formatter.date(from: value) else { throw TrainingError.invalid("Invalid date on CSV row \(row).") }
             return date
         }
@@ -118,7 +125,7 @@ public enum HistoryCSV {
                 data.sessions[s].exercises.append(item)
             }
             let e = data.sessions[s].exercises.firstIndex { $0.id == sessionExerciseID }!
-            guard let kind = SetKind(rawValue: r.text("kind", default: "working")) else { throw TrainingError.invalid("Invalid kind on row \(r.number).") }
+            guard let kind = SetKind(rawValue: r.choice("kind", default: "working")) else { throw TrainingError.invalid("Invalid kind on row \(r.number).") }
             let weight = try r.double("weight_kg", minimum: -10_000_000), reps = try r.int("reps")
             let targetReps = header.contains("target_reps") ? try r.int("target_reps") : reps
             let plan = SetPlan(kind: kind, load: weight == nil ? .none : .fixed, fixedWeight: weight ?? 0, reps: targetReps, repCeiling: try r.int("target_rep_ceiling"), seconds: try r.double("seconds"), meters: try r.double("meters"), rpe: try r.double("rpe", maximum: 10), restSeconds: try r.int("rest_seconds"))
@@ -129,7 +136,7 @@ public enum HistoryCSV {
             var logged = LoggedSet(plan: typedPlan, variant: data.variant(variantID)!)
             logged.reps = reps; logged.rpe = plan.rpe
             if !r.text("source_fields").isEmpty {
-                logged.sourceFields = try JSONDecoder().decode([String: String].self, from: Data(r.text("source_fields").utf8))
+                logged.sourceFields = try decoder.decode([String: String].self, from: Data(r.text("source_fields").utf8))
             }
             logged.id = try r.uuid("set_id") ?? stableID("set|\(sessionExerciseID)|\(data.sessions[s].exercises[e].sets.count)")
             logged.completedAt = r.text("completed_at").isEmpty ? started : try date(r.text("completed_at"), row: r.number)
@@ -199,6 +206,12 @@ public extension TrainingData {
         }
         activeProgramID = programID
     }
+    /// The bundle's workouts this library does not have yet, under their id now or the id an earlier build gave them.
+    func newSessions(in bundle: HistoryBundle) -> [Session] {
+        let known = Set(sessions.map(\.id))
+        return bundle.content.sessions.filter { !bundle.isImported($0.id, in: known) }
+    }
+
     @discardableResult mutating func importHistory(_ bundle: HistoryBundle) throws -> Int {
         let source = try bundle.content.validated()
         let known = Set(sessions.map(\.id))
@@ -227,7 +240,9 @@ public extension TrainingData {
             else if let entry = ExerciseMatching.match(exercise, among: catalog) {
                 next.exercises.append(entry); exerciseMap[exercise.id] = entry.id; catalog.removeAll { $0.id == entry.id }
             } else {
-                var copy = exercise; copy.id = UUID(); next.exercises.append(copy); exerciseMap[exercise.id] = copy.id
+                // An id made from the source's, so two devices that import the same file make one exercise for sync.
+                let stable = ExternalHistoryCSV.stableID("import|exercise|\(exercise.id)")
+                var copy = exercise; copy.id = next.exercise(stable) == nil ? stable : UUID(); next.exercises.append(copy); exerciseMap[exercise.id] = copy.id
                 let key = ExerciseCatalog.Key(copy)
                 catalog.removeAll { key.covers(ExerciseCatalog.Key($0)) }
             }
@@ -241,7 +256,8 @@ public extension TrainingData {
             }
             else if let existing = next.variant(variant.id), existing.exerciseID == exerciseMap[variant.exerciseID] { variantMap[variant.id] = existing.id }
             else {
-                var copy = variant; copy.id = UUID(); copy.exerciseID = exerciseMap[variant.exerciseID]!
+                let stable = ExternalHistoryCSV.stableID("import|variant|\(variant.id)")
+                var copy = variant; copy.id = next.variant(stable) == nil ? stable : UUID(); copy.exerciseID = exerciseMap[variant.exerciseID]!
                 copy.substitutionSourceID = nil
                 // Logged history carries no rounding or progression step; start from the exercise's unit.
                 let unit = next.unit(for: copy.exerciseID)

@@ -34,7 +34,8 @@ public enum ExternalHistoryJSON {
                 }
             }
         } else { rows = records }
-        guard !rows.isEmpty, rows.count <= 50_000 else { throw TrainingError.invalid("The JSON has no sets or too many records.") }
+        guard !rows.isEmpty else { throw TrainingError.invalid("The JSON has no sets.") }
+        guard rows.count <= CSVCodec.rowLimit else { throw TrainingError.invalid("The JSON has more than \(CSVCodec.rowLimit.formatted()) sets.") }
         let headers = Set(rows.flatMap { $0.keys }).sorted()
         func string(_ value: Any?) throws -> String {
             guard let value, !(value is NSNull) else { return "" }

@@ -31,7 +31,7 @@ public enum RoutineCSV {
                 values["warmup_rest_seconds"] = variant.warmupRestSeconds.map(String.init) ?? ""
                 values["fail_rest_seconds"] = variant.failRestSeconds.map(String.init) ?? ""
                 values["transition_seconds"] = slot.transitionSeconds.map(String.init) ?? ""
-                values["secondary_muscles"] = exercise.secondaryMuscles?.joined(separator: "|") ?? ""
+                values["secondary_muscles"] = exercise.secondaryMuscles?.map(CSVCodec.muscleName).joined(separator: "|") ?? ""
                 // Only an exercise's own unit; an empty column reads in the importing app's unit.
                 values["weight_unit"] = exercise.unit?.rawValue ?? ""
                 // An exercise with no sets still needs its row, or it would leave the day.
@@ -51,7 +51,7 @@ public enum RoutineCSV {
                 }
             }
         }
-        return CSVCodec.render(rows)
+        return CSVCodec.byteOrderMark + CSVCodec.render(rows)
     }
 
     public static func decode(_ bytes: Data) throws -> RoutineBundle {
@@ -69,10 +69,11 @@ public enum RoutineCSV {
         for (offset, fields) in table.dropFirst().enumerated() {
             let r = CSVRow(values: Dictionary(uniqueKeysWithValues: zip(header, fields)), number: offset + 2)
             guard ["", "lifting-1"].contains(r.text("format")) else { throw TrainingError.invalid("Unsupported CSV format on row \(r.number).") }
-            let record = r.text("record_type", default: "set")
+            let record = r.choice("record_type", default: "set")
             guard ["program", "day", "exercise", "set"].contains(record) else { throw TrainingError.invalid("Invalid record_type on row \(r.number).") }
             var programID: UUID?
-            let programName = r.text("program")
+            // Names are matched as written, so a space left at either end by a hand edit would make a second copy.
+            let programName = r.text("program").trimmingCharacters(in: .whitespacesAndNewlines)
             if !programName.isEmpty {
                 let sourceID = try r.uuid("program_id")
                 let k = key(sourceID, programName)
@@ -82,7 +83,7 @@ public enum RoutineCSV {
                 else { data.programs.append(incoming) }
             } else if record == "program" { throw TrainingError.invalid("Missing program name on row \(r.number).") }
             if record == "program" { continue }
-            let dayName = r.text("day"); try required(dayName, "day", r.number)
+            let dayName = r.text("day").trimmingCharacters(in: .whitespacesAndNewlines); try required(dayName, "day", r.number)
             let sourceDayID = try r.uuid("day_id")
             let dayKey = key(sourceDayID, "\(programID?.uuidString ?? "template")|\(dayName)")
             let dayID = dayIDs[dayKey] ?? sourceDayID ?? UUID(); dayIDs[dayKey] = dayID
@@ -96,23 +97,24 @@ public enum RoutineCSV {
                 programOrder[programID, default: [:]][order] = dayID
             }
             if record == "day" { continue }
-            let exerciseName = r.text("exercise"); try required(exerciseName, "exercise", r.number)
-            guard let mode = ExerciseMode(rawValue: r.text("mode", default: "strength")) else { throw TrainingError.invalid("Invalid mode on row \(r.number).") }
+            let exerciseName = r.text("exercise").trimmingCharacters(in: .whitespacesAndNewlines); try required(exerciseName, "exercise", r.number)
+            guard let mode = ExerciseMode(rawValue: r.choice("mode", default: "strength")) else { throw TrainingError.invalid("Invalid mode on row \(r.number).") }
             let sourceExerciseID = try r.uuid("exercise_id")
-            let exerciseKey = key(sourceExerciseID, "\(exerciseName)|\(r.text("equipment"))|\(mode.rawValue)")
+            let equipment = r.text("equipment").trimmingCharacters(in: .whitespacesAndNewlines)
+            let exerciseKey = key(sourceExerciseID, "\(exerciseName)|\(equipment)|\(mode.rawValue)")
             let exerciseID = exerciseIDs[exerciseKey] ?? sourceExerciseID ?? UUID(); exerciseIDs[exerciseKey] = exerciseID
-            var exercise = Exercise(id: exerciseID, name: exerciseName, muscle: r.text("muscle", default: "Other"), equipment: r.text("equipment"), mode: mode)
+            var exercise = Exercise(id: exerciseID, name: exerciseName, muscle: r.text("muscle", default: "Other").trimmingCharacters(in: .whitespacesAndNewlines), equipment: equipment, mode: mode)
             exercise.secondaryMuscles = r.list("secondary_muscles")
             // Files from builds 27 and 28 may name a lift's own unit; every lift now reads in the app's.
             _ = try r.weightUnit("weight_unit")
             if let existing = data.exercise(exerciseID) { guard existing == exercise else { throw TrainingError.invalid("Conflicting exercise details on row \(r.number).") } }
             else { data.exercises.append(exercise) }
             let sourceVariantID = try r.uuid("variant_id")
-            let label = r.text("variant", default: [programName, dayName].filter { !$0.isEmpty }.joined(separator: " · "))
+            let label = r.choice("variant", default: [programName, dayName].filter { !$0.isEmpty }.joined(separator: " · "))
             let variantKey = key(sourceVariantID, "\(dayID)|\(exerciseID)|\(r.text("exercise_order"))|\(label)")
             let variantID = variantIDs[variantKey] ?? sourceVariantID ?? UUID(); variantIDs[variantKey] = variantID
             var progression = Progression()
-            guard let progressionMode = ProgressionMode(rawValue: r.text("progression", default: "manual")) else { throw TrainingError.invalid("Invalid progression on row \(r.number).") }
+            guard let progressionMode = ProgressionMode(rawValue: r.choice("progression", default: "manual")) else { throw TrainingError.invalid("Invalid progression on row \(r.number).") }
             progression.mode = progressionMode
             progression.increment = try r.double("increment_kg", default: progression.increment)!
             progression.deloadAfter = try r.int("deload_after", default: progression.deloadAfter)!
@@ -129,7 +131,7 @@ public enum RoutineCSV {
             if let existing = slotOrder[dayID]?[exerciseOrder], existing != slot { throw TrainingError.invalid("Conflicting linked exercise settings on row \(r.number).") }
             slotOrder[dayID, default: [:]][exerciseOrder] = slot
             if record == "exercise" { continue }
-            guard let kind = SetKind(rawValue: r.text("set_type", default: "working")), let load = LoadRule(rawValue: r.text("load_rule", default: mode == .strength ? "working" : "none")) else { throw TrainingError.invalid("Invalid set_type or load_rule on row \(r.number).") }
+            guard let kind = SetKind(rawValue: r.choice("set_type", default: "working")), let load = LoadRule(rawValue: r.choice("load_rule", default: mode == .strength ? "working" : "none")) else { throw TrainingError.invalid("Invalid set_type or load_rule on row \(r.number).") }
             var plan = SetPlan(id: try r.uuid("set_id") ?? UUID(), kind: kind, load: load, fixedWeight: try r.double("fixed_weight_kg", default: 0, minimum: -10_000_000)!, percent: try r.double("percent", default: 50, maximum: 1000)!, reps: try r.int("reps_min"), repCeiling: try r.int("reps_max"), seconds: try r.double("seconds"), meters: try r.double("meters"), rpe: try r.double("rpe", maximum: 10), amrap: try r.bool("amrap"), restSeconds: try r.int("set_rest_seconds"))
             plan.weightOverride = try r.double("weight_override_kg", minimum: -10_000_000)
             var typed = plan
@@ -154,8 +156,10 @@ public extension TrainingData {
         let existingVariants = Set(next.variants.map(\.id))
         var exerciseMap: [UUID: UUID] = [:], variantMap: [UUID: UUID] = [:], dayMap: [UUID: UUID] = [:], programMap: [UUID: UUID] = [:]
         var catalog = next.catalogExercisesNotInLibrary()
+        // A file's names are trimmed; a lift an earlier build imported may still have a space at either end.
+        func same(_ a: String, _ b: String) -> Bool { a.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(b.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame }
         for exercise in source.exercises {
-            if let existing = next.exercises.first(where: { $0.name.caseInsensitiveCompare(exercise.name) == .orderedSame && $0.mode == exercise.mode && $0.equipment.caseInsensitiveCompare(exercise.equipment) == .orderedSame }) { exerciseMap[exercise.id] = existing.id }
+            if let existing = next.exercises.first(where: { same($0.name, exercise.name) && $0.mode == exercise.mode && same($0.equipment, exercise.equipment) }) { exerciseMap[exercise.id] = existing.id }
             // A catalog exercise of the same name joins the library with its own id, as it does when picked.
             else if let entry = catalog.first(where: { $0.name.caseInsensitiveCompare(exercise.name) == .orderedSame && $0.mode == exercise.mode && (exercise.equipment.isEmpty || $0.equipment.caseInsensitiveCompare(exercise.equipment) == .orderedSame) }) {
                 next.exercises.append(entry); exerciseMap[exercise.id] = entry.id; catalog.removeAll { $0.id == entry.id }

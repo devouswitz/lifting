@@ -23,8 +23,11 @@ public enum ExerciseCategory: String, CaseIterable {
         }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
+    /// Without invisible characters such as a zero-width space pasted from a web page, which would make a second
+    /// category that looks the same.
     public static func clean(_ name: String) -> String {
-        name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let visible = String(String.UnicodeScalarView(name.unicodeScalars.filter { $0.properties.generalCategory != .format }))
+        return visible.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     public static func key(_ name: String) -> String {
@@ -32,8 +35,9 @@ public enum ExerciseCategory: String, CaseIterable {
     }
 
     /// Reuse a category rather than creating a second spelling of the same name.
+    /// A `|` becomes `/`, since CSV files list muscles between `|` separators.
     public static func resolve(_ name: String, choices: [String]) -> String? {
-        let clean = clean(name)
+        let clean = clean(name.replacingOccurrences(of: "|", with: "/"))
         guard !clean.isEmpty, clean.count <= 200 else { return nil }
         return choices.first { key($0) == key(clean) } ?? clean
     }

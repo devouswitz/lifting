@@ -72,7 +72,10 @@ public enum ExternalHistoryCSV {
         try CSVCodec.requireDistinctColumns(headers, titles: headers)
         guard options.columns[.date] != nil, options.columns[.exercise] != nil else { throw TrainingError.invalid("Map the date and exercise columns before importing.") }
         var data = TrainingData(), occurrences: [String: Int] = [:], previousIDs: [UUID: [UUID]] = [:], previousVariants: [UUID: [UUID]] = [:], skipped = 0
-        let catalog = ExerciseCatalog.exercises
+        // Worked out once rather than on every row: a long history has tens of thousands of rows.
+        let catalog = ExerciseCatalog.exercises.map { (identity: ExerciseMatching.identity($0), exercise: $0) }
+        let durationPattern = try NSRegularExpression(pattern: "([0-9]+(?:[.,][0-9]+)?)\\s*([hms])", options: .caseInsensitive)
+        var sessionIndex: [UUID: Int] = [:], parsedDates: [String: Date] = [:]
         var warnings: Set<String> = ["Workout history only. Exported files may not contain saved routines or progression rules."]
         let formatter = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -87,12 +90,14 @@ public enum ExternalHistoryCSV {
         let formats = options.dateFormat.isEmpty ? ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd", "dd MMM yyyy, HH:mm", "dd MMM yyyy, HH:mm:ss", "dd MMM yyyy HH:mm", "MMM d, yyyy h:mm a", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm"]
             : [chosen, chosen + " HH:mm", chosen + " HH:mm:ss", chosen + " h:mm a", chosen + " h:mm:ss a"]
         func parseDate(_ text: String, row: Int) throws -> Date {
-            if let value = fractional.date(from: text) ?? formatter.date(from: text) { return value }
+            // Every set of a workout repeats its date, so each is read once.
+            if let value = parsedDates[text] { return value }
+            if let value = fractional.date(from: text) ?? formatter.date(from: text) { parsedDates[text] = value; return value }
             for format in formats {
-                if format.contains(where: { "Hhm".contains($0) }) { dates.dateFormat = format; if let value = dates.date(from: text) { return value } }
+                if format.contains(where: { "Hhm".contains($0) }) { dates.dateFormat = format; if let value = dates.date(from: text) { parsedDates[text] = value; return value } }
                 else {
                     days.dateFormat = format
-                    if let day = days.date(from: text), let value = local.date(from: utc.dateComponents([.year, .month, .day], from: day)) { return value }
+                    if let day = days.date(from: text), let value = local.date(from: utc.dateComponents([.year, .month, .day], from: day)) { parsedDates[text] = value; return value }
                 }
             }
             throw TrainingError.invalid("Unrecognized date on row \(row). Choose its date format in Import options.")
@@ -115,9 +120,8 @@ public enum ExternalHistoryCSV {
             }
             // Strong also exports durations such as 1h 12m 3s.
             if value.contains(where: { $0.isLetter }) {
-                let regex = try NSRegularExpression(pattern: "([0-9]+(?:[.,][0-9]+)?)\\s*([hms])", options: .caseInsensitive)
-                let source = value as NSString, matches = regex.matches(in: value, range: NSRange(location: 0, length: source.length))
-                let remainder = regex.stringByReplacingMatches(in: value, range: NSRange(location: 0, length: source.length), withTemplate: "").trimmingCharacters(in: .whitespaces)
+                let source = value as NSString, matches = durationPattern.matches(in: value, range: NSRange(location: 0, length: source.length))
+                let remainder = durationPattern.stringByReplacingMatches(in: value, range: NSRange(location: 0, length: source.length), withTemplate: "").trimmingCharacters(in: .whitespaces)
                 guard !matches.isEmpty, remainder.isEmpty else { throw TrainingError.invalid("Invalid duration on row \(row).") }
                 return try matches.reduce(0) { total, match in
                     guard let n = CSVCodec.number(source.substring(with: match.range(at: 1))) else { throw TrainingError.invalid("Invalid duration on row \(row).") }
@@ -174,7 +178,7 @@ public enum ExternalHistoryCSV {
             // reps alone is a target, not a logged value.
             guard weight != nil || reps != nil || seconds != nil || meters != nil || rpe != nil else { skipped += 1; continue }
             let exerciseKey = ExerciseMatching.identity(Exercise(name: name, equipment: text(.equipment)))
-            let known = catalog.first { item in let candidate = ExerciseMatching.identity(item); return candidate.name == exerciseKey.name && (exerciseKey.equipment.isEmpty || exerciseKey.equipment == candidate.equipment) }
+            let known = catalog.first { item in item.identity.name == exerciseKey.name && (exerciseKey.equipment.isEmpty || exerciseKey.equipment == item.identity.equipment) }?.exercise
             let mode: ExerciseMode
             if !text(.mode).isEmpty {
                 switch normalized(text(.mode)) {
@@ -189,11 +193,11 @@ public enum ExternalHistoryCSV {
             if data.exercise(exerciseID) == nil { data.exercises.append(Exercise(id: exerciseID, name: name, muscle: text(.muscle).isEmpty ? "Other" : text(.muscle), equipment: text(.equipment), mode: mode)) }
             let variantID = stableID("\(namespace)|variant|\(exerciseID)|\(workout)|\(fileProgram)")
             if data.variant(variantID) == nil { data.variants.append(Variant(id: variantID, exerciseID: exerciseID, label: [program, workout].filter { !$0.isEmpty }.joined(separator: " · "))) }
-            if !data.sessions.contains(where: { $0.id == sessionID }) {
+            if sessionIndex[sessionID] == nil {
                 var session = Session(id: sessionID, name: workout, startedAt: started, endedAt: ended)
                 session.notes = text(.workoutNotes); session.programName = program.isEmpty ? nil : program
                 session.programID = program.isEmpty ? nil : stableID("\(namespace)|program|\(program)")
-                data.sessions.append(session)
+                sessionIndex[sessionID] = data.sessions.count; data.sessions.append(session)
                 // Ids earlier builds gave the workout: keyed by its parsed time, and by a typed program name.
                 if text(.sessionID).isEmpty {
                     var earlier = [stableID("\(namespace)|session|\(started.timeIntervalSince1970)|\(workout)|\(program)")]
@@ -204,7 +208,7 @@ public enum ExternalHistoryCSV {
                 }
             }
             if program != fileProgram { previousVariants[variantID] = [stableID("\(namespace)|variant|\(exerciseID)|\(workout)|\(program)")] }
-            let s = data.sessions.firstIndex { $0.id == sessionID }!
+            let s = sessionIndex[sessionID]!
             guard data.sessions[s].startedAt == started, data.sessions[s].endedAt == ended else { throw TrainingError.invalid("Conflicting workout times on row \(row).") }
             let e: Int
             if let index = data.sessions[s].exercises.firstIndex(where: { $0.variantID == variantID && $0.group == (text(.group).isEmpty ? nil : text(.group)) }) { e = index }
@@ -238,8 +242,9 @@ public enum ExternalHistoryCSV {
             data.sessions[s].exercises[e].sets.append(set)
             if !text(.notes).isEmpty && !data.sessions[s].exercises[e].notes.contains(text(.notes)) { data.sessions[s].exercises[e].notes += "\n" + text(.notes) }
         }
+        let newestFirst = data.sessions.sorted(by: { $0.startedAt > $1.startedAt })
         for v in data.variants.indices {
-            if let latest = data.sessions.sorted(by: { $0.startedAt > $1.startedAt }).flatMap(\.exercises).first(where: { $0.variantID == data.variants[v].id }) {
+            if let latest = newestFirst.lazy.flatMap(\.exercises).first(where: { $0.variantID == data.variants[v].id }) {
                 // An assisted lift's negative load stays on its sets; a working weight is never below zero.
                 data.variants[v].sets = latest.sets.map(\.plan); data.variants[v].workingWeight = max(0, latest.sets.last(where: { $0.plan.kind != .warmup })?.weight ?? 0)
             }

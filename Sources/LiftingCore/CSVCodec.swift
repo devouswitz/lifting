@@ -1,8 +1,34 @@
 import Foundation
 
 public enum CSVCodec {
-    public static func parse(_ data: Data) throws -> [[String]] {
-        guard data.count <= 25_000_000, var text = String(data: data, encoding: .utf8) else { throw TrainingError.invalid("Use a UTF-8 CSV smaller than 25 MB.") }
+    /// The most rows below the header an imported file may have. The sync copy holds each record as base64 inside
+    /// JSON, about a third larger than the library: 70,000 Strong or Hevy sets in a 25 MB file make a sync copy
+    /// under 90 MB, within the 100 MB other devices read. The 25 MB file limit alone would allow 300,000 short rows.
+    public static let rowLimit = 70_000
+
+    /// Starts an exported file, so Excel opens it as UTF-8 rather than in the computer's older encoding.
+    static let byteOrderMark = Data([0xEF, 0xBB, 0xBF])
+
+    public static func parse(_ data: Data) throws -> [[String]] { try parse(data, headerOnly: false) }
+
+    /// The first row alone, to choose how a file is read without reading all of it.
+    public static func header(_ data: Data) throws -> [String] { try parse(data, headerOnly: true)[0] }
+
+    /// UTF-8, or UTF-16 with a byte order mark. Excel's plain "Comma Separated Values" save is Windows Latin 1, or
+    /// Mac Roman in Excel for Mac, so a file that is not UTF-8 is read as one of those.
+    static func text(_ data: Data) -> String? {
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) { return String(data: data, encoding: .utf16) }
+        if let text = String(data: data, encoding: .utf8) { return text }
+        // Bytes 0x80 to 0x9F are accented letters such as é in Mac Roman. In Windows Latin 1 most are rare letters
+        // and signs; these are its € … ‘ ’ “ ” • – — ™, which a Windows file may well have.
+        let punctuation: Set<UInt8> = [0x80, 0x85, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x99]
+        let macRoman = data.contains { $0 >= 0x80 && $0 <= 0x9F && !punctuation.contains($0) }
+        return String(data: data, encoding: macRoman ? .macOSRoman : .windowsCP1252)
+    }
+
+    private static func parse(_ data: Data, headerOnly: Bool) throws -> [[String]] {
+        guard data.count <= 25_000_000 else { throw TrainingError.invalid("CSV files must be under 25 MB.") }
+        guard var text = text(data) else { throw TrainingError.invalid("This CSV isn't UTF-8 text. Save it as CSV UTF-8 and try again.") }
         if text.first == "\u{FEFF}" { text.removeFirst() }
         let header = text.prefix { $0 != "\n" && $0 != "\r\n" && $0 != "\r" }
         let separator: UInt8 = !header.contains(",") && header.contains(";") ? 59 : 44
@@ -22,7 +48,7 @@ public enum CSVCodec {
             } else if byte == 10 || byte == 13 {
                 if byte == 13, i + 1 < bytes.count, bytes[i + 1] == 10 { i += 1 }
                 row.append(value()); field.removeAll(keepingCapacity: true); closedQuote = false
-                if row.contains(where: { !$0.isEmpty }) { rows.append(row) }
+                if row.contains(where: { !$0.isEmpty }) { rows.append(row); if headerOnly { return rows } }
                 row.removeAll(keepingCapacity: true)
             } else if byte == 34 {
                 guard field.isEmpty && !closedQuote else { throw TrainingError.invalid("Invalid quote near CSV row \(rows.count + 1).") }
@@ -30,7 +56,8 @@ public enum CSVCodec {
             } else if closedQuote {
                 guard byte == 32 || byte == 9 else { throw TrainingError.invalid("Unexpected text after a quote near CSV row \(rows.count + 1).") }
             } else { field.append(byte) }
-            guard rows.count <= 50_000, row.count <= 128, field.count <= 1_000_000 else { throw TrainingError.invalid("The CSV has too many rows, columns, or oversized fields.") }
+            guard rows.count <= rowLimit + 1 else { throw TrainingError.invalid("The CSV has more than \(rowLimit.formatted()) rows.") }
+            guard row.count <= 128, field.count <= 1_000_000 else { throw TrainingError.invalid("The CSV has too many columns or oversized fields.") }
             i += 1
         }
         guard !quoted else { throw TrainingError.invalid("The CSV contains an unclosed quote.") }
@@ -63,11 +90,16 @@ public enum CSVCodec {
     public static func render(_ rows: [[String]]) -> Data {
         func escape(_ text: String) -> String {
             let first = text.first(where: { !$0.isWhitespace })
-            let protected = text.first == "'" || first.map({ "=+-@".contains($0) }) == true || text.first == "\t" || text.first == "\r" ? "'" + text : text
+            // A negative number, such as an assisted set's load, cannot run as a formula and stays a number in a spreadsheet.
+            let formula = first.map({ "=+-@".contains($0) }) == true && text.range(of: #"^-[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) == nil
+            let protected = text.first == "'" || formula || text.first == "\t" || text.first == "\r" ? "'" + text : text
             return "\"" + protected.replacingOccurrences(of: "\"", with: "\"\"") + "\""
         }
         return Data(rows.map { $0.map(escape).joined(separator: ",") }.joined(separator: "\r\n").utf8)
     }
+
+    /// A muscle as a CSV lists it, between `|` separators; one named with a `|` from an earlier build stays one.
+    static func muscleName(_ name: String) -> String { name.replacingOccurrences(of: "|", with: "/") }
 
     public static func unprotect(_ text: String) -> String {
         guard text.first == "'" else { return text }
@@ -78,10 +110,41 @@ public enum CSVCodec {
     }
 }
 
+/// An imported CSV, read by its header: a day or program, a logged-set CSV, or another app's history, which goes
+/// to the column mapper.
+public enum CSVImport: Sendable {
+    case routines(RoutineBundle), history(HistoryBundle), external(Data)
+
+    public static func read(_ bytes: Data) throws -> CSVImport {
+        let raw = try CSVCodec.header(bytes)
+        let header = Set(raw.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "_") })
+        // A day file from this app has these columns; a hand-made one has days and exercises and no dates. A dated
+        // log with a Day column is history: its date column is one the mapper finds, or one named like Workout Date.
+        let dated = ExternalHistoryCSV.detect(raw).columns[.date] != nil || header.contains { $0.hasPrefix("date") || $0.hasSuffix("date") }
+        if !header.isDisjoint(with: ["format", "record_type", "exercise_order"]) || header.isSuperset(of: ["day", "exercise"]) && !dated {
+            return .routines(try RoutineCSV.decode(bytes))
+        }
+        if header.isSuperset(of: ["date", "workout", "exercise", "weight_kg"]) {
+            do { return .history(try HistoryCSV.decode(bytes)) }
+            catch {
+                // This app's own logged-set CSV says what is wrong with it; read by the mapper, its workouts would
+                // come in a second time under new ids.
+                if header.contains("session_exercise_id") { throw error }
+            }
+        }
+        return .external(bytes)
+    }
+}
+
 struct CSVRow {
     let values: [String: String]
     let number: Int
     func text(_ key: String, default fallback: String = "") -> String { CSVCodec.unprotect(values[key] ?? fallback) }
+    /// A named choice such as a mode, set type or variant; a blank cell reads as a missing column.
+    func choice(_ key: String, default fallback: String) -> String {
+        let value = text(key).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? fallback : value
+    }
     /// Loads may be negative (assisted bodyweight), so they pass `minimum: -maximum`.
     func double(_ key: String, default fallback: Double? = nil, minimum: Double = 0, maximum: Double = 10_000_000) throws -> Double? {
         let value = text(key).trimmingCharacters(in: .whitespacesAndNewlines)

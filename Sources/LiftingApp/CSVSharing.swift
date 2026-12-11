@@ -34,11 +34,11 @@ private struct CSVPreview: Identifiable {
     var external: Data?
     /// Reads a day or program CSV, a logged-set CSV, or another app's export (CSV or JSON).
     init(bytes: Data, json: Bool = false) throws {
-        let bytes = json ? try ExternalHistoryJSON.csv(bytes) : bytes
-        let header = try CSVCodec.parse(bytes)[0].map { $0.lowercased().replacingOccurrences(of: " ", with: "_").trimmingCharacters(in: .whitespacesAndNewlines) }
-        if header.contains("day") { routines = try RoutineCSV.decode(bytes) }
-        else if ["date", "workout", "exercise", "weight_kg"].allSatisfy(header.contains) { history = try HistoryCSV.decode(bytes) }
-        else { external = bytes }
+        switch try CSVImport.read(json ? try ExternalHistoryJSON.csv(bytes) : bytes) {
+        case .routines(let bundle): routines = bundle
+        case .history(let bundle): history = bundle
+        case .external(let bytes): external = bytes
+        }
     }
 }
 
@@ -49,8 +49,9 @@ struct CSVImportModifier: ViewModifier {
     /// the import preview without the system file picker.
     var opensLaunchFile = false
     @State private var preview: CSVPreview?
+    @State private var reading = false
     func body(content: Content) -> some View {
-        content.background {
+        content.disabled(reading).overlay { if reading { SwiftUI.ProgressView().controlSize(.large) } }.background {
         Color.clear.frame(width: 1, height: 1).allowsHitTesting(false)
         .fileImporter(isPresented: $isPresented, allowedContentTypes: [.commaSeparatedText, .plainText, .json], allowsMultipleSelection: false) { result in
             do {
@@ -58,12 +59,12 @@ struct CSVImportModifier: ViewModifier {
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 25_000_000 else { throw TrainingError.invalid("CSV files must be under 25 MB.") }
-                preview = try CSVPreview(bytes: Data(contentsOf: url), json: url.pathExtension.lowercased() == "json")
+                read(try Data(contentsOf: url), json: url.pathExtension.lowercased() == "json")
             } catch { store.error = "Import failed. \(error.localizedDescription)" }
         }
         .task {
             guard opensLaunchFile, let text = ProcessInfo.processInfo.environment["SETFORM_IMPORT_CSV"] else { return }
-            do { preview = try CSVPreview(bytes: Data(text.utf8)) } catch { store.error = "Import failed. \(error.localizedDescription)" }
+            read(Data(text.utf8))
         }
         .sheet(item: $preview) { item in
             Group {
@@ -71,6 +72,15 @@ struct CSVImportModifier: ViewModifier {
                 else { CSVImportPreview(routines: item.routines, history: item.history) }
             }.environmentObject(store).sheetSize()
         }
+        }
+    }
+    /// Years of history take seconds to read, so the file is read off the main thread.
+    private func read(_ bytes: Data, json: Bool = false) {
+        reading = true
+        Task {
+            do { preview = try await Task.detached(priority: .userInitiated) { try CSVPreview(bytes: bytes, json: json) }.value }
+            catch { store.error = "Import failed. \(error.localizedDescription)" }
+            reading = false
         }
     }
 }
@@ -108,8 +118,7 @@ struct CSVImportPreview: View {
                     }
                 }
                 if let bundle = history {
-                    let existing = Set(store.data.sessions.map(\.id))
-                    let count = bundle.content.sessions.filter { !bundle.isImported($0.id, in: existing) }.count
+                    let count = store.data.newSessions(in: bundle).count
                     Section {
                         LabeledContent("Workouts to add", value: "\(count)")
                         if count != bundle.content.sessions.count { LabeledContent("Already imported", value: "\(bundle.content.sessions.count - count)") }
@@ -133,10 +142,11 @@ struct CSVImportPreview: View {
                         if createProgram { TextField("Program name", text: $programName) }
                     }
                     Button(createProgram ? "Add History and Program" : "Add to History") {
+                        var added = 0
                         if store.perform({ data in
-                            _ = try data.importHistory(bundle)
+                            added = try data.importHistory(bundle)
                             if createProgram { try data.createProgramFromHistory(bundle, name: programName) }
-                        }) { dismiss(); store.announce("Added \(counted(count, "workout"))\(createProgram ? " and \(programName)" : "")") }
+                        }) { dismiss(); store.announce("Added \(counted(added, "workout"))\(createProgram ? " and \(programName)" : "")") }
                     }.disabled(count == 0 || createProgram && programName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier("csv.addHistory")
                 }
             }.formStyle(.grouped).navigationTitle("Import CSV").inlineTitle()
