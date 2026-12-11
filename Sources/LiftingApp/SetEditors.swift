@@ -208,23 +208,6 @@ func setPlanSummary(_ plan: SetPlan, unit: WeightUnit) -> String {
     return parts.joined(separator: " · ")
 }
 
-/// Set summary with the load resolved against the variant's working weight, e.g. "47.5 lb (50%) × 5 · RPE 7".
-func prescribedSetSummary(_ plan: SetPlan, weight: Double?, unit: WeightUnit) -> String {
-    var load = ""
-    if let weight {
-        load = "\(number(unit.display(weight))) \(unit.rawValue)"
-        if plan.load == .percent { load += " (\(number(plan.percent))%)" }
-    }
-    var parts: [String] = []
-    if let target = plan.repTarget.map(displayTarget) { parts.append(load.isEmpty ? (plan.amrap && plan.reps == nil ? target : "\(target) reps") : "\(load) × \(target)") }
-    else if !load.isEmpty { parts.append(load) }
-    if let seconds = plan.seconds { parts.append(clockText(seconds)) }
-    if let meters = plan.meters { parts.append(distanceText(meters)) }
-    if let rpe = plan.rpe { parts.append("RPE \(number(rpe))") }
-    if let rest = plan.restSeconds { parts.append(rest == 0 ? "no rest" : "\(clockText(Double(rest))) rest") }
-    return parts.isEmpty ? "No targets" : parts.joined(separator: " · ")
-}
-
 /// Drop and MYO setup. Applying adds the chain; the setup can be kept for this exercise or every exercise.
 /// Without an apply action it edits the app-wide defaults.
 struct TechniqueEditor: View {
