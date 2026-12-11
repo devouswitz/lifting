@@ -9,6 +9,14 @@ import zipfile
 from pathlib import Path
 
 
+def accessed_api_types(bundle):
+    """The required-reason API categories a bundle's privacy manifest declares; none without a manifest."""
+    manifest = bundle / 'PrivacyInfo.xcprivacy'
+    if not manifest.exists():
+        return set()
+    return {entry.get('NSPrivacyAccessedAPIType') for entry in plistlib.loads(manifest.read_bytes()).get('NSPrivacyAccessedAPITypes', [])}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ipa', type=Path)
@@ -43,6 +51,11 @@ def main():
         checks['live activity extension'] = live_info.get('CFBundleIdentifier') == 'local.lifting.app.live'
         checks['live activity extension build'] = live_info.get('CFBundleVersion') == args.build
         checks['live activity extension point'] = live_info.get('NSExtension', {}).get('NSExtensionPointIdentifier') == 'com.apple.widgetkit-extension'
+        # One window: every scene would show the same store, so a second iPad window mirrored the first.
+        checks['single window'] = info.get('UIApplicationSceneManifest', {}).get('UIApplicationSupportsMultipleScenes') is False
+        # Each binary's bundle declares the required-reason APIs that binary calls.
+        checks['app privacy manifest'] = 'NSPrivacyAccessedAPICategoryUserDefaults' in accessed_api_types(app)
+        checks['core privacy manifest'] = 'NSPrivacyAccessedAPICategoryFileTimestamp' in accessed_api_types(app / 'Frameworks' / 'LiftingCore.framework')
         failed = [name for name, passed in checks.items() if not passed]
         if failed:
             raise SystemExit('IPA validation failed: ' + ', '.join(failed))
