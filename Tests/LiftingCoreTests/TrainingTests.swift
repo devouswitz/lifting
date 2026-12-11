@@ -1794,17 +1794,27 @@ final class TrainingTests: XCTestCase {
         theme.set(.warmup, dark: true, hex: 0x123456)
         XCTAssertEqual(theme.hex(.warmup, dark: true), 0x123456)
         XCTAssertEqual(theme.hex(.warmup, dark: false), ColorRole.warmup.defaultHex(dark: false))
+        // Increase Contrast gives a role left at its default Apple's increased-contrast color; the lifter's own still
+        // wins, and the surfaces stay as they are.
+        XCTAssertEqual(theme.hex(.warmup, dark: false, increased: true), 0xC93400)
+        XCTAssertEqual(theme.hex(.action, dark: true, increased: true), 0x409CFF)
+        XCTAssertEqual(theme.hex(.warmup, dark: true, increased: true), 0x123456)
+        XCTAssertEqual(theme.hex(.card, dark: false, increased: true), ColorRole.card.defaultHex(dark: false))
         XCTAssertTrue(theme.isCustomized(.warmup, dark: true))
         theme.set(.warmup, dark: true, hex: ColorRole.warmup.defaultHex(dark: true))
         XCTAssertFalse(theme.isCustomized(.warmup, dark: true))
         XCTAssertEqual(ColorTheme.parse("#0A84FF"), 0x0A84FF)
         XCTAssertNil(ColorTheme.parse("#12345"))
+        // A sign is not a digit, though UInt32(_:radix:) would read "+FFFFF" as 0x0FFFFF.
+        XCTAssertNil(ColorTheme.parse("+FFFFF")); XCTAssertNil(ColorTheme.parse("#+FFFFF"))
         var data = TrainingData.starter()
         data.settings.colors = theme
         XCTAssertNoThrow(try data.validated())
         let decoded = try LocalRepository.decode(LocalRepository.encode(data))
         XCTAssertEqual(decoded.settings.colors, theme)
         data.settings.colors?.light["action"] = "blue"
+        XCTAssertThrowsError(try data.validated())
+        data.settings.colors?.light["action"] = "+FFFFF"
         XCTAssertThrowsError(try data.validated())
         data.settings.colors?.light = ["unknown": "#FFFFFF"]
         XCTAssertThrowsError(try data.validated())

@@ -4,7 +4,10 @@ import LiftingCore
 struct RootView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) var scheme
-    var resolved: Palette { Palette(colors: store.data.settings.colors ?? ColorTheme(), dark: scheme == .dark, setTypes: store.data.customSetTypes) }
+    @Environment(\.colorSchemeContrast) var contrast
+    var resolved: Palette {
+        Palette(colors: store.data.settings.colors ?? ColorTheme(), dark: scheme == .dark, increased: contrast == .increased, setTypes: store.data.customSetTypes)
+    }
     @State private var selected = ProcessInfo.processInfo.arguments.contains("--progress") ? 2 : 0
     var body: some View {
         Group {

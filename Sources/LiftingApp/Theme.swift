@@ -60,6 +60,8 @@ struct UndoPill: View {
 struct Palette: Equatable {
     var colors = ColorTheme()
     var dark = false
+    /// Increase Contrast is on, so roles left at their defaults take the increased-contrast ones.
+    var increased = false
     /// Custom set types, so badges and titles resolve wherever a set is drawn.
     var setTypes: [CustomSetType] = []
     func setType(_ plan: SetPlan) -> CustomSetType? { plan.customTypeID.flatMap { id in setTypes.first { $0.id == id } } }
@@ -69,7 +71,7 @@ struct Palette: Equatable {
         if let type = setType(plan) { return type.color.flatMap(ColorTheme.parse).map { Color(hex: UInt($0)) } ?? technique }
         return kind(plan.kind)
     }
-    func color(_ role: ColorRole) -> Color { Color(hex: UInt(colors.hex(role, dark: dark))) }
+    func color(_ role: ColorRole) -> Color { Color(hex: UInt(colors.hex(role, dark: dark, increased: increased))) }
     var action: Color { color(.action) }
     var completed: Color { color(.completed) }
     var warmup: Color { color(.warmup) }
@@ -82,7 +84,7 @@ struct Palette: Equatable {
     var field: Color { color(.field) }
     /// Readable text on a filled role color.
     func on(_ role: ColorRole) -> Color {
-        let hex = colors.hex(role, dark: dark)
+        let hex = colors.hex(role, dark: dark, increased: increased)
         let r = Double((hex >> 16) & 255) / 255, g = Double((hex >> 8) & 255) / 255, b = Double(hex & 255) / 255
         return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6 ? .black : .white
     }
@@ -92,7 +94,7 @@ struct Palette: Equatable {
     /// The glyph on a settings tile filled with a role's color: white, as on the fixed system-colored tiles beside
     /// it, unless the role has been set to a color so light that white would vanish.
     func tileGlyph(_ role: ColorRole) -> Color {
-        let hex = colors.hex(role, dark: dark)
+        let hex = colors.hex(role, dark: dark, increased: increased)
         func linear(_ channel: UInt) -> Double {
             let value = Double(channel & 255) / 255
             return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
