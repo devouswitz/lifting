@@ -487,6 +487,11 @@ final class AppStore: ObservableObject {
             guard let self, self.data.activeSession?.id == id else { return }
             self.workoutPresented = true
         }
+        // A rest alert or record tapped after the workout ended opens nothing.
+        notifications.openActiveWorkout = { [weak self] in
+            guard let self, self.data.activeSession != nil else { return }
+            self.workoutPresented = true
+        }
         // The workout screen's rest bar shows and vibrates at the end of a rest; anywhere else in the app, the alert does.
         notifications.restBarShowing = { [weak self] in self?.workoutPresented == true }
         refreshWorkoutReminders()
