@@ -89,8 +89,18 @@ final class TrainingTests: XCTestCase {
             try data.finish(now: date.addingTimeInterval(60))
         }
         let stats = HistoryPeriodStats(interval: interval, sessions: data.sessions, calendar: calendar, now: now)
-        XCTAssertEqual(stats.workouts, 2); XCTAssertEqual(stats.restDays, 9)
+        // March 8 to 10: the two workouts on the 8th are one day, and the days before the first workout are unknown,
+        // not rest days.
+        XCTAssertEqual(stats.workouts, 2); XCTAssertEqual(stats.restDays, 2)
         XCTAssertEqual(stats.duration, 120)
+        // The year counts from the first workout too, not from twelve months back.
+        let year = ComparisonPeriod.year.ranges(month: now, now: now, calendar: calendar).current
+        XCTAssertEqual(calendar.dateComponents([.day], from: year.start, to: year.end).day, 344)
+        XCTAssertEqual(HistoryPeriodStats(interval: year, sessions: data.sessions, calendar: calendar, now: now).restDays, 2)
+        // With a workout before March, every day of March so far counts.
+        var earlier = data.sessions[0]; earlier.id = UUID()
+        earlier.startedAt = comparisonDate(2026, 2, 20, calendar); earlier.endedAt = earlier.startedAt.addingTimeInterval(60)
+        XCTAssertEqual(HistoryPeriodStats(interval: interval, sessions: data.sessions + [earlier], calendar: calendar, now: now).restDays, 9)
     }
 
     func testEditingAFinishedWorkoutAddsSetsAndRemovesEmptiedExercises() throws {
