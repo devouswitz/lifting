@@ -92,13 +92,21 @@ public extension Variant {
         guard let index = sets.firstIndex(where: { $0.id == setID }) else { return }
         if sets[index].load == .working {
             sets[index].weightOverride = weight
-            if index == sets.firstIndex(where: { $0.kind != .warmup && $0.load == .working }) {
+            // Assistance on a bodyweight lift is below zero and stays on its set; the working weight never is.
+            if weight >= 0, index == sets.firstIndex(where: { $0.kind != .warmup && $0.load == .working }) {
                 workingWeight = weight
             }
         } else {
             sets[index].load = .fixed
             sets[index].fixedWeight = weight
         }
+    }
+
+    /// The working weight follows the first working set's own entry, as an edit in the day editor saves it.
+    /// Assistance on a bodyweight lift is below zero and stays on its set; the working weight never is.
+    mutating func followFirstWorkingSet() {
+        guard let weight = sets.first(where: { $0.kind != .warmup && $0.load == .working })?.weightOverride, weight >= 0 else { return }
+        workingWeight = weight
     }
 
     /// Progression changes matching anchors as well as the legacy base. A typed weight matches when it is the

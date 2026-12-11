@@ -5831,4 +5831,163 @@ extension TrainingTests {
             XCTAssertNoThrow(try LocalRepository.decode(LocalRepository.encode(data)))
         }
     }
+
+    /// A library a newer build wrote, valid JSON this build refuses.
+    private func newerLibrary(_ note: String) throws -> Data {
+        var data = TrainingData.starter(); data.schemaVersion = 2; data.routines[0].notes = note
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970
+        return try encoder.encode(data)
+    }
+    /// The contents of the copies `LocalRepository.load` kept of a refused file named `name`.
+    private func keptCopies(of name: String, in dir: URL) throws -> [Data] {
+        try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix(name + ".unreadable-") }.map { try Data(contentsOf: $0) }
+    }
+
+    func testARefusedSaveIsKeptAfterThePreviousSaveIsRecovered() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("data.json"))
+        var data = TrainingData.starter()
+        try repo.save(data)
+        data.routines[0].notes = "second"
+        try repo.save(data)
+        let refused = try newerLibrary("finished on the newer build")
+        try refused.write(to: repo.url)
+        // Two launches recover the previous save; the refused file is kept once.
+        XCTAssertTrue(try XCTUnwrap(repo.load()).recoveredBackup)
+        let launch = LocalRepository(url: repo.url)
+        XCTAssertTrue(try XCTUnwrap(launch.load()).recoveredBackup)
+        // The next edits write over it and roll `.previous` on; the copy stays.
+        data.routines[0].notes = "third"
+        try launch.save(data)
+        data.routines[0].notes = "fourth"
+        try launch.save(data)
+        XCTAssertEqual(try keptCopies(of: "data.json", in: dir), [refused])
+        XCTAssertEqual(try XCTUnwrap(launch.load()).data.routines[0].notes, "fourth")
+    }
+
+    func testFilesABlockedLaunchRefusedAreKeptThroughRestoresAndEdits() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("data.json"))
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let primary = try newerLibrary("primary"), previous = try newerLibrary("previous")
+        try primary.write(to: repo.url)
+        try previous.write(to: repo.backupURL)
+        XCTAssertThrowsError(try repo.load())
+        XCTAssertThrowsError(try repo.load())
+        // A restore, an edit, and a second restore each save over the library and roll `.previous` on.
+        var restored = TrainingData.starter()
+        try repo.save(restored)
+        restored.routines[0].notes = "edited"
+        try repo.save(restored)
+        try repo.save(TrainingData.starter())
+        XCTAssertEqual(try keptCopies(of: "data.json", in: dir), [primary])
+        XCTAssertEqual(try keptCopies(of: "data.json.previous", in: dir), [previous])
+    }
+
+    func testRestoreBackupReadsEachKindOfFileWithItsOwnDecoder() throws {
+        func reason(_ body: () throws -> TrainingData) -> String? {
+            do { _ = try body(); return nil } catch { return error.localizedDescription }
+        }
+        // A library backup this build refuses gives its own reason, not the sync replica decoder's.
+        let newer = try newerLibrary("")
+        XCTAssertEqual(reason { try LocalRepository.restoring(newer, onto: .starter()) }, "This backup uses an unsupported version.")
+        // A damaged replica gives the replica's reason.
+        var damaged = DeviceSyncState(); damaged.version = 2
+        let replica = try damaged.encoded()
+        XCTAssertEqual(reason { try LocalRepository.restoring(replica, onto: .starter()) }, "Unsupported or invalid sync file.")
+        // A library backup restores as it was saved, whatever this device holds.
+        var data = TrainingData.starter(); data.settings.unit = .kg
+        let backup = try LocalRepository.encode(data)
+        XCTAssertEqual(try LocalRepository.restoring(backup, onto: TrainingData()), try LocalRepository.decode(backup))
+    }
+
+    func testRestoringAReplicaKeepsThisDevicesSettingsAndHealthLinks() throws {
+        var (here, id, start) = try healthLibrary()
+        // The other device has the first workout, and a note on a day.
+        var there = here
+        let day = there.routines[0].id
+        there.routines[0].notes = "From the iPad"
+        // This device has a second workout too, and saved both to Apple Health.
+        try here.start(routineID: here.dayTemplates[0].id, now: start.addingTimeInterval(86_400))
+        let item = here.activeSession!.exercises[0]
+        try here.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(86_520))
+        try here.finish(now: start.addingTimeInterval(90_000))
+        here.recordSavedHealthWorkout(UUID(), for: id)
+        here.recordSavedHealthWorkout(UUID(), for: here.sessions.last!.id)
+        here.settings.unit = .kg
+        here.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        var device = DeviceSyncState()
+        try device.capture(there)
+        let replica = try device.encoded()
+        let restored = try LocalRepository.restoring(replica, onto: here)
+        // The library is the replica's; this device's units, Health switches and Health links stay.
+        XCTAssertEqual(restored.sessions.map(\.id), [id])
+        XCTAssertEqual(restored.routine(day)?.notes, "From the iPad")
+        XCTAssertEqual(restored.settings, here.settings)
+        XCTAssertEqual(restored.sessions[0].health, here.sessions.first { $0.id == id }?.health)
+        // The workout the replica lacks is replaced, so its Apple Health copy is not deleted.
+        XCTAssertNil(restored.healthCopiesToDelete)
+        XCTAssertNoThrow(try restored.validated())
+        // A workout running here does not carry over into the restored library.
+        var running = here
+        try running.start(routineID: running.dayTemplates[0].id, now: start.addingTimeInterval(200_000))
+        XCTAssertNil(try LocalRepository.restoring(replica, onto: running).activeSession)
+    }
+
+    func testARestoreCountsTheWorkoutsTheNextSyncDeletesFromOtherDevices() throws {
+        var (library, _, start) = try healthLibrary()
+        func train(_ days: Double) throws {
+            try library.start(routineID: library.dayTemplates[0].id, now: start.addingTimeInterval(days * 86_400))
+            let item = library.activeSession!.exercises[0]
+            try library.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(days * 86_400 + 120))
+            try library.finish(now: start.addingTimeInterval(days * 86_400 + 4_200))
+        }
+        try train(1); try train(2)
+        let synced = library.sessions.map(\.id)
+        XCTAssertEqual(synced.count, 3)
+        var state = DeviceSyncState()
+        try state.capture(library)
+        // A workout logged since that sync never reached the other devices, so they cannot lose it.
+        try train(3)
+        // An older backup holds the first workout. On a blocked launch the library here is empty, and the workouts
+        // the other devices lose are the ones this device last synced.
+        var backup = library; backup.sessions = [library.sessions[0]]
+        XCTAssertEqual(state.sessionIDs.subtracting(backup.sessions.map(\.id)), Set(synced.dropFirst()))
+        // The next sync records exactly those deletions.
+        try state.capture(backup)
+        XCTAssertEqual(Set(state.records.filter { $0.value.payload == nil }.keys), Set(synced.dropFirst().map { "session/\($0.uuidString)" }))
+        XCTAssertEqual(state.sessionIDs, [synced[0]])
+    }
+
+    func testAssistanceOnABodyweightLiftsFirstWorkingSetLeavesTheWorkingWeightAlone() throws {
+        let pullup = Exercise(name: "Assisted pull-up", muscle: "Back", equipment: "Machine", mode: .bodyweight)
+        // Working chosen in Weight Settings, so the sets follow an entered load.
+        let plan = Variant(exerciseID: pullup.id, label: "Day", sets: [SetPlan(), SetPlan(), SetPlan()])
+        var (data, day) = oneDayLibrary([pullup], [plan])
+        // Entered in the day editor.
+        var edited = plan
+        edited.setWeight(-20, for: plan.sets[0].id)
+        XCTAssertEqual(edited.sets[0].weightOverride, -20)
+        XCTAssertEqual(edited.workingWeight, 0)
+        // Logged in a workout and saved to the day, then the rest changed in the day editor, which saves the plan
+        // through AppStore.saveVariant: the working weight follows the first set unless it is assistance.
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(-20, exerciseID: item.id, setID: item.sets[0].id)
+        try data.saveSessionPlan(item.id)
+        var saved = try XCTUnwrap(data.variant(plan.id))
+        XCTAssertEqual(saved.sets[0].weightOverride, -20)
+        saved.restSeconds = 120
+        saved.followFirstWorkingSet()
+        XCTAssertEqual(saved.workingWeight, 0)
+        data.variants[0] = saved
+        XCTAssertNoThrow(try data.validated())
+        // Added weight still becomes the working weight.
+        saved.sets[0].weightOverride = 10
+        saved.followFirstWorkingSet()
+        XCTAssertEqual(saved.workingWeight, 10)
+    }
 }

@@ -472,7 +472,7 @@ final class AppStore: ObservableObject {
     }
     @discardableResult func saveVariant(_ variant: Variant) -> Bool {
         var variant = variant
-        if let first = variant.sets.first(where: { $0.kind != .warmup && $0.load == .working }), let weight = first.weightOverride { variant.workingWeight = weight }
+        variant.followFirstWorkingSet()
         return perform { d in
             if let i = d.variants.firstIndex(where: { $0.id == variant.id }) { d.variants[i] = variant }
             else { d.variants.append(variant) }
@@ -541,7 +541,10 @@ final class AppStore: ObservableObject {
         Task { if await notifications.requestPermission() { refreshWorkoutReminders(); restAlerts.schedule(data.restDeadline) } }
     }
     func pauseWorkout(_ paused: Bool) { perform { $0.setWorkoutPaused(paused) } }
-    func importBackup(_ next: TrainingData) {
+    func importBackup(_ incoming: TrainingData) {
+        // Apple Health access is granted per device, so a restore keeps this device's Health choices.
+        var next = incoming
+        next.settings.health = data.settings.health
         do {
             _ = try next.validated()
             // Preserve the complete pre-import state separately from rolling autosave recovery.

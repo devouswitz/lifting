@@ -32,6 +32,14 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     /// The record kinds this build writes. Records of other kinds come from a newer build and are left as they are.
     static let kinds: Set<String> = ["exercise", "variant", "routine", "program", "session", "warmup", "settype", "bodyweight", "import"]
     static func kind(of key: String) -> String { String(key.prefix { $0 != "/" }) }
+    /// The workouts this replica holds, deleted ones left out. A capture of a library without one of them records
+    /// its deletion, which every other device then applies.
+    public var sessionIDs: Set<UUID> {
+        Set(records.compactMap { key, record in
+            guard record.payload != nil, Self.kind(of: key) == "session" else { return nil }
+            return UUID(uuidString: String(key.dropFirst("session/".count)))
+        })
+    }
     public mutating func capture(_ data: TrainingData) throws {
         _ = try data.validated()
         let encoder = Self.encoder()

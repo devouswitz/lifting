@@ -29,8 +29,9 @@ public struct LocalRepository {
     }
     public func load() throws -> LoadResult? {
         guard FileManager.default.fileExists(atPath: url.path) else {
-            if FileManager.default.fileExists(atPath: backupURL.path) { return LoadResult(data: try Self.decode(Data(contentsOf: backupURL)), recoveredBackup: true) }
-            return nil
+            guard FileManager.default.fileExists(atPath: backupURL.path) else { return nil }
+            do { return LoadResult(data: try Self.decode(Data(contentsOf: backupURL)), recoveredBackup: true) }
+            catch { keepUnreadable(backupURL); throw error }
         }
         do {
             let data = try Self.decode(Data(contentsOf: url))
@@ -38,9 +39,20 @@ public struct LocalRepository {
             return LoadResult(data: data, recoveredBackup: false)
         }
         catch {
-            guard let backup = try? Self.decode(Data(contentsOf: backupURL)) else { throw TrainingError.invalid("Local data could not be read. Your files were preserved. Import a valid backup to recover.") }
+            // The next save or restore writes over the file this build refused; a copy stays for a build that reads it.
+            keepUnreadable(url)
+            guard let backup = try? Self.decode(Data(contentsOf: backupURL)) else {
+                keepUnreadable(backupURL)
+                throw TrainingError.invalid("Local data could not be read. Your files were preserved. Import a valid backup to recover.")
+            }
             return LoadResult(data: backup, recoveredBackup: true)
         }
+    }
+    /// Copies a file `load` refused next to it, under a name no save or restore writes: its own name and its
+    /// modification time, so a file refused at every launch is kept once and a copy is never written over.
+    private func keepUnreadable(_ file: URL) {
+        guard let modified = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date else { return }
+        try? FileManager.default.copyItem(at: file, to: file.appendingPathExtension("unreadable-\(Int64(modified.timeIntervalSince1970 * 1000))"))
     }
     public func save(_ data: TrainingData) throws {
         let bytes = try Self.encode(data)
@@ -53,6 +65,31 @@ public struct LocalRepository {
     }
     public static func csv(_ data: TrainingData) -> Data {
         HistoryCSV.export(data)
+    }
+    /// The library a file picked in Restore Backup holds. A library backup has `schemaVersion` at its top level and
+    /// a sync replica has `deviceID`, so each is read by its own decoder and a refused backup gives its own reason.
+    /// A replica holds only the records devices share: the library is the replica's, and this device's settings,
+    /// list order and Apple Health links stay as `local` has them.
+    public static func restoring(_ bytes: Data, onto local: TrainingData) throws -> TrainingData {
+        guard (try? JSONDecoder().decode(BackupFileKind.self, from: bytes))?.isReplica == true else { return try decode(bytes) }
+        let replica = try DeviceSyncState.decode(bytes)
+        // A replica carries no running workout, so the restored library has none.
+        var base = local; base.activeSession = nil; base.restDeadline = nil
+        var restoring = DeviceSyncState()
+        var restored = try restoring.merge([replica], into: base)
+        // Workouts the replica lacks are replaced, not deleted on another device, so their Apple Health copies stay.
+        restored.healthCopiesToDelete = local.healthCopiesToDelete
+        return restored
+    }
+}
+
+/// Whether a file is a sync replica rather than a library backup, read from its top-level keys alone.
+private struct BackupFileKind: Decodable {
+    let isReplica: Bool
+    enum CodingKeys: String, CodingKey { case schemaVersion, deviceID }
+    init(from decoder: Decoder) throws {
+        let keys = try decoder.container(keyedBy: CodingKeys.self)
+        isReplica = !keys.contains(.schemaVersion) && keys.contains(.deviceID)
     }
 }
 
