@@ -5363,6 +5363,85 @@ extension TrainingTests {
         XCTAssertNil(data.activeSession!.exercises[1].group)
     }
 
+    func testChangingACircuitUnlinksTheExercisesLeftOut() throws {
+        var data = TrainingData.starter()
+        let day = data.routines[0]
+        try data.addExercises([try XCTUnwrap(data.exercises.first { $0.name == "Squat" }).id], to: day.id)
+        try data.start(routineID: day.id)
+        let ids = data.activeSession!.exercises.map(\.id)
+        XCTAssertEqual(ids.count, 4)
+        // A circuit of four keeps its first two: the other two are unlinked, not left a superset of their own.
+        try data.linkSessionExercises(Set(ids), rest: 90, transition: 10)
+        let old = try XCTUnwrap(data.activeSession!.exercises[0].group)
+        try data.linkSessionExercises([ids[0], ids[1]], rest: 60, replacing: old)
+        XCTAssertEqual(data.activeSession!.linkTitle(for: ids[0]), "Superset")
+        for item in data.activeSession!.exercises.suffix(2) {
+            XCTAssertNil(item.group); XCTAssertNil(item.groupRestSeconds); XCTAssertNil(item.transitionSeconds)
+            XCTAssertNil(data.activeSession!.linkTitle(for: item.id))
+        }
+        // One taken from another group into a new link leaves that group's others linked, and one left alone unlinked.
+        try data.linkSessionExercises([ids[2], ids[3]], rest: 90)
+        try data.linkSessionExercises([ids[1], ids[2]], rest: 75)
+        XCTAssertNil(data.activeSession!.exercises[0].group)
+        XCTAssertNil(data.activeSession!.exercises[3].group)
+        XCTAssertNil(data.activeSession!.exercises[3].groupRestSeconds)
+        XCTAssertEqual(data.activeSession!.linkTitle(for: ids[1]), "Superset")
+        XCTAssertNoThrow(try data.validated())
+
+        // Saved to the day, the ones left out are unlinked there too, so later workouts do not pair them.
+        try data.linkSessionExercises(Set(ids), rest: 90, saveFuture: true)
+        let circuit = try XCTUnwrap(data.activeSession!.exercises[0].group)
+        try data.linkSessionExercises([ids[0], ids[1]], rest: 60, saveFuture: true, replacing: circuit)
+        let slots = data.routine(day.id)!.slots
+        XCTAssertEqual(slots[0].group, slots[1].group)
+        XCTAssertFalse(slots[0].group.isEmpty)
+        XCTAssertEqual(slots[2].group, ""); XCTAssertNil(slots[2].groupRestSeconds)
+        XCTAssertEqual(slots[3].group, ""); XCTAssertNil(slots[3].groupRestSeconds)
+    }
+
+    func testChangingACircuitInADayUnlinksTheSlotsLeftOut() throws {
+        var data = TrainingData.starter()
+        let day = data.routines[0]
+        try data.addExercises([try XCTUnwrap(data.exercises.first { $0.name == "Squat" }).id], to: day.id)
+        let ids = data.routine(day.id)!.slots.map(\.id)
+        try data.linkRoutineExercises(routineID: day.id, slots: Set(ids), rest: 90, transition: 10)
+        let old = data.routine(day.id)!.slots[0].group
+        try data.linkRoutineExercises(routineID: day.id, slots: [ids[0], ids[1]], rest: 60, replacing: old)
+        let slots = data.routine(day.id)!.slots
+        XCTAssertEqual(slots[0].group, slots[1].group)
+        XCTAssertEqual(slots[0].groupRestSeconds, 60)
+        for slot in slots.suffix(2) { XCTAssertEqual(slot.group, ""); XCTAssertNil(slot.groupRestSeconds); XCTAssertNil(slot.transitionSeconds) }
+        // The next workout from the day has the one superset.
+        try data.start(routineID: day.id)
+        let items = data.activeSession!.exercises
+        XCTAssertEqual(data.activeSession!.linkTitle(for: items[0].id), "Superset")
+        XCTAssertNil(data.activeSession!.linkTitle(for: items[2].id))
+        XCTAssertNil(data.activeSession!.linkTitle(for: items[3].id))
+    }
+
+    func testStress_linked_moveOutOfSupersetLeavesNoOrphanGroup() throws {
+        var data = TrainingData.starter()
+        let day = data.routines[0]
+        try data.addExercises([try XCTUnwrap(data.exercises.first { $0.name == "Squat" }).id], to: day.id)
+        try data.start(routineID: day.id)
+        let ids = data.activeSession!.exercises.map(\.id)
+        try data.linkSessionExercises([ids[0], ids[1]], rest: 60)
+        try data.linkSessionExercises([ids[2], ids[3]], rest: 90, transition: 15)
+        // The third joins the superset above it; the fourth, left on its own, keeps no group or rests.
+        try data.linkSessionExerciseToAbove(ids[2])
+        XCTAssertEqual(data.activeSession!.linkTitle(for: ids[2]), "Circuit")
+        let d = data.activeSession!.exercises[3]
+        XCTAssertNil(d.group); XCTAssertNil(d.groupRestSeconds); XCTAssertNil(d.transitionSeconds)
+        // Linked to an unlinked exercise above, the second leaves its superset; its partner left alone is unlinked.
+        data.unlinkSessionGroup(data.activeSession!.exercises[0].group!)
+        try data.linkSessionExercises([ids[1], ids[2]], rest: 60)
+        try data.linkSessionExerciseToAbove(ids[1])
+        XCTAssertEqual(data.activeSession!.linkTitle(for: ids[0]), "Superset")
+        XCTAssertNil(data.activeSession!.exercises[2].group)
+        XCTAssertNil(data.activeSession!.exercises[2].groupRestSeconds)
+        XCTAssertNoThrow(try data.validated())
+    }
+
     func testFillFromPreviousSkipsLoggedSetsAndUndoRestoresThem() throws {
         var data = TrainingData.starter()
         try data.start(routineID: data.routines[0].id)

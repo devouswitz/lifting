@@ -15,7 +15,8 @@ public extension Session {
 }
 
 public extension TrainingData {
-    mutating func linkRoutineExercises(routineID: UUID, slots ids: Set<UUID>, rest: Int, transition: Int = 0) throws {
+    /// Links the slots as one superset or circuit. `old` is the group being changed: its slots left out are unlinked.
+    mutating func linkRoutineExercises(routineID: UUID, slots ids: Set<UUID>, rest: Int, transition: Int = 0, replacing old: String? = nil) throws {
         guard let r = routines.firstIndex(where: { $0.id == routineID }), ids.count >= 2,
               ids.isSubset(of: Set(routines[r].slots.map(\.id))), (0...86400).contains(rest), (0...86400).contains(transition) else { throw TrainingError.invalid("Choose at least two exercises and valid rest times.") }
         let key = UUID().uuidString
@@ -23,6 +24,7 @@ public extension TrainingData {
             routines[r].slots[i].group = key
             routines[r].slots[i].groupRestSeconds = rest; routines[r].slots[i].transitionSeconds = transition
         }
+        if let old, !old.isEmpty { unlinkRoutineGroup(routineID: routineID, group: old) }
         cleanRoutineGroups(r)
     }
     mutating func unlinkRoutineGroup(routineID: UUID, group: String) {
@@ -33,13 +35,17 @@ public extension TrainingData {
         let counts = Dictionary(grouping: routines[r].slots.filter { !$0.group.isEmpty }, by: \.group)
         for i in routines[r].slots.indices where counts[routines[r].slots[i].group]?.count == 1 { routines[r].slots[i].group = ""; routines[r].slots[i].groupRestSeconds = nil; routines[r].slots[i].transitionSeconds = nil }
     }
-    mutating func linkSessionExercises(_ ids: Set<UUID>, rest: Int, transition: Int = 0, saveFuture: Bool = false) throws {
+    /// Links the exercises as one superset or circuit. `old` is the group being changed: its exercises left out are
+    /// unlinked, in the day too when the link is saved to it. One left on its own in a group the others came from is unlinked.
+    mutating func linkSessionExercises(_ ids: Set<UUID>, rest: Int, transition: Int = 0, saveFuture: Bool = false, replacing old: String? = nil) throws {
         guard let session = activeSession, ids.count >= 2, ids.isSubset(of: Set(session.exercises.map(\.id))),
               (0...86400).contains(rest), (0...86400).contains(transition) else { throw TrainingError.invalid("Choose at least two exercises and valid rest times.") }
+        if let old, !old.isEmpty { unlinkSessionGroup(old, saveFuture: saveFuture) }
         let key = UUID().uuidString
         for i in activeSession!.exercises.indices where ids.contains(activeSession!.exercises[i].id) {
             activeSession!.exercises[i].group = key; activeSession!.exercises[i].groupRestSeconds = rest; activeSession!.exercises[i].transitionSeconds = transition
         }
+        unlinkLoneSessionMembers(of: Set(session.exercises.filter { ids.contains($0.id) }.compactMap(\.group)))
         if saveFuture, let routineID = session.routineID {
             let slots = Set(session.exercises.filter { ids.contains($0.id) }.compactMap(\.slotID))
             guard session.exercises.filter({ ids.contains($0.id) }).allSatisfy({ $0.slotID != nil }), slots.count >= 2 else { throw TrainingError.invalid("Save added exercises to the day before linking future sessions.") }
@@ -72,6 +78,7 @@ public extension TrainingData {
             activeSession!.exercises[index].group = key
             activeSession!.exercises[index].groupRestSeconds = above.groupRestSeconds
             activeSession!.exercises[index].transitionSeconds = above.transitionSeconds
+            if let left = session.exercises[index].group { unlinkLoneSessionMembers(of: [left]) }
         } else {
             try linkSessionExercises([above.id, id], rest: Self.quickLinkRest)
         }
@@ -82,6 +89,15 @@ public extension TrainingData {
         guard let index = activeSession?.exercises.firstIndex(where: { $0.id == id }), let key = activeSession!.exercises[index].group, !key.isEmpty else { return }
         let left = activeSession!.exercises.indices.filter { $0 != index && activeSession!.exercises[$0].group == key }
         for i in [index] + (left.count == 1 ? left : []) {
+            activeSession!.exercises[i].group = nil; activeSession!.exercises[i].groupRestSeconds = nil; activeSession!.exercises[i].transitionSeconds = nil
+        }
+    }
+
+    /// Unlinks an exercise left on its own in one of these groups, which would otherwise keep a group and rests no link shows.
+    private mutating func unlinkLoneSessionMembers(of groups: Set<String>) {
+        for group in groups where !group.isEmpty {
+            let left = activeSession!.exercises.indices.filter { activeSession!.exercises[$0].group == group }
+            guard left.count == 1, let i = left.first else { continue }
             activeSession!.exercises[i].group = nil; activeSession!.exercises[i].groupRestSeconds = nil; activeSession!.exercises[i].transitionSeconds = nil
         }
     }

@@ -30,12 +30,13 @@ struct LinkedExerciseEditor: View {
     var body: some View {
         DraftEditor(valid: selection.count >= 2 && (0...86400).contains(rest) && (0...86400).contains(transition), changed: loaded && !unlinked && (selection != initialSelection || rest != initialRest || transition != initialTransition || future), saveID: "link.save", confirmation: originalGroup == nil ? "Link" : nil, save: {
             // A link made for this workout alone can be taken back from the undo pill; one saved to the day is kept.
+            // Exercises unchecked from the superset or circuit being changed are unlinked.
             if routineID == nil, !future {
-                return store.undoable(originalGroup == nil ? "Linked exercises" : "Changed \(selection.count > 2 ? "circuit" : "superset")") { try $0.linkSessionExercises(selection, rest: rest, transition: transition) }
+                return store.undoable(originalGroup == nil ? "Linked exercises" : "Changed \(selection.count > 2 ? "circuit" : "superset")") { try $0.linkSessionExercises(selection, rest: rest, transition: transition, replacing: originalGroup) }
             }
             return store.perform { data in
-                if let routineID { try data.linkRoutineExercises(routineID: routineID, slots: selection, rest: rest, transition: transition) }
-                else { try data.linkSessionExercises(selection, rest: rest, transition: transition, saveFuture: future) }
+                if let routineID { try data.linkRoutineExercises(routineID: routineID, slots: selection, rest: rest, transition: transition, replacing: originalGroup) }
+                else { try data.linkSessionExercises(selection, rest: rest, transition: transition, saveFuture: future, replacing: originalGroup) }
             }
         }) {
             ThemedForm {
