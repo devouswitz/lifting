@@ -160,6 +160,125 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(session.duration(), 4200)
     }
 
+    func testEditingAFinishedWorkoutAddsAnExerciseAsOneDoneSetOfItsPlan() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        try data.start(routineID: data.dayTemplates[0].id, now: start)
+        let bench = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: bench.id, setID: bench.sets.first { $0.plan.kind == .working }!.id, now: start.addingTimeInterval(60))
+        try data.finish(now: start.addingTimeInterval(600))
+        let saved = data.sessions[0]
+        // A workout running meanwhile is left as it is.
+        try data.start(routineID: data.dayTemplates[1].id, now: start.addingTimeInterval(3600))
+        let live = data.activeSession
+
+        // An exercise new to the workout comes in as one set of its plan, done when the workout ended.
+        let curl = data.exercises.first { $0.name == "Dumbbell curl" }!
+        try data.addExercise(curl.id, toSaved: saved.id)
+        XCTAssertEqual(data.activeSession, live)
+        let added = try XCTUnwrap(data.sessions[0].exercises.last)
+        XCTAssertEqual(added.exerciseID, curl.id)
+        XCTAssertNil(added.slotID); XCTAssertNil(added.collapsed)
+        XCTAssertEqual(added.sets.count, 1)
+        XCTAssertEqual(added.sets[0].completedAt, saved.endedAt)
+        XCTAssertNil(added.sets[0].skipped)
+        XCTAssertEqual(added.sets[0].plan.kind, .working)
+        let plan = try XCTUnwrap(data.variant(added.variantID))
+        XCTAssertEqual(added.sets[0].plan.repTarget, plan.sets.first { $0.kind == .working }?.repTarget)
+        XCTAssertEqual(data.sessions[0].planChanges.added, [curl.name])
+        XCTAssertEqual(data.sessions[0].completedSets, saved.completedSets + 1)
+
+        // An exercise the day plans is done with the day's plan.
+        data.sessions[0].removeExercise(bench.id)
+        try data.addExercise(bench.exerciseID, toSaved: saved.id)
+        XCTAssertEqual(data.sessions[0].exercises.last?.variantID, bench.variantID)
+        XCTAssertEqual(data.sessions[0].exercises.last?.sets.count, 1)
+        XCTAssertNoThrow(try data.validated())
+
+        // A skipped day keeps every set not done.
+        try data.skipNextDay(in: try XCTUnwrap(data.activeProgramID), now: start.addingTimeInterval(86400))
+        let skipped = try XCTUnwrap(data.sessions.last)
+        try data.addExercise(curl.id, toSaved: skipped.id)
+        let skippedSet = try XCTUnwrap(data.sessions.last?.exercises.last?.sets.first)
+        XCTAssertNil(skippedSet.completedAt)
+        XCTAssertEqual(skippedSet.skipped, true)
+        XCTAssertNoThrow(try data.validated())
+        XCTAssertThrowsError(try data.addExercise(curl.id, toSaved: UUID()))
+    }
+
+    func testEditingAFinishedWorkoutAddsAnExerciseWithNothingToLogAsOneUncheckedSet() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let template = data.dayTemplates[0].id
+        try data.start(routineID: template, now: start)
+        let bench = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: bench.id, setID: bench.sets.first { $0.plan.kind == .working }!.id, now: start.addingTimeInterval(60))
+        try data.finish(now: start.addingTimeInterval(600))
+        let saved = data.sessions[0]
+        // A bodyweight exercise the day now plans with No count: its set has no reps, weight or RPE to log.
+        let pullUp = data.exercises.first { $0.name == "Pull-up" }!
+        try data.addExercises([pullUp.id], to: template)
+        let plan = data.routine(template)!.slots.last!.variantID
+        let v = data.variants.firstIndex { $0.id == plan }!
+        for s in data.variants[v].sets.indices { data.variants[v].sets[s].reps = nil; data.variants[v].sets[s].repCeiling = nil }
+
+        try data.addExercise(pullUp.id, toSaved: saved.id)
+        let added = try XCTUnwrap(data.sessions[0].exercises.last)
+        XCTAssertEqual(added.exerciseID, pullUp.id)
+        XCTAssertEqual(added.variantID, plan)
+        XCTAssertEqual(added.sets.count, 1)
+        XCTAssertNil(added.sets[0].completedAt)
+        XCTAssertEqual(added.sets[0].skipped, true)
+        XCTAssertEqual(data.sessions[0].completedSets, saved.completedSets)
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testDeletingAnExerciseNeedsNothingToReferToItAndTakesItsPlansAlong() throws {
+        var data = TrainingData.starter()
+        let template = data.dayTemplates[0]
+        // An exercise a day plans, or a workout has, running or finished, stays.
+        let bench = data.exercises.first { $0.name == "Bench press" }!
+        XCTAssertFalse(data.canDeleteExercise(bench.id))
+        XCTAssertThrowsError(try data.deleteExercise(bench.id))
+        let curl = data.exercises.first { $0.name == "Dumbbell curl" }!
+        XCTAssertTrue(data.canDeleteExercise(curl.id))
+        try data.start(routineID: template.id)
+        try data.addExerciseToSession(curl.id)
+        XCTAssertFalse(data.canDeleteExercise(curl.id))
+        let item = data.activeSession!.exercises.last!
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.finish()
+        XCTAssertFalse(data.canDeleteExercise(curl.id))
+        XCTAssertThrowsError(try data.deleteExercise(curl.id))
+        XCTAssertFalse(data.canDeleteExercise(UUID()))
+
+        // One planned once and swapped out of its day, with imported history linked to it, goes with its plans.
+        let press = data.exercises.first { $0.name == "Seated dumbbell press" }!
+        try data.addExercises([press.id], to: template.id)
+        let slot = data.routine(template.id)!.slots.last!
+        let pressPlan = slot.variantID
+        try data.swapSlotExercise(routineID: template.id, slotID: slot.id, to: data.exercises.first { $0.name == "Overhead press" }!.id)
+        let swappedIn = data.routine(template.id)!.slots.last!.variantID
+        XCTAssertEqual(data.variant(swappedIn)?.substitutionSourceID, pressPlan)
+        data.historyImports.append(HistoryImportLink(sourceVariantID: UUID(), variantID: pressPlan, sourceExerciseID: UUID(), exerciseID: press.id))
+        var sync = DeviceSyncState()
+        try sync.capture(data)
+        XCTAssertTrue(data.canDeleteExercise(press.id))
+        try data.deleteExercise(press.id)
+        XCTAssertNil(data.exercise(press.id))
+        XCTAssertFalse(data.variants.contains { $0.exerciseID == press.id })
+        XCTAssertFalse(data.historyImports.contains { $0.exerciseID == press.id })
+        // The plan swapped in for it stays in the day as a track of its own.
+        XCTAssertNotNil(data.variant(swappedIn))
+        XCTAssertNil(data.variant(swappedIn)?.substitutionSourceID)
+        XCTAssertNoThrow(try data.validated())
+        // Device sync records the deletion.
+        try sync.capture(data)
+        XCTAssertNotNil(sync.records["exercise/\(press.id.uuidString)"])
+        XCTAssertNil(sync.records["exercise/\(press.id.uuidString)"]?.payload)
+        XCTAssertNil(sync.records["variant/\(pressPlan.uuidString)"]?.payload)
+    }
+
     func testEveryQuickActionAssignmentSurvivesBackup() throws {
         var data = TrainingData.starter()
         for raw in ["drop", "myo", "warmup", "failure", "working", "myoActivation", "myoMini"] {
@@ -663,14 +782,100 @@ final class TrainingTests: XCTestCase {
         var data = TrainingData.starter(), state = DeviceSyncState()
         try state.capture(data)
         var remote = state
-        let key = "exercise/\(data.exercises[0].id.uuidString)"
-        remote.clock += 1; remote.records[key]!.payload = nil; remote.records[key]!.revision.counter = remote.clock
+        // A plan of an exercise no device has.
+        var broken = data.variants[0]; broken.exerciseID = UUID()
+        remote.clock += 1
+        remote.records["variant/\(broken.id.uuidString)"] = SyncRecord(revision: SyncRevision(counter: remote.clock, device: remote.deviceID), payload: try JSONEncoder().encode(broken))
         let before = state
         XCTAssertThrowsError(try state.merge([remote], into: data))
         XCTAssertEqual(state, before)
         try data.start(routineID: data.dayTemplates[0].id)
         var same = before; let restored = try same.merge([before], into: data)
         XCTAssertEqual(restored.activeSession?.id, data.activeSession?.id)
+    }
+
+    func testSyncKeepsAnExerciseOneDeviceDeletedWhileAnotherPutItToUse() throws {
+        var a = TrainingData.starter(), b = a
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(a); b = try right.merge([left], into: b)
+        let press = a.exercises.first { $0.name == "Seated dumbbell press" }!, curl = a.exercises.first { $0.name == "Dumbbell curl" }!
+        let template = a.dayTemplates[0].id
+        // One device deletes two unused exercises while the other puts one of them in a saved day.
+        try a.deleteExercise(press.id); try a.deleteExercise(curl.id); try left.capture(a)
+        try b.addExercises([press.id], to: template); try right.capture(b)
+        b = try right.merge([left], into: b)
+        XCTAssertNotNil(b.exercise(press.id))
+        XCTAssertNil(b.exercise(curl.id))
+        // The replica that merge leaves gives the one in use back to the device that deleted it.
+        a = try left.merge([right], into: a)
+        XCTAssertNotNil(a.exercise(press.id))
+        XCTAssertNil(a.exercise(curl.id))
+        XCTAssertEqual(a.routine(template)?.slots, b.routine(template)?.slots)
+        XCTAssertEqual(Set(a.exercises.map(\.id)), Set(b.exercises.map(\.id)))
+    }
+
+    func testSyncKeepsAnExerciseInUseWhenTheDeviceThatDeletedItMergesTheUseFirst() throws {
+        // A pass captures the library, then merges the other device's replica, as a folder sync does.
+        func pass(_ data: inout TrainingData, _ state: inout DeviceSyncState, from other: DeviceSyncState) throws {
+            try state.capture(data); data = try state.merge([other], into: data)
+        }
+        for workout in [false, true] {
+            var a = TrainingData.starter(), b = a
+            var left = DeviceSyncState(), right = DeviceSyncState()
+            try pass(&a, &left, from: right); try pass(&b, &right, from: left)
+            let press = a.exercises.first { $0.name == "Seated dumbbell press" }!
+            let template = a.dayTemplates[0].id
+            // One device deletes an unused exercise. The other, before it hears of that, puts the exercise in a
+            // saved day or finishes a workout with it, and syncs first.
+            try a.deleteExercise(press.id)
+            if workout {
+                try b.start(routineID: template)
+                try b.addExerciseToSession(press.id)
+                let item = b.activeSession!.exercises.last!
+                try b.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+                try b.finish()
+            } else { try b.addExercises([press.id], to: template) }
+            try pass(&b, &right, from: left)
+            // The device that deleted it has no copy of its own; it keeps the one the other device's replica holds.
+            try pass(&a, &left, from: right)
+            XCTAssertNotNil(a.exercise(press.id))
+            try pass(&b, &right, from: left); try pass(&a, &left, from: right)
+            XCTAssertNotNil(b.exercise(press.id))
+            XCTAssertEqual(Set(a.exercises.map(\.id)), Set(b.exercises.map(\.id)))
+            XCTAssertEqual(Set(a.variants.map(\.id)), Set(b.variants.map(\.id)))
+            XCTAssertEqual(a.routine(template)?.slots, b.routine(template)?.slots)
+            XCTAssertEqual(a.sessions.map(\.id), b.sessions.map(\.id))
+        }
+    }
+
+    func testSyncKeepsAPlanInUseWithThePlanItWasSwappedInFor() throws {
+        var a = TrainingData.starter(), b = a
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        let template = a.dayTemplates[0].id
+        let press = a.exercises.first { $0.name == "Seated dumbbell press" }!, curl = a.exercises.first { $0.name == "Dumbbell curl" }!
+        // A day plans one exercise swapped for another.
+        try a.addExercises([press.id], to: template)
+        let slot = a.routine(template)!.slots.last!
+        try a.swapSlotExercise(routineID: template, slotID: slot.id, to: curl.id)
+        let swappedIn = a.routine(template)!.slots.last!.variantID
+        try left.capture(a); b = try right.merge([left], into: b)
+        // One device takes it out of the day, then deletes both exercises. The other finishes the day's workout first.
+        let r = a.routines.firstIndex { $0.id == template }!
+        a.routines[r].slots.removeAll { $0.id == slot.id }; try left.capture(a)
+        try a.deleteExercise(press.id); try a.deleteExercise(curl.id); try left.capture(a)
+        try b.start(routineID: template)
+        let item = b.activeSession!.exercises.first { $0.variantID == swappedIn }!
+        try b.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try b.finish(); try right.capture(b)
+        let used = right
+        a = try left.merge([used], into: a)
+        b = try right.merge([left], into: b)
+        a = try left.merge([right], into: a)
+        for data in [a, b] {
+            XCTAssertNotNil(data.exercise(press.id)); XCTAssertNotNil(data.exercise(curl.id))
+            XCTAssertEqual(data.variant(swappedIn)?.substitutionSourceID, slot.variantID)
+        }
+        XCTAssertEqual(Set(a.variants.map(\.id)), Set(b.variants.map(\.id)))
     }
 
     func testRepRangesCanBeCompletedWithoutInventingAnActualCount() throws {

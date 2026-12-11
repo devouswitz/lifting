@@ -224,7 +224,12 @@ struct ExercisePicker: View {
             }
         }
         .presentationBackground(palette.card)
-        .onChange(of: store.data.exercises, initial: true) { lists = PickerLists(store.data) }
+        .onChange(of: store.data.exercises, initial: true) { old, new in
+            lists = PickerLists(store.data)
+            // An exercise deleted from its editor here is no longer ticked.
+            let deleted = Set(old.map(\.id)).subtracting(new.map(\.id))
+            selected.removeAll { deleted.contains($0) }
+        }
         // Ticked exercises are not swiped away; Cancel asks first.
         .interactiveDismissDisabled(!selected.isEmpty && !committed)
         .discardAlert(isPresented: $discarding) { dismiss() }
@@ -305,10 +310,13 @@ private struct PickerLists {
 
 struct ExerciseEditor: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.dismiss) private var dismiss
     private let original: Exercise
     private let isNew: Bool
     private let onSave: (Exercise) -> Bool
     @State private var exercise: Exercise
+    @State private var deleting = false
+    @State private var deleted = false
 
     init(initialName: String = "", initialExercise: Exercise? = nil, onSave: @escaping (Exercise) -> Bool) {
         let value = initialExercise ?? Exercise(name: initialName)
@@ -320,7 +328,7 @@ struct ExerciseEditor: View {
         return !name.isEmpty && name.count <= 200
     }
     var body: some View {
-        DraftEditor(valid: valid, changed: exercise != original, confirmation: isNew ? "Create" : nil, save: {
+        DraftEditor(valid: valid && !deleted, changed: !deleted && exercise != original, confirmation: isNew ? "Create" : nil, save: {
             var edited = exercise
             edited.name = edited.name.trimmingCharacters(in: .whitespacesAndNewlines)
             let setup = (edited.setup ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -344,7 +352,15 @@ struct ExerciseEditor: View {
                     TextField("Setup", text: Binding(get: { exercise.setup ?? "" }, set: { exercise.setup = $0.isEmpty ? nil : $0 }), axis: .vertical).lineLimit(1...4)
                         .accessibilityIdentifier("exercise.setupField")
                 }
+                // Only an exercise no workout has and no day plans can go.
+                if !isNew && store.data.canDeleteExercise(original.id) {
+                    Section { Button("Delete Exercise", role: .destructive) { deleting = true }.accessibilityIdentifier("exercise.delete") }
+                }
             }.formStyle(.grouped).navigationTitle(isNew ? "New Exercise" : "Edit Exercise").inlineTitle()
+            .alert("Delete \(original.name)?", isPresented: $deleting) {
+                Button("Delete Exercise", role: .destructive) { if store.perform({ try $0.deleteExercise(original.id) }) { deleted = true; dismiss() } }
+                Button("Cancel", role: .cancel) {}
+            }
         }
     }
     private var catalog: [Exercise] { store.data.exercises + [exercise] }

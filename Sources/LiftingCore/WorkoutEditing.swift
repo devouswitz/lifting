@@ -4,16 +4,41 @@ public extension TrainingData {
     /// Adds an exercise to the workout, collapsed when another exercise is open.
     mutating func addExerciseToSession(_ exerciseID: UUID) throws {
         guard let session = activeSession, let exercise = exercise(exerciseID) else { throw TrainingError.invalid("Workout or exercise unavailable.") }
-        let current = session.exercises.first { $0.exerciseID == exerciseID }.flatMap { variant($0.variantID) }
-        let prescribed = session.routineID.flatMap(routine)?.slots.compactMap { variant($0.variantID) }.first { $0.exerciseID == exerciseID }
-        let previous = sessions.sorted { $0.startedAt > $1.startedAt }.lazy.filter { $0.routineID == session.routineID && (session.routineID != nil || $0.name == session.name) }
-            .flatMap(\.exercises).first { $0.exerciseID == exerciseID && $0.mode == exercise.mode }.flatMap { variant($0.variantID) }
-        let base = [session.programID.flatMap(program)?.name, session.name].compactMap { $0 }.joined(separator: " · ")
-        let selected = current ?? prescribed ?? previous ?? newVariant(for: exercise, label: Self.uniqueName(base, among: variants.filter { $0.exerciseID == exerciseID }.map(\.label)))
+        let selected = plan(adding: exercise, to: session)
         if variant(selected.id) == nil { variants.append(selected) }
         var item = SessionExercise(variant: selected, exercise: exercise, plates: plateSet(for: exerciseID))
         if activeSession!.exercises.contains(where: { $0.collapsed != true }) { item.collapsed = true }
         activeSession!.exercises.append(item)
+    }
+
+    /// Adds an exercise to a finished workout, such as one done but not logged before Finish: one set of its plan,
+    /// done at the end of the workout, which the lifter then edits. A skipped day keeps every set not done, so
+    /// there the set is added skipped. So is a set with nothing to log yet, such as a No count target with no
+    /// weight, as Add Set adds one with nothing to copy; the lifter fills it in and checks it.
+    mutating func addExercise(_ exerciseID: UUID, toSaved sessionID: UUID) throws {
+        guard let index = sessions.firstIndex(where: { $0.id == sessionID }), let exercise = exercise(exerciseID) else { throw TrainingError.invalid("Workout or exercise unavailable.") }
+        var selected = plan(adding: exercise, to: sessions[index])
+        if variant(selected.id) == nil { variants.append(selected) }
+        // A plan with no sets yet is done as the first set a new plan for the exercise would have.
+        if selected.sets.isEmpty { selected.sets = Variant.standard(for: exercise, label: selected.label, unit: settings.unit).sets }
+        var item = SessionExercise(variant: selected, exercise: exercise, plates: plateSet(for: exerciseID))
+        guard var set = item.sets.first(where: { $0.plan.kind == .working }) ?? item.sets.first(where: { $0.plan.kind != .warmup }) ?? item.sets.first else { throw TrainingError.invalid("Exercise unavailable.") }
+        try Self.validateSetValues(set)
+        var done = set; done.completedAt = sessions[index].endedAt ?? sessions[index].startedAt
+        if sessions[index].skipped != true, (try? Self.validateLoggedSet(done)) != nil { set = done } else { set.skipped = true }
+        item.sets = [set]
+        sessions[index].exercises.append(item)
+    }
+
+    /// The plan an exercise added to a workout is done with: its plan already in the workout, the day's, the one it
+    /// had the last time the day (or a workout of the same name) was done, or a new plan for the day.
+    private func plan(adding exercise: Exercise, to session: Session) -> Variant {
+        let current = session.exercises.first { $0.exerciseID == exercise.id }.flatMap { variant($0.variantID) }
+        let prescribed = session.routineID.flatMap(routine)?.slots.compactMap { variant($0.variantID) }.first { $0.exerciseID == exercise.id }
+        let previous = sessions.sorted { $0.startedAt > $1.startedAt }.lazy.filter { $0.routineID == session.routineID && (session.routineID != nil || $0.name == session.name) }
+            .flatMap(\.exercises).first { $0.exerciseID == exercise.id && $0.mode == exercise.mode }.flatMap { variant($0.variantID) }
+        let base = [session.programID.flatMap(program)?.name, session.name].compactMap { $0 }.joined(separator: " · ")
+        return current ?? prescribed ?? previous ?? newVariant(for: exercise, label: Self.uniqueName(base, among: variants.filter { $0.exerciseID == exercise.id }.map(\.label)))
     }
 
     /// A plan for an exercise new to a day. It starts as a copy of the plan the exercise was last done with,
