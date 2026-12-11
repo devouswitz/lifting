@@ -45,6 +45,9 @@ struct BarChoice {
 /// Rest durations offered on the rest keypad.
 let restPresets: [Double] = [60, 90, 120, 180, 300]
 
+/// The region's decimal separator, which `number` also uses. Typed values are kept with a period.
+private var decimalSeparator: String { Locale.current.decimalSeparator ?? "." }
+
 /// The keypad's value: a number, or a duration typed like a microwave timer.
 enum KeypadValue: Equatable {
     case number(NumericEntry), duration(DurationEntry)
@@ -60,6 +63,13 @@ enum KeypadValue: Equatable {
 
     var value: Double? { switch self { case .number(let e): return e.value; case .duration(let e): return e.seconds } }
     var text: String { switch self { case .number(let e): return e.text; case .duration(let e): return e.digits.isEmpty ? "" : e.text } }
+    /// The value as shown and read, with the region's decimal separator, as every other number in the app has.
+    var displayText: String {
+        switch self {
+        case .number(let e): return e.text.replacingOccurrences(of: ".", with: decimalSeparator)
+        case .duration: return text
+        }
+    }
     var changed: Bool { switch self { case .number(let e): return e.changed; case .duration(let e): return e.changed } }
     var isValid: Bool { switch self { case .number(let e): return e.isValid; case .duration(let e): return e.isValid } }
     var allowsDecimal: Bool { if case .number(let e) = self { return !e.integer }; return false }
@@ -306,7 +316,7 @@ struct RepValuesEditor: View {
             layout {
                 Text(title).font(.subheadline)
                 if value == .exact { Spacer() }
-                Text(entry.wrappedValue.text.isEmpty ? "–" : entry.wrappedValue.text).font((value == .exact ? Font.title2 : .largeTitle).monospacedDigit())
+                Text(entry.wrappedValue.text.isEmpty ? "–" : entry.wrappedValue.displayText).font((value == .exact ? Font.title2 : .largeTitle).monospacedDigit())
             }.padding(.horizontal, value == .exact ? 16 : 0).frame(maxWidth: .infinity, minHeight: value == .exact ? 44 : 80)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(bound == value ? Color.accentColor : .clear, lineWidth: 2))
@@ -387,7 +397,7 @@ private struct NumericDisplay: View {
     private let travel: CGFloat = 22
     var body: some View {
         // The value stays centered; the side buttons sit over equal margins instead of pushing it over.
-        Text(entry.text.isEmpty ? placeholder ?? "–" : entry.text).font(.system(size: 44, weight: .semibold, design: .rounded).monospacedDigit())
+        Text(entry.text.isEmpty ? placeholder ?? "–" : entry.displayText).font(.system(size: 44, weight: .semibold, design: .rounded).monospacedDigit())
             .foregroundStyle(entry.text.isEmpty && placeholder != nil ? .secondary : .primary)
             .contentTransition(.numericText()).animation(.snappy(duration: 0.18), value: entry.text)
             .lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity, minHeight: 56).padding(.horizontal, 64)
@@ -396,13 +406,18 @@ private struct NumericDisplay: View {
                 let steps = Int((translation / travel).rounded(.towardZero))
                 if steps != taken { nudge(steps - taken); taken = steps }
             }, ended: { taken = 0 }, adjust: nudge))
-            .accessibilityLabel(title).accessibilityValue(entry.text.isEmpty ? "not set" : entry.text).accessibilityIdentifier("number.value")
+            .accessibilityLabel(title).accessibilityValue(entry.text.isEmpty ? "not set" : entry.displayText).accessibilityIdentifier("number.value")
+            // Each takes taps across its 44 points, and stops growing with the text size where it would cover the value.
             .overlay(alignment: .leading) {
                 if entry.allowsSign {
-                    Button("±") { entry.press(.sign) }.font(.title2.weight(.medium)).frame(minWidth: 44, minHeight: 44).accessibilityLabel("Change sign")
+                    Button { entry.press(.sign) } label: { Text("±").font(.title2.weight(.medium)).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+                        .buttonStyle(.borderless).dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityLabel("Change sign")
                 }
             }
-            .overlay(alignment: .trailing) { Button("Clear") { entry.press(.clear) }.frame(minWidth: 44, minHeight: 44) }
+            .overlay(alignment: .trailing) {
+                Button { entry.press(.clear) } label: { Text("Clear").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+                    .buttonStyle(.borderless).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            }
     }
     /// Steps the value, with a tick when it moved; none at zero or the maximum, where it has nowhere to go.
     private func nudge(_ steps: Int) {
@@ -473,11 +488,12 @@ private struct NumericKeys: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(["1", "2", "3", "4", "5", "6", "7", "8", "9", duration ? "00" : ".", "0", "⌫"], id: \.self) { key in
                     Button { key == "⌫" ? entry.press(.backspace) : entry.press(.digit(key)) } label: {
-                        Group { if key == "⌫" { Image(systemName: "delete.left") } else { Text(key) } }
+                        // The decimal key types a period and shows the region's separator.
+                        Group { if key == "⌫" { Image(systemName: "delete.left") } else { Text(key == "." ? decimalSeparator : key) } }
                             .font(.title2.weight(.medium)).frame(maxWidth: .infinity, minHeight: 52)
                             .background(palette.field, in: RoundedRectangle(cornerRadius: 12))
                     }.buttonStyle(.plain).disabled(key == "." && !entry.allowsDecimal)
-                        .accessibilityLabel(key == "⌫" ? "Backspace" : key == "." ? "Decimal point" : key)
+                        .accessibilityLabel(key == "⌫" ? "Backspace" : key == "." ? (decimalSeparator == "," ? "Decimal comma" : "Decimal point") : key)
                 }
             }
             if !entry.isValid { Text(duration ? "Enter up to \(clockText(entry.maximum))." : "Enter a value up to \(number(entry.maximum)).").font(.footnote).foregroundStyle(palette.failure) }
@@ -497,13 +513,17 @@ private struct SetSteps: View {
     let previous: (() -> Void)?
     let next: (() -> Void)?
     var body: some View {
+        // Each takes taps across its half of the row and all 44 points of its height, not only on its words.
         HStack {
-            Button { previous?() } label: { HStack(spacing: 6) { Image(systemName: "chevron.left"); Text("Previous Set") } }
-                .disabled(previous == nil).accessibilityLabel("Previous Set")
-            Spacer()
-            Button { next?() } label: { HStack(spacing: 6) { Text("Next Set"); Image(systemName: "chevron.right") } }
-                .disabled(next == nil).accessibilityLabel("Next Set")
-        }.font(.subheadline.weight(.medium)).buttonStyle(.borderless).frame(minHeight: 44)
+            Button { previous?() } label: {
+                HStack(spacing: 6) { Image(systemName: "chevron.left"); Text("Previous Set") }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            }.disabled(previous == nil).accessibilityLabel("Previous Set")
+            Button { next?() } label: {
+                HStack(spacing: 6) { Text("Next Set"); Image(systemName: "chevron.right") }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing).contentShape(Rectangle())
+            }.disabled(next == nil).accessibilityLabel("Next Set")
+        }.font(.subheadline.weight(.medium)).buttonStyle(.borderless)
     }
 }
 

@@ -73,7 +73,7 @@ struct LiveSetRow: View {
             }.padding(.horizontal, 2)
             .background(set.completedAt != nil ? palette.wash(.completed) : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
-            .accessibilityAction(named: "Set Details") { present(.details(setID)) }
+            .accessibilityAction(named: "Set Details") { store.learn(.badge); present(.details(setID)) }
             .accessibilityAction(named: "Fill All Sets from Previous") { store.fillFromPrevious(exerciseID) }
             .accessibilityAction(named: "Log Time") { open(.time) }
             .accessibilityAction(named: "Log Distance") { open(.distance) }

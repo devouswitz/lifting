@@ -20,11 +20,12 @@ struct SwipeAction {
 /// the action that will run grows over the others, which fold away, and its icon keeps to the row's edge.
 struct SwipeToDelete<Content: View>: View {
     @Environment(\.palette) private var palette
+    @Environment(\.scenePhase) private var scenePhase
     var deleteLabel = "Delete set"
     var secondary: SwipeAction? = nil
     /// Delete slides in over the row's trailing side and the row stays put, so its name stays readable.
     var covers = false
-    /// Called when a swipe shows the actions or acts.
+    /// Called when a swipe shows the actions or acts, or VoiceOver runs one of them.
     var used: (() -> Void)? = nil
     /// Actions a swipe right reveals, each named on the strip.
     var leading: [SwipeAction] = []
@@ -70,9 +71,11 @@ struct SwipeToDelete<Content: View>: View {
             // A swipe begins only toward a side with something on it, or to shut a side that is open.
             .modifier(HorizontalSwipe(begins: { rightward in rightward ? offset < 0 || !leading.isEmpty : offset > 0 || action != nil },
                                       changed: { _, translation in changed(translation) }, ended: ended))
-            .modifier(DeleteAccessibilityAction(label: deleteLabel, action: action))
-            .modifier(SwipeAccessibilityActions(actions: leading + (secondary.map { [$0] } ?? [])))
-            .task(id: lesson != nil) { await teach() }
+            .modifier(DeleteAccessibilityAction(label: deleteLabel, used: used, action: action))
+            .modifier(SwipeAccessibilityActions(actions: leading + (secondary.map { [$0] } ?? []), used: used))
+            // A system alert over the app, such as the one asking to allow notifications on the first workout, makes the
+            // scene inactive: the lesson waits for it, and one it interrupts is not counted and plays again.
+            .task(id: lesson != nil && scenePhase == .active) { await teach() }
     }
 
     /// Delete, and the second action beside it when there is one. The strip is as wide as the swipe so far and
@@ -193,10 +196,10 @@ struct SwipeToDelete<Content: View>: View {
     /// Shows the swipes by motion: the row slides open to each side it has, far enough to read what is there, and
     /// shuts. A finger on the row ends it.
     private func teach() async {
-        guard let lesson else { return }
+        guard let lesson, scenePhase == .active else { return }
         do {
             try await Task.sleep(for: .milliseconds(900))
-            guard offset == 0, axis == nil else { return }
+            guard offset == 0, axis == nil, scenePhase == .active else { return }
             teaching = true
             Haptic.light.play()
             if action != nil {
@@ -217,17 +220,19 @@ struct SwipeToDelete<Content: View>: View {
 
 private struct DeleteAccessibilityAction: ViewModifier {
     let label: String
+    let used: (() -> Void)?
     let action: (() -> Void)?
     func body(content: Content) -> some View {
-        if let action { content.accessibilityAction(named: label, action) } else { content }
+        if let action { content.accessibilityAction(named: label) { used?(); action() } } else { content }
     }
 }
 
 private struct SwipeAccessibilityActions: ViewModifier {
     let actions: [SwipeAction]
+    let used: (() -> Void)?
     func body(content: Content) -> some View {
         if actions.isEmpty { content } else {
-            content.accessibilityActions { ForEach(Array(actions.enumerated()), id: \.offset) { _, action in Button(action.title, action: action.run) } }
+            content.accessibilityActions { ForEach(Array(actions.enumerated()), id: \.offset) { _, action in Button(action.title) { used?(); action.run() } } }
         }
     }
 }

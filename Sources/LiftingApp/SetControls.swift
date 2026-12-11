@@ -3,7 +3,7 @@ import LiftingCore
 
 extension View {
     /// A hold that opens a value's extra settings, also offered as a named accessibility action.
-    /// Holding counts as having learned the gesture, which retires its hint.
+    /// Holding, or running the action, counts as having learned the gesture, which retires its hint.
     func longPress(_ label: String, teaches hint: GestureHint? = nil, perform action: @escaping () -> Void) -> some View {
         modifier(Hold(label: label, hint: hint, action: action))
     }
@@ -20,12 +20,12 @@ private struct Hold: ViewModifier {
         if #available(iOS 18, *) {
             // UIKit's long press gives way once the finger moves, so a swipe that starts on the value still scrolls.
             // SwiftUI's LongPressGesture held the touch and the scroll never started.
-            content.gesture(PressRecognizer(action: held)).accessibilityAction(named: label, action)
+            content.gesture(PressRecognizer(action: held)).accessibilityAction(named: label, held)
         } else {
-            content.highPriorityGesture(LongPressGesture().onEnded { _ in held() }).accessibilityAction(named: label, action)
+            content.highPriorityGesture(LongPressGesture().onEnded { _ in held() }).accessibilityAction(named: label, held)
         }
         #else
-        content.highPriorityGesture(LongPressGesture().onEnded { _ in held() }).accessibilityAction(named: label, action)
+        content.highPriorityGesture(LongPressGesture().onEnded { _ in held() }).accessibilityAction(named: label, held)
         #endif
     }
 }
@@ -97,7 +97,7 @@ struct SetTypeButton<Label: View>: View {
             face.onTapGesture { choosing = true }
                 .reorderHandle(reorder.id, reorder.reordering, hold: { store.learn(.badge); details() })
                 .accessibilityAddTraits(.isButton).accessibilityAction { choosing = true }
-                .accessibilityAction(named: "Set details", details)
+                .accessibilityAction(named: "Set details") { store.learn(.badge); details() }
         } else {
             Button { choosing = true } label: { face }.buttonStyle(.plain).longPress("Set details", teaches: .badge, perform: details)
         }
@@ -153,7 +153,7 @@ struct QuickAddButton: View {
             }
             .accessibilityHint("Hold to customize or change this button")
             .accessibilityActions {
-                if let technique = slot.technique { Button("\(slot.title(store.data)) Setup") { customize(technique) } }
+                if let technique = slot.technique { Button("\(slot.title(store.data)) Setup") { store.learn(.quick); customize(technique) } }
                 ForEach(QuickAdd.options(store.data), id: \.self) { option in
                     Button("Change to \(option.title(store.data))") { assign(option) }
                 }

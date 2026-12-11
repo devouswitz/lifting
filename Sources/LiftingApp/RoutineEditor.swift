@@ -29,7 +29,7 @@ struct RoutineEditor: View {
                         .lineLimit(1...6).padding(16).card(padding: 0)
                     if !routine.slots.isEmpty {
                         let lifts = routine.slots.contains { store.data.variant($0.variantID).flatMap { store.data.exercise($0.exerciseID) }?.mode != .cardio }
-                        GestureHintRow(hints: GestureHint.day(lifts: lifts))
+                        GestureHintRow(hints: GestureHint.day(lifts: lifts), lifts: lifts)
                     }
                     ForEach(routine.slots) { slot in
                         if let initial = store.data.variant(slot.variantID) {
@@ -280,12 +280,10 @@ private extension ExercisePicker {
 }
 
 /// The picker's lists, worked out when the library changes rather than on every keystroke: the library and the
-/// built-in exercises it has no version of, A to Z, the recent ones, and the muscles and equipment to filter by.
+/// built-in exercises it has no version of, A to Z, the recent ones, and each one's equipment and search text.
 private struct PickerLists {
     var exercises: [Exercise] = []
     var recent: [UUID] = []
-    var muscles: [String] = []
-    var equipment: [String] = []
     private var equipmentByID: [UUID: String] = [:]
     private var textByID: [UUID: String] = [:]
 
@@ -299,23 +297,10 @@ private struct PickerLists {
             textByID[exercise.id] = ([exercise.name, exercise.muscle, gear] + (exercise.secondaryMuscles ?? []) + [ExerciseCatalog.otherNames(of: exercise.id) ?? ""])
                 .joined(separator: " ").lowercased()
         }
-        muscles = MuscleGroups.sorted(Array(Set(exercises.map { MuscleGroups.clean($0.muscle) })))
-        var seen = Set<String>()
-        let gear = exercises.compactMap { equipmentByID[$0.id] }.filter { !$0.isEmpty && seen.insert(ExerciseCategory.key($0)).inserted }
-        let usual = EquipmentFamily.choices.compactMap { choice in gear.first { ExerciseCategory.key($0) == ExerciseCategory.key(choice) } }
-        let others = gear.filter { !usual.contains($0) }.sorted { a, b in
-            a == "Other" || b == "Other" ? b == "Other" && a != "Other" : a.localizedStandardCompare(b) == .orderedAscending
-        }
-        equipment = usual + others
     }
 
     func equipment(of exercise: Exercise) -> String { equipmentByID[exercise.id] ?? ExerciseCategory.clean(EquipmentFamily.equipment(exercise)) }
     func text(of exercise: Exercise) -> String { textByID[exercise.id] ?? exercise.name.lowercased() }
-    /// A group such as Legs also takes in the muscles inside it.
-    func isMuscle(_ exercise: Exercise, _ muscle: String) -> Bool {
-        let primary = MuscleGroups.clean(exercise.muscle)
-        return primary == muscle || MuscleGroups.parents[muscle]?.contains(primary) == true
-    }
 }
 
 struct ExerciseEditor: View {
