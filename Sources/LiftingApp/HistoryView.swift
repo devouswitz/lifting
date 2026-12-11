@@ -245,6 +245,7 @@ struct SessionDetail: View {
     @State private var deleting = false
     @State private var editing = false
     @State private var removing: SessionExercise?
+    @State private var adding = false
     private var session: Session? { store.data.sessions.first { $0.id == sessionID } }
 
     private func update(_ change: (inout Session) -> Void) {
@@ -272,6 +273,12 @@ struct SessionDetail: View {
         .alert("Remove \(removing?.name ?? "exercise") from this workout?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Remove", role: .destructive) { if let removing { withAnimation(.snappy(duration: 0.35)) { update { $0.removeExercise(removing.id) } } }; removing = nil }
             Button("Cancel", role: .cancel) { removing = nil }
+        }
+        // Each picked exercise comes in as one set of its plan, to edit from there.
+        .sheet(isPresented: $adding) {
+            ExercisePicker(title: "Add Exercises", onAdd: { exercises in
+                withAnimation(.snappy(duration: 0.35)) { store.perform { data in for exercise in exercises { try data.addExercise(exercise.id, toSaved: sessionID) } } }
+            }).environmentObject(store).sheetSize()
         }
     }
 
@@ -435,6 +442,7 @@ struct SessionDetail: View {
                     if !exercise.recurringNotes.isEmpty { Text(exercise.recurringNotes) }
                 }
             }
+            Section { AddRow(title: "Add Exercise") { adding = true }.accessibilityIdentifier("history.addExercise") }
             if let health = session.health {
                 Section {
                     if health.unlinked == true {

@@ -150,6 +150,52 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(session.duration(), 4200)
     }
 
+    func testEditingAFinishedWorkoutAddsAnExerciseAsOneDoneSetOfItsPlan() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        try data.start(routineID: data.dayTemplates[0].id, now: start)
+        let bench = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: bench.id, setID: bench.sets.first { $0.plan.kind == .working }!.id, now: start.addingTimeInterval(60))
+        try data.finish(now: start.addingTimeInterval(600))
+        let saved = data.sessions[0]
+        // A workout running meanwhile is left as it is.
+        try data.start(routineID: data.dayTemplates[1].id, now: start.addingTimeInterval(3600))
+        let live = data.activeSession
+
+        // An exercise new to the workout comes in as one set of its plan, done when the workout ended.
+        let curl = data.exercises.first { $0.name == "Dumbbell curl" }!
+        try data.addExercise(curl.id, toSaved: saved.id)
+        XCTAssertEqual(data.activeSession, live)
+        let added = try XCTUnwrap(data.sessions[0].exercises.last)
+        XCTAssertEqual(added.exerciseID, curl.id)
+        XCTAssertNil(added.slotID); XCTAssertNil(added.collapsed)
+        XCTAssertEqual(added.sets.count, 1)
+        XCTAssertEqual(added.sets[0].completedAt, saved.endedAt)
+        XCTAssertNil(added.sets[0].skipped)
+        XCTAssertEqual(added.sets[0].plan.kind, .working)
+        let plan = try XCTUnwrap(data.variant(added.variantID))
+        XCTAssertEqual(added.sets[0].plan.repTarget, plan.sets.first { $0.kind == .working }?.repTarget)
+        XCTAssertEqual(data.sessions[0].planChanges.added, [curl.name])
+        XCTAssertEqual(data.sessions[0].completedSets, saved.completedSets + 1)
+
+        // An exercise the day plans is done with the day's plan.
+        data.sessions[0].removeExercise(bench.id)
+        try data.addExercise(bench.exerciseID, toSaved: saved.id)
+        XCTAssertEqual(data.sessions[0].exercises.last?.variantID, bench.variantID)
+        XCTAssertEqual(data.sessions[0].exercises.last?.sets.count, 1)
+        XCTAssertNoThrow(try data.validated())
+
+        // A skipped day keeps every set not done.
+        try data.skipNextDay(in: try XCTUnwrap(data.activeProgramID), now: start.addingTimeInterval(86400))
+        let skipped = try XCTUnwrap(data.sessions.last)
+        try data.addExercise(curl.id, toSaved: skipped.id)
+        let skippedSet = try XCTUnwrap(data.sessions.last?.exercises.last?.sets.first)
+        XCTAssertNil(skippedSet.completedAt)
+        XCTAssertEqual(skippedSet.skipped, true)
+        XCTAssertNoThrow(try data.validated())
+        XCTAssertThrowsError(try data.addExercise(curl.id, toSaved: UUID()))
+    }
+
     func testEveryQuickActionAssignmentSurvivesBackup() throws {
         var data = TrainingData.starter()
         for raw in ["drop", "myo", "warmup", "failure", "working", "myoActivation", "myoMini"] {
