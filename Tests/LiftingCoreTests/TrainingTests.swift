@@ -470,6 +470,165 @@ final class TrainingTests: XCTestCase {
         XCTAssertThrowsError(try ExternalHistoryCSV.decode(CSVCodec.render([["When", "Move", "Load", "Count"], ["18/10/2026", "Curl", "nan", "10"]]), options: map))
     }
 
+    private func externalImport(_ rows: [[String]], _ change: (inout ExternalCSVOptions) -> Void = { _ in }) throws -> HistoryBundle {
+        let bytes = CSVCodec.render(rows)
+        var options = ExternalHistoryCSV.detect(try CSVCodec.parse(bytes)[0]); change(&options)
+        return try ExternalHistoryCSV.decode(bytes, options: options)
+    }
+    private func failure<T>(_ body: () throws -> T) -> String {
+        do { _ = try body(); return "" } catch { return error.localizedDescription }
+    }
+
+    func testTypedProgramNameDoesNotDuplicateReimportedWorkouts() throws {
+        let header = ["Date", "Workout Name", "Exercise Name", "Weight", "Reps"]
+        let old = ["2026-10-18 09:30:00", "Upper", "Bench Press (Barbell)", "100", "5"], new = ["2026-10-25 09:30:00", "Upper", "Bench Press (Barbell)", "105", "5"]
+        func bundle(_ rows: [[String]], program: String) throws -> HistoryBundle { try externalImport([header] + rows) { $0.programName = program } }
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(bundle([old], program: "PPL")), 1)
+        XCTAssertEqual(data.sessions[0].programName, "PPL")
+        let tracks = data.variants.count
+        // The same export with the name left blank, then a later one: only the new workout is added, to the same track.
+        XCTAssertEqual(try data.importHistory(bundle([old], program: "")), 0)
+        XCTAssertEqual(try data.importHistory(bundle([old, new], program: "")), 1)
+        XCTAssertEqual(data.variants.count, tracks)
+        // Earlier builds keyed workouts and tracks by the typed name; typing it again still finds both.
+        var older = TrainingData()
+        let lower = ["2026-10-19 09:30:00", "Lower", "Squat (Barbell)", "140", "5"], first = try bundle([old, lower], program: "PPL")
+        try older.importHistory(first)
+        for session in first.content.sessions {
+            let s = older.sessions.firstIndex { $0.id == session.id }!, item = session.exercises[0]
+            older.sessions[s].id = ExternalHistoryCSV.stableID("strong|session|\(session.name == "Upper" ? old[0] : lower[0])|\(session.name)|PPL")
+            let link = older.historyImports.firstIndex { $0.sourceVariantID == item.variantID }!
+            older.historyImports[link].sourceVariantID = ExternalHistoryCSV.stableID("strong|variant|\(item.exerciseID)|\(session.name)|PPL")
+        }
+        let olderTracks = older.variants.count
+        let again = try bundle([old, lower, new], program: "PPL"), known = Set(older.sessions.map(\.id))
+        XCTAssertEqual(again.content.sessions.filter { !again.isImported($0.id, in: known) }.count, 1)
+        XCTAssertEqual(try older.importHistory(again), 1)
+        XCTAssertEqual(older.variants.count, olderTracks)
+        XCTAssertEqual(Set(older.sessions.filter { $0.name == "Upper" }.flatMap(\.exercises).map(\.variantID)).count, 1)
+        // A program built from the file finds them too, for a day last trained before the update.
+        try older.createProgramFromHistory(again, name: "Imported")
+        let squat = older.sessions.first { $0.name == "Lower" }!.exercises[0].variantID
+        XCTAssertTrue(older.activeProgram!.dayIDs.compactMap(older.routine).contains { $0.slots.contains { $0.variantID == squat } })
+        // The workouts imported under the earlier ids join their days too.
+        XCTAssertTrue(older.sessions.allSatisfy { $0.routineID != nil && $0.programName == "Imported" })
+    }
+
+    func testRepMaximumColumnKeepsTheLoggedCount() throws {
+        let sets = try externalImport([["Date", "Workout", "Exercise", "Weight", "Reps", "Rep Max"],
+            ["2026-10-18", "Upper", "Bench Press (Barbell)", "60", "13", "12"], ["2026-10-18", "Upper", "Bench Press (Barbell)", "60", "10", "12"]]).content.sessions[0].exercises[0].sets
+        XCTAssertEqual(sets.map(\.reps), [13, 10])
+        XCTAssertNil(sets[0].plan.repCeiling); XCTAssertEqual(sets[1].plan.repTarget, "10-12")
+        // A minimum column holds a target, not a count.
+        let target = try externalImport([["Date", "Exercise", "Weight", "Rep Min", "Rep Max"], ["2026-10-18", "Curl", "10", "8", "12"]]).content.sessions[0].exercises[0].sets[0]
+        XCTAssertNil(target.reps); XCTAssertEqual(target.plan.repTarget, "8-12")
+        XCTAssertEqual(failure { try externalImport([["Date", "Exercise", "Weight", "Reps", "RPE"], ["2026-10-18", "Curl", "10", "8", "11"]]) }, "Invalid rpe on row 2.")
+    }
+
+    func testDateFormatChoicesReadSpreadsheetTimes() throws {
+        let calendar = Calendar.current
+        for (format, text, hour) in [("MM/dd/yyyy", "1/15/2023 8:30", 8), ("dd/MM/yyyy HH:mm:ss", "15/01/2023 08:30", 8), ("dd.MM.yyyy", "15.01.2023 08:30", 8),
+                                     ("MM/dd/yyyy", "1/15/2023 8:30 PM", 20), ("", "2023-01-15T08:30:00", 8), ("", "2023-01-15T08:30", 8), ("dd/MM/yyyy", "15/01/2023", 0)] {
+            let start = try externalImport([["Date", "Exercise", "Weight", "Reps"], [text, "Curl", "10", "8"]]) { $0.dateFormat = format }.content.sessions[0].startedAt
+            let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: start)
+            XCTAssertEqual([parts.year, parts.month, parts.day, parts.hour, parts.minute], [2023, 1, 15, hour, hour == 0 ? 0 : 30])
+        }
+    }
+
+    func testDateOnlyImportOnADayWithoutMidnight() throws {
+        let saved = NSTimeZone.default
+        defer { NSTimeZone.default = saved }
+        // Egypt's clocks go from 00:00 to 01:00 on 26 April 2024.
+        NSTimeZone.default = TimeZone(identifier: "Africa/Cairo")!
+        let sessions = try externalImport([["Date", "Exercise", "Category", "Weight", "Weight Unit", "Reps"],
+            ["2024-04-26", "Curl", "Biceps", "10", "kg", "8"], ["2024-04-25", "Curl", "Biceps", "10", "kg", "8"]]).content.sessions
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Africa/Cairo")!
+        XCTAssertEqual(sessions.map { calendar.component(.day, from: $0.startedAt) }, [26, 25])
+        XCTAssertEqual(sessions.map { calendar.component(.hour, from: $0.startedAt) }, [1, 0])
+    }
+
+    func testSpreadsheetPaddedColumnsStillImport() throws {
+        let strong = Data("Date,Workout Name,Exercise Name,Weight,Reps,,\n2026-10-18 09:30:00,Upper,Bench Press (Barbell),100,5,,\n".utf8)
+        let headers = try CSVCodec.parse(strong)[0]
+        XCTAssertEqual(headers, ["Date", "Workout Name", "Exercise Name", "Weight", "Reps"])
+        let bundle = try ExternalHistoryCSV.decode(strong, options: ExternalHistoryCSV.detect(headers))
+        XCTAssertEqual(bundle.content.sessions.count, 1)
+        // The app's own logged-set CSV, saved the same way.
+        let own = String(decoding: HistoryCSV.export(bundle.content), as: UTF8.self).components(separatedBy: "\r\n").map { $0 + ",," }.joined(separator: "\r\n")
+        XCTAssertEqual(try HistoryCSV.decode(Data(own.utf8)).content.sessions.count, 1)
+        // A blank header over values is named by its place; a repeated name is reported by name.
+        XCTAssertEqual(try CSVCodec.parse(Data("Date,Exercise,Weight,\n2026-10-18,Curl,10,left\n".utf8))[0].last, "Column 4")
+        let twice = CSVCodec.render([["Date", "Exercise", "Weight", "Weight"], ["2026-10-18", "Curl", "10", "12"]])
+        XCTAssertEqual(failure { try ExternalHistoryCSV.decode(twice, options: ExternalHistoryCSV.detect(try CSVCodec.parse(twice)[0])) }, "The header has two Weight columns.")
+        XCTAssertEqual(failure { try HistoryCSV.decode(CSVCodec.render([["date", "workout", "exercise", "weight_kg", "Weight KG"]])) }, "The header has two Weight KG columns.")
+    }
+
+    func testGroupedThousandsAreRefusedAndDecimalCommasRead() throws {
+        func set(_ column: String, _ value: String) throws -> LoggedSet {
+            try externalImport([["Date", "Exercise", "Reps", column], ["2026-10-18", "Leg press", "10", value]]).content.sessions[0].exercises[0].sets[0]
+        }
+        XCTAssertEqual(try set("Weight", "102,5").weight, 102.5)
+        XCTAssertEqual(try set("Weight", "1500").weight, 1500)
+        XCTAssertEqual(try set("Distance", "0,125").meters, 0.125)
+        XCTAssertEqual(failure { try set("Weight", "1,000") }, "Invalid weight on row 2. Remove the thousands separators.")
+        XCTAssertEqual(failure { try set("Distance", "1,500") }, "Invalid distance on row 2. Remove the thousands separators.")
+        XCTAssertEqual(failure { try set("Seconds", "3,600") }, "Invalid set duration on row 2. Remove the thousands separators.")
+        // Logged-set and day CSVs read numbers the same way.
+        func history(_ weight: String) throws -> HistoryBundle {
+            try HistoryCSV.decode(CSVCodec.render([["date", "workout", "exercise", "weight_kg", "reps"], ["2026-10-18T09:00:00Z", "Upper", "Leg press", weight, "10"]]))
+        }
+        XCTAssertEqual(try history("102,5").content.sessions[0].exercises[0].sets[0].weight, 102.5)
+        XCTAssertThrowsError(try history("1,200"))
+    }
+
+    func testRowsWithNoValuesAreLeftOut() throws {
+        let bundle = try externalImport([["Date", "Exercise", "Weight", "Reps", "Notes"], ["2026-10-18", "Curl", "10", "8", ""], ["2026-10-18", "Stretch", "", "", "easy"]])
+        XCTAssertEqual(bundle.content.sessions.flatMap(\.exercises).map(\.name), ["Curl"])
+        XCTAssertEqual(bundle.content.exercises.map(\.name), ["Curl"])
+        XCTAssertTrue(bundle.warnings.contains("1 row with no values was left out."))
+        XCTAssertEqual(failure { try externalImport([["Date", "Exercise", "Weight"], ["2026-10-18", "Stretch", ""]]) }, "The file has no logged sets.")
+        // Maximum reps alone is a target, not a logged value.
+        let ranged = try externalImport([["Date", "Exercise", "Weight", "Reps", "Rep Max"], ["2026-10-18", "Curl", "10", "10", "12"], ["2026-10-18", "Curl", "", "", "12"]])
+        XCTAssertEqual(ranged.content.sessions[0].exercises[0].sets.map(\.reps), [10])
+        XCTAssertTrue(ranged.warnings.contains("1 row with no values was left out."))
+        XCTAssertEqual(failure { try externalImport([["Date", "Exercise", "Rep Max"], ["2026-10-18", "Curl", "12"]]) }, "The file has no logged sets.")
+    }
+
+    func testExternalImportReadsAssistedLoads() throws {
+        let bundle = try externalImport([["Date", "Exercise", "Weight", "Reps"], ["2026-10-18", "Band dip", "-20", "8"], ["2026-10-18", "Assisted pull-up", "-25", "6"]])
+        let items = bundle.content.sessions[0].exercises
+        XCTAssertEqual(items.map(\.mode), [.bodyweight, .bodyweight])
+        XCTAssertEqual(items[0].sets[0].plan.fixedWeight, -20); XCTAssertEqual(items[0].sets[0].weight, -20)
+        var data = TrainingData.starter()
+        XCTAssertEqual(try data.importHistory(bundle), 1)
+        XCTAssertEqual(data.sessions[0].exercises.map { $0.sets[0].weight }, [-20, -25])
+    }
+
+    func testStress_importers_blankWeightOnALaterRowDoesNotSplitAnExercise() throws {
+        let bundle = try externalImport([["Date", "Workout", "Exercise", "Weight", "Reps"],
+            ["2026-10-18", "Upper", "Custom lift", "50", "5"], ["2026-10-18", "Upper", "Custom lift", "", "10"], ["2026-10-25", "Upper", "Custom lift", "", "12"]])
+        XCTAssertEqual(bundle.content.exercises.map(\.mode), [.strength])
+        XCTAssertEqual(bundle.content.sessions.map { $0.exercises.count }, [1, 1])
+        XCTAssertEqual(bundle.content.sessions[0].exercises[0].sets.map(\.reps), [5, 10])
+        // A row of zeros does not turn a cardio lift into a lifted one.
+        let rows = try externalImport([["Date", "Exercise", "Weight", "Reps", "Distance", "Seconds"], ["2026-10-18", "Sled row", "", "", "2000", "480"], ["2026-10-19", "Sled row", "0", "0", "0", "0"]])
+        XCTAssertEqual(rows.content.exercises.map(\.mode), [.cardio])
+    }
+
+    func testStress_importers_jsonNullDateFieldFallsBackToTheNextDateKey() throws {
+        let json = Data("""
+        {"workouts":[{"title":null,"name":"Push","start_time":null,"started_at":"2026-10-18T09:30:00Z","exercises":[{"title":null,"name":"Bench","sets":[{"index":null,"type":null,"set_type":"warmup","weight_kg":60,"reps":8}]}]}]}
+        """.utf8)
+        let bytes = try ExternalHistoryJSON.csv(json)
+        let session = try ExternalHistoryCSV.decode(bytes, options: ExternalHistoryCSV.detect(try CSVCodec.parse(bytes)[0])).content.sessions[0]
+        XCTAssertEqual(session.name, "Push"); XCTAssertEqual(session.startedAt, ISO8601DateFormatter().date(from: "2026-10-18T09:30:00Z"))
+        XCTAssertEqual(session.exercises[0].name, "Bench")
+        XCTAssertEqual(session.exercises[0].sets[0].plan.kind, .warmup); XCTAssertEqual(session.exercises[0].sets[0].sourceFields?["set_index"], "0")
+        XCTAssertEqual(failure { try ExternalHistoryJSON.csv(Data("{\"schemaVersion\":1}".utf8)) }, "Use Restore Backup in Settings for a Setform backup.")
+        XCTAssertEqual(failure { try HistoryCSV.decode(CSVCodec.render([["date", "exercise"]])) }, "Use a Setform day/program CSV or logged-set CSV with date, workout, exercise, and weight_kg columns.")
+    }
+
     func testDeviceSyncMergesIndependentEditsAndKeepsLocalPreferences() throws {
         let original = TrainingData.starter(); var a = original, b = original
         var left = DeviceSyncState(), right = DeviceSyncState()
@@ -5279,7 +5438,7 @@ extension TrainingTests {
         // A workout an earlier build imported, under the id it gave, is still recognised in the same time zone.
         NSTimeZone.default = TimeZone(identifier: "America/New_York")!
         let bundle = try ExternalHistoryCSV.decode(bytes, options: options)
-        let earlier = try XCTUnwrap(bundle.previousSessionIDs[bundle.content.sessions[0].id])
+        let earlier = try XCTUnwrap(bundle.previousSessionIDs[bundle.content.sessions[0].id]?.first)
         var older = TrainingData()
         XCTAssertEqual(try older.importHistory(bundle), 1)
         older.sessions[0].id = earlier

@@ -69,70 +69,110 @@ public enum ExternalHistoryCSV {
     }
     public static func decode(_ bytes: Data, options: ExternalCSVOptions) throws -> HistoryBundle {
         let table = try CSVCodec.parse(bytes), headers = table[0]
-        guard Set(headers).count == headers.count, options.columns[.date] != nil, options.columns[.exercise] != nil else { throw TrainingError.invalid("Map the date and exercise columns before importing.") }
-        var data = TrainingData(), occurrences: [String: Int] = [:], previousIDs: [UUID: UUID] = [:]
+        try CSVCodec.requireDistinctColumns(headers, titles: headers)
+        guard options.columns[.date] != nil, options.columns[.exercise] != nil else { throw TrainingError.invalid("Map the date and exercise columns before importing.") }
+        var data = TrainingData(), occurrences: [String: Int] = [:], previousIDs: [UUID: [UUID]] = [:], previousVariants: [UUID: [UUID]] = [:], skipped = 0
         let catalog = ExerciseCatalog.exercises
         var warnings: Set<String> = ["Workout history only. Exported files may not contain saved routines or progression rules."]
         let formatter = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let dates = DateFormatter(); dates.locale = Locale(identifier: "en_US_POSIX"); dates.isLenient = false
+        // A date with no time is read in UTC and placed at the start of that day here: where a clock change skips
+        // midnight, the day has no midnight for the formatter to find.
+        let days = DateFormatter(); days.locale = dates.locale; days.isLenient = false; days.timeZone = TimeZone(secondsFromGMT: 0)
+        var utc = Calendar(identifier: .gregorian), local = Calendar(identifier: .gregorian)
+        utc.timeZone = days.timeZone; local.timeZone = dates.timeZone
+        // A chosen date order also reads times with or without seconds, or in 12-hour time, as a spreadsheet saves them.
+        let chosen = options.dateFormat.range(of: " HH").map { String(options.dateFormat[..<$0.lowerBound]) } ?? options.dateFormat
+        let formats = options.dateFormat.isEmpty ? ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd", "dd MMM yyyy, HH:mm", "dd MMM yyyy, HH:mm:ss", "dd MMM yyyy HH:mm", "MMM d, yyyy h:mm a", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm"]
+            : [chosen, chosen + " HH:mm", chosen + " HH:mm:ss", chosen + " h:mm a", chosen + " h:mm:ss a"]
         func parseDate(_ text: String, row: Int) throws -> Date {
             if let value = fractional.date(from: text) ?? formatter.date(from: text) { return value }
-            let formats = options.dateFormat.isEmpty ? ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd", "dd MMM yyyy, HH:mm", "dd MMM yyyy, HH:mm:ss", "dd MMM yyyy HH:mm", "MMM d, yyyy h:mm a"] : [options.dateFormat]
-            for format in formats { dates.dateFormat = format; if let value = dates.date(from: text) { return value } }
+            for format in formats {
+                if format.contains(where: { "Hhm".contains($0) }) { dates.dateFormat = format; if let value = dates.date(from: text) { return value } }
+                else {
+                    days.dateFormat = format
+                    if let day = days.date(from: text), let value = local.date(from: utc.dateComponents([.year, .month, .day], from: day)) { return value }
+                }
+            }
             throw TrainingError.invalid("Unrecognized date on row \(row). Choose its date format in Import options.")
         }
+        var row = 0, raw: [String: String] = [:]
+        func text(_ field: ImportField) -> String { CSVCodec.unprotect(raw[options.columns[field] ?? ""] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        func numeric(_ field: ImportField, minimum: Double = 0, maximum: Double = 10_000_000) throws -> Double? {
+            let input = text(field); if input.isEmpty { return nil }
+            guard let value = CSVCodec.number(input), value.isFinite, value >= minimum, value <= maximum else {
+                throw TrainingError.invalid("Invalid \(field.title.lowercased()) on row \(row).\(CSVCodec.groupsThousands(input) ? " Remove the thousands separators." : "")")
+            }
+            return value
+        }
+        func duration(_ field: ImportField, unit: String) throws -> Double? {
+            let value = text(field); if value.isEmpty { return nil }
+            if value.contains(":") {
+                let parts = value.split(separator: ":", omittingEmptySubsequences: false).map { Double($0) }
+                guard (2...3).contains(parts.count), parts.allSatisfy({ $0 != nil && $0! >= 0 && $0!.isFinite }), parts.dropFirst().allSatisfy({ $0! < 60 }) else { throw TrainingError.invalid("Invalid duration on row \(row).") }
+                return parts.reduce(0) { $0 * 60 + $1! }
+            }
+            // Strong also exports durations such as 1h 12m 3s.
+            if value.contains(where: { $0.isLetter }) {
+                let regex = try NSRegularExpression(pattern: "([0-9]+(?:[.,][0-9]+)?)\\s*([hms])", options: .caseInsensitive)
+                let source = value as NSString, matches = regex.matches(in: value, range: NSRange(location: 0, length: source.length))
+                let remainder = regex.stringByReplacingMatches(in: value, range: NSRange(location: 0, length: source.length), withTemplate: "").trimmingCharacters(in: .whitespaces)
+                guard !matches.isEmpty, remainder.isEmpty else { throw TrainingError.invalid("Invalid duration on row \(row).") }
+                return try matches.reduce(0) { total, match in
+                    guard let n = CSVCodec.number(source.substring(with: match.range(at: 1))) else { throw TrainingError.invalid("Invalid duration on row \(row).") }
+                    let suffix = source.substring(with: match.range(at: 2)).lowercased()
+                    return total + n * (suffix == "h" ? 3600 : suffix == "m" ? 60 : 1)
+                }
+            }
+            return try numeric(field).map { $0 * (unit == "min" ? 60 : 1) }
+        }
+        // A lift with no type in the file and no catalog entry takes one type from all its rows, so a set logged
+        // without a weight stays with the lift's other sets: an assisted (negative) load makes it bodyweight, then a
+        // load, or reps with a load, make it strength, reps alone bodyweight, and time or distance cardio.
+        var inferred: [String: (rank: Int, mode: ExerciseMode)] = [:]
         for (offset, values) in table.dropFirst().enumerated() {
-            let row = offset + 2, raw = Dictionary(uniqueKeysWithValues: zip(headers, values))
-            func text(_ field: ImportField) -> String { CSVCodec.unprotect(raw[options.columns[field] ?? ""] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-            func numeric(_ field: ImportField) throws -> Double? {
-                let input = text(field); if input.isEmpty { return nil }
-                guard let value = Double(input.replacingOccurrences(of: ",", with: ".")), value.isFinite, value >= 0, value <= 10_000_000 else { throw TrainingError.invalid("Invalid \(field.title.lowercased()) on row \(row).") }
-                return value
-            }
-            func duration(_ field: ImportField, unit: String) throws -> Double? {
-                let value = text(field); if value.isEmpty { return nil }
-                if value.contains(":") {
-                    let parts = value.split(separator: ":", omittingEmptySubsequences: false).map { Double($0) }
-                    guard (2...3).contains(parts.count), parts.allSatisfy({ $0 != nil && $0! >= 0 && $0!.isFinite }), parts.dropFirst().allSatisfy({ $0! < 60 }) else { throw TrainingError.invalid("Invalid duration on row \(row).") }
-                    return parts.reduce(0) { $0 * 60 + $1! }
-                }
-                // Strong also exports durations such as 1h 12m 3s.
-                if value.contains(where: { $0.isLetter }) {
-                    let regex = try NSRegularExpression(pattern: "([0-9]+(?:[.,][0-9]+)?)\\s*([hms])", options: .caseInsensitive)
-                    let source = value as NSString, matches = regex.matches(in: value, range: NSRange(location: 0, length: source.length))
-                    let remainder = regex.stringByReplacingMatches(in: value, range: NSRange(location: 0, length: source.length), withTemplate: "").trimmingCharacters(in: .whitespaces)
-                    guard !matches.isEmpty, remainder.isEmpty else { throw TrainingError.invalid("Invalid duration on row \(row).") }
-                    return matches.reduce(0) { total, match in
-                        let n = Double(source.substring(with: match.range(at: 1)).replacingOccurrences(of: ",", with: "."))!
-                        let suffix = source.substring(with: match.range(at: 2)).lowercased()
-                        return total + n * (suffix == "h" ? 3600 : suffix == "m" ? 60 : 1)
-                    }
-                }
-                return try numeric(field).map { $0 * (unit == "min" ? 60 : 1) }
-            }
+            row = offset + 2; raw = Dictionary(uniqueKeysWithValues: zip(headers, values))
+            guard !text(.exercise).isEmpty, text(.mode).isEmpty else { continue }
+            let weight = try numeric(.weight, minimum: -10_000_000), reps = try numeric(.reps), seconds = try duration(.seconds, unit: options.timeUnit), meters = try numeric(.distance)
+            let found: (rank: Int, mode: ExerciseMode)
+            if let weight, weight < 0 { found = (5, .bodyweight) }
+            else if (weight ?? 0) > 0 || (reps ?? 0) > 0 && weight != nil { found = (4, .strength) }
+            else if (reps ?? 0) > 0 { found = (3, .bodyweight) }
+            else if (seconds ?? 0) > 0 || (meters ?? 0) > 0 { found = (2, .cardio) }
+            else { found = weight != nil ? (1, .strength) : (0, .bodyweight) }
+            let key = "\(text(.exercise))|\(text(.equipment))"
+            if found.rank > inferred[key]?.rank ?? -1 { inferred[key] = found }
+        }
+        for (offset, values) in table.dropFirst().enumerated() {
+            row = offset + 2; raw = Dictionary(uniqueKeysWithValues: zip(headers, values))
             let name = text(.exercise)
             guard !name.isEmpty else { throw TrainingError.invalid("Missing exercise on row \(row).") }
             let started = try parseDate(text(.date), row: row)
             let workout = text(.workout).isEmpty ? "Imported workout" : text(.workout)
             let ended = try text(.endedAt).isEmpty ? started.addingTimeInterval(try duration(.workoutDuration, unit: "s") ?? 0) : parseDate(text(.endedAt), row: row)
-            let program = text(.program).isEmpty ? options.programName : text(.program)
+            // The typed program name labels workouts from a file without one; it is not part of their identity, so
+            // importing the file again with another name, or none, still finds them.
+            let fileProgram = text(.program), program = fileProgram.isEmpty ? options.programName : fileProgram
             let namespace = options.source.lowercased()
             // Without a workout id, the date as written identifies the workout: the parsed time depends on the
             // device's time zone, so the same file would read as new workouts after travelling.
-            let sessionKey = text(.sessionID).isEmpty ? "\(text(.date))|\(workout)|\(program)" : text(.sessionID)
+            let sessionKey = text(.sessionID).isEmpty ? "\(text(.date))|\(workout)|\(fileProgram)" : text(.sessionID)
             let sessionID = stableID("\(namespace)|session|\(sessionKey)")
-            if text(.sessionID).isEmpty { previousIDs[sessionID] = stableID("\(namespace)|session|\(started.timeIntervalSince1970)|\(workout)|\(program)") }
             let weightUnit = text(.weightUnit).isEmpty ? options.weightUnit.rawValue : text(.weightUnit).lowercased()
             guard ["kg", "kgs", "kilograms", "lb", "lbs", "pounds"].contains(weightUnit) else { throw TrainingError.invalid("Unknown weight unit on row \(row).") }
-            let weight = try numeric(.weight).map { weightUnit.hasPrefix("lb") || weightUnit == "pounds" ? WeightUnit.lb.kilograms($0) : $0 }
+            // Assisted bodyweight sets record the assistance as a negative load.
+            let weight = try numeric(.weight, minimum: -10_000_000).map { weightUnit.hasPrefix("lb") || weightUnit == "pounds" ? WeightUnit.lb.kilograms($0) : $0 }
             let seconds = try duration(.seconds, unit: options.timeUnit)
             let distanceUnit = text(.distanceUnit).isEmpty ? options.distanceUnit : text(.distanceUnit).lowercased()
             guard ["m", "meter", "meters", "km", "kilometers", "mi", "mile", "miles"].contains(distanceUnit) else { throw TrainingError.invalid("Unknown distance unit on row \(row).") }
             let meters = try numeric(.distance).map { $0 * (distanceUnit == "km" || distanceUnit == "kilometers" ? 1000 : ["mi", "mile", "miles"].contains(distanceUnit) ? 1609.344 : 1) }
             let repValue = try numeric(.reps), ceiling = try numeric(.repMaximum)
             guard [repValue, ceiling].compactMap({ $0 }).allSatisfy({ $0.rounded() == $0 && $0 <= 10000 }) else { throw TrainingError.invalid("Reps must be whole numbers on row \(row).") }
-            let reps = repValue.map(Int.init), rpe = try numeric(.rpe)
+            let reps = repValue.map(Int.init), rpe = try numeric(.rpe, maximum: 10)
+            // A row with nothing logged (a planned or skipped line) is left out rather than failing the file. Maximum
+            // reps alone is a target, not a logged value.
+            guard weight != nil || reps != nil || seconds != nil || meters != nil || rpe != nil else { skipped += 1; continue }
             let exerciseKey = ExerciseMatching.identity(Exercise(name: name, equipment: text(.equipment)))
             let known = catalog.first { item in let candidate = ExerciseMatching.identity(item); return candidate.name == exerciseKey.name && (exerciseKey.equipment.isEmpty || exerciseKey.equipment == candidate.equipment) }
             let mode: ExerciseMode
@@ -144,18 +184,26 @@ public enum ExternalHistoryCSV {
                 default: throw TrainingError.invalid("Unknown exercise type on row \(row).")
                 }
             } else if let known { mode = known.mode }
-            else if (reps ?? 0) > 0 || (weight ?? 0) > 0 { mode = weight != nil ? .strength : .bodyweight }
-            else { mode = (seconds ?? 0) > 0 || (meters ?? 0) > 0 ? .cardio : weight != nil ? .strength : .bodyweight }
+            else { mode = inferred["\(name)|\(text(.equipment))"]?.mode ?? .bodyweight }
             let exerciseID = stableID("\(namespace)|exercise|\(name)|\(text(.equipment))|\(mode.rawValue)")
             if data.exercise(exerciseID) == nil { data.exercises.append(Exercise(id: exerciseID, name: name, muscle: text(.muscle).isEmpty ? "Other" : text(.muscle), equipment: text(.equipment), mode: mode)) }
-            let variantID = stableID("\(namespace)|variant|\(exerciseID)|\(workout)|\(program)")
+            let variantID = stableID("\(namespace)|variant|\(exerciseID)|\(workout)|\(fileProgram)")
             if data.variant(variantID) == nil { data.variants.append(Variant(id: variantID, exerciseID: exerciseID, label: [program, workout].filter { !$0.isEmpty }.joined(separator: " · "))) }
             if !data.sessions.contains(where: { $0.id == sessionID }) {
                 var session = Session(id: sessionID, name: workout, startedAt: started, endedAt: ended)
                 session.notes = text(.workoutNotes); session.programName = program.isEmpty ? nil : program
                 session.programID = program.isEmpty ? nil : stableID("\(namespace)|program|\(program)")
                 data.sessions.append(session)
+                // Ids earlier builds gave the workout: keyed by its parsed time, and by a typed program name.
+                if text(.sessionID).isEmpty {
+                    var earlier = [stableID("\(namespace)|session|\(started.timeIntervalSince1970)|\(workout)|\(program)")]
+                    if program != fileProgram {
+                        earlier += [stableID("\(namespace)|session|\(text(.date))|\(workout)|\(program)"), stableID("\(namespace)|session|\(started.timeIntervalSince1970)|\(workout)|\(fileProgram)")]
+                    }
+                    previousIDs[sessionID] = earlier
+                }
             }
+            if program != fileProgram { previousVariants[variantID] = [stableID("\(namespace)|variant|\(exerciseID)|\(workout)|\(program)")] }
             let s = data.sessions.firstIndex { $0.id == sessionID }!
             guard data.sessions[s].startedAt == started, data.sessions[s].endedAt == ended else { throw TrainingError.invalid("Conflicting workout times on row \(row).") }
             let e: Int
@@ -178,9 +226,12 @@ public enum ExternalHistoryCSV {
                 kind = .working
                 if !tag.isEmpty && !["normal", "working", "work", "n"].contains(tag) && Double(tag) == nil { warnings.insert("Unrecognized set types retained in source fields and logged as working sets.") }
             }
-            let plan = SetPlan(kind: kind, load: weight == nil ? .none : .fixed, fixedWeight: weight ?? 0, reps: reps, repCeiling: ceiling.map(Int.init), seconds: seconds, meters: meters, rpe: rpe)
+            // A count past the top of its range was beaten, so the range no longer applies.
+            let plan = SetPlan(kind: kind, load: weight == nil ? .none : .fixed, fixedWeight: weight ?? 0, reps: reps, repCeiling: ceiling.map(Int.init).flatMap { $0 >= (reps ?? 0) ? $0 : nil }, seconds: seconds, meters: meters, rpe: rpe)
             var set = LoggedSet(plan: plan, variant: data.variant(variantID)!)
             set.rpe = rpe
+            // A range starts a set with no count; the reps column is the count done unless it holds the range's minimum.
+            if !["repmin", "minreps"].contains(normalized(options.columns[.reps] ?? "")) { set.reps = reps }
             let key = "\(sessionID)|\(variantID)|\(text(.setIndex))|\(text(.group))"
             let ordinal = occurrences[key, default: 0]; occurrences[key] = ordinal + 1
             set.id = stableID("\(namespace)|set|\(key)|\(ordinal)"); set.completedAt = started; set.sourceFields = raw
@@ -189,11 +240,13 @@ public enum ExternalHistoryCSV {
         }
         for v in data.variants.indices {
             if let latest = data.sessions.sorted(by: { $0.startedAt > $1.startedAt }).flatMap(\.exercises).first(where: { $0.variantID == data.variants[v].id }) {
-                data.variants[v].sets = latest.sets.map(\.plan); data.variants[v].workingWeight = latest.sets.last(where: { $0.plan.kind != .warmup })?.weight ?? 0
+                // An assisted lift's negative load stays on its sets; a working weight is never below zero.
+                data.variants[v].sets = latest.sets.map(\.plan); data.variants[v].workingWeight = max(0, latest.sets.last(where: { $0.plan.kind != .warmup })?.weight ?? 0)
             }
         }
         guard !data.sessions.isEmpty else { throw TrainingError.invalid("The file has no logged sets.") }
         if options.columns[.endedAt] == nil && options.columns[.workoutDuration] == nil { warnings.insert("Workout duration is unavailable in this export.") }
-        return HistoryBundle(content: try data.validated(), warnings: warnings.sorted(), previousSessionIDs: previousIDs)
+        if skipped > 0 { warnings.insert(skipped == 1 ? "1 row with no values was left out." : "\(skipped) rows with no values were left out.") }
+        return HistoryBundle(content: try data.validated(), warnings: warnings.sorted(), previousSessionIDs: previousIDs, previousVariantIDs: previousVariants)
     }
 }

@@ -7,9 +7,11 @@ public enum ExternalHistoryJSON {
         guard bytes.count <= 25_000_000 else { throw TrainingError.invalid("Import files must be under 25 MB.") }
         let object = try JSONSerialization.jsonObject(with: bytes)
         let root = object as? [String: Any]
-        if root?["schemaVersion"] != nil { throw TrainingError.invalid("Use Import backup for a Lifting JSON backup.") }
+        if root?["schemaVersion"] != nil { throw TrainingError.invalid("Use Restore Backup in Settings for a Setform backup.") }
         guard let records = object as? [[String: Any]] ?? root?["workouts"] as? [[String: Any]] ?? root?["records"] as? [[String: Any]] else { throw TrainingError.invalid("Use a set-record JSON array or a workout JSON export containing exercises and sets.") }
         var rows: [[String: Any]] = []
+        // The first of a field's names that has a value: JSON null arrives as NSNull, which `??` would keep.
+        func pick(_ object: [String: Any], _ keys: String...) -> Any? { keys.lazy.compactMap { object[$0] }.first { !($0 is NSNull) } }
         if records.first?["exercises"] != nil {
             for workout in records {
                 guard let exercises = workout["exercises"] as? [[String: Any]] else { throw TrainingError.invalid("An imported workout has no exercise list.") }
@@ -17,16 +19,16 @@ public enum ExternalHistoryJSON {
                     guard let sets = exercise["sets"] as? [[String: Any]] else { throw TrainingError.invalid("An imported exercise has no set list.") }
                     for (index, set) in sets.enumerated() {
                         var row = set
-                        row["title"] = workout["title"] ?? workout["name"]
-                        row["start_time"] = workout["start_time"] ?? workout["started_at"] ?? workout["date"]
-                        row["end_time"] = workout["end_time"] ?? workout["ended_at"]
-                        row["description"] = workout["description"] ?? workout["notes"]
+                        row["title"] = pick(workout, "title", "name")
+                        row["start_time"] = pick(workout, "start_time", "started_at", "date")
+                        row["end_time"] = pick(workout, "end_time", "ended_at")
+                        row["description"] = pick(workout, "description", "notes")
                         row["workout_id"] = workout["id"]
-                        row["exercise_title"] = exercise["title"] ?? exercise["name"]
+                        row["exercise_title"] = pick(exercise, "title", "name")
                         row["exercise_notes"] = exercise["notes"]
                         row["superset_id"] = exercise["superset_id"]
-                        row["set_index"] = set["index"] ?? index
-                        row["set_type"] = set["type"] ?? set["set_type"]
+                        row["set_index"] = pick(set, "index") ?? index
+                        row["set_type"] = pick(set, "type", "set_type")
                         rows.append(row)
                     }
                 }

@@ -21,7 +21,7 @@ struct ExternalImportSetup: View {
                             Picker("Unspecified distance units", selection: $options.distanceUnit) { Text("Meters").tag("m"); Text("Kilometers").tag("km"); Text("Miles").tag("mi") }
                             Picker("Set duration units", selection: $options.timeUnit) { Text("Seconds").tag("s"); Text("Minutes").tag("min") }
                             Picker("Date format", selection: $options.dateFormat) {
-                                Text("Automatic / ISO").tag(""); Text("Day / month / year").tag("dd/MM/yyyy"); Text("Month / day / year").tag("MM/dd/yyyy")
+                                Text("Automatic / ISO").tag(""); Text("Day / month / year").tag("dd/MM/yyyy"); Text("Month / day / year").tag("MM/dd/yyyy"); Text("Day.month.year").tag("dd.MM.yyyy")
                                 Text("Day / month / year + time").tag("dd/MM/yyyy HH:mm:ss"); Text("Month / day / year + time").tag("MM/dd/yyyy HH:mm:ss")
                             }
                             TextField("Program name", text: $options.programName)

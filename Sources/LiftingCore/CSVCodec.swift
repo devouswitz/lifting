@@ -36,8 +36,29 @@ public enum CSVCodec {
         guard !quoted else { throw TrainingError.invalid("The CSV contains an unclosed quote.") }
         if !row.isEmpty || !field.isEmpty || closedQuote { row.append(value()); if row.contains(where: { !$0.isEmpty }) { rows.append(row) } }
         guard let first = rows.first, !first.isEmpty, rows.allSatisfy({ $0.count == first.count }) else { throw TrainingError.invalid("CSV rows must have the same number of columns as the header.") }
-        return rows
+        // A spreadsheet saves empty columns past the data with blank headers. Those are left out; a blank header
+        // over values is named by its place, so every column has a name of its own.
+        func blank(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard first.contains(where: blank) else { return rows }
+        let keep = first.indices.filter { i in !blank(first[i]) || rows.dropFirst().contains { !blank($0[i]) } }
+        guard !keep.isEmpty else { throw TrainingError.invalid("CSV rows must have the same number of columns as the header.") }
+        let names = keep.map { blank(first[$0]) ? "Column \($0 + 1)" : first[$0] }
+        return [names] + rows.dropFirst().map { row in keep.map { row[$0] } }
     }
+
+    /// Rows are read by column name, so each name may appear once.
+    static func requireDistinctColumns(_ keys: [String], titles: [String]) throws {
+        var seen = Set<String>()
+        for (key, title) in zip(keys, titles) where !seen.insert(key).inserted { throw TrainingError.invalid("The header has two \(title.trimmingCharacters(in: .whitespaces)) columns.") }
+    }
+
+    /// A number written with a decimal point or a decimal comma ("102.5", "102,5"). A comma that could be grouping
+    /// thousands ("1,000") is refused rather than guessed: it reads 1000 in one locale and 1 in another.
+    static func number(_ text: String) -> Double? {
+        guard !groupsThousands(text) else { return nil }
+        return Double(text.replacingOccurrences(of: ",", with: "."))
+    }
+    static func groupsThousands(_ text: String) -> Bool { text.range(of: #"^-?[1-9][0-9]{0,2}(,[0-9]{3})+$"#, options: .regularExpression) != nil }
 
     public static func render(_ rows: [[String]]) -> Data {
         func escape(_ text: String) -> String {
@@ -65,7 +86,7 @@ struct CSVRow {
     func double(_ key: String, default fallback: Double? = nil, minimum: Double = 0, maximum: Double = 10_000_000) throws -> Double? {
         let value = text(key).trimmingCharacters(in: .whitespacesAndNewlines)
         if value.isEmpty { return fallback }
-        guard let parsed = Double(value.replacingOccurrences(of: ",", with: ".")), parsed.isFinite, parsed >= minimum, parsed <= maximum else { throw TrainingError.invalid("Invalid \(key) on CSV row \(number). Use a number from \(minimum.formatted(.number.grouping(.never))) to \(maximum.formatted(.number.grouping(.never))).") }
+        guard let parsed = CSVCodec.number(value), parsed.isFinite, parsed >= minimum, parsed <= maximum else { throw TrainingError.invalid("Invalid \(key) on CSV row \(number). Use a number from \(minimum.formatted(.number.grouping(.never))) to \(maximum.formatted(.number.grouping(.never))).") }
         return parsed
     }
     func int(_ key: String, default fallback: Int? = nil) throws -> Int? {
