@@ -4,7 +4,10 @@ import LiftingCore
 struct RootView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) var scheme
-    var resolved: Palette { Palette(colors: store.data.settings.colors ?? ColorTheme(), dark: scheme == .dark, setTypes: store.data.customSetTypes) }
+    @Environment(\.colorSchemeContrast) var contrast
+    var resolved: Palette {
+        Palette(colors: store.data.settings.colors ?? ColorTheme(), dark: scheme == .dark, increased: contrast == .increased, setTypes: store.data.customSetTypes)
+    }
     /// The tab open last, kept across launches.
     @AppStorage(RootView.tabKey) private var selected = 0
     private static let tabKey = "root.tab"

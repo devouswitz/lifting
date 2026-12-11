@@ -249,6 +249,8 @@ public extension TrainingData {
             return weight
         }
         var heaviest: Double?, bestEstimate: Double?
+        // Each weight used before, once, with the most reps done at it: all the rep check needs, and it stays as
+        // short as the weights a lift has seen however many sets are logged.
         var earlier: [(weight: Double, reps: Int)] = []
         var records: [LiftRecord] = []
         for (index, session) in sessions.enumerated() {
@@ -289,7 +291,11 @@ public extension TrainingData {
             }
             for entry in weighted {
                 heaviest = max(heaviest ?? entry.weight, entry.weight)
-                earlier.append((entry.weight, entry.set.reps))
+                if let held = earlier.firstIndex(where: { sameWeight($0.weight, entry.weight) }) {
+                    earlier[held].reps = max(earlier[held].reps, entry.set.reps)
+                } else {
+                    earlier.append((entry.weight, entry.set.reps))
+                }
             }
             for set in eligible { if let value = estimate(set, cap: 12) { bestEstimate = max(bestEstimate ?? value, value) } }
         }

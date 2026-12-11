@@ -107,7 +107,7 @@ public enum HistoryCSV {
                 var item = SessionExercise(variant: data.variant(variantID)!, exercise: data.exercise(exerciseID)!)
                 item.id = sessionExerciseID; item.name = name; item.mode = mode; item.label = label; item.notes = r.text("notes"); item.sets = []
                 item.group = r.text("group").isEmpty ? nil : r.text("group"); item.groupRestSeconds = try r.int("group_rest_seconds"); item.transitionSeconds = try r.int("transition_seconds")
-                item.muscle = r.text("muscle", default: "Other"); item.secondaryMuscles = r.text("secondary_muscles").isEmpty ? nil : r.text("secondary_muscles").components(separatedBy: "|")
+                item.muscle = r.text("muscle", default: "Other"); item.secondaryMuscles = r.list("secondary_muscles")
                 data.sessions[s].exercises.append(item)
             }
             let e = data.sessions[s].exercises.firstIndex { $0.id == sessionExerciseID }!

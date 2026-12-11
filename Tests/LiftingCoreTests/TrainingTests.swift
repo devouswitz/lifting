@@ -89,8 +89,18 @@ final class TrainingTests: XCTestCase {
             try data.finish(now: date.addingTimeInterval(60))
         }
         let stats = HistoryPeriodStats(interval: interval, sessions: data.sessions, calendar: calendar, now: now)
-        XCTAssertEqual(stats.workouts, 2); XCTAssertEqual(stats.restDays, 9)
+        // March 8 to 10: the two workouts on the 8th are one day, and the days before the first workout are unknown,
+        // not rest days.
+        XCTAssertEqual(stats.workouts, 2); XCTAssertEqual(stats.restDays, 2)
         XCTAssertEqual(stats.duration, 120)
+        // The year counts from the first workout too, not from twelve months back.
+        let year = ComparisonPeriod.year.ranges(month: now, now: now, calendar: calendar).current
+        XCTAssertEqual(calendar.dateComponents([.day], from: year.start, to: year.end).day, 344)
+        XCTAssertEqual(HistoryPeriodStats(interval: year, sessions: data.sessions, calendar: calendar, now: now).restDays, 2)
+        // With a workout before March, every day of March so far counts.
+        var earlier = data.sessions[0]; earlier.id = UUID()
+        earlier.startedAt = comparisonDate(2026, 2, 20, calendar); earlier.endedAt = earlier.startedAt.addingTimeInterval(60)
+        XCTAssertEqual(HistoryPeriodStats(interval: interval, sessions: data.sessions + [earlier], calendar: calendar, now: now).restDays, 9)
     }
 
     func testEditingAFinishedWorkoutAddsSetsAndRemovesEmptiedExercises() throws {
@@ -1788,17 +1798,36 @@ final class TrainingTests: XCTestCase {
         theme.set(.warmup, dark: true, hex: 0x123456)
         XCTAssertEqual(theme.hex(.warmup, dark: true), 0x123456)
         XCTAssertEqual(theme.hex(.warmup, dark: false), ColorRole.warmup.defaultHex(dark: false))
+        // Increase Contrast gives a role left at its default Apple's increased-contrast color; the lifter's own still
+        // wins, and the surfaces stay as they are.
+        XCTAssertEqual(theme.hex(.warmup, dark: false, increased: true), 0xC93400)
+        XCTAssertEqual(theme.hex(.action, dark: true, increased: true), 0x409CFF)
+        XCTAssertEqual(theme.hex(.warmup, dark: true, increased: true), 0x123456)
+        XCTAssertEqual(theme.hex(.card, dark: false, increased: true), ColorRole.card.defaultHex(dark: false))
         XCTAssertTrue(theme.isCustomized(.warmup, dark: true))
         theme.set(.warmup, dark: true, hex: ColorRole.warmup.defaultHex(dark: true))
         XCTAssertFalse(theme.isCustomized(.warmup, dark: true))
+        // Under Increase Contrast, Settings > Colors shows the increased default, and picking it stores nothing, so the
+        // role still follows the setting when it is turned off. The standard default is then a color of the lifter's own.
+        theme.set(.action, dark: false, increased: true, hex: ColorRole.action.defaultHex(dark: false, increased: true))
+        XCTAssertFalse(theme.isCustomized(.action, dark: false))
+        XCTAssertTrue(theme.light.isEmpty)
+        XCTAssertEqual(theme.hex(.action, dark: false), ColorRole.action.defaultHex(dark: false))
+        theme.set(.action, dark: false, increased: true, hex: ColorRole.action.defaultHex(dark: false))
+        XCTAssertEqual(theme.hex(.action, dark: false, increased: true), ColorRole.action.defaultHex(dark: false))
+        theme.set(.action, dark: false, hex: nil)
         XCTAssertEqual(ColorTheme.parse("#0A84FF"), 0x0A84FF)
         XCTAssertNil(ColorTheme.parse("#12345"))
+        // A sign is not a digit, though UInt32(_:radix:) would read "+FFFFF" as 0x0FFFFF.
+        XCTAssertNil(ColorTheme.parse("+FFFFF")); XCTAssertNil(ColorTheme.parse("#+FFFFF"))
         var data = TrainingData.starter()
         data.settings.colors = theme
         XCTAssertNoThrow(try data.validated())
         let decoded = try LocalRepository.decode(LocalRepository.encode(data))
         XCTAssertEqual(decoded.settings.colors, theme)
         data.settings.colors?.light["action"] = "blue"
+        XCTAssertThrowsError(try data.validated())
+        data.settings.colors?.light["action"] = "+FFFFF"
         XCTAssertThrowsError(try data.validated())
         data.settings.colors?.light = ["unknown": "#FFFFFF"]
         XCTAssertThrowsError(try data.validated())
@@ -3487,6 +3516,21 @@ final class TrainingTests: XCTestCase {
 
     private func lb(_ pounds: Double) -> Double { WeightUnit.lb.kilograms(pounds) }
 
+    func testRepRecordsJudgeEachWeightByTheMostRepsDoneAtItOrHeavier() {
+        // Sets over 12 reps have no estimate, so only weight and rep records come up. 50 × 15 and 50 × 13, then 50 × 14
+        // (fewer than 15), 50 × 16 (reps), 60 × 13 (weight), 50 × 17 (reps over 16), 50 × 15 with 60 × 14 (reps at
+        // 60), 55 × 16 (a new weight), 55 × 17 (reps over 16 at 55), 50 × 17 (60 and 55 held as many), 50 × 18 (reps).
+        let workouts: [[(Double, Int)]] = [[(50, 15), (50, 13)], [(50, 14)], [(50, 16)], [(60, 13)], [(50, 17)], [(50, 15), (60, 14)],
+                                           [(55, 16)], [(55, 17)], [(50, 17)], [(50, 18)]]
+        let (data, id) = liftHistory(workouts.map { $0.map { (Optional($0.0), $0.1, SetKind.working) } })
+        let sessions = data.liftSessions(exerciseID: id)
+        let records = TrainingData.liftRecords(sessions, exerciseID: id, mode: .strength)
+        XCTAssertEqual(records.map(\.sessionID), [2, 3, 4, 5, 7, 9].map { sessions[$0].id })
+        XCTAssertEqual(records.map(\.kind), [.reps, .weight, .reps, .reps, .reps, .reps])
+        XCTAssertEqual(records.map(\.value), [16, 60, 17, 14, 17, 18])
+        XCTAssertEqual(records.map(\.previous), [15, 50, 16, 13, 16, 17])
+    }
+
     func testEstimatedMaxUsesEpleyUpToTheRepCap() {
         XCTAssertEqual(estimatedMax(load: 100, reps: 10) ?? 0, 133.333, accuracy: 0.001)
         XCTAssertEqual(estimatedMax(load: 100, reps: 1), 100)
@@ -3679,6 +3723,25 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual([LoggedSet]().countedSets(.half), 0)
     }
 
+    func testOncePerClusterCountsAClusterWhoseTopSetWasSkipped() throws {
+        var data = TrainingData.starter(); let day = data.dayTemplates[0]
+        try data.start(routineID: day.id)
+        var session = data.activeSession!; session.endedAt = session.startedAt
+        session.exercises = [session.exercises[0]]
+        // A top set and its drop, then a second top set skipped with its drop done.
+        let template = session.exercises[0].sets[0]
+        session.exercises[0].sets = [(SetKind.working, true), (.drop, true), (.working, false), (.drop, true)].map { kind, done in
+            var set = template; set.id = UUID(); set.plan.id = UUID(); set.plan.kind = kind
+            set.completedAt = done ? session.startedAt : nil; set.skipped = done ? nil : true; set.weight = 100; set.reps = 5
+            return set
+        }
+        data.sessions = [session]; data.activeSession = nil
+        let sets = session.exercises[0].sets
+        XCTAssertEqual(sets.countedSets(.each), 3); XCTAssertEqual(sets.countedSets(.half), 2); XCTAssertEqual(sets.countedSets(.cluster), 2)
+        data.settings.clusterSets = .cluster
+        XCTAssertEqual(data.muscleCredits().first?.sets, 2)
+    }
+
     func testRenamingAMuscleRelabelsItEverywhereAndMergingJoinsTwo() throws {
         var data = TrainingData()
         var raise = Exercise(name: "Lateral raise", muscle: "Delts"); raise.secondaryMuscles = ["Traps"]
@@ -3727,6 +3790,88 @@ final class TrainingTests: XCTestCase {
         XCTAssertNil(data.renameMuscle("Delts", to: "delts"))
         XCTAssertNil(data.renameMuscle("Delts", to: "  "))
         XCTAssertNil(data.renameMuscle("Calves", to: "Lower legs"))
+    }
+
+    func testStress_muscles_renameCollapsesInternalSpacesSoItMergesWithTheSameMuscle() throws {
+        var data = TrainingData()
+        let raise = Exercise(name: "Lateral raise", muscle: "Delts"), cable = Exercise(name: "Cable raise", muscle: "Side Delts")
+        data.exercises = [raise, cable]
+        // Two spaces typed or pasted name the muscle already in use, so the two become one row.
+        let rename = try XCTUnwrap(data.renameMuscle("Delts", to: "side  delts"))
+        XCTAssertTrue(rename.merged)
+        XCTAssertEqual(data.exercise(raise.id)?.muscle, "Side Delts")
+        XCTAssertEqual(data.musclesInUse(), ["Side Delts"])
+        // A name saved with a run of spaces reads as the same muscle.
+        data.exercises[1].muscle = "Side \t Delts"
+        XCTAssertEqual(data.musclesInUse(), ["Side Delts"])
+        XCTAssertEqual(MuscleGroups.clean("  rear   delts "), "Rear Delts")
+    }
+
+    func testStress_muscles_undoKeepsAnExercisePrimaryMuscleChangedAfterTheRename() throws {
+        var data = TrainingData()
+        let raise = Exercise(name: "Lateral raise", muscle: "Delts")
+        var press = Exercise(name: "Overhead press", muscle: "Delts"); press.secondaryMuscles = ["Triceps"]
+        var row = Exercise(name: "Upright row", muscle: "Traps"); row.secondaryMuscles = ["Delts", "Biceps"]
+        data.exercises = [raise, press, row]
+        let rename = try XCTUnwrap(data.renameMuscle("Delts", to: "Side Delts"))
+        // With the pill still up, the press is given Chest and the row's secondary muscles are edited.
+        data.exercises[1].muscle = "Chest"
+        data.exercises[2].secondaryMuscles = ["Side Delts", "Forearms"]
+        data.undoRename(rename)
+        XCTAssertEqual(data.exercise(press.id)?.muscle, "Chest")
+        XCTAssertEqual(data.exercise(press.id)?.secondaryMuscles, ["Triceps"])
+        XCTAssertEqual(data.exercise(row.id)?.secondaryMuscles, ["Side Delts", "Forearms"])
+        XCTAssertEqual(data.exercise(row.id)?.muscle, "Traps")
+        // What was left as the rename made it goes back.
+        XCTAssertEqual(data.exercise(raise.id)?.muscle, "Delts")
+    }
+
+    func testStress_muscles_undoLeavesAnUnrelatedMuscleTargetAlone() throws {
+        var data = TrainingData()
+        data.exercises = [Exercise(name: "Lateral raise", muscle: "Delts"), Exercise(name: "Pulldown", muscle: "Lats")]
+        data.settings.setMuscleTarget(MuscleTarget(low: 6, high: 12), for: "Delts")
+        data.moveMuscle("Delts", to: "Arms")
+        let rename = try XCTUnwrap(data.renameMuscle("Delts", to: "Side Delts"))
+        // Lats is given a target and moved while the pill is up; Undo puts Delts back and leaves Lats as set.
+        data.settings.setMuscleTarget(MuscleTarget(low: 8, high: 16), for: "Lats")
+        data.moveMuscle("Lats", to: "Shoulders")
+        data.undoRename(rename)
+        XCTAssertEqual(data.settings.muscleTarget(for: "Lats"), MuscleTarget(low: 8, high: 16))
+        XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Lats"), "Shoulders")
+        XCTAssertEqual(data.settings.muscleTarget(for: "Delts"), MuscleTarget(low: 6, high: 12))
+        XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Delts"), "Arms")
+        XCTAssertNil(data.settings.muscleTarget(for: "Side Delts"))
+        XCTAssertFalse(data.settings.muscleAreaMap.isMoved("Side Delts"))
+    }
+
+    func testABlankSecondaryMuscleNamesNoMuscle() throws {
+        // A file's "Triceps|" or "Triceps||Biceps" leaves blank entries: import drops them and trims the rest.
+        var data = TrainingData.starter(); let day = data.dayTemplates[0]
+        let exerciseID = data.variant(day.slots[0].variantID)!.exerciseID
+        let e = data.exercises.firstIndex { $0.id == exerciseID }!
+        data.exercises[e].secondaryMuscles = ["Triceps", "", " Biceps "]
+        XCTAssertEqual(try RoutineCSV.decode(RoutineCSV.export(data, dayID: day.id)).content.exercise(exerciseID)?.secondaryMuscles, ["Triceps", "Biceps"])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.finish()
+        XCTAssertEqual(try HistoryCSV.decode(HistoryCSV.export(data)).content.sessions[0].exercises[0].secondaryMuscles, ["Triceps", "Biceps"])
+        // One already saved is no muscle, rather than half a set of Other.
+        XCTAssertEqual(data.muscles(of: data.sessions[0].exercises[0]).secondary, ["Triceps", "Biceps"])
+        var library = TrainingData()
+        var press = Exercise(name: "Press", muscle: "Chest"); press.secondaryMuscles = ["Triceps", " "]
+        library.exercises = [press]
+        XCTAssertEqual(library.musclesInUse(), ["Chest", "Triceps"])
+        // Renaming Other names the exercise whose muscle is Other, never the blank entry.
+        let neck = Exercise(name: "Neck curl", muscle: "Other")
+        library.exercises.append(neck)
+        let before = library
+        let rename = try XCTUnwrap(library.renameMuscle("Other", to: "Neck"))
+        XCTAssertEqual(library.exercise(neck.id)?.muscle, "Neck")
+        XCTAssertEqual(library.exercise(press.id)?.secondaryMuscles, ["Triceps", " "])
+        XCTAssertEqual(library.musclesInUse(), ["Chest", "Triceps", "Neck"])
+        library.undoRename(rename)
+        XCTAssertEqual(library, before)
     }
 
     func testAMuscleTakesItsOwnTargetOrNone() {
@@ -4015,7 +4160,7 @@ final class TrainingTests: XCTestCase {
             ("Adductors", "Legs"), ("Abductors", "Legs"), ("Hip flexors", "Legs"), ("Legs", "Legs"),
             ("Chest", "Chest"), ("Upper chest", "Chest"), ("Pecs", "Chest"),
             ("Shoulders", "Shoulders"), ("Rear delts", "Shoulders"), ("Lateral delts", "Shoulders"),
-            ("Back", "Back"), ("Lats", "Back"), ("Lower back", "Back"), ("Traps", "Back"),
+            ("Back", "Back"), ("Lats", "Back"), ("Latissimus dorsi", "Back"), ("Lower back", "Back"), ("Traps", "Back"),
             ("Core", "Core"), ("Abs", "Core"), ("Obliques", "Core"),
             ("Full Body", "Other"), ("Cardio", "Other"), ("Other", "Other")]
         for (muscle, area) in expected { XCTAssertEqual(MuscleGroups.area(of: muscle), area) }
@@ -4175,6 +4320,34 @@ final class TrainingTests: XCTestCase {
         XCTAssertNil(([credit(week: -5, "Back", sets: 2)] + credits).weeklyBefore(week(-4), days: 28, measure: sets))
     }
 
+    func testAMonthTheFirstWorkoutCamePartwayThroughCountsFromThatDay() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!; calendar.firstWeekday = 2
+        func day(_ month: Int, _ day: Int, hour: Int = 10) -> Date { calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))! }
+        func credit(_ date: Date) -> MuscleCredit {
+            MuscleCredit(date: date, sessionID: UUID(), exerciseID: UUID(), primary: "Chest", secondary: [], sets: 5, reps: 0, volume: 0)
+        }
+        let sets = MuscleMeasure.sets(includeSecondary: false), now = day(12, 10, hour: 12)
+        // Five sets on Mondays, Wednesdays, and Fridays from Friday, November 20, looked at on December 10. November
+        // counts its 11 days from the first workout, not all 30, so its 25 sets are 15.9 a week, not 5.8.
+        let credits = [day(11, 20), day(11, 23), day(11, 25), day(11, 27), day(11, 30), day(12, 2), day(12, 4), day(12, 7), day(12, 9)].map(credit)
+        let months = credits.periods(since: .distantPast, until: now, monthly: true, calendar: calendar)
+        XCTAssertEqual(months.map(\.days), [11, 9])
+        XCTAssertEqual(months.weeklyAverage(sets)["Chest"] ?? 0, 25 / (11.0 / 7), accuracy: 0.001)
+        // December, still running, is drawn at its rate so far.
+        XCTAssertEqual(months[1].weekly(sets, muscle: "Chest"), 20 / (9.0 / 7), accuracy: 0.001)
+        // A first month still running and alone is its days so far, December 2 to 10, never under a week.
+        let fresh = credits.filter { $0.date >= day(12, 1) }.periods(since: .distantPast, until: now, monthly: true, calendar: calendar)
+        XCTAssertEqual(fresh.map(\.days), [8])
+        XCTAssertEqual(fresh.weeklyAverage(sets)["Chest"] ?? 0, 20 / (8.0 / 7), accuracy: 0.001)
+        XCTAssertEqual([credit(day(12, 9))].periods(since: .distantPast, until: now, monthly: true, calendar: calendar).map(\.days), [7])
+        // A range starting partway through a month trained from its start counts that month whole.
+        let year = ([credit(day(10, 5))] + credits).periods(since: day(11, 25), until: now, monthly: true, calendar: calendar)
+        XCTAssertEqual(year.first?.start, day(11, 1, hour: 0)); XCTAssertEqual(year.first?.days, 30)
+        // Weeks are whole: a first week that began on the Friday is still a week.
+        XCTAssertEqual(credits.periods(since: .distantPast, until: now, monthly: false, calendar: calendar).first?.days, 7)
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")
@@ -4259,9 +4432,14 @@ final class TrainingTests: XCTestCase {
         // A weigh-in between the two is in effect for the second only; the first is weighed at it too, so the
         // week before the first weigh-in does not read as no volume.
         try data.saveBodyWeight(BodyWeightEntry(date: data.sessions[1].startedAt.addingTimeInterval(-3600), kilograms: 80))
-        XCTAssertNil(data.sessions[0].bodyWeight); XCTAssertEqual(data.sessions[1].bodyWeight, 80)
+        XCTAssertEqual(data.sessions[0].bodyWeight, 80); XCTAssertEqual(data.sessions[1].bodyWeight, 80)
         XCTAssertEqual(data.muscleCredits().map(\.volume), [800, 900])
         XCTAssertEqual(data.muscleSummary().first { $0.name == "Back" }?.volume, 1700)
+        // The lift's card, its records, and History weigh it the same way, so they agree with Muscles.
+        let pullUp = data.sessions[0].exercises[0].exerciseID
+        XCTAssertEqual(data.points(exerciseID: pullUp, metric: .volume).map(\.value), [800, 900])
+        XCTAssertEqual(data.liftSessions(exerciseID: pullUp).map(\.volume), [800, 900])
+        XCTAssertEqual(data.sessions.map(\.volume), [800, 900])
         // A workout with its own weigh-in keeps it when an earlier one is logged later.
         try data.saveBodyWeight(BodyWeightEntry(date: data.sessions[0].startedAt.addingTimeInterval(-86_400), kilograms: 70))
         XCTAssertEqual(data.muscleCredits().map(\.volume), [700, 900])
@@ -4269,6 +4447,32 @@ final class TrainingTests: XCTestCase {
         var (bench, _) = liftHistory([[(100, 5, .working)]])
         try bench.saveBodyWeight(BodyWeightEntry(date: bench.sessions[0].startedAt.addingTimeInterval(86_400), kilograms: 80))
         XCTAssertEqual(bench.muscleCredits().map(\.volume), [500])
+        // A workout finished before the earliest weigh-in is saved with it, as a refresh would give it.
+        var early = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        try early.saveBodyWeight(BodyWeightEntry(date: start.addingTimeInterval(86_400), kilograms: 75))
+        try early.start(routineID: early.dayTemplates[0].id, now: start)
+        let item = early.activeSession!.exercises[0]
+        try early.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(60))
+        try early.finish(now: start.addingTimeInterval(600))
+        XCTAssertEqual(early.sessions.last?.bodyWeight, 75)
+    }
+
+    func testWorkoutsTakeTheWeighInInEffectHoweverTheLogIsOrdered() {
+        var (data, _) = liftHistory([[(nil, 10, .working)], [(nil, 10, .working)], [(nil, 10, .working)]], exercise: "Pull-up")
+        let ends = data.sessions.map { $0.endedAt! }
+        // A later weigh-in listed first and two on one date, as a sync or an import can leave them.
+        data.bodyWeights = [BodyWeightEntry(date: ends[2].addingTimeInterval(-60), kilograms: 90),
+                            BodyWeightEntry(date: ends[1].addingTimeInterval(-60), kilograms: 80),
+                            BodyWeightEntry(date: ends[1].addingTimeInterval(-60), kilograms: 82)]
+        data.refreshSessionBodyWeights()
+        // The first of two on a date is the one used, as `bodyWeight(at:)` reads it, and a workout before any takes it.
+        XCTAssertEqual(data.sessions.map(\.bodyWeight), [80, 80, 90])
+        XCTAssertEqual(ends.map { data.sessionBodyWeight(at: $0) }, [80, 80, 90])
+        XCTAssertEqual(ends.dropFirst().map { data.bodyWeight(at: $0) }, [80, 90])
+        data.bodyWeights = []
+        data.refreshSessionBodyWeights()
+        XCTAssertEqual(data.sessions.map(\.bodyWeight), [nil, nil, nil])
     }
 
     func testWeeklySetsDivideByTheWeeksTrainedAndCompareWithTheWeeksBefore() {
@@ -5339,6 +5543,29 @@ extension TrainingTests {
         XCTAssertTrue(data.records(inRunning: data.activeSession!) { data.liftSessions(exerciseID: $0) }.isEmpty)
     }
 
+    func testRunningBodyweightRecordsUseTheFirstWeighInBeforeAny() throws {
+        let pullUp = Exercise(name: "Pull-up", muscle: "Back", equipment: "Bodyweight", mode: .bodyweight)
+        var (data, day) = oneDayLibrary([pullUp], [Variant(exerciseID: pullUp.id, label: "Day", sets: [SetPlan(reps: 8, repCeiling: nil)])])
+        let start = Date(timeIntervalSince1970: 1_800_000_000), now = start.addingTimeInterval(7 * 86_400)
+        func log(at date: Date, reps: Int) throws {
+            try data.start(routineID: day.id, now: date)
+            let item = data.activeSession!.exercises[0]
+            data.activeSession!.exercises[0].sets[0].reps = reps
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: date.addingTimeInterval(60))
+        }
+        try log(at: start, reps: 8)
+        try data.finish(now: start.addingTimeInterval(600))
+        // The only weigh-in is dated after both workouts, so the saved one is weighed at it.
+        try data.saveBodyWeight(BodyWeightEntry(date: now.addingTimeInterval(86_400), kilograms: 80))
+        XCTAssertEqual(data.sessions[0].bodyWeight, 80)
+        // More reps at body weight beat the estimated 1RM while lifting, as they will once the workout is saved.
+        try log(at: now.addingTimeInterval(-600), reps: 10)
+        let running = data.records(inRunning: data.activeSession!, now: now) { data.liftSessions(exerciseID: $0) }
+        XCTAssertEqual(running.map(\.kind), [.estimatedMax])
+        try data.finish(now: now)
+        XCTAssertEqual(data.records(in: data.sessions.last!), running)
+    }
+
     func testSetBeforeADropHasNoRestUnlessItHasItsOwn() throws {
         let lift = Exercise(name: "Curl", equipment: "Dumbbell")
         let plan = Variant(exerciseID: lift.id, label: "Day", workingWeight: 20, restSeconds: 90,
@@ -5542,6 +5769,45 @@ extension TrainingTests {
             XCTAssertEqual(all.first?.start, Calendar.current.dateInterval(of: monthly ? .month : .weekOfYear, for: start)?.start)
             XCTAssertEqual(rows.reduce(0) { $0 + $1.volume }, 2000)
         }
+    }
+
+    func testCardioAverageAMonthCountsAFirstMonthFromTheFirstRun() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func day(_ month: Int, _ day: Int, hour: Int = 10) -> Date { calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))! }
+        let run = Exercise(name: "Run", mode: .cardio)
+        func history(_ runs: [(Date, Double)]) -> TrainingData {
+            var data = TrainingData()
+            data.exercises = [run]; data.variants = [Variant.standard(for: run, label: "Cardio")]
+            for (date, meters) in runs {
+                var item = SessionExercise(variant: data.variants[0], exercise: run)
+                item.sets[0].meters = meters; item.sets[0].completedAt = date
+                data.sessions.append(Session(name: "Run", startedAt: date, endedAt: date.addingTimeInterval(1800), exercises: [item]))
+            }
+            return data
+        }
+        let data = history([(day(10, 20), 12_000), (day(11, 10), 40_000), (day(12, 3), 5000)])
+        // October from the 20th is 12 of its 31 days, so its 12 km do not read as a month's worth. December, in
+        // progress, has the 9 days up to the 10th.
+        let months = data.cardioBuckets(since: .distantPast, until: day(12, 10), distance: true, monthly: true, calendar: calendar)
+        XCTAssertEqual(months.count, 3)
+        XCTAssertEqual(months[0].share, 12.0 / 31, accuracy: 0.0001); XCTAssertEqual(months[1].share, 1); XCTAssertEqual(months[2].share, 9.0 / 31, accuracy: 0.0001)
+        XCTAssertEqual(months.averagePerPeriod(months.map(\.volume)), 52_000 / (1 + 12.0 / 31), accuracy: 0.01)
+        // Weeks are whole from the first.
+        XCTAssertTrue(data.cardioBuckets(since: .distantPast, until: day(12, 10), distance: true, monthly: false, calendar: calendar).allSatisfy { $0.share == 1 })
+        // A first month still in progress counts its days so far, so the figure does not jump when it ends: a first
+        // run on Nov 20 and 10 km by the 30th are about 30 km a month that evening and 27.3 the next morning.
+        let runner = history([(day(11, 20), 4000), (day(11, 30), 6000)])
+        func average(at now: Date) -> Double {
+            let months = runner.cardioBuckets(since: .distantPast, until: now, distance: true, monthly: true, calendar: calendar)
+            return months.averagePerPeriod(months.map(\.volume))
+        }
+        XCTAssertEqual(average(at: day(11, 30, hour: 20)), 10_000 / (10.0 / 30), accuracy: 0.01)
+        XCTAssertEqual(average(at: day(12, 1, hour: 8)), 10_000 / (11.0 / 30), accuracy: 0.01)
+        // A lone week in progress is its own figure, as a week is never counted under a whole one.
+        let lone = runner.cardioBuckets(since: .distantPast, until: day(11, 21), distance: true, monthly: false, calendar: calendar)
+        XCTAssertEqual(lone.count, 1)
+        XCTAssertEqual(lone.averagePerPeriod(lone.map(\.volume)), 4000)
     }
 
     func testCardioPaceLeavesOutIntervalsWithoutADistance() throws {

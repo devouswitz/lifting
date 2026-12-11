@@ -103,8 +103,8 @@ public extension TrainingData {
     /// (`liftSessions(exerciseID:)`), which a caller can keep from one logged set to the next.
     func records(inRunning session: Session, now: Date = Date(), history: (UUID) -> [LiftSession]) -> [RecordSet] {
         var running = session
-        // Saved, it takes the weigh-in in effect when it ends.
-        running.bodyWeight = running.bodyWeight ?? bodyWeight(at: now)
+        // Saved, it takes the weigh-in in effect when it ends, as `sessionBodyWeight` gives it.
+        running.bodyWeight = running.bodyWeight ?? sessionBodyWeight(at: now)
         // The workout on its own, so its sets are gathered exactly as a saved workout's are.
         var alone = TrainingData(); alone.sessions = [running]
         var records: [LiftRecord] = []

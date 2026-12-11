@@ -86,6 +86,11 @@ struct CSVRow {
         guard let unit = WeightUnit(rawValue: value) else { throw TrainingError.invalid("Invalid \(key) on CSV row \(number). Use lb or kg.") }
         return unit
     }
+    /// Entries written with "|" between them, each trimmed, with blank ones left out; nil when none is left.
+    func list(_ key: String) -> [String]? {
+        let entries = text(key).components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return entries.isEmpty ? nil : entries
+    }
     func bool(_ key: String) throws -> Bool {
         switch text(key).lowercased() { case "", "false", "0", "no": return false; case "true", "1", "yes": return true; default: throw TrainingError.invalid("Invalid \(key) on CSV row \(number).") }
     }

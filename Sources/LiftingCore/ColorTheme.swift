@@ -33,8 +33,21 @@ public enum ColorRole: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
     public var isNeutral: Bool { [.background, .card, .field].contains(self) }
-    /// Apple system color values, tuned separately for each appearance.
-    public func defaultHex(dark: Bool) -> UInt32 {
+    /// Apple system color values, tuned separately for each appearance. With Increase Contrast on, the meanings take
+    /// Apple's increased-contrast values; the surfaces stay as they are.
+    public func defaultHex(dark: Bool, increased: Bool = false) -> UInt32 {
+        if increased {
+            switch self {
+            case .action: return dark ? 0x409CFF : 0x0040DD
+            case .completed: return dark ? 0x30DB5B : 0x248A3D
+            case .warmup: return dark ? 0xFFB340 : 0xC93400
+            case .technique: return dark ? 0xDA8FFF : 0x8944AB
+            case .failure: return dark ? 0xFF6961 : 0xD70015
+            case .rest: return dark ? 0x5DE6FF : 0x0071A4
+            case .best: return dark ? 0xFFD426 : 0xB25000
+            case .background, .card, .field: break
+            }
+        }
         switch self {
         case .action: return dark ? 0x0A84FF : 0x007AFF
         case .completed: return dark ? 0x30D158 : 0x28A745
@@ -66,11 +79,14 @@ public struct ColorTheme: Codable, Equatable, Sendable {
         dark = clean(try? c.decodeIfPresent([String: String].self, forKey: .dark))
     }
 
-    public func hex(_ role: ColorRole, dark isDark: Bool) -> UInt32 {
-        (isDark ? dark : light)[role.rawValue].flatMap(Self.parse) ?? role.defaultHex(dark: isDark)
+    /// A role's color: the lifter's own, else the default, which `increased` (Increase Contrast) makes the
+    /// increased-contrast one.
+    public func hex(_ role: ColorRole, dark isDark: Bool, increased: Bool = false) -> UInt32 {
+        (isDark ? dark : light)[role.rawValue].flatMap(Self.parse) ?? role.defaultHex(dark: isDark, increased: increased)
     }
-    public mutating func set(_ role: ColorRole, dark isDark: Bool, hex value: UInt32?) {
-        let text = value.flatMap { $0 == role.defaultHex(dark: isDark) ? nil : Self.format($0) }
+    /// Picking the default being shown, the increased-contrast one under `increased`, stores nothing.
+    public mutating func set(_ role: ColorRole, dark isDark: Bool, increased: Bool = false, hex value: UInt32?) {
+        let text = value.flatMap { $0 == role.defaultHex(dark: isDark, increased: increased) ? nil : Self.format($0) }
         if isDark { dark[role.rawValue] = text } else { light[role.rawValue] = text }
     }
     public func isCustomized(_ role: ColorRole, dark isDark: Bool) -> Bool { (isDark ? dark : light)[role.rawValue] != nil }
@@ -80,7 +96,8 @@ public struct ColorTheme: Codable, Equatable, Sendable {
     }
     public static func parse(_ text: String) -> UInt32? {
         let digits = text.hasPrefix("#") ? String(text.dropFirst()) : text
-        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        // UInt32(_:radix:) takes a leading sign, so "+FFFFF" would pass as a different color.
+        guard digits.count == 6, digits.allSatisfy(\.isHexDigit), let value = UInt32(digits, radix: 16) else { return nil }
         return value
     }
     public static func format(_ value: UInt32) -> String { String(format: "#%06X", value & 0xFFFFFF) }

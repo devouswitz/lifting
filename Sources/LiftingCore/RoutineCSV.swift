@@ -101,7 +101,7 @@ public enum RoutineCSV {
             let exerciseKey = key(sourceExerciseID, "\(exerciseName)|\(r.text("equipment"))|\(mode.rawValue)")
             let exerciseID = exerciseIDs[exerciseKey] ?? sourceExerciseID ?? UUID(); exerciseIDs[exerciseKey] = exerciseID
             var exercise = Exercise(id: exerciseID, name: exerciseName, muscle: r.text("muscle", default: "Other"), equipment: r.text("equipment"), mode: mode)
-            exercise.secondaryMuscles = r.text("secondary_muscles").isEmpty ? nil : r.text("secondary_muscles").components(separatedBy: "|")
+            exercise.secondaryMuscles = r.list("secondary_muscles")
             // Files from builds 27 and 28 may name a lift's own unit; every lift now reads in the app's.
             _ = try r.weightUnit("weight_unit")
             if let existing = data.exercise(exerciseID) { guard existing == exercise else { throw TrainingError.invalid("Conflicting exercise details on row \(r.number).") } }

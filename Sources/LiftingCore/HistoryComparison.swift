@@ -54,11 +54,13 @@ public struct HistoryPeriodStats {
         let workouts = recorded.filter { $0.skipped != true }
         let completed = workouts.flatMap(\.exercises).flatMap(\.sets).filter { $0.completedAt != nil }
         self.workouts = workouts.count
-        // An empty period is unknown, not evidence that every day was a rest day.
+        // An empty period is unknown, not evidence that every day was a rest day, and so are the days before the
+        // first recorded workout.
         if recorded.isEmpty {
             restDays = nil
         } else {
-            let days = max(0, calendar.dateComponents([.day], from: interval.start, to: end).day ?? 0)
+            let firstDay = sessions.lazy.filter { $0.endedAt != nil }.map(\.startedAt).min().map { calendar.startOfDay(for: $0) }
+            let days = max(0, calendar.dateComponents([.day], from: max(interval.start, firstDay ?? interval.start), to: end).day ?? 0)
             restDays = max(0, days - Set(workouts.map { calendar.startOfDay(for: $0.startedAt) }).count)
         }
         sets = completed.count

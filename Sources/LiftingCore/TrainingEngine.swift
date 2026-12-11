@@ -159,7 +159,7 @@ public extension TrainingData {
             if progressed.contains(item.variantID) { variants[v].takeFixedLoadsLifted(in: item) } else { variants[v].takeWeightsLifted(in: item) }
             taken.insert(item.variantID)
         }
-        session.bodyWeight = bodyWeight(at: session.endedAt!)
+        session.bodyWeight = sessionBodyWeight(at: session.endedAt!)
         sessions.append(session)
         if session.advancesProgram == true, let programID = session.programID, let dayID = session.routineID,
            let p = programs.firstIndex(where: { $0.id == programID }), programs[p].nextDayID == dayID, let day = programs[p].dayIDs.firstIndex(of: dayID) {
