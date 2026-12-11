@@ -101,7 +101,9 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
             guard key == "import/\(value.sourceVariantID.uuidString)" else { throw TrainingError.invalid("Sync import identity mismatch.") }; return value
         }
         if result.activeProgramID.flatMap(result.program) == nil { result.activeProgramID = result.programs.first?.id }
-        result.keepDeletedInUse(from: local)
+        // The device that deleted an exercise has no copy of its own; another device's replica still holds one.
+        let kept = result.keepDeletedInUse(variant: { local.variant($0) ?? Self.lastCopy(of: $0, kind: "variant", in: incoming, as: Variant.self) },
+                                           exercise: { local.exercise($0) ?? Self.lastCopy(of: $0, kind: "exercise", in: incoming, as: Exercise.self) })
         result.refreshSessionBodyWeights()
         result.separateSharedPlans()
         result.settleConcurrentEdits()
@@ -119,8 +121,18 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         result.warmupPresets = Self.ordered(result.warmupPresets, like: local.warmupPresets, by: \.id)
         result.customSetTypes = Self.ordered(result.customSetTypes, like: local.customSetTypes, by: \.id)
         result.historyImports = Self.ordered(result.historyImports, like: local.historyImports, by: \.sourceVariantID)
+        // What came back is recorded in the same merge, newer than its deletion, so the replica this device writes
+        // never pairs the deletion with a use of it.
+        if kept { try next.capture(result) }
         self = next
         return result
+    }
+    /// The newest copy of a record that any of `replicas` still holds.
+    private static func lastCopy<T: Decodable & Identifiable>(of id: UUID, kind: String, in replicas: [DeviceSyncState], as type: T.Type) -> T? where T.ID == UUID {
+        let key = "\(kind)/\(id.uuidString)"
+        guard let payload = replicas.compactMap({ $0.records[key] }).filter({ $0.payload != nil }).max(by: { $0.revision < $1.revision })?.payload,
+              let value = try? decoder().decode(type, from: payload), value.id == id else { return nil }
+        return value
     }
     /// `merged` with the records `local` has in `local`'s order, and the rest after them in the order they came.
     private static func ordered<T>(_ merged: [T], like local: [T], by id: (T) -> UUID) -> [T] {
@@ -144,17 +156,25 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
 }
 
 extension TrainingData {
-    /// An exercise one device deleted while another put it in a day or a workout stays on the device that used it:
-    /// the exercise, and any plan of it in use, come back from `local`. That device's next capture writes them
-    /// again, newer than the deletion, so the device that deleted them gets them back from it.
-    mutating func keepDeletedInUse(from local: TrainingData) {
+    /// An exercise one device deleted while another put it in a day or a workout stays: the exercise, and any plan
+    /// of it in use, come back from the copies `variant` and `exercise` find, on the device that used it and on the
+    /// one that deleted it. Returns whether anything came back.
+    mutating func keepDeletedInUse(variant copy: (UUID) -> Variant?, exercise copyOfExercise: (UUID) -> Exercise?) -> Bool {
         let items = (sessions + [activeSession].compactMap { $0 }).flatMap(\.exercises)
-        let plans = Set(variants.map(\.id))
-        let usedPlans = Set(routines.flatMap(\.slots).map(\.variantID) + items.map(\.variantID) + historyImports.map(\.variantID) + variants.compactMap(\.substitutionSourceID))
-        variants += local.variants.filter { usedPlans.contains($0.id) && !plans.contains($0.id) }
+        var kept = false
+        // A plan that comes back can name another deleted plan as the one it was swapped in for.
+        while true {
+            let plans = Set(variants.map(\.id))
+            let usedPlans = Set(routines.flatMap(\.slots).map(\.variantID) + items.map(\.variantID) + historyImports.map(\.variantID) + variants.compactMap(\.substitutionSourceID))
+            let missing = usedPlans.subtracting(plans).sorted { $0.uuidString < $1.uuidString }.compactMap(copy)
+            guard !missing.isEmpty else { break }
+            variants += missing; kept = true
+        }
         let library = Set(exercises.map(\.id))
         let usedExercises = Set(variants.map(\.exerciseID) + items.map(\.exerciseID) + historyImports.map(\.exerciseID))
-        exercises += local.exercises.filter { usedExercises.contains($0.id) && !library.contains($0.id) }
+        let missing = usedExercises.subtracting(library).sorted { $0.uuidString < $1.uuidString }.compactMap(copyOfExercise)
+        exercises += missing
+        return kept || !missing.isEmpty
     }
 
     /// Two devices can each make a valid edit that the other's contradicts: one deletes a program's day while the

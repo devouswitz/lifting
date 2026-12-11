@@ -637,13 +637,76 @@ final class TrainingTests: XCTestCase {
         b = try right.merge([left], into: b)
         XCTAssertNotNil(b.exercise(press.id))
         XCTAssertNil(b.exercise(curl.id))
-        // Its next capture gives the one in use back to the device that deleted it.
-        try right.capture(b)
+        // The replica that merge leaves gives the one in use back to the device that deleted it.
         a = try left.merge([right], into: a)
         XCTAssertNotNil(a.exercise(press.id))
         XCTAssertNil(a.exercise(curl.id))
         XCTAssertEqual(a.routine(template)?.slots, b.routine(template)?.slots)
         XCTAssertEqual(Set(a.exercises.map(\.id)), Set(b.exercises.map(\.id)))
+    }
+
+    func testSyncKeepsAnExerciseInUseWhenTheDeviceThatDeletedItMergesTheUseFirst() throws {
+        // A pass captures the library, then merges the other device's replica, as a folder sync does.
+        func pass(_ data: inout TrainingData, _ state: inout DeviceSyncState, from other: DeviceSyncState) throws {
+            try state.capture(data); data = try state.merge([other], into: data)
+        }
+        for workout in [false, true] {
+            var a = TrainingData.starter(), b = a
+            var left = DeviceSyncState(), right = DeviceSyncState()
+            try pass(&a, &left, from: right); try pass(&b, &right, from: left)
+            let press = a.exercises.first { $0.name == "Seated dumbbell press" }!
+            let template = a.dayTemplates[0].id
+            // One device deletes an unused exercise. The other, before it hears of that, puts the exercise in a
+            // saved day or finishes a workout with it, and syncs first.
+            try a.deleteExercise(press.id)
+            if workout {
+                try b.start(routineID: template)
+                try b.addExerciseToSession(press.id)
+                let item = b.activeSession!.exercises.last!
+                try b.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+                try b.finish()
+            } else { try b.addExercises([press.id], to: template) }
+            try pass(&b, &right, from: left)
+            // The device that deleted it has no copy of its own; it keeps the one the other device's replica holds.
+            try pass(&a, &left, from: right)
+            XCTAssertNotNil(a.exercise(press.id))
+            try pass(&b, &right, from: left); try pass(&a, &left, from: right)
+            XCTAssertNotNil(b.exercise(press.id))
+            XCTAssertEqual(Set(a.exercises.map(\.id)), Set(b.exercises.map(\.id)))
+            XCTAssertEqual(Set(a.variants.map(\.id)), Set(b.variants.map(\.id)))
+            XCTAssertEqual(a.routine(template)?.slots, b.routine(template)?.slots)
+            XCTAssertEqual(a.sessions.map(\.id), b.sessions.map(\.id))
+        }
+    }
+
+    func testSyncKeepsAPlanInUseWithThePlanItWasSwappedInFor() throws {
+        var a = TrainingData.starter(), b = a
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        let template = a.dayTemplates[0].id
+        let press = a.exercises.first { $0.name == "Seated dumbbell press" }!, curl = a.exercises.first { $0.name == "Dumbbell curl" }!
+        // A day plans one exercise swapped for another.
+        try a.addExercises([press.id], to: template)
+        let slot = a.routine(template)!.slots.last!
+        try a.swapSlotExercise(routineID: template, slotID: slot.id, to: curl.id)
+        let swappedIn = a.routine(template)!.slots.last!.variantID
+        try left.capture(a); b = try right.merge([left], into: b)
+        // One device takes it out of the day, then deletes both exercises. The other finishes the day's workout first.
+        let r = a.routines.firstIndex { $0.id == template }!
+        a.routines[r].slots.removeAll { $0.id == slot.id }; try left.capture(a)
+        try a.deleteExercise(press.id); try a.deleteExercise(curl.id); try left.capture(a)
+        try b.start(routineID: template)
+        let item = b.activeSession!.exercises.first { $0.variantID == swappedIn }!
+        try b.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try b.finish(); try right.capture(b)
+        let used = right
+        a = try left.merge([used], into: a)
+        b = try right.merge([left], into: b)
+        a = try left.merge([right], into: a)
+        for data in [a, b] {
+            XCTAssertNotNil(data.exercise(press.id)); XCTAssertNotNil(data.exercise(curl.id))
+            XCTAssertEqual(data.variant(swappedIn)?.substitutionSourceID, slot.variantID)
+        }
+        XCTAssertEqual(Set(a.variants.map(\.id)), Set(b.variants.map(\.id)))
     }
 
     func testRepRangesCanBeCompletedWithoutInventingAnActualCount() throws {
