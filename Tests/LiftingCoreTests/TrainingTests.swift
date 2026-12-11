@@ -5832,6 +5832,61 @@ extension TrainingTests {
         }
     }
 
+    /// A library a newer build wrote, valid JSON this build refuses.
+    private func newerLibrary(_ note: String) throws -> Data {
+        var data = TrainingData.starter(); data.schemaVersion = 2; data.routines[0].notes = note
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970
+        return try encoder.encode(data)
+    }
+    /// The contents of the copies `LocalRepository.load` kept of a refused file named `name`.
+    private func keptCopies(of name: String, in dir: URL) throws -> [Data] {
+        try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix(name + ".unreadable-") }.map { try Data(contentsOf: $0) }
+    }
+
+    func testARefusedSaveIsKeptAfterThePreviousSaveIsRecovered() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("data.json"))
+        var data = TrainingData.starter()
+        try repo.save(data)
+        data.routines[0].notes = "second"
+        try repo.save(data)
+        let refused = try newerLibrary("finished on the newer build")
+        try refused.write(to: repo.url)
+        // Two launches recover the previous save; the refused file is kept once.
+        XCTAssertTrue(try XCTUnwrap(repo.load()).recoveredBackup)
+        let launch = LocalRepository(url: repo.url)
+        XCTAssertTrue(try XCTUnwrap(launch.load()).recoveredBackup)
+        // The next edits write over it and roll `.previous` on; the copy stays.
+        data.routines[0].notes = "third"
+        try launch.save(data)
+        data.routines[0].notes = "fourth"
+        try launch.save(data)
+        XCTAssertEqual(try keptCopies(of: "data.json", in: dir), [refused])
+        XCTAssertEqual(try XCTUnwrap(launch.load()).data.routines[0].notes, "fourth")
+    }
+
+    func testFilesABlockedLaunchRefusedAreKeptThroughRestoresAndEdits() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("data.json"))
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let primary = try newerLibrary("primary"), previous = try newerLibrary("previous")
+        try primary.write(to: repo.url)
+        try previous.write(to: repo.backupURL)
+        XCTAssertThrowsError(try repo.load())
+        XCTAssertThrowsError(try repo.load())
+        // A restore, an edit, and a second restore each save over the library and roll `.previous` on.
+        var restored = TrainingData.starter()
+        try repo.save(restored)
+        restored.routines[0].notes = "edited"
+        try repo.save(restored)
+        try repo.save(TrainingData.starter())
+        XCTAssertEqual(try keptCopies(of: "data.json", in: dir), [primary])
+        XCTAssertEqual(try keptCopies(of: "data.json.previous", in: dir), [previous])
+    }
+
     func testAssistanceOnABodyweightLiftsFirstWorkingSetLeavesTheWorkingWeightAlone() throws {
         let pullup = Exercise(name: "Assisted pull-up", muscle: "Back", equipment: "Machine", mode: .bodyweight)
         // Working chosen in Weight Settings, so the sets follow an entered load.
