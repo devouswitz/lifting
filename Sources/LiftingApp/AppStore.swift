@@ -68,6 +68,10 @@ final class AppStore: ObservableObject {
     #endif
     var healthRefreshing = false
     var healthRefreshPending = false
+    /// The shortest save delay asked for while a refresh was running, used when it runs again.
+    var healthPendingSaveDelay: TimeInterval?
+    /// Callers that asked for a refresh while one was running, resumed once it has run again.
+    var healthRefreshWaiters: [CheckedContinuation<Void, Never>] = []
     /// How long Lifting waits for a watch workout before saving its own. `--health-save-delay` shortens it for testing.
     let healthSaveDelay: TimeInterval = {
         let arguments = ProcessInfo.processInfo.arguments
@@ -358,7 +362,7 @@ final class AppStore: ObservableObject {
     /// Deletes a workout from history, and the copy Lifting saved to Apple Health for it.
     func deleteSession(_ id: UUID) {
         let copies = data.sessions.first { $0.id == id }?.health?.savedWorkoutIDs ?? []
-        if perform({ $0.sessions.removeAll { $0.id == id } }) { deleteHealthCopies(copies) }
+        if perform({ $0.deleteSession(id) }) { deleteHealthCopies(copies) }
     }
     func discard() {
         let ending = workoutPresented ? data.activeSession : nil
@@ -556,6 +560,8 @@ final class AppStore: ObservableObject {
         var next = incoming
         next.settings.health = data.settings.health
         do {
+            var next = next
+            next.keepRestoredHealthValues()
             _ = try next.validated()
             // Preserve the complete pre-import state separately from rolling autosave recovery.
             if !storageBlocked, let repository {
