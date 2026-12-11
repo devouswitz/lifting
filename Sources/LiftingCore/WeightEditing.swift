@@ -43,7 +43,7 @@ public extension Variant {
     /// weight done after a skipped top set is not taken for the working weight. Then each working set done takes
     /// its own weight only where it differs from the set before it, so a weight typed on the first set still flows
     /// down next time, and a set not done keeps what it had. Fixed loads take the weight lifted, and a bodyweight
-    /// set its added or assisted load. Percentages follow the working weight.
+    /// set its added or assisted load (`takeFixedLoadsLifted`). Percentages follow the working weight.
     mutating func takeWeightsLifted(in item: SessionExercise) {
         var lifted: [UUID: Double?] = [:]
         for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup { lifted[set.plan.id] = set.weight }
@@ -78,6 +78,14 @@ public extension Variant {
                 inherited = weight
             }
         }
+        takeFixedLoadsLifted(in: item)
+    }
+
+    /// Moves fixed loads to the weight lifted, and a bodyweight set to its added or assisted load. Progression does
+    /// not judge them, so a plan that progressed or deloaded takes these too, as the back-offs were done.
+    mutating func takeFixedLoadsLifted(in item: SessionExercise) {
+        var lifted: [UUID: Double?] = [:]
+        for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup { lifted[set.plan.id] = set.weight }
         for index in sets.indices where sets[index].kind != .warmup {
             guard let done = lifted[sets[index].id] else { continue }
             switch (item.mode, sets[index].load) {
@@ -108,11 +116,18 @@ public extension Variant {
     }
 
     /// Progression changes matching anchors as well as the legacy base. A typed weight matches when it is the
-    /// same load, as `finish` judges it, even if it differs from the progressed one in the last bit.
-    mutating func progressWeight(to weight: Double) {
+    /// same load, as `finish` judges it, even if it differs from the progressed one in the last bit. `shiftingHeld`,
+    /// for a progression or deload, moves the working sets held at weights of their own by as much, so a ramp or a
+    /// back-off keeps its spacing; one the move would take to nothing keeps its weight.
+    mutating func progressWeight(to weight: Double, shiftingHeld: Bool = false) {
         let previous = workingSetWeight
-        for index in sets.indices where sets[index].load == .working && sets[index].weightOverride.map({ sameWeight($0, previous) }) == true {
-            sets[index].weightOverride = weight
+        for index in sets.indices where sets[index].load == .working {
+            guard let own = sets[index].weightOverride else { continue }
+            if sameWeight(own, previous) {
+                sets[index].weightOverride = weight
+            } else if shiftingHeld, sets[index].kind != .warmup, own + weight - previous > 0 {
+                sets[index].weightOverride = own + weight - previous
+            }
         }
         workingWeight = weight
     }

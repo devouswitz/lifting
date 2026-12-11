@@ -94,10 +94,11 @@ public extension TrainingData {
         for index in session.exercises.indices {
             session.exercises[index].removedMiniSets = nil
             // A timer still running or holding time is logged as Log time logs it, into the first set still to do,
-            // stopped at the finish.
+            // stopped at the finish. One that ran on past a set checked by hand timed that set, and logs nothing more.
             let item = session.exercises[index]
             let elapsed = item.timerElapsed + (item.timerStartedAt.map { max(0, session.endedAt!.timeIntervalSince($0)) } ?? 0)
-            if elapsed > 0, let s = item.sets.firstIndex(where: \.isPending) {
+            let timedLogged = item.timerStartedAt.map { start in item.sets.contains { ($0.completedAt ?? .distantPast) >= start } } ?? false
+            if elapsed > 0, !timedLogged, let s = item.sets.firstIndex(where: \.isPending) {
                 session.exercises[index].sets[s].seconds = elapsed
                 session.exercises[index].sets[s].completedAt = session.endedAt
             }
@@ -126,7 +127,7 @@ public extension TrainingData {
             // AMRAP sets count as done when completed; a logged count only has to reach the goal.
             let passed = sets.allSatisfy { set in set.plan.amrap ? (set.reps ?? .max) >= (set.plan.reps ?? 0) : (set.reps ?? 0) >= target(set.plan) }
             if passed {
-                variants[v].progressWeight(to: reference + variants[v].progression.increment)
+                variants[v].progressWeight(to: reference + variants[v].progression.increment, shiftingHeld: true)
                 variants[v].progression.failures = 0
                 progressed.insert(variantID)
             } else {
@@ -141,20 +142,21 @@ public extension TrainingData {
                     // away: when one step is already the lightest it goes, the plan stays where it is.
                     var deloaded = roundDown(reference * (1 - variants[v].progression.deloadPercent / 100), to: variants[v].rounding)
                     if deloaded > 0, let plates = plateSet(for: variants[v].exerciseID), plates.loading(deloaded) != nil { deloaded = plates.loadable(atMost: deloaded) }
-                    variants[v].progressWeight(to: deloaded > 0 || reference <= 0 ? deloaded : reference)
+                    variants[v].progressWeight(to: deloaded > 0 || reference <= 0 ? deloaded : reference, shiftingHeld: true)
                     variants[v].progression.failures = 0
                     progressed.insert(variantID)
                 }
             }
         }
-        // Progression judges only sets done at the planned weight and leaves the rest alone. Every other plan takes
-        // the weights lifted today, set by set, so the next workout starts as the Previous column reads. A plan done
-        // twice takes them once, from the day's own copy, or from the first copy done when that one was not.
-        var taken = progressed
+        // Progression judges only sets done at the planned weight and moves the working sets with it. Every other plan
+        // takes the weights lifted today, set by set, so the next workout starts as the Previous column reads; a plan
+        // that progressed or deloaded takes only its fixed loads, which are not judged. A plan done twice takes them
+        // once, from the day's own copy, or from the first copy done when that one was not.
+        var taken = Set<UUID>()
         for item in session.exercises.filter({ $0.slotID != nil }) + session.exercises.filter({ $0.slotID == nil })
         where !taken.contains(item.variantID) && item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
             guard let v = variants.firstIndex(where: { $0.id == item.variantID }) else { continue }
-            variants[v].takeWeightsLifted(in: item)
+            if progressed.contains(item.variantID) { variants[v].takeFixedLoadsLifted(in: item) } else { variants[v].takeWeightsLifted(in: item) }
             taken.insert(item.variantID)
         }
         session.bodyWeight = bodyWeight(at: session.endedAt!)
@@ -251,8 +253,9 @@ public extension TrainingData {
             guard !sets.isEmpty else { return nil }
             let values: [Double]
             switch metric {
-            // A top weight needs a rep, as records do: a missed attempt or a set without a count is not one.
-            case .weight: values = sets.filter { ($0.reps ?? 0) >= 1 }.compactMap(\.weight)
+            // A top weight needs a rep, as records do, or a time or distance, as a carry or hold logs it: a missed
+            // attempt or a set checked without a count is not one.
+            case .weight: values = sets.filter { $0.reps.map { $0 >= 1 } ?? (($0.seconds ?? 0) > 0 || ($0.meters ?? 0) > 0) }.compactMap(\.weight)
             case .volume: values = completed.compactMap { s in guard let w = s.load, let reps = s.set.reps else { return nil }; return w * Double(reps) }
             // Estimates and most reps leave out drop and MYO mini-sets, which are done fatigued.
             case .estimatedMax, .bodyWeightRatio:
