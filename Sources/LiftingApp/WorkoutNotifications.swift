@@ -7,6 +7,8 @@ final class WorkoutNotifications: NSObject, UNUserNotificationCenterDelegate {
     nonisolated private static let identifiers = ["workout.unfinished.0", "workout.unfinished.1"]
     private var update: Task<Void, Never>?
     var openWorkout: ((UUID) -> Void)?
+    /// Opens the running workout, for a tap on the rest alert or a record logged from the Lock Screen.
+    var openActiveWorkout: (() -> Void)?
     /// True while the workout screen is up. Its rest bar marks the end of a rest there, so the alert stays quiet.
     var restBarShowing: (() -> Bool)?
 
@@ -62,10 +64,12 @@ final class WorkoutNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
-        let isWorkout = Self.identifiers.contains(response.notification.request.identifier)
+        let identifier = response.notification.request.identifier
+        let isWorkout = Self.identifiers.contains(identifier)
+        let isSetAlert = identifier == "rest" || identifier.hasPrefix("record.")
         let id = (response.notification.request.content.userInfo["sessionID"] as? String).flatMap(UUID.init(uuidString:))
         Task { @MainActor in
-            if isWorkout, let id { openWorkout?(id) }
+            if isWorkout, let id { openWorkout?(id) } else if isSetAlert { openActiveWorkout?() }
             completionHandler()
         }
     }

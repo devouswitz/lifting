@@ -5,7 +5,16 @@ struct RootView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) var scheme
     var resolved: Palette { Palette(colors: store.data.settings.colors ?? ColorTheme(), dark: scheme == .dark, setTypes: store.data.customSetTypes) }
-    @State private var selected = ProcessInfo.processInfo.arguments.contains("--progress") ? 2 : 0
+    /// The tab open last, kept across launches.
+    @AppStorage(RootView.tabKey) private var selected = 0
+    private static let tabKey = "root.tab"
+    /// Test and demo launches start on Train, or on Progress with `--progress`, whatever tab a run before left open.
+    private static let launchTab: Void = {
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--progress") { UserDefaults.standard.set(2, forKey: tabKey) }
+        else if ["--showcase", "--demo", "--data-directory"].contains(where: arguments.contains) { UserDefaults.standard.set(0, forKey: tabKey) }
+    }()
+    init() { _ = Self.launchTab }
     var body: some View {
         Group {
             #if os(macOS)
@@ -115,6 +124,7 @@ struct ForgottenWorkoutPrompt: ViewModifier {
     @EnvironmentObject var store: AppStore
     /// False on a screen the workout covers, so only the front one asks.
     var enabled = true
+    @State private var confirmDiscard = false
     func body(content: Content) -> some View {
         let now = Date()
         let session = store.data.activeSession
@@ -123,8 +133,13 @@ struct ForgottenWorkoutPrompt: ViewModifier {
         content.alert("\(session?.name ?? "Workout") is still running", isPresented: Binding(get: { store.forgottenWorkoutPrompt && enabled && since != nil }, set: { if !$0 { store.forgottenWorkoutPrompt = false } })) {
             if (session?.completedSets ?? 0) > 0 { Button("Finish at \(kept)") { store.finish(forgotten: true) } }
             Button("Keep Going", role: .cancel) { store.resumeForgotten() }
-            Button("Discard Workout", role: .destructive) { store.discard() }
+            Button("Discard Workout", role: .destructive) { confirmDiscard = true }
         } message: { Text("No activity for \(spanText(now.timeIntervalSince(since ?? now))).") }
+        // Discarding asks first, as it does from the workout's menu; keeping the workout asks the question again.
+        .alert("Discard this workout?", isPresented: $confirmDiscard) {
+            Button("Discard Workout", role: .destructive) { store.discard() }
+            Button("Keep Workout", role: .cancel) { store.forgottenWorkoutPrompt = true }
+        }
     }
     private func spanText(_ seconds: TimeInterval) -> String { durationText(max(60, seconds)) }
 }

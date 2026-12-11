@@ -21,6 +21,10 @@ struct WorkoutView: View {
     @State private var sessionNotes = false
     /// The weight keypad Enter Weight on the Lock Screen asked for.
     @State private var weightEntry: NumericEdit?
+    /// Bumped to close every exercise card's sheet, so the keypad Enter Weight asked for can be shown.
+    @State private var closeCardSheets = 0
+    /// True while an exercise card has a sheet open.
+    @State private var cardSheetOpen = false
     /// How far the screen has followed a pull on its top bar, and whether the pull is far enough to minimize.
     @State private var pull: CGFloat = 0
     @State private var pullReady = false
@@ -44,12 +48,13 @@ struct WorkoutView: View {
                             }.padding(.horizontal, 4)
                         }
                         if !session.exercises.isEmpty { GestureHintRow(hints: GestureHint.workout(lifts: session.exercises.contains { $0.mode != .cardio }), workout: true) }
-                        ForEach(session.exercises) { exercise in WorkoutExerciseCard(exerciseID: exercise.id, reordering: reordering).id(exercise.id) }
+                        ForEach(session.exercises) { exercise in WorkoutExerciseCard(exerciseID: exercise.id, reordering: reordering, closeSheets: closeCardSheets).id(exercise.id) }
                         Button { adding = true } label: { Label("Add Exercise", systemImage: "plus") }.buttonStyle(FieldButtonStyle()).padding(.top, 4)
                     }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24).readableWidth()
                     .reorderingStack("workout")
                 }
             }.reorderingScroll().background(palette.background)
+            .onPreferenceChange(CardSheetKey.self) { cardSheetOpen = $0 }
             // Under the top bar, so a notice never covers Finish.
             .modifier(NoticeBanner(undo: false))
             .scrollDismissesKeyboard(.interactively)
@@ -90,8 +95,12 @@ struct WorkoutView: View {
             .sheet(item: $weightEntry) { NumberEditor(edit: $0).environmentObject(store) }
             .task(id: store.weightRequest) {
                 guard let request = store.weightRequest else { return }
-                // Let the workout screen finish coming up before a keypad is put over it.
-                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                // A sheet already open in the workout closes first, since the keypad would not be shown over it.
+                let covered = adding || sessionNotes || finishing != nil || cancelling || weightEntry != nil || cardSheetOpen
+                adding = false; sessionNotes = false; finishing = nil; cancelling = false; weightEntry = nil
+                if cardSheetOpen { closeCardSheets += 1 }
+                // Let the workout screen finish coming up, or the sheet finish closing, before a keypad is put over it.
+                do { try await Task.sleep(for: .milliseconds(covered ? 900 : 500)) } catch { return }
                 store.perform { $0.setExerciseExpanded(request.exerciseID, expanded: true, focus: true) }
                 store.autoFocusedExerciseID = request.exerciseID; store.autoFocusRevision += 1
                 weightEntry = store.weightBeforeLogging(exerciseID: request.exerciseID, setID: request.setID)
@@ -392,6 +401,8 @@ struct WorkoutExerciseCard: View {
     @ScaledMetric(relativeTo: .title2) private var doneSize: CGFloat = 22
     let exerciseID: UUID
     let reordering: Reordering
+    /// Bumped by the workout screen to close this card's sheet.
+    var closeSheets = 0
     @State private var sheet: ExerciseSheet?
     @State private var noteFocused = false
     /// Bumped by a tap on today's note while the hold-to-pin layer covers it, to give the field the keyboard.
@@ -469,7 +480,7 @@ struct WorkoutExerciseCard: View {
                         store.perform { $0.setPinnedNote(value, variantID: item.variantID) }
                     }
                 }
-                if item.mode == .cardio || item.sets.contains(where: { $0.seconds != nil }) { CardioTimer(exerciseID: exerciseID) }
+                if item.mode == .cardio || item.sets.contains(where: { $0.seconds != nil }) { CardioTimer(exerciseID: exerciseID) { sheet = .keypad($0) } }
                 if !item.sets.isEmpty { setTable(item) }
                 ExerciseActions(addTitle: item.mode == .cardio ? "Add Interval" : item.sets.last?.plan.kind == .myoMini ? "Add Mini-set" : "Add Set",
                                 quickAdds: item.mode != .cardio, adder: adder(item), customize: { sheet = .technique($0) }, identifier: "workout.\(exerciseID)")
@@ -480,6 +491,8 @@ struct WorkoutExerciseCard: View {
                 withAnimation(.smooth(duration: 0.35)) { store.collapseCompleted(exerciseID) }
             }
             .sheet(item: $sheet) { sheetContent($0, item: item).environmentObject(store) }
+            .onChange(of: closeSheets) { _, _ in sheet = nil }
+            .preference(key: CardSheetKey.self, value: sheet != nil)
         }
     }
     /// Last time's note for this plan, unless today's note or the pinned note already says it.
@@ -651,9 +664,17 @@ struct WorkoutExerciseCard: View {
     }
 }
 
+/// Whether any exercise card in the workout has a sheet open.
+private struct CardSheetKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 struct CardioTimer: View {
     @EnvironmentObject var store: AppStore
     let exerciseID: UUID
+    /// Opens the weight keypad for a timed set of a weighted lift that has no weight, as its check would.
+    let askWeight: (NumericEdit) -> Void
     var item: SessionExercise? { store.workoutSession?.exercises.first { $0.id == exerciseID } }
     var body: some View {
         if let item {
@@ -669,8 +690,10 @@ struct CardioTimer: View {
                         guard let set = item.sets.first(where: \.isPending) else { return }
                         let elapsed = item.timerElapsed + (item.timerStartedAt.map { Date().timeIntervalSince($0) } ?? 0)
                         store.editSet(exerciseID, set.id) { $0.seconds = elapsed }
-                        store.toggle(exerciseID, set.id)
                         store.editExercise(exerciseID) { $0.timerStartedAt = nil; $0.timerElapsed = 0 }
+                        // The time is kept on the set; a weighted lift with no weight logs it once the weight is entered.
+                        if let weight = store.weightBeforeLogging(exerciseID: exerciseID, setID: set.id) { askWeight(weight) }
+                        else { store.toggle(exerciseID, set.id) }
                     }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.\(exerciseID).timerLog")
                 }
             }
