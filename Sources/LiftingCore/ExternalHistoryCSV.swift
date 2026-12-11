@@ -170,8 +170,9 @@ public enum ExternalHistoryCSV {
             let repValue = try numeric(.reps), ceiling = try numeric(.repMaximum)
             guard [repValue, ceiling].compactMap({ $0 }).allSatisfy({ $0.rounded() == $0 && $0 <= 10000 }) else { throw TrainingError.invalid("Reps must be whole numbers on row \(row).") }
             let reps = repValue.map(Int.init), rpe = try numeric(.rpe, maximum: 10)
-            // A row with nothing logged (a planned or skipped line) is left out rather than failing the file.
-            guard weight != nil || reps != nil || ceiling != nil || seconds != nil || meters != nil || rpe != nil else { skipped += 1; continue }
+            // A row with nothing logged (a planned or skipped line) is left out rather than failing the file. Maximum
+            // reps alone is a target, not a logged value.
+            guard weight != nil || reps != nil || seconds != nil || meters != nil || rpe != nil else { skipped += 1; continue }
             let exerciseKey = ExerciseMatching.identity(Exercise(name: name, equipment: text(.equipment)))
             let known = catalog.first { item in let candidate = ExerciseMatching.identity(item); return candidate.name == exerciseKey.name && (exerciseKey.equipment.isEmpty || exerciseKey.equipment == candidate.equipment) }
             let mode: ExerciseMode

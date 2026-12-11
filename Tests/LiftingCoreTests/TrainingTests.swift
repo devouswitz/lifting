@@ -501,6 +501,8 @@ final class TrainingTests: XCTestCase {
         try older.createProgramFromHistory(again, name: "Imported")
         let squat = older.sessions.first { $0.name == "Lower" }!.exercises[0].variantID
         XCTAssertTrue(older.activeProgram!.dayIDs.compactMap(older.routine).contains { $0.slots.contains { $0.variantID == squat } })
+        // The workouts imported under the earlier ids join their days too.
+        XCTAssertTrue(older.sessions.allSatisfy { $0.routineID != nil && $0.programName == "Imported" })
     }
 
     func testRepMaximumColumnKeepsTheLoggedCount() throws {
@@ -576,6 +578,11 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(bundle.content.exercises.map(\.name), ["Curl"])
         XCTAssertTrue(bundle.warnings.contains("1 row with no values was left out."))
         XCTAssertEqual(failure { try externalImport([["Date", "Exercise", "Weight"], ["2026-10-18", "Stretch", ""]]) }, "The file has no logged sets.")
+        // Maximum reps alone is a target, not a logged value.
+        let ranged = try externalImport([["Date", "Exercise", "Weight", "Reps", "Rep Max"], ["2026-10-18", "Curl", "10", "10", "12"], ["2026-10-18", "Curl", "", "", "12"]])
+        XCTAssertEqual(ranged.content.sessions[0].exercises[0].sets.map(\.reps), [10])
+        XCTAssertTrue(ranged.warnings.contains("1 row with no values was left out."))
+        XCTAssertEqual(failure { try externalImport([["Date", "Exercise", "Rep Max"], ["2026-10-18", "Curl", "12"]]) }, "The file has no logged sets.")
     }
 
     func testExternalImportReadsAssistedLoads() throws {

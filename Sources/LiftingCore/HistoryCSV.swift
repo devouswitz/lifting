@@ -187,7 +187,10 @@ public extension TrainingData {
                 routines[r].slots.append(slot)
             }
         }
-        let sourceSessions = Dictionary(uniqueKeysWithValues: bundle.content.sessions.map { ($0.id, $0) })
+        // Workouts an earlier build imported are found by the ids it gave them.
+        var sourceSessions: [UUID: Session] = [:]
+        for session in bundle.content.sessions { for id in bundle.previousSessionIDs[session.id] ?? [] { sourceSessions[id] = session } }
+        for session in bundle.content.sessions { sourceSessions[session.id] = session }
         for s in sessions.indices {
             // Workouts that already belong to a day stay with it.
             guard let source = sourceSessions[sessions[s].id], sessions[s].routineID.flatMap(routine) == nil else { continue }
