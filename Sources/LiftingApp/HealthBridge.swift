@@ -204,43 +204,62 @@ extension AppStore {
     }
 
     /// Matches recent sessions with Apple Health, removes Setform copies that duplicate another recording,
-    /// and saves copies that are due. Runs again if Health changes while it works.
+    /// and saves copies that are due. Runs again if Health changes while it works. A refresh asked for while one
+    /// runs waits for it to run again, with the shortest save delay either asked for.
     func refreshHealth(saveDelay: TimeInterval? = nil) async {
         guard let health, healthSettings.read, !storageBlocked else { return }
-        if healthRefreshing { healthRefreshPending = true; return }
+        var delay = saveDelay ?? healthSaveDelay
+        if healthRefreshing {
+            healthRefreshPending = true
+            healthPendingSaveDelay = min(healthPendingSaveDelay ?? delay, delay)
+            await withCheckedContinuation { healthRefreshWaiters.append($0) }
+            return
+        }
         healthRefreshing = true
-        defer { healthRefreshing = false }
+        defer {
+            healthRefreshing = false; healthPendingSaveDelay = nil
+            let waiters = healthRefreshWaiters
+            healthRefreshWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
         repeat {
             healthRefreshPending = false
             let now = Date()
             guard let range = data.healthRange(now: now) else {
                 // No recent session to match, but copies of deleted sessions may still be queued.
-                if let queued = data.healthCopiesToDelete, !queued.isEmpty {
-                    do { try await health.delete(queued); perform { $0.forgetDeletedHealthCopies(queued) }; healthStatus = nil } catch { healthStatus = error.localizedDescription }
-                }
+                if let queued = data.healthCopiesToDelete, !queued.isEmpty { healthStatus = nil; await deleteQueuedHealthCopies(queued) }
                 return
             }
             let windows = data.healthWindows(now: now)
             do {
                 let workouts = try await health.workouts(in: range, near: windows)
                 var plan = HealthPlan()
-                let delay = saveDelay ?? healthSaveDelay
                 guard perform({ plan = $0.reconcileHealth(workouts, now: now, saveDelay: delay) }) else { return }
-                let deletions = plan.deletions
-                if !deletions.isEmpty {
-                    try await health.delete(deletions)
-                    perform { $0.forgetDeletedHealthCopies(deletions) }
-                }
+                let queued = plan.deletions.filter { data.healthCopiesToDelete?.contains($0) == true }
+                let deletions = plan.deletions.filter { !queued.contains($0) }
+                if !deletions.isEmpty { try await health.delete(deletions) }
                 for request in plan.saves {
                     let saved = try await health.save(request)
                     perform { $0.recordSavedHealthWorkout(saved, for: request.sessionID) }
                 }
                 healthStatus = nil
+                await deleteQueuedHealthCopies(queued)
             } catch {
                 healthStatus = error.localizedDescription
                 return
             }
+            delay = healthPendingSaveDelay ?? healthSaveDelay
+            healthPendingSaveDelay = nil
         } while healthRefreshPending
+    }
+
+    /// Deletes queued copies after the saves, one at a time, so a copy Health will not delete never holds up a
+    /// save or another deletion. Each stays queued until Health has deleted it.
+    private func deleteQueuedHealthCopies(_ ids: [UUID]) async {
+        guard let health else { return }
+        for id in ids {
+            do { try await health.delete([id]); perform { $0.forgetDeletedHealthCopies([id]) } } catch { healthStatus = error.localizedDescription }
+        }
     }
 
     /// Checks right after a workout and again once Setform may save its own copy. With no Apple Watch paired,

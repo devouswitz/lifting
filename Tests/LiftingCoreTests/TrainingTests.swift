@@ -2348,6 +2348,11 @@ final class TrainingTests: XCTestCase {
         let last = DateInterval(start: start.addingTimeInterval(64 * 60), end: start.addingTimeInterval(70 * 60))
         ended.sessions[index].pauses = [pause, last]
         XCTAssertEqual(ended.reconcileHealth([], now: start.addingTimeInterval(90 * 60)).saves, [HealthSave(sessionID: id, start: start, end: last.start, activity: .strength, pauses: [pause])])
+        // Beside a watch workout, a stretch a pause leaves shorter than 5 minutes is not saved.
+        var beside = data
+        beside.sessions[index].pauses = [DateInterval(start: start.addingTimeInterval(40 * 60), end: start.addingTimeInterval(69.5 * 60))]
+        let watch = HealthWorkout(start: start, end: start.addingTimeInterval(40 * 60), sourceName: "Apple Watch", activityName: "Strength training", activeKcal: 300)
+        XCTAssertEqual(beside.reconcileHealth([watch], now: start.addingTimeInterval(90 * 60)), HealthPlan())
         let imported = try HistoryCSV.decode(HistoryCSV.export(data)).content
         XCTAssertEqual(imported.sessions.first { $0.id == id }?.pauses, [pause])
         XCTAssertEqual(imported.sessions.first { $0.id == id }?.duration(), 60 * 60)
@@ -2400,6 +2405,12 @@ final class TrainingTests: XCTestCase {
         mine.recordSavedHealthWorkout(second.id, for: id)
         XCTAssertEqual(mine.reconcileHealth([second, first], now: end.addingTimeInterval(3600)), HealthPlan(deletions: [second.id]))
         XCTAssertEqual(mine.sessions.last!.health?.savedWorkoutIDs, [first.id])
+        // It stays queued, so a deletion that fails is asked for again.
+        XCTAssertEqual(mine.healthCopiesToDelete, [second.id])
+        XCTAssertEqual(mine.reconcileHealth([second, first], now: end.addingTimeInterval(7200)), HealthPlan(deletions: [second.id]))
+        XCTAssertEqual(mine.healthCopiesToDelete, [second.id])
+        mine.forgetDeletedHealthCopies([second.id])
+        XCTAssertEqual(mine.reconcileHealth([first], now: end.addingTimeInterval(3 * 3600)), HealthPlan())
         // The device that saved the copy sorting first keeps it and leaves the other copy to the device that saved it.
         var theirs = saving
         theirs.recordSavedHealthWorkout(first.id, for: id)
@@ -2417,6 +2428,18 @@ final class TrainingTests: XCTestCase {
         let link = try XCTUnwrap(data.sessions.first { $0.id == id }?.health)
         XCTAssertEqual(link.activeKcal ?? 0, 410, accuracy: 0.001); XCTAssertEqual(link.averageHeartRate ?? 0, 120, accuracy: 0.001)
         XCTAssertEqual(link.workoutIDs, [watch.id]); XCTAssertEqual(link.parts?.count, 1)
+        // A longer workout from another app with no calories, given heart rate from the watch, does not hide the watch's calories.
+        var gym = data
+        let logged = HealthWorkout(start: start.addingTimeInterval(-4 * 60), end: start.addingTimeInterval(72 * 60), sourceName: "Gym App", activityName: "Strength training", averageHeartRate: 121)
+        _ = gym.reconcileHealth([logged, watch], now: start.addingTimeInterval(3 * 3600))
+        XCTAssertEqual(gym.sessions.first { $0.id == id }?.health?.activeKcal ?? 0, 410, accuracy: 0.001)
+        XCTAssertEqual(gym.sessions.first { $0.id == id }?.health?.workoutIDs, [watch.id])
+        // A walk left running for five hours fits no session, so it does not hide the strap's workout.
+        var walked = data
+        let walk = HealthWorkout(start: start.addingTimeInterval(-2 * 3600), end: start.addingTimeInterval(3 * 3600), sourceName: "Apple Watch", activityName: "Walk", activeKcal: 900, averageHeartRate: 95)
+        _ = walked.reconcileHealth([walk, strap], now: start.addingTimeInterval(4 * 3600))
+        XCTAssertEqual(walked.sessions.first { $0.id == id }?.health?.activeKcal ?? 0, 390, accuracy: 0.001)
+        XCTAssertEqual(walked.sessions.first { $0.id == id }?.health?.sourceName, "WHOOP")
     }
 
     func testHealthKeepsCaloriesImportedFromHistoryCSV() throws {
@@ -2434,6 +2457,15 @@ final class TrainingTests: XCTestCase {
         _ = restored.reconcileHealth([walk, watch], now: start.addingTimeInterval(4 * 3600))
         XCTAssertEqual(restored.sessions.first { $0.id == id }?.health?.activeKcal ?? 0, 340, accuracy: 0.001)
         XCTAssertEqual(restored.sessions.first { $0.id == id }?.health?.workoutIDs, [watch.id])
+        // The same from a JSON backup, which names the workouts that are not in this device's Health.
+        var backup = try LocalRepository.decode(LocalRepository.encode(data))
+        backup.keepRestoredHealthValues()
+        _ = backup.reconcileHealth([walk], now: start.addingTimeInterval(4 * 3600))
+        let restoredLink = try XCTUnwrap(backup.sessions.first { $0.id == id }?.health)
+        XCTAssertEqual(restoredLink.activeKcal ?? 0, 333, accuracy: 0.001); XCTAssertEqual(restoredLink.averageHeartRate ?? 0, 125, accuracy: 0.001)
+        _ = backup.reconcileHealth([walk, watch], now: start.addingTimeInterval(4 * 3600))
+        XCTAssertEqual(backup.sessions.first { $0.id == id }?.health?.activeKcal ?? 0, 340, accuracy: 0.001)
+        XCTAssertEqual(backup.sessions.first { $0.id == id }?.health?.workoutIDs, [watch.id])
     }
 
     func testHealthDropsAMatchedWorkoutDeletedInHealthAndSavesTheSession() throws {

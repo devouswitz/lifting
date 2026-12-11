@@ -147,10 +147,12 @@ public enum HealthMatching {
     }
 
     /// The workouts whose calories count. When two sources recorded the same time, such as an Apple Watch and a
-    /// strap's app, only one counts: the one with per-minute energy, then the longer one. Workouts that overlap
-    /// by less than half of the shorter one, such as a lift and then a run, both count.
-    static func counted(_ workouts: [HealthWorkout]) -> [HealthWorkout] {
-        let ranked = workouts.filter(\.hasData).sorted { a, b in
+    /// strap's app, only one counts: the one with calories, then per-minute energy, then the longer one. Workouts
+    /// that overlap by less than half of the shorter one, such as a lift and then a run, both count. Only workouts
+    /// that count toward one of the sessions are compared, so a long walk that fits no session hides nothing.
+    static func counted(_ workouts: [HealthWorkout], among sessions: [Session]) -> [HealthWorkout] {
+        let ranked = workouts.filter { $0.hasData && !shares(of: [$0], among: sessions).isEmpty }.sorted { a, b in
+            if (a.activeKcal != nil) != (b.activeKcal != nil) { return a.activeKcal != nil }
             let timed = !(a.energySegments ?? []).isEmpty, otherTimed = !(b.energySegments ?? []).isEmpty
             if timed != otherTimed { return timed }
             if a.duration != b.duration { return a.duration > b.duration }
@@ -273,7 +275,7 @@ public extension TrainingData {
         let own = workouts.filter(\.isOwn)
         let health = settings.health ?? HealthSettings()
         let eligible = sessions.filter { healthEligible($0, now: now) }
-        let shares = HealthMatching.shares(of: HealthMatching.counted(others), among: eligible)
+        let shares = HealthMatching.shares(of: HealthMatching.counted(others, among: eligible), among: eligible)
         func repeats(_ copy: HealthWorkout) -> Bool {
             others.contains { HealthMatching.overlap((copy.start, copy.end), ($0.start, $0.end)) > HealthMatching.tolerance }
         }
@@ -291,7 +293,8 @@ public extension TrainingData {
             let parts = (shares[session.id] ?? []).sorted { $0.start < $1.start }
             // Workouts this session linked that now belong elsewhere, or were deleted in Health, no longer count here.
             // Values are kept only when Health shows no other source's workouts at all, for example after access is
-            // turned off. Values imported from a logged-set CSV name no workout and stay until a match replaces them.
+            // turned off. Values imported from a logged-set CSV or restored from a backup name no workout and stay until
+            // a match replaces them.
             let lost = others.isEmpty && !link.workoutIDs.isEmpty
             if parts.isEmpty, !lost, !link.workoutIDs.isEmpty { link.clearValues() }
             if link.unlinked != true, !parts.isEmpty {
@@ -314,13 +317,16 @@ public extension TrainingData {
             var kept: [UUID] = []
             if canSave {
                 // Pauses inside the time are marked in the saved workout rather than splitting it; time paused at
-                // either end is left out.
+                // either end is left out. What is left beside another source's workout is saved only if it is still
+                // long enough to stand as a workout.
                 let pauses = session.pauses ?? []
+                let recorded = others.contains { HealthMatching.overlap(($0.start, $0.end), (session.startedAt, end)) > 0 }
                 let gaps = HealthMatching.uncovered((session.startedAt, end), by: others.map { ($0.start, $0.end) }).compactMap { gap -> (Date, Date)? in
                     var (start, finish) = gap
                     for pause in pauses where pause.start <= start && pause.end > start { start = pause.end }
                     for pause in pauses.reversed() where pause.start < finish && pause.end >= finish { finish = pause.start }
-                    return finish > start ? (start, finish) : nil
+                    let length = finish.timeIntervalSince(start)
+                    return length > 0 && (!recorded || length >= HealthMatching.shortestFill) ? (start, finish) : nil
                 }
                 func matches(_ copy: HealthWorkout, _ gap: (Date, Date)) -> Bool {
                     abs(gap.0.timeIntervalSince(copy.start)) <= HealthMatching.tolerance && abs(gap.1.timeIntervalSince(copy.end)) <= HealthMatching.tolerance
@@ -331,10 +337,14 @@ public extension TrainingData {
                     let inside = pauses.filter { $0.start > gap.0 && $0.end < gap.1 && $0.duration > 0 }
                     plan.saves.append(HealthSave(sessionID: session.id, start: gap.0, end: gap.1, activity: activity(for: session, from: gap.0, to: gap.1), pauses: inside))
                 }
-                // An extra copy of kept time is deleted only by the device that saved it.
+                // An extra copy of kept time is deleted only by the device that saved it. Once another copy is kept,
+                // this device no longer lists it, so it is queued until Health has deleted it.
                 let saved = link.savedWorkoutIDs ?? []
-                for copy in copies where !kept.contains(copy.id) && (saved.contains(copy.id) || !gaps.contains(where: { matches(copy, $0) })) {
+                for copy in copies where !kept.contains(copy.id) {
+                    let extra = gaps.contains { matches(copy, $0) }
+                    guard !extra || saved.contains(copy.id) else { continue }
                     plan.deletions.append(copy.id)
+                    if extra, healthCopiesToDelete?.contains(copy.id) != true { healthCopiesToDelete = (healthCopiesToDelete ?? []) + [copy.id] }
                 }
             } else {
                 for copy in copies { if repeats(copy) || !fits(copy, session) { plan.deletions.append(copy.id) } else { kept.append(copy.id) } }
@@ -404,6 +414,16 @@ public extension TrainingData {
         guard let index = sessions.firstIndex(where: { $0.id == sessionID }), var link = sessions[index].health else { return }
         link.unlinked = nil
         sessions[index].health = link == HealthLink() ? nil : link
+    }
+
+    /// Values in a restored backup name workouts that may not be in this device's Apple Health. They are kept as
+    /// values from a logged-set CSV are, until a workout here matches the session and replaces them.
+    mutating func keepRestoredHealthValues() {
+        for index in sessions.indices {
+            guard var link = sessions[index].health, !link.workoutIDs.isEmpty else { continue }
+            link.workoutIDs = []
+            sessions[index].health = link == HealthLink() ? nil : link
+        }
     }
 
     /// The library without values read from Apple Health. Copies written to a shared folder, which may be
