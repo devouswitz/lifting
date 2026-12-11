@@ -1,5 +1,6 @@
 import SwiftUI
 import LiftingCore
+import StoreKit
 import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
@@ -29,6 +30,9 @@ struct SettingsView: View {
     #endif
     @State private var choosingSyncFolder = false
     @State private var choosingMacFolder = false
+    /// The App Store allows a link to tips outside it only on the United States storefront. Hidden until StoreKit
+    /// says that is this one.
+    @State private var showsTipLink = false
     /// What This Week showed when it was switched off, so switching it on brings that back.
     @AppStorage("train.summaryWhenHidden") private var hiddenSummary = TrainSummary.days.rawValue
     /// Progress > Muscles draws each muscle's weekly set target behind its sets. Off until switched on.
@@ -165,12 +169,18 @@ struct SettingsView: View {
                 if let date = store.data.settings.lastBackupAt { Text("Last exported \(date.formatted(date: .abbreviated, time: .omitted)).") }
             }
             Section {
-                Link(destination: URL(string: "https://ko-fi.com/devouswitz")!) {
-                    HStack { TileLabel(title: "Support Setform on Ko-fi", symbol: "heart.fill", color: .pink); Spacer(); Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
-                }.accessibilityIdentifier("settings.kofi")
+                if showsTipLink {
+                    Link(destination: URL(string: "https://ko-fi.com/devouswitz")!) {
+                        HStack { TileLabel(title: "Support Setform on Ko-fi", symbol: "heart.fill", color: .pink); Spacer(); Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+                    }.accessibilityIdentifier("settings.kofi")
+                }
+                Link(destination: URL(string: "https://devouswitz.github.io/lifting-log/privacy.html")!) {
+                    HStack { TileLabel(title: "Privacy Policy", symbol: "hand.raised.fill", color: .blue); Spacer(); Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+                }.accessibilityIdentifier("settings.privacy")
                 LabeledContent("Version", value: appVersion)
             }
         }.formStyle(.grouped).tabBarClearance().navigationTitle("Settings")
+        .task { showsTipLink = await Storefront.current?.countryCode == "USA" }
         .fileExporter(isPresented: $exporting, document: document, contentType: contentType, defaultFilename: exportName) { result in
             switch result { case .success: if contentType == .json, !store.storageBlocked { store.perform { $0.settings.lastBackupAt = Date() } }; case .failure(let error): store.error = error.localizedDescription }
         }

@@ -8,8 +8,6 @@
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
-		<key>UISceneConfigurations</key>
-		<dict/>
 	</dict>
 	<key>CFBundleURLTypes</key>
 	<array>
