@@ -136,7 +136,8 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
         case .working: type.weight = .working
         case .failure: type.countsAs = .failure; type.weight = .working; type.toFailure = true
         case .drop:
-            type.weight = .lighter; type.percent = setup.dropPercent; type.reps = setup.drop.reps; type.rpe = setup.drop.rpe
+            // A type cuts at most 95% off the set before, as its sets do (`plans(after:)`).
+            type.weight = .lighter; type.percent = min(max(setup.dropPercent, 0), 95); type.reps = setup.drop.reps; type.rpe = setup.drop.rpe
             type.toFailure = setup.drop.amrap; type.noRestBefore = true; type.more = setup.dropCount - 1; type.restBetween = 0
         case .myo:
             type.countsAs = setup.activation.amrap ? .failure : .working
@@ -269,9 +270,11 @@ public extension TrainingData {
     /// Finds or creates a custom type for a CSV row's set type name.
     mutating func csvSetType(name: String, badge: String, color: String, countsAs kind: SetKind) -> UUID? {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, clean.caseInsensitiveCompare(kind.title) != .orderedSame else { return nil }
+        // A built-in name is that kind, never a custom type, as when a type is saved.
+        guard !clean.isEmpty, !SetKind.allCases.contains(where: { $0.title.caseInsensitiveCompare(clean) == .orderedSame }) else { return nil }
         if let match = customSetTypes.first(where: { $0.name.caseInsensitiveCompare(clean) == .orderedSame }) { return match.id }
-        let type = CustomSetType(name: String(clean.prefix(40)), badge: badge.isEmpty ? CustomSetType.suggestedBadge(for: clean) : String(badge.prefix(3)).uppercased(),
+        let mark = badge.trimmingCharacters(in: .whitespacesAndNewlines)
+        let type = CustomSetType(name: String(clean.prefix(40)), badge: mark.isEmpty ? CustomSetType.suggestedBadge(for: clean) : String(mark.prefix(3)).uppercased(),
                                  color: ColorTheme.parse(color) == nil ? nil : color, countsAs: CustomSetType.baseKinds.contains(kind) ? kind : .working)
         customSetTypes.append(type)
         return type.id

@@ -5,6 +5,8 @@ public struct NumericEntry: Equatable {
     public private(set) var text: String
     public private(set) var changed = false
     private var replacing = true
+    /// The 0 the sign key put in an empty entry, which the sign key takes away again.
+    private var zeroFromSign = false
     public let maximum: Double
     public let integer: Bool
     /// Allows a leading minus, for assisted bodyweight loads.
@@ -22,15 +24,28 @@ public struct NumericEntry: Equatable {
     }
     public mutating func toggleSign() {
         guard signed else { return }
-        text = text.hasPrefix("-") ? String(text.dropFirst()) : "-" + (text.isEmpty ? "0" : text)
-        if text == "0" { text = "" }
+        if text.hasPrefix("-") {
+            text = String(text.dropFirst())
+            if zeroFromSign && text == "0" { text = "" }
+            zeroFromSign = false
+        } else {
+            zeroFromSign = text.isEmpty
+            text = "-" + (text.isEmpty ? "0" : text)
+        }
         changed = true
     }
     public mutating func select() { replacing = true }
-    public mutating func clear() { text = ""; replacing = true; changed = true }
+    /// Clearing or deleting from an empty entry changes nothing, so it is not an edit.
+    public mutating func clear() {
+        guard !text.isEmpty else { return }
+        text = ""; replacing = true; changed = true; zeroFromSign = false
+    }
     public mutating func backspace() {
-        if !text.isEmpty { text.removeLast() }
-        replacing = false; changed = true
+        guard !text.isEmpty else { return }
+        text.removeLast()
+        // A sign with no digits after it is no value.
+        if text == "-" { text = "" }
+        replacing = false; changed = true; zeroFromSign = false
     }
     public mutating func insert(_ input: String) {
         let input = input.replacingOccurrences(of: ",", with: ".")
@@ -41,11 +56,11 @@ public struct NumericEntry: Equatable {
         guard next.count <= 14, next.filter({ $0 == "." }).count <= 1 else { return }
         if next.first == "." { next = "0" + next }
         while next.count > 1, next.first == "0", next.dropFirst().first != "." { next.removeFirst() }
-        text = (negative ? "-" : "") + next; replacing = false; changed = true
+        text = (negative ? "-" : "") + next; replacing = false; changed = true; zeroFromSign = false
     }
     public mutating func adjust(by delta: Double) {
         text = Self.format(min(maximum, max(signed ? -maximum : 0, (value ?? 0) + delta)))
-        replacing = true; changed = true
+        replacing = true; changed = true; zeroFromSign = false
     }
     /// Two decimals at most: a converted load such as 43.091 kg opens as 43.09.
     private static func format(_ value: Double) -> String {

@@ -247,7 +247,7 @@ struct TechniqueEditor: View {
                 if technique == .drop {
                     Section {
                         IntegerControl(title: "Drops", value: $setup.dropCount, range: 1...10)
-                        PercentControl(title: "Reduce each drop (%)", value: $setup.dropPercent, range: 0...100)
+                        PercentControl(title: "Reduce each drop (%)", value: $setup.dropPercent, range: 0...95)
                     }
                     Section("Drop targets") { SetTargetFields(plan: $setup.drop) }
                 } else {
