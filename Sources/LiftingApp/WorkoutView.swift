@@ -43,7 +43,10 @@ struct WorkoutView: View {
                                 store.perform { data in if let r = data.routines.firstIndex(where: { $0.id == dayID }) { data.routines[r].notes = value } }
                             }.padding(.horizontal, 4)
                         }
-                        if !session.exercises.isEmpty { GestureHintRow(hints: GestureHint.workout(lifts: session.exercises.contains { $0.mode != .cardio }), workout: true) }
+                        if !session.exercises.isEmpty {
+                            GestureHintRow(hints: GestureHint.workout(lifts: session.exercises.contains { $0.mode != .cardio },
+                                                                      bar: session.exercises.contains { store.data.plateSet(for: $0.exerciseID) != nil }), workout: true)
+                        }
                         ForEach(session.exercises) { exercise in WorkoutExerciseCard(exerciseID: exercise.id, reordering: reordering).id(exercise.id) }
                         Button { adding = true } label: { Label("Add Exercise", systemImage: "plus") }.buttonStyle(FieldButtonStyle()).padding(.top, 4)
                     }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24).readableWidth()
@@ -449,7 +452,7 @@ struct WorkoutExerciseCard: View {
                                 .longPress("Pin Note", teaches: .note) { store.pinNote(exerciseID) }.accessibilityHidden(true)
                         }
                     }
-                    .accessibilityAction(named: "Pin Note") { store.pinNote(exerciseID) }
+                    .accessibilityAction(named: "Pin Note") { store.learn(.note); store.pinNote(exerciseID) }
                 if let last = lastNote(item) {
                     // Last time's note on this day's plan: a tap copies it into today's note, a hold pins it. Its
                     // hit area is its own 30 points, so it never reaches over the pinned line under it.
