@@ -2330,11 +2330,24 @@ final class TrainingTests: XCTestCase {
         let index = try XCTUnwrap(data.sessions.firstIndex { $0.id == id })
         data.sessions[index].pauses = [pause]
         data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        // One workout for the session, with the pause marked in it.
         let plan = data.reconcileHealth([], now: start.addingTimeInterval(90 * 60))
-        XCTAssertEqual(plan.saves.map { DateInterval(start: $0.start, end: $0.end) }, [
-            DateInterval(start: start, end: pause.start),
-            DateInterval(start: pause.end, end: start.addingTimeInterval(70 * 60))
-        ])
+        XCTAssertEqual(plan.saves, [HealthSave(sessionID: id, start: start, end: start.addingTimeInterval(70 * 60), activity: .strength, pauses: [pause])])
+        // Copies an earlier build saved for each part between pauses are replaced by that one workout.
+        let before = HealthWorkout(start: start, end: pause.start, sourceName: "Setform", isOwn: true, sessionID: id)
+        let after = HealthWorkout(start: pause.end, end: start.addingTimeInterval(70 * 60), sourceName: "Setform", isOwn: true, sessionID: id)
+        var earlier = data
+        XCTAssertEqual(earlier.reconcileHealth([before, after], now: start.addingTimeInterval(90 * 60)), HealthPlan(deletions: [before.id, after.id], saves: plan.saves))
+        // A short stretch after a pause near the end is still saved.
+        var late = data
+        let rest = DateInterval(start: start.addingTimeInterval(60 * 60), duration: 7 * 60)
+        late.sessions[index].pauses = [rest]
+        XCTAssertEqual(late.reconcileHealth([], now: start.addingTimeInterval(90 * 60)).saves, [HealthSave(sessionID: id, start: start, end: start.addingTimeInterval(70 * 60), activity: .strength, pauses: [rest])])
+        // Time paused at the end, as when a workout is finished while paused, is left out of the workout.
+        var ended = data
+        let last = DateInterval(start: start.addingTimeInterval(64 * 60), end: start.addingTimeInterval(70 * 60))
+        ended.sessions[index].pauses = [pause, last]
+        XCTAssertEqual(ended.reconcileHealth([], now: start.addingTimeInterval(90 * 60)).saves, [HealthSave(sessionID: id, start: start, end: last.start, activity: .strength, pauses: [pause])])
         let imported = try HistoryCSV.decode(HistoryCSV.export(data)).content
         XCTAssertEqual(imported.sessions.first { $0.id == id }?.pauses, [pause])
         XCTAssertEqual(imported.sessions.first { $0.id == id }?.duration(), 60 * 60)
@@ -2371,6 +2384,120 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(plan.saves.map(\.activity), [.running]); XCTAssertEqual(plan.saves.first?.sessionID, id)
         XCTAssertEqual(HealthActivity.cardio(named: "Row"), .rowing); XCTAssertEqual(HealthActivity.cardio(named: "Stair climber"), .stairs)
         XCTAssertEqual(HealthActivity.cardio(named: "Bike"), .cycling); XCTAssertEqual(HealthActivity.cardio(named: "Jump rope"), .mixedCardio)
+    }
+
+    func testHealthKeepsOneCopyWhenTwoDevicesBothSavedTheSession() throws {
+        let (data, id, start) = try healthLibrary()
+        let end = start.addingTimeInterval(70 * 60)
+        // The phone and the iPad each saved the session before the other's copy reached them through Health.
+        let ids = [UUID(), UUID()].sorted { $0.uuidString < $1.uuidString }
+        let first = HealthWorkout(id: ids[0], start: start, end: end, sourceName: "Setform", isOwn: true, sessionID: id, activityName: "Strength training")
+        let second = HealthWorkout(id: ids[1], start: start, end: end, sourceName: "Setform", isOwn: true, sessionID: id, activityName: "Strength training")
+        var saving = data
+        saving.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        // The device that saved the copy sorting last deletes it and keeps the other device's.
+        var mine = saving
+        mine.recordSavedHealthWorkout(second.id, for: id)
+        XCTAssertEqual(mine.reconcileHealth([second, first], now: end.addingTimeInterval(3600)), HealthPlan(deletions: [second.id]))
+        XCTAssertEqual(mine.sessions.last!.health?.savedWorkoutIDs, [first.id])
+        // The device that saved the copy sorting first keeps it and leaves the other copy to the device that saved it.
+        var theirs = saving
+        theirs.recordSavedHealthWorkout(first.id, for: id)
+        XCTAssertEqual(theirs.reconcileHealth([second, first], now: end.addingTimeInterval(3600)), HealthPlan())
+        XCTAssertEqual(theirs.sessions.last!.health?.savedWorkoutIDs, [first.id])
+    }
+
+    func testHealthCountsTimeTwoSourcesRecordedOnce() throws {
+        var (data, id, start) = try healthLibrary()
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        // The watch and a strap's app each recorded the same session as a workout.
+        let watch = HealthWorkout(start: start.addingTimeInterval(-60), end: start.addingTimeInterval(71 * 60), sourceName: "Apple Watch", activityName: "Strength training", activeKcal: 410, averageHeartRate: 120)
+        let strap = HealthWorkout(start: start.addingTimeInterval(2 * 60), end: start.addingTimeInterval(68 * 60), sourceName: "WHOOP", activityName: "Workout", activeKcal: 390, averageHeartRate: 140)
+        XCTAssertEqual(data.reconcileHealth([strap, watch], now: start.addingTimeInterval(3 * 3600)), HealthPlan())
+        let link = try XCTUnwrap(data.sessions.first { $0.id == id }?.health)
+        XCTAssertEqual(link.activeKcal ?? 0, 410, accuracy: 0.001); XCTAssertEqual(link.averageHeartRate ?? 0, 120, accuracy: 0.001)
+        XCTAssertEqual(link.workoutIDs, [watch.id]); XCTAssertEqual(link.parts?.count, 1)
+    }
+
+    func testHealthKeepsCaloriesImportedFromHistoryCSV() throws {
+        var (data, id, start) = try healthLibrary()
+        _ = data.reconcileHealth([HealthWorkout(start: start, end: start.addingTimeInterval(70 * 60), sourceName: "Apple Watch", activeKcal: 333, averageHeartRate: 125)], now: start.addingTimeInterval(3 * 3600))
+        // Restored from a logged-set CSV on a device whose Health does not have the watch workout.
+        var restored = try HistoryCSV.decode(HistoryCSV.export(data)).content
+        let walk = HealthWorkout(start: start.addingTimeInterval(-86_400), end: start.addingTimeInterval(-84_600), sourceName: "Apple Watch", activityName: "Walk", activeKcal: 90)
+        _ = restored.reconcileHealth([], now: start.addingTimeInterval(4 * 3600))
+        _ = restored.reconcileHealth([walk], now: start.addingTimeInterval(4 * 3600))
+        let kept = try XCTUnwrap(restored.sessions.first { $0.id == id }?.health)
+        XCTAssertEqual(kept.activeKcal ?? 0, 333, accuracy: 0.001); XCTAssertEqual(kept.averageHeartRate ?? 0, 125, accuracy: 0.001)
+        // A matching workout in this device's Health replaces them.
+        let watch = HealthWorkout(start: start, end: start.addingTimeInterval(70 * 60), sourceName: "Apple Watch", activeKcal: 340)
+        _ = restored.reconcileHealth([walk, watch], now: start.addingTimeInterval(4 * 3600))
+        XCTAssertEqual(restored.sessions.first { $0.id == id }?.health?.activeKcal ?? 0, 340, accuracy: 0.001)
+        XCTAssertEqual(restored.sessions.first { $0.id == id }?.health?.workoutIDs, [watch.id])
+    }
+
+    func testHealthDropsAMatchedWorkoutDeletedInHealthAndSavesTheSession() throws {
+        var (data, id, start) = try healthLibrary()
+        let end = start.addingTimeInterval(70 * 60)
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        let walk = HealthWorkout(start: start.addingTimeInterval(-60), end: end.addingTimeInterval(60), sourceName: "Apple Watch", activityName: "Walk", activeKcal: 250)
+        XCTAssertEqual(data.reconcileHealth([walk], now: end.addingTimeInterval(3600)), HealthPlan())
+        XCTAssertEqual(data.sessions.last!.health?.activeKcal ?? 0, 250, accuracy: 0.001)
+        // He deletes the walk in the Health app. Other watch workouts still show, so Health is still sharing them.
+        let run = HealthWorkout(start: start.addingTimeInterval(-86_400), end: start.addingTimeInterval(-84_600), sourceName: "Apple Watch", activityName: "Run", activeKcal: 300)
+        XCTAssertEqual(data.reconcileHealth([run], now: end.addingTimeInterval(2 * 3600)), HealthPlan(saves: [HealthSave(sessionID: id, start: start, end: end, activity: .strength)]))
+        XCTAssertNil(data.sessions.last!.health)
+    }
+
+    func testHealthRemovesItsCopyWhenTheSessionNoLongerCoversIt() throws {
+        var (data, id, start) = try healthLibrary()
+        let end = start.addingTimeInterval(70 * 60)
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        let copy = HealthWorkout(start: start, end: end, sourceName: "Setform", isOwn: true, sessionID: id, activityName: "Strength training")
+        data.recordSavedHealthWorkout(copy.id, for: id)
+        let index = try XCTUnwrap(data.sessions.firstIndex { $0.id == id })
+        // With saving off, a copy that still covers its session stays.
+        var off = data
+        off.settings.health?.write = false
+        XCTAssertEqual(off.reconcileHealth([copy], now: end.addingTimeInterval(3600)), HealthPlan())
+        XCTAssertEqual(off.sessions[index].health?.savedWorkoutIDs, [copy.id])
+        // Moved three hours earlier with saving off.
+        var moved = off
+        moved.sessions[index].changeStart(to: start.addingTimeInterval(-3 * 3600))
+        XCTAssertEqual(moved.reconcileHealth([copy], now: end.addingTimeInterval(3600)), HealthPlan(deletions: [copy.id]))
+        XCTAssertNil(moved.sessions[index].health?.savedWorkoutIDs)
+        // Every exercise removed.
+        var emptied = data
+        emptied.sessions[index].exercises = []
+        XCTAssertEqual(emptied.reconcileHealth([copy], now: end.addingTimeInterval(3600)), HealthPlan(deletions: [copy.id]))
+        XCTAssertNil(emptied.sessions[index].health?.savedWorkoutIDs)
+        // Moved back past the 60 days Setform looks at, while an earlier session that day keeps the copy's time in range.
+        var old = data
+        _ = try finishSession(&old, day: 1, at: start.addingTimeInterval(-3 * 3600), minutes: 30)
+        let oldIndex = try XCTUnwrap(old.sessions.firstIndex { $0.id == id })
+        old.sessions[oldIndex].changeStart(to: start.addingTimeInterval(-90 * 86_400))
+        XCTAssertEqual(old.reconcileHealth([copy], now: end.addingTimeInterval(3600)).deletions, [copy.id])
+        XCTAssertNil(old.sessions[oldIndex].health?.savedWorkoutIDs)
+    }
+
+    func testHealthQueuesTheCopiesOfADeletedSessionUntilHealthDeletesThem() throws {
+        var (data, id, start) = try healthLibrary()
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        let copy = HealthWorkout(start: start, end: start.addingTimeInterval(70 * 60), sourceName: "Setform", isOwn: true, sessionID: id, activityName: "Strength training")
+        data.recordSavedHealthWorkout(copy.id, for: id)
+        data.deleteSession(id)
+        XCTAssertNil(data.sessions.first { $0.id == id })
+        XCTAssertEqual(data.healthCopiesToDelete, [copy.id])
+        // A deletion that fails is asked for again.
+        XCTAssertEqual(data.reconcileHealth([copy], now: start.addingTimeInterval(3 * 3600)).deletions, [copy.id])
+        XCTAssertEqual(data.reconcileHealth([copy], now: start.addingTimeInterval(4 * 3600)).deletions, [copy.id])
+        data.forgetDeletedHealthCopies([copy.id])
+        XCTAssertEqual(data.reconcileHealth([], now: start.addingTimeInterval(5 * 3600)), HealthPlan())
+        // A workout whose save finished after its session was deleted is queued too.
+        let late = UUID()
+        data.recordSavedHealthWorkout(late, for: id)
+        XCTAssertEqual(data.healthCopiesToDelete, [late])
+        XCTAssertNoThrow(try data.validated())
     }
 
     func testAmrapStartsEmptyCompletesWithoutRepsAndPassesProgression() throws {
@@ -4766,7 +4893,11 @@ extension TrainingTests {
         data = try here.merge([there], into: data)
         XCTAssertNil(data.sessions.first { $0.id == id })
         XCTAssertEqual(data.reconcileHealth([copy], now: start.addingTimeInterval(4 * 3600)).deletions, [copy.id])
-        // It is asked for once, and never reaches the shared folder.
+        // It stays queued until Apple Health has deleted it, and never reaches the shared folder.
+        XCTAssertEqual(data.reconcileHealth([], now: start.addingTimeInterval(5 * 3600)).deletions, [copy.id])
+        XCTAssertNil(data.withoutHealthData.healthCopiesToDelete)
+        data.forgetDeletedHealthCopies([copy.id])
+        XCTAssertNil(data.healthCopiesToDelete)
         XCTAssertEqual(data.reconcileHealth([], now: start.addingTimeInterval(5 * 3600)).deletions, [])
         // A copy this app saved on another device, for a workout this device never had, is left alone:
         // its workout may simply not have synced here yet.

@@ -2,6 +2,7 @@ import Foundation
 import LiftingCore
 #if canImport(HealthKit) && os(iOS)
 import HealthKit
+import WatchConnectivity
 
 /// Reads workouts from Apple Health and, when saving is on, writes Setform's own.
 /// Workouts from an Apple Watch or another app are only read; Setform deletes only workouts it saved.
@@ -13,12 +14,17 @@ final class HealthBridge {
     private let energy = HKQuantityType(.activeEnergyBurned)
     private let heartRate = HKQuantityType(.heartRate)
     private var observer: HKObserverQuery?
+    private let watch = WatchPairing()
+
+    init() { watch.start() }
 
     func requestAccess(write: Bool) async throws {
         try await store.requestAuthorization(toShare: write ? [HKObjectType.workoutType()] : [], read: [HKObjectType.workoutType(), energy, heartRate])
     }
     /// Apple Health reports whether Setform may save workouts; read access is never revealed.
     var canSave: Bool { store.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized }
+    /// True when no Apple Watch is paired, so no watch workout is on its way. False until that is known.
+    var noWatch: Bool { watch.noWatch }
 
     /// Calls `changed` whenever workouts change in Apple Health while Setform is running.
     func observe(_ changed: @escaping @Sendable () -> Void) {
@@ -67,6 +73,12 @@ final class HealthBridge {
         let builder = HKWorkoutBuilder(healthStore: store, configuration: configuration, device: .local())
         try await builder.beginCollection(at: request.start)
         try await builder.addMetadata([HKMetadataKeyExternalUUID: request.sessionID.uuidString])
+        // Paused time is left out of the workout's duration.
+        let events = request.pauses.flatMap { pause in
+            [HKWorkoutEvent(type: .pause, dateInterval: DateInterval(start: pause.start, duration: 0), metadata: nil),
+             HKWorkoutEvent(type: .resume, dateInterval: DateInterval(start: pause.end, duration: 0), metadata: nil)]
+        }
+        if !events.isEmpty { try await builder.addWorkoutEvents(events) }
         try await builder.endCollection(at: request.end)
         guard let workout = try await builder.finishWorkout() else { throw TrainingError.invalid("Apple Health did not save the workout.") }
         return workout.uuid
@@ -130,6 +142,22 @@ final class HealthBridge {
     }
 }
 
+/// Whether an Apple Watch is paired with this iPhone. An iPad has none.
+private final class WatchPairing: NSObject, WCSessionDelegate {
+    func start() {
+        guard WCSession.isSupported() else { return }
+        WCSession.default.delegate = self
+        WCSession.default.activate()
+    }
+    var noWatch: Bool {
+        guard WCSession.isSupported() else { return true }
+        return WCSession.default.activationState == .activated && !WCSession.default.isPaired
+    }
+    func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {}
+    func sessionDidBecomeInactive(_ session: WCSession) {}
+    func sessionDidDeactivate(_ session: WCSession) { session.activate() }
+}
+
 /// Workouts entered by hand in the Health app may carry calories only in the older total-energy field.
 private protocol LegacyWorkoutEnergySource { var totalEnergyBurned: HKQuantity? { get } }
 extension HKWorkout: LegacyWorkoutEnergySource {}
@@ -158,6 +186,7 @@ extension AppStore {
         } else {
             health.stopObserving()
             perform { d in d.settings.health = HealthSettings() }
+            healthStatus = nil
         }
     }
 
@@ -165,17 +194,18 @@ extension AppStore {
         guard let health else { return }
         if on {
             do { try await health.requestAccess(write: true) } catch { self.error = error.localizedDescription; return }
-            guard health.canSave else { self.error = "Allow Setform to save workouts in the Health app, under Sharing > Apps > Setform."; return }
+            guard health.canSave else { self.error = "Allow Setform to save workouts in the Health app: tap your profile picture, then Privacy > Apps > Setform."; return }
             perform { d in var value = d.settings.health ?? HealthSettings(read: true); value.write = true; value.writeSince = Date(); d.settings.health = value }
             await refreshHealth()
         } else {
             perform { d in var value = d.settings.health ?? HealthSettings(); value.write = false; value.writeSince = nil; d.settings.health = value }
+            await refreshHealth()
         }
     }
 
     /// Matches recent sessions with Apple Health, removes Setform copies that duplicate another recording,
     /// and saves copies that are due. Runs again if Health changes while it works.
-    func refreshHealth() async {
+    func refreshHealth(saveDelay: TimeInterval? = nil) async {
         guard let health, healthSettings.read, !storageBlocked else { return }
         if healthRefreshing { healthRefreshPending = true; return }
         healthRefreshing = true
@@ -183,14 +213,24 @@ extension AppStore {
         repeat {
             healthRefreshPending = false
             let now = Date()
-            guard let range = data.healthRange(now: now) else { return }
+            guard let range = data.healthRange(now: now) else {
+                // No recent session to match, but copies of deleted sessions may still be queued.
+                if let queued = data.healthCopiesToDelete, !queued.isEmpty {
+                    do { try await health.delete(queued); perform { $0.forgetDeletedHealthCopies(queued) }; healthStatus = nil } catch { healthStatus = error.localizedDescription }
+                }
+                return
+            }
             let windows = data.healthWindows(now: now)
             do {
                 let workouts = try await health.workouts(in: range, near: windows)
                 var plan = HealthPlan()
-                let delay = healthSaveDelay
+                let delay = saveDelay ?? healthSaveDelay
                 guard perform({ plan = $0.reconcileHealth(workouts, now: now, saveDelay: delay) }) else { return }
-                if !plan.deletions.isEmpty { try await health.delete(plan.deletions) }
+                let deletions = plan.deletions
+                if !deletions.isEmpty {
+                    try await health.delete(deletions)
+                    perform { $0.forgetDeletedHealthCopies(deletions) }
+                }
                 for request in plan.saves {
                     let saved = try await health.save(request)
                     perform { $0.recordSavedHealthWorkout(saved, for: request.sessionID) }
@@ -203,26 +243,34 @@ extension AppStore {
         } while healthRefreshPending
     }
 
-    /// Checks right after a workout and again once Setform may save its own copy.
+    /// Checks right after a workout and again once Setform may save its own copy. With no Apple Watch paired,
+    /// no watch workout is on its way, so the copy is saved right away, while iOS still lets Setform run.
     func scheduleHealthCheck() {
-        guard health != nil, healthSettings.read else { return }
+        guard let health, healthSettings.read else { return }
+        let delay = health.noWatch ? 0 : healthSaveDelay
         Task { [weak self] in
-            await self?.refreshHealth()
-            guard let delay = self?.healthSaveDelay, (try? await Task.sleep(for: .seconds(delay + 5))) != nil else { return }
+            let time = BackgroundTime("Apple Health")
+            await self?.refreshHealth(saveDelay: delay)
+            time.end()
+            guard delay > 0, (try? await Task.sleep(for: .seconds(delay + 5))) != nil else { return }
             await self?.refreshHealth()
         }
     }
 
-    /// Removes the workouts Setform saved for a deleted session.
+    /// Removes the workouts Setform saved for a deleted session. They stay queued until Apple Health has
+    /// deleted them, so a failure here is tried again by the next refresh.
     func deleteHealthCopies(_ workoutIDs: [UUID]) {
         guard let health, !workoutIDs.isEmpty else { return }
-        Task { try? await health.delete(workoutIDs) }
+        Task {
+            guard (try? await health.delete(workoutIDs)) != nil else { return }
+            perform { $0.forgetDeletedHealthCopies(workoutIDs) }
+        }
     }
 }
 #else
 extension AppStore {
     func startHealth() async {}
-    func refreshHealth() async {}
+    func refreshHealth(saveDelay: TimeInterval? = nil) async {}
     func scheduleHealthCheck() {}
     func deleteHealthCopies(_ workoutIDs: [UUID]) {}
 }

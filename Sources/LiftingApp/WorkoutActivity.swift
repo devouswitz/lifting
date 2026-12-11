@@ -106,7 +106,7 @@ final class WorkoutActivity {
 }
 
 /// iOS's short allowance to keep running after the app leaves the screen, held until `end`.
-@MainActor private final class BackgroundTime {
+@MainActor final class BackgroundTime {
     private var id = UIBackgroundTaskIdentifier.invalid
     init(_ name: String) {
         id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in MainActor.assumeIsolated { self?.end() } }

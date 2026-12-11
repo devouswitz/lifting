@@ -357,7 +357,7 @@ final class AppStore: ObservableObject {
     /// Deletes a workout from history, and the copy Lifting saved to Apple Health for it.
     func deleteSession(_ id: UUID) {
         let copies = data.sessions.first { $0.id == id }?.health?.savedWorkoutIDs ?? []
-        if perform({ $0.sessions.removeAll { $0.id == id } }) { deleteHealthCopies(copies) }
+        if perform({ $0.deleteSession(id) }) { deleteHealthCopies(copies) }
     }
     func discard() {
         let ending = workoutPresented ? data.activeSession : nil
