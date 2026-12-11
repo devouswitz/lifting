@@ -196,6 +196,52 @@ final class TrainingTests: XCTestCase {
         XCTAssertThrowsError(try data.addExercise(curl.id, toSaved: UUID()))
     }
 
+    func testDeletingAnExerciseNeedsNothingToReferToItAndTakesItsPlansAlong() throws {
+        var data = TrainingData.starter()
+        let template = data.dayTemplates[0]
+        // An exercise a day plans, or a workout has, running or finished, stays.
+        let bench = data.exercises.first { $0.name == "Bench press" }!
+        XCTAssertFalse(data.canDeleteExercise(bench.id))
+        XCTAssertThrowsError(try data.deleteExercise(bench.id))
+        let curl = data.exercises.first { $0.name == "Dumbbell curl" }!
+        XCTAssertTrue(data.canDeleteExercise(curl.id))
+        try data.start(routineID: template.id)
+        try data.addExerciseToSession(curl.id)
+        XCTAssertFalse(data.canDeleteExercise(curl.id))
+        let item = data.activeSession!.exercises.last!
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.finish()
+        XCTAssertFalse(data.canDeleteExercise(curl.id))
+        XCTAssertThrowsError(try data.deleteExercise(curl.id))
+        XCTAssertFalse(data.canDeleteExercise(UUID()))
+
+        // One planned once and swapped out of its day, with imported history linked to it, goes with its plans.
+        let press = data.exercises.first { $0.name == "Seated dumbbell press" }!
+        try data.addExercises([press.id], to: template.id)
+        let slot = data.routine(template.id)!.slots.last!
+        let pressPlan = slot.variantID
+        try data.swapSlotExercise(routineID: template.id, slotID: slot.id, to: data.exercises.first { $0.name == "Overhead press" }!.id)
+        let swappedIn = data.routine(template.id)!.slots.last!.variantID
+        XCTAssertEqual(data.variant(swappedIn)?.substitutionSourceID, pressPlan)
+        data.historyImports.append(HistoryImportLink(sourceVariantID: UUID(), variantID: pressPlan, sourceExerciseID: UUID(), exerciseID: press.id))
+        var sync = DeviceSyncState()
+        try sync.capture(data)
+        XCTAssertTrue(data.canDeleteExercise(press.id))
+        try data.deleteExercise(press.id)
+        XCTAssertNil(data.exercise(press.id))
+        XCTAssertFalse(data.variants.contains { $0.exerciseID == press.id })
+        XCTAssertFalse(data.historyImports.contains { $0.exerciseID == press.id })
+        // The plan swapped in for it stays in the day as a track of its own.
+        XCTAssertNotNil(data.variant(swappedIn))
+        XCTAssertNil(data.variant(swappedIn)?.substitutionSourceID)
+        XCTAssertNoThrow(try data.validated())
+        // Device sync records the deletion.
+        try sync.capture(data)
+        XCTAssertNotNil(sync.records["exercise/\(press.id.uuidString)"])
+        XCTAssertNil(sync.records["exercise/\(press.id.uuidString)"]?.payload)
+        XCTAssertNil(sync.records["variant/\(pressPlan.uuidString)"]?.payload)
+    }
+
     func testEveryQuickActionAssignmentSurvivesBackup() throws {
         var data = TrainingData.starter()
         for raw in ["drop", "myo", "warmup", "failure", "working", "myoActivation", "myoMini"] {

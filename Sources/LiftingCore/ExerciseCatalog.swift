@@ -255,6 +255,26 @@ public extension TrainingData {
         }
     }
 
+    /// Whether a library exercise can be deleted: no workout, finished or running, has it, and no day or saved day
+    /// plans it.
+    func canDeleteExercise(_ id: UUID) -> Bool {
+        guard exercise(id) != nil else { return false }
+        let plans = Set(variants.filter { $0.exerciseID == id }.map(\.id))
+        return !(sessions + [activeSession].compactMap { $0 }).contains { $0.exercises.contains { $0.exerciseID == id } }
+            && !routines.contains { $0.slots.contains { plans.contains($0.variantID) } }
+    }
+
+    /// Deletes an exercise nothing refers to (`canDeleteExercise`), with its plans and the import links to it.
+    /// A plan swapped in for one of its plans becomes a track of its own.
+    mutating func deleteExercise(_ id: UUID) throws {
+        guard canDeleteExercise(id) else { throw TrainingError.invalid("This exercise is in a workout or a day.") }
+        let plans = Set(variants.filter { $0.exerciseID == id }.map(\.id))
+        exercises.removeAll { $0.id == id }
+        variants.removeAll { plans.contains($0.id) }
+        for v in variants.indices where variants[v].substitutionSourceID.map(plans.contains) == true { variants[v].substitutionSourceID = nil }
+        historyImports.removeAll { $0.exerciseID == id }
+    }
+
     /// Exercises from the newest finished workouts first, each once, that are still in the library.
     func recentExerciseIDs(limit: Int = 8) -> [UUID] {
         let library = Set(exercises.map(\.id))
