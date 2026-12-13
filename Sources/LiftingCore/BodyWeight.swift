@@ -11,7 +11,29 @@ public struct BodyWeightEntry: Identifiable, Codable, Equatable, Sendable {
     public var isValid: Bool { date.isTrainingDate && kilograms.isFinite && (1...1000).contains(kilograms) }
 }
 
+/// A body weight to reach, in kilograms.
+public struct BodyWeightGoal: Codable, Equatable, Sendable {
+    public var kilograms: Double
+    /// Set below the weight of the time, so reaching it means coming down to it.
+    public var losing: Bool
+    public init(kilograms: Double, losing: Bool) { self.kilograms = kilograms; self.losing = losing }
+    public var isValid: Bool { kilograms.isFinite && (1...1000).contains(kilograms) }
+    /// Where `current`, in kilograms, stands against the goal.
+    public func progress(from current: Double) -> GoalProgress { GoalProgress(goal: kilograms, best: current, lowerIsBetter: losing) }
+}
+
 public extension TrainingData {
+    /// The weight a body weight goal is read against: the latest 7-day average.
+    var currentBodyWeight: Double? { bodyWeightTrend().last?.average }
+
+    /// Sets the body weight goal, as a loss when it is below the current weight; nil takes it away.
+    mutating func setBodyWeightGoal(_ kilograms: Double?) throws {
+        guard let kilograms else { settings.bodyWeightGoal = nil; return }
+        let goal = BodyWeightGoal(kilograms: kilograms, losing: currentBodyWeight.map { kilograms < $0 } ?? false)
+        guard goal.isValid else { throw TrainingError.invalid("Enter a goal between 1 and 1,000 kg.") }
+        settings.bodyWeightGoal = goal
+    }
+
     /// The body weight a workout's body weight ratio divides by: the weigh-in in effect when it ended, or the
     /// first weigh-in for a workout logged before any.
     func ratioBodyWeight(_ session: Session) -> Double? {

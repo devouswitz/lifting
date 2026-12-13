@@ -58,6 +58,8 @@ public struct Exercise: Identifiable, Codable, Equatable, Sendable {
     /// The bar a barbell or Smith machine lift is loaded on, in kilograms: an EZ bar, a trap bar, a Smith machine's
     /// own. Nil is the bar in Settings.
     public var bar: Double?
+    /// The lift's goal on Progress. Nil is none.
+    public var goal: LiftGoal?
     public init(id: UUID = UUID(), name: String, muscle: String = "Other", equipment: String = "", mode: ExerciseMode = .strength) {
         self.id = id; self.name = name; self.muscle = muscle; self.equipment = equipment; self.mode = mode
     }
@@ -569,6 +571,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var clusterSets: ClusterCount?
     /// 1 once the starter exercises have their specific muscles.
     public var muscleRevision: Int?
+    /// The body weight to reach, on Progress > Body. Nil is none.
+    public var bodyWeightGoal: BodyWeightGoal?
     public init() {}
 }
 
@@ -656,6 +660,8 @@ public enum Metric: String, CaseIterable, Identifiable, Sendable {
     }
     /// Pace improves as it falls.
     public var lowerIsBetter: Bool { self == .pace }
+    /// Top weight, estimated 1RM, and volume: stored in kilograms and shown in the lifter's unit.
+    public var isLoad: Bool { self == .weight || self == .estimatedMax || self == .volume }
 }
 
 /// How distances are shown and entered. They are always stored in meters.

@@ -4350,6 +4350,41 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.bodyWeights.count, 2)
     }
 
+    func testABodyWeightGoalIsALossOrAGainFromTheAverageAndStaysOnTheDevice() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        for (day, kilograms) in [84.0, 83, 82].enumerated() {
+            try data.saveBodyWeight(BodyWeightEntry(date: start.addingTimeInterval(Double(day) * 86_400), kilograms: kilograms))
+        }
+        // The 7-day average is 83 kg, so 80 is a loss, 3 kg away, reached at 80 or below.
+        XCTAssertEqual(data.currentBodyWeight ?? 0, 83, accuracy: 0.000001)
+        try data.setBodyWeightGoal(80)
+        let losing = try XCTUnwrap(data.settings.bodyWeightGoal)
+        XCTAssertTrue(losing.losing)
+        XCTAssertEqual(losing.progress(from: 83), .remaining(3))
+        XCTAssertEqual(losing.progress(from: 80), .reached)
+        XCTAssertEqual(losing.progress(from: 79.5), .reached)
+        // 86 is a gain, reached at 86 or above.
+        try data.setBodyWeightGoal(86)
+        let gaining = try XCTUnwrap(data.settings.bodyWeightGoal)
+        XCTAssertFalse(gaining.losing)
+        XCTAssertEqual(gaining.progress(from: 83), .remaining(3))
+        XCTAssertEqual(gaining.progress(from: 86.2), .reached)
+        // Out of range is refused and leaves the goal as it was.
+        XCTAssertThrowsError(try data.setBodyWeightGoal(0))
+        XCTAssertThrowsError(try data.setBodyWeightGoal(1200))
+        XCTAssertEqual(data.settings.bodyWeightGoal, gaining)
+        XCTAssertNoThrow(try data.validated())
+        XCTAssertEqual(try LocalRepository.decode(LocalRepository.encode(data)).settings.bodyWeightGoal, gaining)
+        // Settings stay on the device, as the unit does: a merge keeps this device's goal and gives another none.
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(data)
+        XCTAssertNil(try right.merge([left], into: TrainingData.starter()).settings.bodyWeightGoal)
+        XCTAssertEqual(try left.merge([right], into: data).settings.bodyWeightGoal, gaining)
+        try data.setBodyWeightGoal(nil)
+        XCTAssertNil(data.settings.bodyWeightGoal)
+    }
+
     func testChangingSetTypeAcrossWarmupsDropsTheSetsOwnRest() {
         var plan = SetPlan(reps: 8, repCeiling: 12, restSeconds: 180)
         plan.changeType(to: .warmup)
@@ -8441,6 +8476,64 @@ extension TrainingTests {
         try left.capture(data)
         other = try right.merge([left], into: other)
         XCTAssertNil(other.exercise(id)?.setup)
+    }
+
+    func testALiftsGoalIsKeptInKilogramsAndTravelsWithBackupsAndSync() throws {
+        var data = TrainingData.starter()
+        let id = data.exercises[0].id
+        // A library saved before goals existed has neither field, and one without a goal writes none, so Build 43
+        // reads it as before.
+        let plain = String(decoding: try LocalRepository.encode(data), as: UTF8.self)
+        XCTAssertFalse(plain.contains("\"goal\"")); XCTAssertFalse(plain.contains("bodyWeightGoal"))
+        let older = try LocalRepository.decode(Data(plain.utf8))
+        XCTAssertTrue(older.exercises.allSatisfy { $0.goal == nil }); XCTAssertNil(older.settings.bodyWeightGoal)
+        // 315 lb typed is kept in kilograms and reads back as 315 lb, or in kilograms once the unit changes.
+        let goal = LiftGoal(metric: .estimatedMax, shown: 315, unit: .lb)
+        XCTAssertEqual(goal.value, 142.882, accuracy: 0.001)
+        XCTAssertEqual(goal.shown(in: .lb), 315, accuracy: 0.000001)
+        XCTAssertEqual(goal.shown(in: .kg), 142.882, accuracy: 0.001)
+        // Reps and the body weight ratio are not loads and keep their value in either unit.
+        XCTAssertEqual(LiftGoal(metric: .topReps, shown: 15, unit: .lb).shown(in: .kg), 15)
+        XCTAssertEqual(LiftGoal(metric: .bodyWeightRatio, shown: 1.5, unit: .lb).value, 1.5)
+        try data.setGoal(goal, exerciseID: id)
+        XCTAssertNoThrow(try data.validated())
+        XCTAssertEqual(try LocalRepository.decode(LocalRepository.encode(data)).exercise(id)?.goal, goal)
+        XCTAssertThrowsError(try data.setGoal(LiftGoal(metric: .weight, value: .infinity), exerciseID: id))
+        XCTAssertEqual(data.exercise(id)?.goal, goal)
+        // A goal on a measure from a newer build reads, is kept as written, and names no measure here.
+        let newer = try JSONDecoder().decode(LiftGoal.self, from: Data(#"{"measure":"power","value":400}"#.utf8))
+        XCTAssertNil(newer.metric)
+        XCTAssertEqual(try JSONDecoder().decode(LiftGoal.self, from: JSONEncoder().encode(newer)), newer)
+        // Another device takes it through sync, and a later change and its removal reach it too.
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(data)
+        var other = try right.merge([left], into: TrainingData.starter())
+        XCTAssertEqual(other.exercise(id)?.goal, goal)
+        try data.setGoal(LiftGoal(metric: .weight, shown: 140, unit: .kg), exerciseID: id)
+        try left.capture(data)
+        other = try right.merge([left], into: other)
+        XCTAssertEqual(other.exercise(id)?.goal, LiftGoal(metric: .weight, value: 140))
+        try data.setGoal(nil, exerciseID: id)
+        try left.capture(data)
+        other = try right.merge([left], into: other)
+        XCTAssertNil(other.exercise(id)?.goal)
+    }
+
+    func testAGoalIsReachedAtOrPastItAndAtOrBelowItWhereLowerIsBetter() {
+        XCTAssertEqual(GoalProgress(goal: 315, best: 295, lowerIsBetter: false), .remaining(20))
+        XCTAssertEqual(GoalProgress(goal: 315, best: 315, lowerIsBetter: false), .reached)
+        XCTAssertEqual(GoalProgress(goal: 315, best: 320, lowerIsBetter: false), .reached)
+        // A pace of 5:00 a kilometer is reached at 5:00 or faster.
+        XCTAssertEqual(GoalProgress(goal: 300, best: 312, lowerIsBetter: Metric.pace.lowerIsBetter), .remaining(12))
+        XCTAssertEqual(GoalProgress(goal: 300, best: 300, lowerIsBetter: true), .reached)
+        XCTAssertEqual(GoalProgress(goal: 300, best: 290, lowerIsBetter: true), .reached)
+        // Assistance is a negative load: 30 lb of help is 20 lb from a goal of 10, and 5 is past it.
+        XCTAssertEqual(GoalProgress(goal: -10, best: -30, lowerIsBetter: false), .remaining(20))
+        XCTAssertEqual(GoalProgress(goal: -10, best: -5, lowerIsBetter: false), .reached)
+        // A goal typed in pounds meets a best read back from kilograms exactly.
+        let goal = LiftGoal(metric: .weight, shown: 315, unit: .lb)
+        XCTAssertEqual(GoalProgress(goal: goal.shown(in: .lb), best: WeightUnit.lb.display(WeightUnit.lb.kilograms(315)), lowerIsBetter: false), .reached)
+        XCTAssertEqual(GoalProgress(goal: goal.shown(in: .kg), best: 142.88, lowerIsBetter: false), .remaining(goal.shown(in: .kg) - 142.88))
     }
 
     func testAWorkoutFinishedWhilePausedLoadsAgainAtAnyFractionOfASecond() throws {

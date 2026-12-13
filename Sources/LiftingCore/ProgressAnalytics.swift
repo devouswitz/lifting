@@ -195,3 +195,42 @@ public extension TrainingData {
         return trend
     }
 }
+
+/// A lift's goal: one value of one of its Progress measures. Top weight, estimated 1RM, and volume are in kilograms.
+public struct LiftGoal: Codable, Equatable, Sendable {
+    /// The measure's name as stored, so a goal on a measure from a newer build is kept as it is.
+    public var measure: String
+    public var value: Double
+    public init(metric: Metric, value: Double) { measure = metric.rawValue; self.value = value }
+    /// A value typed as shown: a load in `unit`.
+    public init(metric: Metric, shown: Double, unit: WeightUnit) {
+        self.init(metric: metric, value: metric.isLoad ? unit.kilograms(shown) : shown)
+    }
+    /// Nil for a measure this build does not know.
+    public var metric: Metric? { Metric(rawValue: measure) }
+    /// The value as shown: a load in `unit`.
+    public func shown(in unit: WeightUnit) -> Double { metric?.isLoad == true ? unit.display(value) : value }
+    public var isValid: Bool { !measure.isEmpty && measure.count <= 50 && value.isFinite && abs(value) <= 10_000_000 }
+}
+
+/// Where the best so far stands against a goal.
+public enum GoalProgress: Equatable, Sendable {
+    case reached
+    /// What is left, in the goal's units; always above zero.
+    case remaining(Double)
+    /// Reached at the goal or past it: at or above it, or at or below it where lower is better. A difference no
+    /// larger than a unit conversion's rounding counts as reached.
+    public init(goal: Double, best: Double, lowerIsBetter: Bool) {
+        let left = lowerIsBetter ? best - goal : goal - best
+        self = left <= Swift.max(abs(goal), 1) * 1e-9 ? .reached : .remaining(left)
+    }
+}
+
+public extension TrainingData {
+    /// Gives a lift its one goal, in place of any it had; nil takes it away.
+    mutating func setGoal(_ goal: LiftGoal?, exerciseID: UUID) throws {
+        guard goal?.isValid ?? true else { throw TrainingError.invalid("The goal is out of range.") }
+        guard let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        exercises[index].goal = goal
+    }
+}
