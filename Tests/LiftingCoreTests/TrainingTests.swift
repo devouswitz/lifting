@@ -2181,6 +2181,51 @@ final class TrainingTests: XCTestCase {
         XCTAssertNoThrow(try data.validated())
     }
 
+    func testSwapMidExerciseKeepsTheSetsDoneOpenAboveTheExerciseSwappedIn() throws {
+        // Warm-ups, working sets and a drop. The warm-ups and two working sets are checked and a note written, then the swap.
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let bench = data.activeSession!.exercises[0]
+        try data.applyTechnique(to: bench.id, plans: data.techniqueDefaults(for: bench.exerciseID).plans(.drop), isDrop: true, replaceRemaining: false, saveFuture: false)
+        for set in data.activeSession!.exercises[0].sets.prefix(4) { try data.toggleSet(exerciseID: bench.id, setID: set.id) }
+        data.activeSession!.exercises[0].notes = "Left shoulder"
+        let done = Array(data.activeSession!.exercises[0].sets.prefix(4))
+        XCTAssertEqual(done.map(\.plan.kind), [.warmup, .warmup, .working, .working])
+        let incline = data.exercises.first { $0.name == "Incline dumbbell press" }!
+        try data.substitute(sessionExerciseID: bench.id, with: incline.id, future: false)
+        var exercises = data.activeSession!.exercises
+        // What was done stays as it was, open where it was, and the exercise swapped in opens below it with what is left.
+        XCTAssertEqual(exercises[0].id, bench.id)
+        XCTAssertEqual(exercises[0].sets, done)
+        XCTAssertEqual(exercises[0].notes, "Left shoulder")
+        XCTAssertEqual(exercises[1].exerciseID, incline.id)
+        XCTAssertEqual(exercises[1].sets.map(\.plan.kind), [.working, .drop])
+        XCTAssertEqual(exercises.filter { $0.collapsed != true }.map(\.id), [bench.id, exercises[1].id])
+        // Opening another card closes both; opening the exercise swapped in again opens the sets done with it.
+        data.setExerciseExpanded(exercises[2].id, expanded: true, focus: true)
+        XCTAssertEqual(data.activeSession!.exercises.filter { $0.collapsed != true }.map(\.id), [exercises[2].id])
+        data.setExerciseExpanded(exercises[1].id, expanded: true, focus: true)
+        XCTAssertEqual(data.activeSession!.exercises.filter { $0.collapsed != true }.map(\.id), [bench.id, exercises[1].id])
+        // Done, it does not close on its own while the exercise swapped in is under way.
+        XCTAssertNil(data.collapseCompletedExercise(bench.id))
+        XCTAssertNotEqual(data.activeSession!.exercises[0].collapsed, true)
+        // Once the exercise swapped in is done, both close and the next exercise opens.
+        let swapped = exercises[1]
+        try data.setLoggedWeight(20, exerciseID: swapped.id, setID: swapped.sets[0].id)
+        for set in swapped.sets { try data.toggleSet(exerciseID: swapped.id, setID: set.id) }
+        XCTAssertEqual(data.collapseCompletedExercise(swapped.id), exercises[2].id)
+        exercises = data.activeSession!.exercises
+        XCTAssertEqual(exercises.filter { $0.collapsed != true }.map(\.id), [exercises[2].id])
+        // History keeps the sets done before the swap under the exercise they were done on.
+        try data.finish()
+        let saved = try XCTUnwrap(data.sessions.last)
+        XCTAssertEqual(saved.exercises[0].name, "Bench press")
+        XCTAssertEqual(saved.exercises[0].sets.map(\.id), done.map(\.id))
+        XCTAssertEqual(saved.exercises[0].sets.map(\.weight), done.map(\.weight))
+        XCTAssertTrue(saved.exercises[0].sets.allSatisfy { $0.completedAt != nil })
+        XCTAssertEqual(saved.exercises[1].sets.filter { $0.completedAt != nil }.count, 2)
+    }
+
     func testPlanChangesRecordAddedSwappedAndRemovedExercises() throws {
         var data = TrainingData.starter()
         try data.start(routineID: data.routines[0].id)
@@ -7616,14 +7661,21 @@ extension TrainingTests {
         // Swapping a closed card opens the exercise swapped in and closes the open one.
         try data.substitute(sessionExerciseID: exercises[1].id, with: other.id, future: false)
         XCTAssertEqual(data.activeSession!.exercises.filter { $0.collapsed != true }.map(\.exerciseID), [other.id])
-        // With sets already logged, those stay behind on their own closed card.
+        // With sets already logged, those stay open on their own card above it; the rest close.
         let first = data.activeSession!.exercises[0]
         try data.toggleSet(exerciseID: first.id, setID: first.sets[0].id)
         let dumbbell = data.exercises.first { $0.name == "Incline dumbbell press" }!
         try data.substitute(sessionExerciseID: first.id, with: dumbbell.id, future: false)
         let open = data.activeSession!.exercises.filter { $0.collapsed != true }
-        XCTAssertEqual(open.map(\.exerciseID), [dumbbell.id])
-        XCTAssertEqual(data.activeSession!.exercises[0].collapsed, true)
+        XCTAssertEqual(open.map(\.exerciseID), [first.exerciseID, dumbbell.id])
+        XCTAssertEqual(open.first?.id, first.id)
+        // Swapped again after a set there, the sets done on both stay open above the next one.
+        let second = data.activeSession!.exercises[1]
+        try data.setLoggedWeight(20, exerciseID: second.id, setID: second.sets[0].id)
+        try data.toggleSet(exerciseID: second.id, setID: second.sets[0].id)
+        let shoulders = data.exercises.first { $0.name == "Overhead press" }!
+        try data.substitute(sessionExerciseID: second.id, with: shoulders.id, future: false)
+        XCTAssertEqual(data.activeSession!.exercises.filter { $0.collapsed != true }.map(\.exerciseID), [first.exerciseID, dumbbell.id, shoulders.id])
     }
 
     func testRunningWorkoutRecordsMatchTheSavedWorkoutsRecords() throws {
