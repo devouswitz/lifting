@@ -26,9 +26,11 @@ public extension TrainingData {
     /// The weight a body weight goal is read against: the latest 7-day average.
     var currentBodyWeight: Double? { bodyWeightTrend().last?.average }
 
-    /// Sets the body weight goal, as a loss when it is below the current weight; nil takes it away.
+    /// Sets the body weight goal, as a loss when it is below the current weight; nil takes it away. The same weight
+    /// again keeps its direction, so a goal passed stays reached.
     mutating func setBodyWeightGoal(_ kilograms: Double?) throws {
         guard let kilograms else { settings.bodyWeightGoal = nil; return }
+        if settings.bodyWeightGoal?.kilograms == kilograms { return }
         let goal = BodyWeightGoal(kilograms: kilograms, losing: currentBodyWeight.map { kilograms < $0 } ?? false)
         guard goal.isValid else { throw TrainingError.invalid("Enter a goal between 1 and 1,000 kg.") }
         settings.bodyWeightGoal = goal

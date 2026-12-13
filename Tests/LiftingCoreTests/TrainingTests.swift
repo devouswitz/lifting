@@ -4364,6 +4364,11 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(losing.progress(from: 83), .remaining(3))
         XCTAssertEqual(losing.progress(from: 80), .reached)
         XCTAssertEqual(losing.progress(from: 79.5), .reached)
+        // Saved again once passed, it is still the same loss and still reached.
+        try data.saveBodyWeight(BodyWeightEntry(date: start.addingTimeInterval(3 * 86_400), kilograms: 70))
+        XCTAssertLessThan(data.currentBodyWeight ?? 99, 80)
+        try data.setBodyWeightGoal(80)
+        XCTAssertEqual(data.settings.bodyWeightGoal, losing)
         // 86 is a gain, reached at 86 or above.
         try data.setBodyWeightGoal(86)
         let gaining = try XCTUnwrap(data.settings.bodyWeightGoal)
