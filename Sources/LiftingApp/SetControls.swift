@@ -74,7 +74,7 @@ struct SetBadgeControls<Badge: View>: View {
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).foregroundStyle(palette.textColor(.action))
+        .buttonStyle(.plain).foregroundStyle(palette.action)
         .longPress("Weight settings", teaches: .weight, perform: loadSettings)
     }
 }

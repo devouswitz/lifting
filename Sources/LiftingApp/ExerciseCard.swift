@@ -81,8 +81,8 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
         return layout {
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(.headline).foregroundStyle(struck ? .secondary : .primary).strikethrough(struck)
-                if let link { Label(link, systemImage: "link").font(.footnote.weight(.medium)).foregroundStyle(palette.textColor(.technique)).lineLimit(2) }
-                if !expanded { Text(summary).font(.subheadline).foregroundStyle(palette.detailText).lineLimit(typeSize.isAccessibilitySize ? nil : 1) }
+                if let link { Label(link, systemImage: "link").font(.footnote.weight(.medium)).foregroundStyle(palette.technique).lineLimit(2) }
+                if !expanded { Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? nil : 1) }
             }
             // Let a long superset name wrap before it squeezes the count into a column of letters.
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -222,8 +222,8 @@ private extension ExerciseInfoRow {
     func token(_ title: String, _ seconds: Int, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Text(title).foregroundStyle(palette.detailText)
-                Text(clockText(Double(seconds))).foregroundStyle(palette.textColor(.rest)).fontWeight(.semibold).monospacedDigit()
+                Text(title).foregroundStyle(.secondary)
+                Text(clockText(Double(seconds))).foregroundStyle(palette.rest).fontWeight(.semibold).monospacedDigit()
             }.font(.subheadline).frame(minHeight: 30).padding(.vertical, 7).contentShape(Rectangle())
         }.padding(.vertical, -7) // A 44-point hit area that takes the row's 30 points.
     }
@@ -291,13 +291,13 @@ struct SetValueCell: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: caption == nil ? 3 : 0) {
-                if labeled { Text(title).font(.caption2).foregroundStyle(palette.detailText) }
+                if labeled { Text(title).font(.caption2).foregroundStyle(.secondary) }
                 Text(value).font(labeled ? .title3.monospacedDigit() : .system(size: min(valueSize, 24), weight: .semibold).monospacedDigit())
-                    .foregroundStyle(dimmed || struck ? palette.detailText : Color.primary).strikethrough(struck).lineLimit(1)
+                    .foregroundStyle(dimmed || struck ? .secondary : .primary).strikethrough(struck).lineLimit(1)
                     .minimumScaleFactor(labeled ? 0.7 : min(0.7, 12 / valueSize))
                     // Digits roll when a value is filled in or put back, rather than switching.
                     .contentTransition(.numericText())
-                if let caption { Text(caption).font(.caption2).monospacedDigit().foregroundStyle(palette.detailText).lineLimit(1).minimumScaleFactor(0.7) }
+                if let caption { Text(caption).font(.caption2).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7) }
             }.frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
                 .background(filled ? palette.field : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .contentShape(Rectangle())

@@ -90,9 +90,8 @@ private struct ColorPreview: View {
             HStack(spacing: 8) {
                 Label("Best 105 lb", systemImage: "star.fill").font(.subheadline.weight(.medium)).foregroundStyle(palette.best)
                 Spacer()
-                let button = palette.primaryButton
-                Text("Start Workout").font(.subheadline.weight(.semibold)).foregroundStyle(button.text)
-                    .padding(.horizontal, 14).padding(.vertical, 8).background(button.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Text("Start Workout").font(.subheadline.weight(.semibold)).foregroundStyle(palette.on(.action))
+                    .padding(.horizontal, 14).padding(.vertical, 8).background(palette.action, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
         .foregroundStyle(.primary)

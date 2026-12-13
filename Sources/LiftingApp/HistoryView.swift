@@ -268,7 +268,7 @@ struct SessionDetail: View {
         .toolbar {
             if session != nil {
                 Button(editing ? "Done" : "Edit") { withAnimation(.snappy(duration: 0.3)) { editing.toggle() } }
-                    .fontWeight(editing ? .semibold : .regular).tint(palette.textColor(.action)).accessibilityIdentifier("history.edit")
+                    .fontWeight(editing ? .semibold : .regular).accessibilityIdentifier("history.edit")
             }
         }
         .disabled(store.pendingSave == .delete)

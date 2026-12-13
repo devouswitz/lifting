@@ -40,10 +40,10 @@ enum QuickAdd: Hashable {
     }
     func color(_ palette: Palette) -> Color {
         switch self {
-        case .drop, .myo: return palette.textColor(.technique)
-        case .working: return palette.textColor(.action)
-        case .warmup: return palette.textColor(.warmup)
-        case .failure: return palette.textColor(.failure)
+        case .drop, .myo: return palette.technique
+        case .working: return palette.action
+        case .warmup: return palette.warmup
+        case .failure: return palette.failure
         case .custom(let id): return palette.color(for: SetPlan(customTypeID: id))
         }
     }

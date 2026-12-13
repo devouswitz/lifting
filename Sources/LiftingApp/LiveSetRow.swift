@@ -69,7 +69,7 @@ struct LiveSetRow: View {
                         Label(rest == 0 ? "No rest" : "\(clockText(Double(rest))) rest", systemImage: "timer")
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6).contentShape(Rectangle()).padding(.vertical, -6)
                     }
-                    .buttonStyle(.plain).font(.caption2).foregroundStyle(palette.textColor(.rest)).padding(.leading, 40).padding(.bottom, 2).zIndex(-1)
+                    .buttonStyle(.plain).font(.caption2).foregroundStyle(palette.rest).padding(.leading, 40).padding(.bottom, 2).zIndex(-1)
                 }
             }.padding(.horizontal, 2)
             .background(set.completedAt != nil ? palette.wash(.completed) : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -106,11 +106,11 @@ struct LiveSetRow: View {
         let logged = set?.isPending != true
         if inline {
             // The column header names the unit, so the column leaves it out.
-            let text = Text(setText(previous, mode: item.mode, unit: unit, rpe: false, unitLabel: false)).font(.footnote).monospacedDigit().foregroundStyle(palette.detailText).lineLimit(1).minimumScaleFactor(0.7).frame(minWidth: 44, maxWidth: 64, minHeight: 44)
+            let text = Text(setText(previous, mode: item.mode, unit: unit, rpe: false, unitLabel: false)).font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(minWidth: 44, maxWidth: 64, minHeight: 44)
             if logged { text.contentShape(Rectangle()).accessibilityLabel("Previous: \(summary)") }
             else { Button { copy() } label: { text.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Copy previous: \(summary)") }
         } else if logged {
-            Text("Previous: \(summary)").font(.footnote).foregroundStyle(palette.detailText)
+            Text("Previous: \(summary)").font(.footnote).foregroundStyle(.secondary)
         } else {
             Button { copy() } label: {
                 Text("Copy previous: \(summary)").frame(minHeight: 44).contentShape(Rectangle())
@@ -156,7 +156,7 @@ struct LiveSetRow: View {
             else { withAnimation(.snappy(duration: 0.25)) { store.toggle(exerciseID, setID) } }
         } label: {
             Image(systemName: skipped ? "forward.fill" : "checkmark").font(.system(size: large ? 24 : 14, weight: .bold)).symbolEffect(.bounce, value: done)
-                .foregroundStyle(done ? palette.on(.completed) : palette.detailText)
+                .foregroundStyle(done ? palette.on(.completed) : skipped ? Color.secondary : Color.secondary.opacity(0.5))
                 .frame(width: large ? 56 : 32, height: large ? 56 : 32)
                 .background(done ? palette.completed : palette.field, in: RoundedRectangle(cornerRadius: large ? 12 : 8, style: .continuous))
                 // A record so far, starred as History will star it: filled for weight or estimated 1RM, outlined for reps.

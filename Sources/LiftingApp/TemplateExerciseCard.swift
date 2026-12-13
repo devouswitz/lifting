@@ -78,14 +78,14 @@ struct TemplateExerciseCard: View {
                         Text("Reps").frame(maxWidth: .infinity)
                     }
                     Text("RPE").frame(width: 50)
-                }.font(.caption.weight(.medium)).foregroundStyle(palette.detailText).accessibilityHidden(true)
+                }.font(.caption.weight(.medium)).foregroundStyle(.secondary).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(variant.sets.enumerated()), id: \.element.id) { index, plan in
                     if plan.kind == .warmup && (index == 0 || variant.sets[index - 1].kind != .warmup) {
-                        SetGroupLabel(title: "Warm-up", color: palette.textColor(.warmup)) { sheet = .warmups }
+                        SetGroupLabel(title: "Warm-up", color: palette.warmup) { sheet = .warmups }
                     } else if index > 0 && plan.kind != .warmup && variant.sets[index - 1].kind == .warmup {
-                        SetGroupLabel(title: "Working sets", color: palette.detailText).padding(.top, 6)
+                        SetGroupLabel(title: "Working sets", color: .secondary).padding(.top, 6)
                     }
                     SwipeToDelete(action: { variant.sets.removeAll { $0.id == plan.id } }) { row(plan, index: index, weight: weights[index], badgeWidth: badgeWidth) }
                         .reorderRow(plan.id, setReordering)

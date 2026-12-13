@@ -140,7 +140,7 @@ struct NumberEditor: View {
                     let line = entry.isValid ? entry.value.flatMap(bar.plates) : nil
                     let current = bar.shown(bar.own() ?? bar.settingsBar)
                     // The bar itself remains available on a lighter set that needs a different bar.
-                    Text(line ?? "\(current) bar").font(.footnote).foregroundStyle(palette.detailText).monospacedDigit()
+                    Text(line ?? "\(current) bar").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
                         .lineLimit(2, reservesSpace: true).multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()).padding(.vertical, -6).id(barRevision)
                         .accessibilityIdentifier("number.plates")
@@ -464,7 +464,7 @@ private struct NumericDisplay: View {
         let shown = preview(drag.steps)
         // The value stays centered; the side buttons sit over equal margins instead of pushing it over.
         Text(shown.text.isEmpty ? placeholder ?? "–" : shown.displayText).font(.system(size: 44, weight: .semibold, design: .rounded).monospacedDigit())
-            .foregroundStyle(shown.text.isEmpty && placeholder != nil ? palette.detailText : Color.primary)
+            .foregroundStyle(shown.text.isEmpty && placeholder != nil ? .secondary : .primary)
             .contentTransition(.numericText()).animation(.snappy(duration: 0.15), value: drag.steps)
             .lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity, minHeight: 56).padding(.horizontal, 64)
             .contentShape(Rectangle())
@@ -483,7 +483,7 @@ private struct NumericDisplay: View {
             .overlay(alignment: .leading) {
                 if entry.allowsSign {
                     Button { entry.press(.sign) } label: { Text("±").font(.title2.weight(.medium)).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
-                        .buttonStyle(KeypadButtonStyle()).foregroundStyle(palette.textColor(.action))
+                        .buttonStyle(KeypadButtonStyle()).foregroundStyle(palette.action)
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityLabel("Change sign")
                 }
             }
@@ -491,7 +491,7 @@ private struct NumericDisplay: View {
                 Button { entry.press(.clear(includingSuggestion: canClearSuggestion)) } label: {
                     Text("Clear").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(KeypadButtonStyle()).foregroundStyle(palette.textColor(.action)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .buttonStyle(KeypadButtonStyle()).foregroundStyle(palette.action).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }
     }
     /// Steps the value, with a tick when it moved; none at zero or the maximum, where it has nowhere to go.
@@ -601,7 +601,7 @@ private struct NumericKeys: View {
                         Button { entry.press(.set(value)) } label: {
                             Text(duration ? clockText(value) : number(value))
                                 .font(.subheadline.weight(.semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
-                                .foregroundStyle(chosen ? palette.on(role) : palette.textColor(role))
+                                .foregroundStyle(chosen ? palette.on(role) : palette.color(role))
                                 .frame(maxWidth: .infinity, minHeight: 44).background(chosen ? palette.color(role) : palette.wash(role), in: Capsule()).contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
                     }
@@ -615,7 +615,7 @@ private struct NumericKeys: View {
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(palette.wash(.action), in: Capsule())
                             .contentShape(Rectangle())
-                    }.buttonStyle(KeypadButtonStyle()).foregroundStyle(palette.textColor(.action))
+                    }.buttonStyle(KeypadButtonStyle()).foregroundStyle(palette.action)
                 }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
@@ -645,7 +645,6 @@ private struct NumericKeys: View {
 
 /// Previous Set and Next Set on a keypad, in the Action color, each chevron on its outer side.
 private struct SetSteps: View {
-    @Environment(\.palette) private var palette
     let previous: (() -> Void)?
     let next: (() -> Void)?
     var body: some View {
@@ -661,7 +660,7 @@ private struct SetSteps: View {
             }.disabled(next == nil).accessibilityLabel("Next Set")
         }.font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.68)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .buttonStyle(.borderless).tint(palette.textColor(.action))
+            .buttonStyle(.borderless)
     }
 }
 

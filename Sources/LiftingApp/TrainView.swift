@@ -118,7 +118,7 @@ struct WeekSummary: View {
                         let today = calendar.isDateInToday(day)
                         let cell = VStack(spacing: 6) {
                             Text(day, format: .dateTime.weekday(.narrow)).font(.caption.weight(mode == .volume && today ? .bold : .regular))
-                                .foregroundStyle(mode == .volume && today ? Color.primary : palette.detailText)
+                                .foregroundStyle(mode == .volume && today ? Color.primary : Color.secondary)
                             if mode == .volume {
                                 // A day's bar against the week's heaviest day; a trained day with no lifting keeps a stub.
                                 RoundedRectangle(cornerRadius: 4, style: .continuous).fill(session == nil ? palette.field : palette.completed)
@@ -282,7 +282,6 @@ struct StartDayButton: View {
 /// Grouped rows that open each day.
 struct DayList: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.palette) private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
     let days: [Routine]
     let program: TrainingProgram?
@@ -297,7 +296,7 @@ struct DayList: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(day.name).font(.headline).foregroundStyle(.primary)
                                 Text(day.slots.isEmpty ? "No exercises" : day.slots.compactMap { store.data.variant($0.variantID).flatMap { store.data.exercise($0.exerciseID)?.name } }.joined(separator: ", "))
-                                    .font(.subheadline).foregroundStyle(palette.detailText)
+                                    .font(.subheadline).foregroundStyle(.secondary)
                                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2).fixedSize(horizontal: false, vertical: true)
                             }.frame(maxWidth: .infinity, alignment: .leading)
                             if !showsMenu { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }

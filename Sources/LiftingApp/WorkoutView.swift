@@ -243,8 +243,7 @@ struct WorkoutView: View {
         } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Workout options").accessibilityIdentifier("workout.options")
     }
     private var finishButton: some View {
-        Button("Finish") { finishing = FinishTime(date: Date()) }.fontWeight(.semibold).primaryButtonStyle()
-            .tint(palette.textColor(.action)).accessibilityIdentifier("workout.finish")
+        Button("Finish") { finishing = FinishTime(date: Date()) }.fontWeight(.semibold).primaryButtonStyle().accessibilityIdentifier("workout.finish")
     }
     func finishSheet(at finishedAt: Date) -> some View {
         NavigationStack {
@@ -295,7 +294,7 @@ struct WorkoutView: View {
                 }
             }.formStyle(.grouped).navigationTitle("Finish Workout").inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { finishing = nil }.tint(palette.textColor(.action)) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { finishing = nil } }
             }
             .sheet(item: $finishWeight) { NumberEditor(edit: $0).environmentObject(store) }
             .alert("Discard this workout?", isPresented: $discard) {
@@ -366,7 +365,7 @@ struct RestBar: View {
                 let over = remaining <= 0
                 // Whether the rest itself has run out, whatever a drag is showing.
                 let ran = deadline <= context.date
-                let ink = over ? palette.on(.rest) : palette.textColor(.rest)
+                let ink = over ? palette.on(.rest) : palette.rest
                 HStack(spacing: buttonHeight > 44 ? 8 : 12) {
                     ZStack {
                         Circle().stroke(ink.opacity(0.25), lineWidth: 4)
@@ -525,7 +524,7 @@ struct WorkoutExerciseCard: View {
                 // Skipped whole, it shows the forward glyph a skipped set does; with anything logged, its check.
                 if item.isSkipped { Image(systemName: "forward.fill").font(.system(size: min(statusSize, 20), weight: .semibold)).foregroundStyle(.secondary).transition(.scale.combined(with: .opacity)) }
                 else if completed { Image(systemName: "checkmark.circle.fill").font(.system(size: min(doneSize, 30))).foregroundStyle(palette.completed).transition(.scale.combined(with: .opacity)) }
-                else { Text("\(done) of \(total)").font(.system(size: min(statusSize, 20), weight: .medium).monospacedDigit()).foregroundStyle(palette.detailText).contentTransition(.numericText()) }
+                else { Text("\(done) of \(total)").font(.system(size: min(statusSize, 20), weight: .medium).monospacedDigit()).foregroundStyle(.secondary).contentTransition(.numericText()) }
             } menu: { menuItems(item) } content: {
                 ExerciseInfoRow(exerciseID: item.exerciseID, swap: { id in store.perform { try $0.substitute(sessionExerciseID: exerciseID, with: id, future: false) } }, swapDisabled: logged,
                                 load: workingLoadSummary(item.sets.map(\.plan), weights: item.sets.map(\.weight), mode: item.mode, unit: store.data.unit(for: item.exerciseID)), rest: item.restSeconds,
@@ -682,7 +681,7 @@ struct WorkoutExerciseCard: View {
                     // Tapping the heading fills every set still to do from last time.
                     let fills = item.sets.contains { $0.isPending && store.previousSet($0, in: item) != nil }
                     Button { store.fillFromPrevious(exerciseID) } label: {
-                        Text("Previous").foregroundStyle(fills ? palette.textColor(.action) : palette.detailText)
+                        Text("Previous").foregroundStyle(fills ? palette.action : Color.secondary)
                             .lineLimit(1).minimumScaleFactor(0.7)
                             .frame(minWidth: 44, maxWidth: columns.wraps(at: typeSize) ? 104 : 64, minHeight: 44)
                             .contentShape(Rectangle())
@@ -698,7 +697,7 @@ struct WorkoutExerciseCard: View {
                         if columns.rpe { setHeading("RPE", maxWidth: columns.hasMeasurements ? 44 : .infinity) }
                         Color.clear.frame(width: 44, height: 1)
                     }
-                }.font(.caption.weight(.medium)).foregroundStyle(palette.detailText).padding(.horizontal, 2)
+                }.font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 2)
                 // The hold belongs to the header, not to each small label. Previous keeps its own tap.
                 .contentShape(Rectangle())
                 .accessibilityElement(children: .contain)
@@ -712,11 +711,11 @@ struct WorkoutExerciseCard: View {
                 }
             }
             if !warmups.isEmpty {
-                SetGroupLabel(title: "Warm-up", color: palette.textColor(.warmup)) { sheet = .warmups }
+                SetGroupLabel(title: "Warm-up", color: palette.warmup) { sheet = .warmups }
                 ForEach(warmups, id: \.element.id) { index, set in row(set, index: index, columns: columns, among: warmups) }
             }
             if !work.isEmpty {
-                if !warmups.isEmpty { SetGroupLabel(title: item.mode == .cardio ? "Intervals" : "Working sets", color: palette.detailText).padding(.top, 6) }
+                if !warmups.isEmpty { SetGroupLabel(title: item.mode == .cardio ? "Intervals" : "Working sets", color: .secondary).padding(.top, 6) }
                 ForEach(work, id: \.element.id) { index, set in row(set, index: index, columns: columns, among: work) }
             }
         }.reorderingStack("sets.\(exerciseID)")

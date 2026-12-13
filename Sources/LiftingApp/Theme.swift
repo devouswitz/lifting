@@ -63,19 +63,10 @@ struct Palette: Equatable {
     func title(_ plan: SetPlan) -> String { setType(plan).map(\.name) ?? plan.kind.title }
     /// Color for a set's badge: its custom type's color, else its built-in kind's role.
     func color(for plan: SetPlan) -> Color {
-        if let type = setType(plan) { return type.color.flatMap(ColorTheme.parse).map { Color(hex: UInt($0)) } ?? textColor(.technique) }
-        switch plan.kind {
-        case .warmup: return textColor(.warmup)
-        case .working: return detailText
-        case .failure: return textColor(.failure)
-        default: return textColor(.technique)
-        }
+        if let type = setType(plan) { return type.color.flatMap(ColorTheme.parse).map { Color(hex: UInt($0)) } ?? technique }
+        return kind(plan.kind)
     }
     func color(_ role: ColorRole) -> Color { Color(hex: UInt(colors.hex(role, dark: dark, increased: increased))) }
-    /// Small text on a card or a tinted field needs more contrast than a large fill.
-    /// The lifter's chosen colors still take precedence.
-    func textColor(_ role: ColorRole) -> Color { Color(hex: UInt(colors.hex(role, dark: dark, increased: true))) }
-    var detailText: Color { .primary.opacity(increased ? 0.84 : 0.68) }
     var action: Color { color(.action) }
     var completed: Color { color(.completed) }
     var warmup: Color { color(.warmup) }
@@ -86,30 +77,25 @@ struct Palette: Equatable {
     var background: Color { color(.background) }
     var card: Color { color(.card) }
     var field: Color { color(.field) }
-    /// Compare contrast on the actual fill. Encoded RGB averages favor white even
-    /// on bright green checkmarks and cyan timers.
+    /// Readable text on a filled role color.
     func on(_ role: ColorRole) -> Color {
-        let level = luminance(role) + 0.05
-        return level / 0.05 > 1.05 / level ? .black : .white
+        let hex = colors.hex(role, dark: dark, increased: increased)
+        let r = Double((hex >> 16) & 255) / 255, g = Double((hex >> 8) & 255) / 255, b = Double(hex & 255) / 255
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6 ? .black : .white
     }
-    /// Match the contrast of Finish. Keep the selected action color if it was customized.
-    var primaryButton: (fill: Color, text: Color) {
-        var button = self
-        button.increased = true
-        return (button.action, button.on(.action))
+    func kind(_ kind: SetKind) -> Color {
+        switch kind { case .warmup: return warmup; case .working: return .secondary; case .failure: return failure; default: return technique }
     }
     /// The glyph on a settings tile filled with a role's color: white, as on the fixed system-colored tiles beside
     /// it, unless the role has been set to a color so light that white would vanish.
     func tileGlyph(_ role: ColorRole) -> Color {
-        luminance(role) > 0.7 ? .black : .white
-    }
-    private func luminance(_ role: ColorRole) -> Double {
         let hex = colors.hex(role, dark: dark, increased: increased)
         func linear(_ channel: UInt) -> Double {
             let value = Double(channel & 255) / 255
             return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
         }
-        return 0.2126 * linear(UInt(hex) >> 16) + 0.7152 * linear(UInt(hex) >> 8) + 0.0722 * linear(UInt(hex))
+        let luminance = 0.2126 * linear(UInt(hex) >> 16) + 0.7152 * linear(UInt(hex) >> 8) + 0.0722 * linear(UInt(hex))
+        return luminance > 0.7 ? .black : .white
     }
     /// Soft fill behind content that belongs to a role, such as a completed set row.
     func wash(_ role: ColorRole) -> Color { color(role).opacity(dark ? 0.17 : 0.13) }
@@ -273,7 +259,7 @@ struct FieldButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) var enabled
     var role: ColorRole = .action
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.subheadline.weight(.semibold)).foregroundStyle(palette.textColor(role))
+        configuration.label.font(.subheadline.weight(.semibold)).foregroundStyle(palette.color(role))
             .frame(maxWidth: .infinity, minHeight: 40)
             .background(palette.field, in: Capsule())
             .opacity(enabled ? configuration.isPressed ? 0.6 : 1 : 0.4)
@@ -386,10 +372,9 @@ struct AccentButtonStyle: ButtonStyle {
     @Environment(\.palette) var palette
     @Environment(\.isEnabled) var enabled
     func makeBody(configuration: Configuration) -> some View {
-        let button = palette.primaryButton
-        return configuration.label.font(.headline).padding(.horizontal, 18).padding(.vertical, 14)
-            .foregroundStyle(enabled ? button.text : palette.detailText)
-            .background(button.fill.opacity(enabled ? 1 : 0.16), in: Capsule())
+        configuration.label.font(.headline).padding(.horizontal, 18).padding(.vertical, 14)
+            .foregroundStyle(palette.on(.action))
+            .background(palette.action.opacity(enabled ? 1 : 0.35), in: Capsule())
             .scaleEffect(configuration.isPressed ? 0.98 : 1).opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.snappy(duration: 0.15), value: configuration.isPressed)
     }
