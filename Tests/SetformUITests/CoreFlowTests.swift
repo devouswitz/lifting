@@ -1701,6 +1701,37 @@ final class CoreFlowTests: XCTestCase {
         reads("target", false)
     }
 
+    func testHoldingAnAreaSetsItsOwnWeeklyTarget() {
+        launch()
+        openMuscleSets()
+        // Arms opens into its muscles, so its hold sets a target for the area as a whole.
+        let row = element("muscles.area.Arms")
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        row.press(forDuration: 1.2)
+        // An area has no default: it starts with none.
+        let low = app.textFields["Low"], high = app.textFields["High"]
+        XCTAssertTrue(low.waitForExistence(timeout: 5))
+        XCTAssertEqual(low.value as? String, "None")
+        low.tap(); low.typeText("20")
+        high.tap(); high.typeText("30")
+        XCTAssertEqual(low.value as? String, "20"); XCTAssertEqual(high.value as? String, "30")
+        // The sheet still lists the area's lifts under the target.
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'muscles.lift.'")).firstMatch.exists)
+        tap("muscles.lifts.done")
+        // Setting it turns the bands on, and the area's row reads it.
+        let reads = { (text: String, holds: Bool) in
+            let waiting = XCTNSPredicateExpectation(predicate: NSPredicate(format: holds ? "value CONTAINS %@" : "NOT (value CONTAINS %@)", text), object: row)
+            XCTAssertEqual(XCTWaiter().wait(for: [waiting], timeout: 5), .completed, "Expected Arms \(holds ? "to read" : "not to read") \"\(text)\"")
+        }
+        reads("target 20 to 30 sets a week", true)
+        // No Target clears it.
+        row.press(forDuration: 1.2)
+        tap("muscles.target.none")
+        XCTAssertEqual(low.value as? String, "None")
+        tap("muscles.lifts.done")
+        reads("target", false)
+    }
+
     func testSettingsChoosesTheAppIcon() {
         launch()
         selectTab("Settings")
