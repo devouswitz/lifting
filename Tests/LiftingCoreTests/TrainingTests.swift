@@ -6092,6 +6092,21 @@ extension TrainingTests {
         }
     }
 
+    func testSavedDropChainMatchesTheWorkoutWhenThePlanChangedMeanwhile() throws {
+        let lift = Exercise(name: "Curl", equipment: "Cable")
+        let plan = Variant(exerciseID: lift.id, label: "Day", workingWeight: 100, rounding: 1,
+                           sets: [SetPlan()] + SetTechniques.drops(workingWeight: 100, rounding: 1, count: 2))
+        var (data, day) = oneDayLibrary([lift], [plan])
+        try data.start(routineID: day.id)
+        // The day editor raises the working weight while today's workout still lifts 100.
+        data.variants[0].workingWeight = 120
+        let row = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(50, exerciseID: row.id, setID: row.sets[1].id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [100, 50, 40])
+        try data.saveSessionPlan(row.id)
+        XCTAssertEqual(data.variant(plan.id)?.resolvedWeights, [100, 50, 40])
+    }
+
     func testSaveToPlanFixesOnlyEnteredPercentagesAndKeepsTheTrainingMax() throws {
         let lift = Exercise(name: "Row", equipment: "Cable")
         let plan = Variant(exerciseID: lift.id, label: "Max", workingWeight: 100, rounding: 1,

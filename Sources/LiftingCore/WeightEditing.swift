@@ -465,19 +465,19 @@ public extension TrainingData {
             return plan
         }
         if item.mode == .bodyweight { variants[index].takeBodyweightLoads(in: today, includePending: true) }
-        // Only an explicitly typed load replaces a percentage. A logged
-        // suggestion still follows the working weight or training max.
-        for (offset, set) in today.sets.enumerated() where set.weightIsEdited == true {
-            if let weight = set.weight, set.plan.load == .percent || (set.plan.load == .none && item.mode != .bodyweight) {
-                variants[index].fixWeight(weight, at: offset)
-            }
-        }
         // The working weight is a working set's. A percentage or fixed set ahead of them is not it, so a plan of
         // percentages keeps the weight they are worked out from.
         if item.mode == .bodyweight {
             variants[index].workingWeight = item.workingLoad(fallback: variants[index].workingWeight)
         } else if let lead = item.sets.first(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.weight {
             variants[index].workingWeight = lead
+        }
+        // Only an explicitly typed load replaces a percentage. A logged
+        // suggestion still follows the working weight or training max.
+        for (offset, set) in today.sets.enumerated() where set.weightIsEdited == true {
+            if let weight = set.weight, set.plan.load == .percent || (set.plan.load == .none && item.mode != .bodyweight) {
+                variants[index].fixWeight(weight, at: offset)
+            }
         }
         variants[index].rounding = item.roundingIncrement ?? variants[index].rounding
         variants[index].restSeconds = item.restSeconds
