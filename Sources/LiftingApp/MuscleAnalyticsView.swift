@@ -738,10 +738,16 @@ struct TargetRows: View {
 }
 
 extension AppStore {
+    /// Whether the library's catalog exercises are yet to take this build's muscles. A library waiting for device sync
+    /// to recover it waits for that first, so the change is made to the reconciled library, not to an older copy.
+    var musclesNeedRefining: Bool {
+        !storageBlocked && data.needsSyncRecovery != true && (data.settings.muscleRevision ?? 0) < TrainingData.currentMuscleRevision
+    }
+
     /// Gives an older library's catalog exercises this build's muscles, once (`TrainingData.refineMuscles`). A lifter's
     /// own changes stay.
     func refineMusclesOnce() {
-        guard !storageBlocked, (data.settings.muscleRevision ?? 0) < TrainingData.currentMuscleRevision else { return }
+        guard musclesNeedRefining else { return }
         perform { $0.refineMuscles() }
     }
 
