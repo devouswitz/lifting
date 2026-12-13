@@ -721,6 +721,194 @@ final class TrainingTests: XCTestCase {
         XCTAssertFalse(data.routine(copyID)!.slots[0].group.isEmpty)
     }
 
+    /// Exercises A, B and C as long as `out` has rows, linked with 90 seconds between rounds and 5 between exercises,
+    /// each resting 120, 150 or 100 on its own. A `true` is a set taken out of the rounds.
+    private func linkedDay(_ out: [[Bool]], plans: [[SetPlan]]? = nil) -> (TrainingData, Routine) {
+        let names = ["A", "B", "C"], rests = [120, 150, 100]
+        let exercises = out.indices.map { Exercise(name: names[$0]) }
+        let variants = out.indices.map { i -> Variant in
+            var sets = plans?[i] ?? out[i].map { _ in SetPlan(reps: 8, repCeiling: nil) }
+            for s in sets.indices where out[i].indices.contains(s) && out[i][s] { sets[s].setOutOfGroup(true) }
+            return Variant(exerciseID: exercises[i].id, label: "Day", workingWeight: 50, restSeconds: rests[i], sets: sets)
+        }
+        var (data, day) = oneDayLibrary(exercises, variants, group: "g")
+        for s in day.slots.indices { day.slots[s].groupRestSeconds = 90; day.slots[s].transitionSeconds = 5 }
+        data.routines = [day]
+        return (data, day)
+    }
+
+    /// Logs the set the workout offers next until none is left. Each reads as its exercise and place, then the rest
+    /// that started: "A1 120".
+    private func linkedRun(_ data: inout TrainingData) throws -> [String] {
+        var log: [String] = [], now = Date(timeIntervalSince1970: 1_000_000)
+        while let next = data.activeSession?.nextSet, log.count < 40 {
+            now += 1000
+            try data.toggleSet(exerciseID: next.exercise.id, setID: next.set.id, now: now)
+            let place = (next.exercise.sets.firstIndex { $0.id == next.set.id } ?? 0) + 1
+            log.append("\(next.exercise.name)\(place) \(data.restDeadline.map { Int($0.timeIntervalSince(now)) } ?? 0)")
+        }
+        return log
+    }
+
+    private func linkedOrder(_ out: [[Bool]], plans: [[SetPlan]]? = nil) throws -> [String] {
+        var (data, day) = linkedDay(out, plans: plans)
+        try data.start(routineID: day.id)
+        return try linkedRun(&data)
+    }
+
+    func testSupersetSetsOutOfTheRoundsRunStraightInTheExercisesOrder() throws {
+        let o = true, i = false
+        // The first two bench sets straight with the bench's rest, the last two alternating with flys.
+        XCTAssertEqual(try linkedOrder([[o, o, i, i], [i, i]]), ["A1 120", "A2 120", "A3 5", "B1 90", "A4 5", "B2 90"])
+        // Both exercises' first sets out: each exercise's straight sets, then the rounds from the first exercise.
+        XCTAssertEqual(try linkedOrder([[o, o, i, i], [o, o, i, i]]),
+                       ["A1 120", "A2 120", "B1 150", "B2 150", "A3 5", "B3 90", "A4 5", "B4 90"])
+        // The last sets out come after the rounds, after the round's rest.
+        XCTAssertEqual(try linkedOrder([[i, i, o, o], [i, i]]), ["A1 5", "B1 90", "A2 5", "B2 90", "A3 120", "A4 120"])
+        // A partner's last sets out wait for the longer exercise to carry on alone.
+        XCTAssertEqual(try linkedOrder([[i, i, i, i], [i, i, o, o]]),
+                       ["A1 5", "B1 90", "A2 5", "B2 90", "A3 90", "A4 90", "B3 150", "B4 150"])
+        // One in the middle sits between the rounds either side of it.
+        XCTAssertEqual(try linkedOrder([[i, o, i], [i, i]]), ["A1 5", "B1 90", "A2 120", "A3 5", "B2 90"])
+        // A partner's first set out comes when the round reaches it, and the round goes on with its next set.
+        XCTAssertEqual(try linkedOrder([[i, i, i], [o, i, i]]), ["A1 5", "B1 150", "B2 90", "A2 5", "B3 90", "A3 90"])
+        // Every set of one exercise out: it is done on its own, before or after the other's sets as it comes.
+        XCTAssertEqual(try linkedOrder([[o, o, o], [i, i, i]]), ["A1 120", "A2 120", "A3 120", "B1 90", "B2 90", "B3 90"])
+        XCTAssertEqual(try linkedOrder([[i, i, i], [o, o, o]]), ["A1 90", "A2 90", "A3 90", "B1 150", "B2 150", "B3 150"])
+        // With none out, the rounds are as before.
+        XCTAssertEqual(try linkedOrder([[i, i], [i, i]]), ["A1 5", "B1 90", "A2 5", "B2 90"])
+    }
+
+    func testCircuitSetsOutOfTheRoundsRunStraightBetweenRounds() throws {
+        let o = true, i = false
+        // The middle exercise's second set falls between the first and second rounds.
+        XCTAssertEqual(try linkedOrder([[i, i, i], [i, o, i], [i, i, i]]),
+                       ["A1 5", "B1 5", "C1 90", "B2 150", "A2 5", "B3 5", "C2 90", "A3 5", "C3 90"])
+        // The first exercise's first set before the first round.
+        XCTAssertEqual(try linkedOrder([[o, i, i], [i, i], [i, i]]), ["A1 120", "A2 5", "B1 5", "C1 90", "A3 5", "B2 5", "C2 90"])
+        // The last exercise's last set after the last round.
+        XCTAssertEqual(try linkedOrder([[i, i], [i, i], [i, o]]), ["A1 5", "B1 5", "C1 90", "A2 5", "B2 90", "C2 100"])
+        // Every set of the middle exercise out: the rounds pass over it, and its sets follow them.
+        XCTAssertEqual(try linkedOrder([[i, i], [o, o], [i, i]]), ["A1 5", "C1 90", "A2 5", "C2 90", "B1 150", "B2 150"])
+    }
+
+    func testSetsOutOfASupersetKeepTheirRestsSkipsAndUnevenCounts() throws {
+        let o = true, i = false
+        // A set's own rest runs after it; a miss takes the longer rest as it would unlinked, and starts no transition.
+        var own = [SetPlan(reps: 8, repCeiling: nil, restSeconds: 200), SetPlan(reps: 8, repCeiling: nil)]
+        XCTAssertEqual(try linkedOrder([[o, i], [i]], plans: [own, [SetPlan(reps: 8, repCeiling: nil)]]), ["A1 200", "A2 5", "B1 90"])
+        own[0].restSeconds = nil
+        var (data, day) = linkedDay([[o, i], [i]], plans: [own, [SetPlan(reps: 8, repCeiling: nil)]])
+        data.settings.failRest = 240
+        try data.start(routineID: day.id)
+        let a = data.activeSession!.exercises[0], now = Date(timeIntervalSince1970: 1_000_000)
+        data.activeSession!.exercises[0].sets[0].reps = 6
+        try data.toggleSet(exerciseID: a.id, setID: a.sets[0].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(240))
+        XCTAssertEqual(data.activeSession?.nextSet?.set.id, a.sets[1].id)
+        // Correcting the miss brings back the exercise's rest, not the round's.
+        try data.setLoggedReps(8, exerciseID: a.id, setID: a.sets[0].id, now: now.addingTimeInterval(1))
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(120))
+
+        // A skipped set out is passed over; the rounds start with the exercise's next set.
+        (data, day) = linkedDay([[o, o, i, i], [i, i]])
+        try data.start(routineID: day.id)
+        let first = data.activeSession!.exercises[0]
+        data.skipSessionSet(exerciseID: first.id, setID: first.sets[1].id)
+        XCTAssertEqual(try linkedRun(&data), ["A1 120", "A3 5", "B1 90", "A4 5", "B2 90"])
+        // A skipped set in the rounds leaves the set out after it with no round to wait for: it follows the rounds.
+        (data, day) = linkedDay([[i, i, i], [i, o, i]])
+        try data.start(routineID: day.id)
+        let partner = data.activeSession!.exercises[1]
+        data.skipSessionSet(exerciseID: partner.id, setID: partner.sets[2].id)
+        XCTAssertEqual(try linkedRun(&data), ["A1 5", "B1 90", "A2 90", "A3 90", "B2 150"])
+        // Uneven counts: the longer exercise carries on alone after the partner's rounds, its sets out included.
+        XCTAssertEqual(try linkedOrder([[i, i, o], [i]]), ["A1 5", "B1 90", "A2 90", "A3 120"])
+        // Warm-ups still come first for both, and are never out.
+        let warm = SetPlan(kind: .warmup, load: .percent, reps: 5, repCeiling: nil)
+        (data, day) = linkedDay([[i, o, i], [i, i]], plans: [[warm, SetPlan(reps: 8, repCeiling: nil), SetPlan(reps: 8, repCeiling: nil)], [warm, SetPlan(reps: 8, repCeiling: nil)]])
+        try data.start(routineID: day.id)
+        XCTAssertEqual(try linkedRun(&data), ["A1 60", "B1 60", "A2 120", "A3 5", "B2 90"])
+    }
+
+    func testDropAndMyoChainsGoWithTheSetBeforeThem() throws {
+        let o = true, i = false, work = SetPlan(reps: 8, repCeiling: nil)
+        let drop = SetPlan(kind: .drop, load: .percent, percent: 80, reps: 8, repCeiling: nil)
+        // A drop after a set out runs straight on with no rest; the exercise's rest follows the chain.
+        XCTAssertEqual(try linkedOrder([[o, i, i], [i, i]], plans: [[work, drop, work], [work, work]]),
+                       ["A1 0", "A2 120", "A3 5", "B1 90", "B2 90"])
+        // A drop after a set in the rounds stays in them, and a set out after it waits for the rounds to end.
+        XCTAssertEqual(try linkedOrder([[i, i, o], [i, i]], plans: [[work, drop, work], [work, work]]),
+                       ["A1 0", "A2 5", "B1 90", "B2 90", "A3 120"])
+        // A MYO activation out takes its mini-sets with it, at the MYO rest, then the exercise's rest.
+        XCTAssertEqual(try linkedOrder([[o, i, i], [i]], plans: [SetTechniques.myo(activationReps: 12, miniReps: 4, miniSets: 2, rest: 20), [work]]),
+                       ["A1 20", "A2 20", "A3 120", "B1 90"])
+        // Drops, mini-sets and warm-ups cannot leave; a set that becomes one goes back in the rounds.
+        var (data, day) = linkedDay([[i, i], [i]], plans: [[SetPlan(kind: .warmup, load: .percent, reps: 5, repCeiling: nil), work], [work]])
+        try data.start(routineID: day.id)
+        let a = data.activeSession!.exercises[0]
+        XCTAssertThrowsError(try data.setSessionSetOutOfGroup(true, exerciseID: a.id, setID: a.sets[0].id))
+        try data.setSessionSetOutOfGroup(true, exerciseID: a.id, setID: a.sets[1].id)
+        var plan = data.activeSession!.exercises[0].sets[1].plan
+        XCTAssertTrue(plan.isOutOfGroup)
+        plan.changeType(to: .drop)
+        XCTAssertNil(plan.outOfGroup)
+        var free = SetPlan(kind: .myoMini); free.setOutOfGroup(true)
+        XCTAssertNil(free.outOfGroup)
+        // An exercise that is not linked has no rounds to leave.
+        (data, day) = oneDayLibrary([Exercise(name: "Solo")], [Variant(exerciseID: UUID(), label: "Day")])
+        data.variants[0].exerciseID = data.exercises[0].id
+        try data.start(routineID: day.id)
+        let solo = data.activeSession!.exercises[0]
+        XCTAssertThrowsError(try data.setSessionSetOutOfGroup(true, exerciseID: solo.id, setID: solo.sets[0].id))
+    }
+
+    func testASetOutOfASupersetSavesToTheDayAndSurvivesUndoBackupsSyncAndCSV() throws {
+        var (data, day) = linkedDay([[false, false], [false, false]])
+        try data.start(routineID: day.id)
+        let a = data.activeSession!.exercises[0], before = data.activeSession!
+        try data.setSessionSetOutOfGroup(true, exerciseID: a.id, setID: a.sets[0].id)
+        let after = data.activeSession!
+        XCTAssertTrue(after.exercises[0].sets[0].plan.isOutOfGroup)
+        let reopened = try LocalRepository.decode(LocalRepository.encode(data)).activeSession
+        XCTAssertEqual(reopened?.exercises.map { $0.sets.map(\.plan) }, after.exercises.map { $0.sets.map(\.plan) })
+        // Undo puts it back in the rounds.
+        data.undoSessionChange(from: before, to: after)
+        XCTAssertNil(data.activeSession!.exercises[0].sets[0].plan.outOfGroup)
+        try data.setSessionSetOutOfGroup(true, exerciseID: a.id, setID: a.sets[0].id)
+        // Save to Plan carries it to the day, and the next workout starts with it out.
+        try data.saveSessionPlan(a.id)
+        XCTAssertEqual(data.variant(a.variantID)?.sets.map(\.outOfGroup), [true, nil])
+        try data.setSessionSetOutOfGroup(false, exerciseID: a.id, setID: a.sets[0].id)
+        XCTAssertNil(data.activeSession!.exercises[0].sets[0].plan.outOfGroup)
+        try data.setSessionSetOutOfGroup(true, exerciseID: a.id, setID: a.sets[0].id)
+        XCTAssertEqual(try linkedRun(&data), ["A1 120", "A2 5", "B1 90", "B2 90"])
+        try data.finish(now: Date(timeIntervalSince1970: 2_000_000))
+        try data.start(routineID: day.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.outOfGroup), [true, nil])
+        data.activeSession = nil
+
+        // Backups, sync, the day CSV and the history CSV keep it.
+        let backup = try LocalRepository.decode(LocalRepository.encode(data))
+        XCTAssertEqual(backup.variant(a.variantID)?.sets.map(\.outOfGroup), [true, nil])
+        var sync = DeviceSyncState(); try sync.capture(data)
+        var receiver = DeviceSyncState()
+        let synced = try receiver.merge([try DeviceSyncState.decode(sync.encoded())], into: TrainingData())
+        XCTAssertEqual(synced.variant(a.variantID)?.sets.map(\.outOfGroup), [true, nil])
+        let shared = try RoutineCSV.decode(RoutineCSV.export(data, dayID: day.id)).content
+        XCTAssertEqual(shared.variant(a.variantID)?.sets.map(\.outOfGroup), [true, nil])
+        let logged = data.sessions.flatMap(\.exercises).flatMap(\.sets).filter { $0.completedAt != nil }
+        let history = try HistoryCSV.decode(HistoryCSV.export(data)).content
+        let read = Dictionary(uniqueKeysWithValues: history.sessions.flatMap(\.exercises).flatMap(\.sets).map { ($0.id, $0.plan.outOfGroup) })
+        XCTAssertEqual(logged.filter { $0.plan.outOfGroup == true }.count, 1)
+        for set in logged { XCTAssertEqual(read[set.id] ?? nil, set.plan.outOfGroup) }
+
+        // Files from earlier builds have no field and read as in the rounds.
+        let plain = try JSONEncoder().encode(SetPlan())
+        XCTAssertFalse(String(decoding: plain, as: UTF8.self).contains("outOfGroup"))
+        XCTAssertNil(try JSONDecoder().decode(SetPlan.self, from: plain).outOfGroup)
+    }
+
     func testMuscleAnalyticsUsesCompletedSnapshotsAndNoInventedVolume() throws {
         var data = TrainingData.starter(); let day = data.dayTemplates[0]
         let exerciseID = data.variant(day.slots[0].variantID)!.exerciseID
