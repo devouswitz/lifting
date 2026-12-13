@@ -165,7 +165,7 @@ public enum ExerciseCatalog {
         bodyweight("Handstand push-up", "Front Delts", ["Triceps"]),
 
         // Back
-        lift("Dumbbell row", "Dumbbell", "Lats", ["Upper Back", "Biceps"], also: "one-arm row"),
+        lift("Dumbbell row", "Dumbbell", "Upper Back", ["Lats", "Biceps"], also: "one-arm row"),
         lift("Machine row", "Machine", "Upper Back", ["Lats", "Biceps"], also: "seated row"),
         lift("T-bar row", "Barbell", "Upper Back", ["Lats", "Biceps"]),
         lift("Pendlay row", "Barbell", "Upper Back", ["Lats", "Biceps"]),
