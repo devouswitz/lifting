@@ -1084,7 +1084,10 @@ final class CoreFlowTests: XCTestCase {
         expectGone("number.value")
         // Set 2 is in the round, which moves on to the overhead press.
         expect("Collapse Overhead press")
-        tap("Expand Bench press")
+        // The overhead press scrolls to the top, which takes the bench press's name under the top bar.
+        let bench = element("Expand Bench press")
+        for _ in 0..<4 where bench.frame.minY < 120 { app.swipeDown() }
+        bench.tap()
         expect("Working set 1, Reps, 8")
         expect("Working set 2, Reps, 9")
     }
