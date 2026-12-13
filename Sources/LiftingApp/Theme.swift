@@ -288,6 +288,8 @@ struct CapsuleProgress: View {
 struct SetBadge: View {
     let text: String
     let plan: SetPlan
+    /// Out of its exercise's superset or circuit: the purple link of a linked exercise, struck through, at the corner.
+    var out = false
     @Environment(\.palette) var palette
     var body: some View {
         let plain = plan.kind == .working && plan.customTypeID == nil
@@ -296,6 +298,21 @@ struct SetBadge: View {
             .foregroundStyle(plain ? Color.primary : color)
             .frame(minWidth: 26, minHeight: 22).padding(.horizontal, plain ? 0 : 3)
             .background(plain ? Color.clear : color.opacity(palette.dark ? 0.2 : 0.13), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                if out {
+                    Image(systemName: "link").font(.system(size: 9, weight: .bold)).foregroundStyle(palette.technique)
+                        .overlay {
+                            // The strike, with a gap of the card's color either side so it reads over the link.
+                            ZStack {
+                                Capsule().fill(palette.card).frame(width: 3.5, height: 14)
+                                Capsule().fill(palette.technique).frame(width: 1.5, height: 14)
+                            }.rotationEffect(.degrees(-45))
+                        }
+                        .padding(2).background(palette.card, in: Circle()).offset(x: 7, y: -7)
+                        .transition(.scale.combined(with: .opacity)).accessibilityHidden(true)
+                }
+            }
+            .animation(.snappy, value: out)
     }
 }
 

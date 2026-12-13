@@ -387,6 +387,15 @@ final class AppStore: ObservableObject {
         let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
         withAnimation(.snappy) { _ = undoable("Restored set \(label)", feel: .light) { $0.restoreSessionSet(exerciseID: exerciseID, setID: setID) } }
     }
+    /// Takes a set of a superset or circuit out of the rounds, to be done on its own with its exercise's rest, or puts
+    /// it back in them; the undo pill reverses it.
+    func setOutOfGroup(_ out: Bool, _ exerciseID: UUID, _ setID: UUID) {
+        guard let session = data.activeSession, let title = session.linkTitle(for: exerciseID),
+              let item = session.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
+        let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
+        let text = "Set \(label) \(out ? "left" : "joined") the \(title.lowercased())"
+        withAnimation(.snappy) { _ = undoable(text, feel: .light) { try $0.setSessionSetOutOfGroup(out, exerciseID: exerciseID, setID: setID) } }
+    }
     /// Opens an exercise that has a set to do again after an undo, when no card is open: finishing it had closed it.
     private func reopen(_ exerciseID: UUID) {
         guard let session = data.activeSession, let item = session.exercises.first(where: { $0.id == exerciseID }),

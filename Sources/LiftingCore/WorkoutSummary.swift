@@ -73,7 +73,7 @@ public extension Session {
     var nextSet: NextSet? {
         func pending(_ item: SessionExercise) -> Bool { item.sets.contains(where: \.isPending) }
         guard let item = exercises.first(where: { $0.collapsed == false && pending($0) }) ?? exercises.first(where: pending) else { return nil }
-        guard let index = item.pendingIndexAfterLastLog ?? item.sets.firstIndex(where: \.isPending) else { return nil }
+        guard let index = item.nextPendingIndex else { return nil }
         let warmup = item.sets[index].plan.kind == .warmup
         let alike = item.sets.indices.filter { (item.sets[$0].plan.kind == .warmup) == warmup && !item.sets[$0].isSkipped }
         return NextSet(exercise: item, set: item.sets[index], number: (alike.firstIndex(of: index) ?? 0) + 1, count: alike.count)

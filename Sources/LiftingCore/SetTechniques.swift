@@ -88,10 +88,12 @@ public struct TechniqueDefaults: Codable, Equatable, Sendable {
                 let from = previous.flatMap { $0.isReduction ? $0.percent : nil } ?? 100
                 set.load = .percent; set.percent = from * (1 - dropPercent / 100)
             }
-            set.restSeconds = nil
+            set.restSeconds = nil; set.outOfGroup = nil
             return (set, [])
         }
         set.kind = continuing ? .myoMini : .myoActivation
+        // A mini-set goes with its activation; an activation keeps the set's place in or out of a superset.
+        if continuing { set.outOfGroup = nil }
         if set.load == .percent { set.load = .working }
         // A mini-set that ends the cluster takes the exercise's rest after it, as a cluster's last mini-set does.
         set.restSeconds = continuing && !followedByMini ? nil : myoRest

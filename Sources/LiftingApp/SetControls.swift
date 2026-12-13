@@ -104,6 +104,9 @@ struct SetTypeButton<Label: View>: View {
     var delete: (() -> Void)? = nil
     /// The set as VoiceOver names it, "Working, set 2"; the type alone when not given.
     var spokenName: String? = nil
+    /// In a superset or circuit, a set that can leave it: "Superset" or "Circuit", whether the set is out, and the
+    /// action that takes it out or puts it back. Listed before Duplicate Set.
+    var group: (title: String, out: Bool, toggle: () -> Void)? = nil
     var reorder: (id: UUID, reordering: Reordering, enabled: Bool)? = nil
     @ViewBuilder let label: () -> Label
     @State private var choosing = false
@@ -124,12 +127,22 @@ struct SetTypeButton<Label: View>: View {
                     }
                 }
                 Button("Set Details", action: details)
+                if let group {
+                    Button(group.out ? "Join \(group.title)" : "Leave \(group.title)", action: group.toggle)
+                        .accessibilityIdentifier(group.out ? "set.joinGroup" : "set.leaveGroup")
+                }
                 if let duplicate { Button("Duplicate Set", action: duplicate) }
                 if let delete { Button("Delete Set", role: .destructive, action: delete) }
                 Button("Cancel", role: .cancel) {}
             }
             .accessibilityLabel("\(spokenName ?? plan.kind.title), change set type")
-            .accessibilityValue(plan.load == .percent ? "\(number(plan.percent))% of working weight" : "")
+            .accessibilityValue(spokenValue)
+    }
+    /// The percentage of a percentage load, and "Out of superset" for a set out of the rounds.
+    private var spokenValue: String {
+        let percent = plan.load == .percent ? "\(number(plan.percent))% of working weight" : nil
+        let out = group.flatMap { $0.out ? "Out of \($0.title.lowercased())" : nil }
+        return [percent, out].compactMap { $0 }.joined(separator: ", ")
     }
     @ViewBuilder private var badge: some View {
         let face = label().dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44).contentShape(Rectangle())
