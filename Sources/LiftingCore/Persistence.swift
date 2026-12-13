@@ -3,6 +3,9 @@ import Foundation
 public struct LoadResult {
     public var data: TrainingData
     public var recoveredBackup: Bool
+    /// True when the file's library was waiting for a sync recovery that this load ended because device sync is off,
+    /// so the library differs from the file until it is saved.
+    public var endedSyncRecovery = false
 }
 
 public struct LocalRepository {
@@ -31,10 +34,12 @@ public struct LocalRepository {
     /// still waiting from an earlier launch goes on waiting. With it off nothing waits, so turning sync on later
     /// captures the library like any other.
     private static func loaded(_ library: TrainingData, recovered: Bool, deviceSync: Bool) -> LoadResult {
-        var data = library
-        if !deviceSync { data.clearSyncRecovery() }
-        else if recovered || data.needsSyncRecovery == true { data.markForSyncRecovery() }
-        return LoadResult(data: data, recoveredBackup: recovered)
+        var result = LoadResult(data: library, recoveredBackup: recovered)
+        if !deviceSync {
+            result.endedSyncRecovery = library.needsSyncRecovery != nil || library.syncRecoveryBaseline != nil
+            result.data.clearSyncRecovery()
+        } else if recovered || library.needsSyncRecovery == true { result.data.markForSyncRecovery() }
+        return result
     }
     private func recovered(_ backup: TrainingData, deviceSync: Bool) -> LoadResult {
         Self.loaded(backup, recovered: true, deviceSync: deviceSync)

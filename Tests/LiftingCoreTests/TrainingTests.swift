@@ -9657,12 +9657,18 @@ extension TrainingTests {
         XCTAssertEqual(merged.activeProgram?.nextDayIndex, phone.activeProgram?.nextDayIndex)
         XCTAssertEqual(merged.sessions.map(\.id), phone.sessions.map(\.id))
         // A library an earlier build left waiting, with no baseline, takes one when it loads with device sync on and
-        // stops waiting when it loads with device sync off.
+        // stops waiting when it loads with device sync off, which tells the app to save it so.
         var waiting = phone
         waiting.needsSyncRecovery = true
         try repo.save(waiting)
-        XCTAssertNotNil(try XCTUnwrap(LocalRepository(url: repo.url).load()).data.syncRecoveryBaseline)
-        XCTAssertEqual(try XCTUnwrap(LocalRepository(url: repo.url).load(deviceSync: false)).data, phone)
+        let resumed = try XCTUnwrap(LocalRepository(url: repo.url).load())
+        XCTAssertNotNil(resumed.data.syncRecoveryBaseline)
+        XCTAssertFalse(resumed.endedSyncRecovery)
+        let ended = try XCTUnwrap(LocalRepository(url: repo.url).load(deviceSync: false))
+        XCTAssertEqual(ended.data, phone)
+        XCTAssertTrue(ended.endedSyncRecovery)
+        try repo.save(ended.data)
+        XCTAssertNil(try XCTUnwrap(LocalRepository(url: repo.url).load()).data.needsSyncRecovery)
         // Still waiting, its trained plans and rotation win over another device's untouched starter copies too.
         waiting.markForSyncRecovery()
         var other = DeviceSyncState()

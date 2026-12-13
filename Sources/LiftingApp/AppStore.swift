@@ -124,6 +124,11 @@ final class AppStore: ObservableObject {
             // With device sync on, a starter library opened for a missing one waits for the next pull to take back what
             // this device synced. Even without local revisions, the saved device ID can resume a published replica.
             if loaded == nil, deviceSync { data.markForSyncRecovery() }
+            // A library left waiting while device sync is off is saved without the wait, so a relaunch after sync is
+            // turned on finds nothing waiting.
+            if loaded?.endedSyncRecovery == true {
+                saver?.schedule(data) { [weak self] error in Task { @MainActor in self?.error = "Could not save. \(error.localizedDescription)" } }
+            }
             if loaded?.recoveredBackup == true { error = "Recovered the previous local save. Export a backup now." }
         } catch {
             data = TrainingData(); storageBlocked = true; self.error = error.localizedDescription
