@@ -2,6 +2,17 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Review of the December 12 pass, and build 43 for Spencer only (December 13, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`. Spencer asked for a review of the December 12 pass, which another coding agent made (`6ccbb30` plus uncommitted work, committed as `fc6064d`), then for its genuine fixes to ship and the rest to go.
+
+- Six reviewers read the change by area against Build 42, and a second reader tried to refute each serious finding. The full record is `~/setform/reviews/astra-review-2026-12-13.md`.
+- Kept: the save queue (a failed write is kept and retried, and Finish, Discard, Delete, import and Restore publish only after the write), the restore and delete fixes, the undo pill fix, the keypad and gesture rework, swap and Save to Plan fixes, import and export fixes, the app test target and the `--stress` check.
+- Undone: the app-wide color change (Build 42's colors are back), the chart ids that made Progress charts cross-fade, Previous limited to the day's own plan (Build 42's fallback to the exercise's last sets is back), and drops worked from a back-off set (a drop is again a percentage of the working set).
+- Fixed in the kept work: edits made after a library recovered from `.previous` now survive the first sync pull (a baseline of the recovered records tells them apart); the recovery flag is set only while device sync is on and clears when it is turned off; the automatic backup is still written while a recovery pull fails; Save to Plan after swapping away and back keeps the day's plan; Progress keeps an exercise's earlier workouts after its type changes; a Strong or Hevy re-import keeps a catalog lift on its exercise.
+- `./scripts/check.sh`: 419 core tests passed. `swift test`: 419 core and 17 app tests passed. The full UI suite passed, 93 of 93, on the iPhone 17 simulator. Typecheck against the iOS simulator SDK was clean.
+- The December 12 entry below was written by that agent. Its test counts match the code, and 1,000 stress seeds from 668500 passed in review. Its other figures (the sequence, locale, save and library counts, and the runs on four devices) rely on harnesses and fixtures that are not in the repository and were not reproduced.
+
 ## Prelaunch workout and touch checks (December 12, 2026)
 
 Local changes on `claude/gestures` after `6ccbb30`. The shipping minimum stays iOS 18. No archive was uploaded.
