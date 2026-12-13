@@ -7,7 +7,7 @@ public struct MuscleSummary: Identifiable, Equatable, Sendable {
     public var directSets: Double = 0
     public var secondarySets: Double = 0
     public var volume: Double = 0
-    public var reps: Int = 0
+    public var reps: Double = 0
     public var sessions: Set<UUID> = []
     public func setCount(includeSecondary: Bool) -> Double { directSets + (includeSecondary ? secondarySets * 0.5 : 0) }
 }
@@ -230,7 +230,7 @@ public struct MuscleCredit: Equatable, Sendable {
     public var secondary: [String]
     /// Completed, not warm-up, as `Settings.clusterSets` counts them.
     public var sets: Double
-    public var reps: Int
+    public var reps: Double
     /// Known loads only.
     public var volume: Double
 }
@@ -454,11 +454,11 @@ public extension TrainingData {
                 // A bodyweight lift logged before any weigh-in is weighed at the first one, as the body weight ratio is,
                 // so its volume does not start from nothing at the first weigh-in.
                 let body = item.mode == .bodyweight ? ratioBodyWeight(session) : session.bodyWeight
-                let volume = sets.reduce(0.0) { $0 + (item.load(of: $1, bodyWeight: body) ?? 0) * Double($1.reps ?? 0) }
+                let volume = sets.reduce(0.0) { $0 + (item.load(of: $1, bodyWeight: body) ?? 0) * ($1.repCount ?? 0) }
                 // Counted from the whole plan, so a skipped top set still ends the cluster before it.
                 let counted = item.sets.filter { $0.plan.kind != .warmup }.countedSets(settings.clusterSets ?? .each)
                 credits.append(MuscleCredit(date: session.startedAt, sessionID: session.id, exerciseID: item.exerciseID, primary: muscles.primary,
-                                            secondary: muscles.secondary, sets: counted, reps: sets.compactMap(\.reps).reduce(0, +), volume: volume))
+                                            secondary: muscles.secondary, sets: counted, reps: sets.compactMap(\.repCount).reduce(0, +), volume: volume))
             }
         }
         return credits

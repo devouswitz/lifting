@@ -5,7 +5,7 @@ public struct TopSet: Equatable, Sendable {
     public var sessionID: UUID
     public var date: Date
     public var weight: Double
-    public var reps: Int
+    public var reps: Double
 }
 
 /// The heaviest weight lifted for at least `reps` reps, and the workout it was lifted in.
@@ -137,12 +137,12 @@ public extension TrainingData {
         let sets = sessions.filter { $0.skipped != true }.flatMap { session in
             session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }.flatMap(\.sets)
                 .filter { $0.plan.kind != .drop && $0.plan.kind != .myoMini }
-                .compactMap { set -> (weight: Double, reps: Int, date: Date, sessionID: UUID)? in
+                .compactMap { set -> (weight: Double, reps: Double, date: Date, sessionID: UUID)? in
                     set.lifted.map { ($0.weight, $0.reps, session.startedAt, session.id) }
                 }
         }
         let records = counts.compactMap { count in
-            sets.filter { $0.reps >= count }
+            sets.filter { $0.reps >= Double(count) }
                 .max { sameWeight($0.weight, $1.weight) ? $0.date > $1.date : $0.weight < $1.weight }
                 .map { RepRecord(reps: count, weight: $0.weight, date: $0.date, sessionID: $0.sessionID) }
         }

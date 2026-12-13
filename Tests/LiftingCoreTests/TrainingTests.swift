@@ -208,6 +208,21 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(NumericEntry(value: 190, maximum: 1000, integer: false).text, "190")
     }
 
+    func testRepCountKeypadTakesTwoDecimalPlacesAndRepTargetsStayWhole() {
+        var reps = NumericEntry(value: nil, maximum: 10000, integer: false, decimals: 2)
+        for key in ["8", ".", "5"] { reps.insert(key) }
+        XCTAssertEqual(reps.value, 8.5)
+        reps.insert("2"); reps.insert("5")
+        XCTAssertEqual(reps.text, "8.52")
+        reps.adjust(by: 1)
+        XCTAssertEqual(reps.text, "9.52")
+        reps.insert("8,5")
+        XCTAssertEqual(reps.value, 8.5)
+        var target = NumericEntry(value: nil, maximum: 10000, integer: true)
+        for key in ["8", ".", "5"] { target.insert(key) }
+        XCTAssertEqual(target.value, 85)
+    }
+
     func testCategoryChoicesReuseSpellingAndKeepCustomAndImportedLabels() throws {
         var exercise = Exercise(name: "Custom", muscle: "  chest ", equipment: "  BELT   SQUAT  ")
         exercise.secondaryMuscles = ["Biceps", "Rotator Cuff"]
@@ -1225,6 +1240,49 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(sets[0].reps, 13)
         XCTAssertNil(sets[1].reps)
         XCTAssertEqual(sets.map { $0.plan.repTarget }, ["12-15", "12-15"])
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testAPartRepCarriesThroughSwapFillUndoAndHistoryCopies() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
+        data.variants[v].sets = [SetPlan(reps: 8, repCeiling: nil), SetPlan(reps: 6, repCeiling: 10)]
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0], first = item.sets[0].id, second = item.sets[1].id
+        func set(_ id: UUID) -> LoggedSet { data.activeSession!.exercises[0].sets.first { $0.id == id }! }
+        try data.setLoggedReps(8.5, exerciseID: item.id, setID: first)
+        XCTAssertEqual(set(first).repCount, 8.5); XCTAssertEqual(set(first).reps, 8)
+        // A copy starts at its target, with nothing of the count it was copied from.
+        let copy = try data.duplicateSessionSet(exerciseID: item.id, setID: first)
+        XCTAssertEqual(set(copy).repCount, 8)
+        data.removeSessionSet(exerciseID: item.id, setID: copy)
+        // Undo puts back the part rep while a later edit elsewhere stays.
+        let before = data.activeSession!
+        try data.setLoggedReps(9.25, exerciseID: item.id, setID: first)
+        let after = data.activeSession!
+        try data.setLoggedWeight(70, exerciseID: item.id, setID: second)
+        data.undoSessionChange(from: before, to: after)
+        XCTAssertEqual(set(first).repCount, 8.5); XCTAssertEqual(set(second).weight, 70)
+        // Previous fills, and checking a range set fills, with the exact count.
+        var previous = set(second)
+        previous.repCount = 7.5; previous.weight = 80; previous.completedAt = Date()
+        XCTAssertEqual(set(second).filledReps(previous: previous), 7.5)
+        try data.toggleSet(exerciseID: item.id, setID: second, previous: previous)
+        XCTAssertEqual(set(second).repCount, 7.5)
+        try data.toggleSet(exerciseID: item.id, setID: second)
+        try data.fillSessionSet(exerciseID: item.id, setID: second, from: previous)
+        XCTAssertEqual(set(second).repCount, 7.5)
+        // A swap keeps both counts.
+        try data.substitute(sessionExerciseID: item.id, with: data.exercises.first { $0.name == "Incline dumbbell press" }!.id, future: false)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.repCount), [8.5, 7.5])
+        // A set added in History copies the last one done, part rep included.
+        let swapped = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: swapped.id, setID: swapped.sets[0].id)
+        try data.finish()
+        var session = data.sessions.last!
+        let added = try XCTUnwrap(session.addSet(to: swapped.id))
+        XCTAssertEqual(session.exercises.first { $0.id == swapped.id }?.sets.first { $0.id == added }?.repCount, 8.5)
         XCTAssertNoThrow(try data.validated())
     }
 
@@ -2433,6 +2491,58 @@ final class TrainingTests: XCTestCase {
             try data.toggleSet(exerciseID: item.id, setID: set.id, previous: previous)
             XCTAssertNil(data.activeSession!.exercises[0].sets[index].reps)
         }
+    }
+
+    /// A logged set as Build 44 decodes it: reps are whole.
+    private struct Build44Set: Decodable { var reps: Int? }
+    private struct Build44Exercise: Decodable { var sets: [Build44Set] }
+    private struct Build44Session: Decodable { var exercises: [Build44Exercise] }
+    private struct Build44Library: Decodable { var activeSession: Build44Session?; var sessions: [Build44Session] }
+
+    func testAPartRepSavesAndSyncsAndEarlierBuildsReadItsWholePart() throws {
+        let lift = Exercise(name: "Row")
+        let plan = Variant(exerciseID: lift.id, label: "Day", workingWeight: 60, sets: [SetPlan(reps: 8, repCeiling: 10), SetPlan(reps: 8, repCeiling: 10)])
+        var (data, day) = oneDayLibrary([lift], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.setLoggedReps(8.5, exerciseID: item.id, setID: item.sets[0].id)
+        try data.setLoggedReps(9, exerciseID: item.id, setID: item.sets[1].id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.repCount), [8.5, 9])
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.reps), [8, 9])
+        // The file keeps the whole part where earlier builds read it; a whole count is stored as before.
+        let bytes = try LocalRepository.encode(data)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        let stored = try XCTUnwrap(((json["activeSession"] as? [String: Any])?["exercises"] as? [[String: Any]])?.first?["sets"] as? [[String: Any]])
+        XCTAssertEqual(stored[0]["reps"] as? Int, 8); XCTAssertEqual(stored[0]["exactReps"] as? Double, 8.5)
+        XCTAssertEqual(stored[1]["reps"] as? Int, 9); XCTAssertNil(stored[1]["exactReps"])
+        XCTAssertEqual(try LocalRepository.decode(bytes).activeSession!.exercises[0].sets.map(\.repCount), [8.5, 9])
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .millisecondsSince1970
+        XCTAssertEqual(try decoder.decode(Build44Library.self, from: bytes).activeSession?.exercises[0].sets.map(\.reps), [8, 9])
+        // A fraction in "reps" itself would fail Build 44's whole decode.
+        XCTAssertThrowsError(try decoder.decode(Build44Set.self, from: Data(#"{"reps":8.5}"#.utf8)))
+
+        // Setting the whole part, as earlier code paths do, drops the fraction; a fraction that no longer matches it is ignored.
+        var set = data.activeSession!.exercises[0].sets[0]
+        set.reps = 9
+        XCTAssertEqual(set.repCount, 9)
+        set.repCount = 8.256
+        XCTAssertEqual(set.repCount, 8.26); XCTAssertEqual(set.reps, 8)
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(set)) as? [String: Any])
+        fields["reps"] = 10
+        XCTAssertEqual(try JSONDecoder().decode(LoggedSet.self, from: JSONSerialization.data(withJSONObject: fields)).repCount, 10)
+        fields["reps"] = 8; fields["exactReps"] = nil
+        XCTAssertEqual(try JSONDecoder().decode(LoggedSet.self, from: JSONSerialization.data(withJSONObject: fields)).repCount, 8)
+
+        // Sync carries the exact count, and Build 44 reads the synced workout's whole part.
+        for set in item.sets { try data.toggleSet(exerciseID: item.id, setID: set.id) }
+        try data.finish()
+        var state = DeviceSyncState()
+        try state.capture(data)
+        var receiver = DeviceSyncState()
+        let synced = try receiver.merge([state], into: TrainingData())
+        XCTAssertEqual(synced.sessions.last?.exercises[0].sets.map(\.repCount), [8.5, 9])
+        let payload = try XCTUnwrap(state.records["session/\(data.sessions.last!.id.uuidString)"]?.payload)
+        XCTAssertEqual(try decoder.decode(Build44Session.self, from: payload).exercises[0].sets.map(\.reps), [8, 9])
     }
 
     func testUndoAfterRelaunchClearsOnlyAutomaticallyFilledCounts() throws {
@@ -4522,6 +4632,44 @@ final class TrainingTests: XCTestCase {
         XCTAssertNil(estimatedMax(load: 0, reps: 5))
     }
 
+    func testPartRepsCountInVolumeEstimatesBestsAndRecords() {
+        XCTAssertEqual(estimatedMax(load: 100, reps: 8.5) ?? 0, 128.333, accuracy: 0.001)
+        XCTAssertNil(estimatedMax(load: 100, reps: 12.5))
+        func history(_ counts: [Double]) -> (TrainingData, UUID) {
+            var data = TrainingData.starter()
+            let exercise = data.exercises.first { $0.name == "Bench press" }!
+            let variant = Variant(exerciseID: exercise.id, label: "Test")
+            data.variants.append(variant)
+            for (index, count) in counts.enumerated() {
+                let date = Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 3 * 86_400)
+                var item = SessionExercise(variant: variant, exercise: exercise)
+                var set = LoggedSet(plan: SetPlan(kind: .working), variant: variant)
+                set.weight = 100; set.repCount = count; set.completedAt = date
+                item.sets = [set]
+                data.sessions.append(Session(name: "Test", startedAt: date, endedAt: date.addingTimeInterval(3600), exercises: [item]))
+            }
+            return (data, exercise.id)
+        }
+        let (data, id) = history([8, 8.5])
+        XCTAssertEqual(data.sessions[1].volume, 850)
+        let sessions = data.liftSessions(exerciseID: id)
+        XCTAssertEqual(sessions.map(\.mostReps), [8, 8.5])
+        XCTAssertEqual(sessions[1].estimatedMax ?? 0, 128.333, accuracy: 0.001)
+        XCTAssertEqual(data.points(exerciseID: id, metric: .topReps).map(\.value), [8, 8.5])
+        XCTAssertEqual(data.points(exerciseID: id, metric: .volume).map(\.value), [800, 850])
+        XCTAssertEqual(TrainingData.liftBests(sessions, mode: .bodyweight).reps?.value, 8.5)
+        XCTAssertEqual(data.repRecords(exerciseID: id).first { $0.reps == 8 }?.weight, 100)
+        let start = data.sessions[0].startedAt
+        let period = DateInterval(start: start, duration: 30 * 86_400)
+        XCTAssertEqual(HistoryPeriodStats(interval: period, sessions: data.sessions, calendar: .current, now: period.end).reps, 16.5)
+        // Past the estimate's cap, half a rep more is still a reps record.
+        let (high, highID) = history([12, 12.5])
+        let records = TrainingData.liftRecords(high.liftSessions(exerciseID: highID), exerciseID: highID, mode: .strength)
+        XCTAssertEqual(records.map(\.kind), [.reps])
+        XCTAssertEqual(records.first?.value, 12.5); XCTAssertEqual(records.first?.previous, 12)
+        XCTAssertEqual(high.records(in: high.sessions[1]).first?.reps, 12.5)
+    }
+
     func testLiftBasisFollowsTheRepsLifted() {
         func basis(_ workouts: [[(Double?, Int, SetKind)]], exercise: String = "Bench press") -> LiftBasis {
             let (data, id) = liftHistory(workouts, exercise: exercise)
@@ -5460,10 +5608,10 @@ final class TrainingTests: XCTestCase {
                 guard !sets.isEmpty else { continue }
                 let primary = name(item.muscle ?? data.exercise(item.exerciseID)?.muscle ?? "Other")
                 var entry = result[primary] ?? MuscleSummary(name: primary)
-                entry.directSets += Double(sets.count); entry.sessions.insert(session.id); entry.reps += sets.compactMap(\.reps).reduce(0, +)
+                entry.directSets += Double(sets.count); entry.sessions.insert(session.id); entry.reps += sets.compactMap(\.repCount).reduce(0, +)
                 // A bodyweight lift before any weigh-in is weighed at the first one.
                 let body = item.mode == .bodyweight ? data.ratioBodyWeight(session) : session.bodyWeight
-                entry.volume += sets.reduce(0) { $0 + (item.load(of: $1, bodyWeight: body) ?? 0) * Double($1.reps ?? 0) }
+                entry.volume += sets.reduce(0) { $0 + (item.load(of: $1, bodyWeight: body) ?? 0) * ($1.repCount ?? 0) }
                 result[primary] = entry
                 for secondary in Set((item.secondaryMuscles ?? data.exercise(item.exerciseID)?.secondaryMuscles ?? []).map(name)) where secondary != primary {
                     var other = result[secondary] ?? MuscleSummary(name: secondary)
@@ -7101,6 +7249,31 @@ extension TrainingTests {
         table = table.map { row in var copy = row; copy.remove(at: column); return copy }
         let legacy = try HistoryCSV.decode(CSVCodec.render(table)).content.sessions[0].exercises.first { $0.id == item.id }!.sets
         XCTAssertEqual(legacy.compactMap(\.plan.repTarget), ["5", "8-10"])
+    }
+
+    func testCSVExportAndImportsKeepPartReps() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        try data.start(routineID: data.dayTemplates[0].id, now: start)
+        let item = data.activeSession!.exercises[1]
+        try data.setLoggedReps(8.5, exerciseID: item.id, setID: item.sets[0].id)
+        try data.setLoggedReps(10, exerciseID: item.id, setID: item.sets[1].id)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(60))
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: start.addingTimeInterval(120))
+        try data.finish(now: start.addingTimeInterval(1800))
+        let bytes = HistoryCSV.export(data), table = try CSVCodec.parse(bytes)
+        let column = try XCTUnwrap(table[0].firstIndex(of: "reps"))
+        XCTAssertEqual(table.dropFirst().map { $0[column] }, ["8.5", "10"])
+        let sets = try HistoryCSV.decode(bytes).content.sessions[0].exercises.first { $0.id == item.id }!.sets
+        XCTAssertEqual(sets.map(\.repCount), [8.5, 10])
+        XCTAssertEqual(sets.map(\.plan.repTarget), item.sets.prefix(2).map(\.plan.repTarget))
+        // Another app's file keeps a part rep; a range's minimum stays whole.
+        let hevy = try externalImport([["title", "start_time", "exercise_title", "weight_kg", "reps"],
+            ["Upper", "2026-10-18T10:00:00Z", "Bench Press (Barbell)", "60", "8.5"],
+            ["Upper", "2026-10-18T10:00:00Z", "Bench Press (Barbell)", "60", "8"]])
+        XCTAssertEqual(hevy.content.sessions[0].exercises[0].sets.map(\.repCount), [8.5, 8])
+        XCTAssertTrue(failure { try externalImport([["title", "start_time", "exercise_title", "weight_kg", "rep_min", "rep_max"],
+            ["Upper", "2026-10-18T10:00:00Z", "Bench Press (Barbell)", "60", "8.5", "10"]]) }.hasPrefix("Reps must be whole numbers"))
     }
 
     func testDayCSVKeepsAnExerciseThatHasNoSets() throws {

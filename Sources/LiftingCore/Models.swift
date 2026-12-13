@@ -240,7 +240,27 @@ public struct LoggedSet: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
     public var plan: SetPlan
     public var weight: Double?
-    public var reps: Int?
+    /// The count's whole part, which builds before decimal counts read. Setting it clears any fraction; `repCount`
+    /// is the exact count.
+    public var reps: Int? { didSet { exactReps = nil } }
+    /// The exact count when it is not whole, such as 8.5. Nil for a whole count, which is stored as before.
+    private var exactReps: Double?
+    /// The logged count, fraction included. A fraction that does not match `reps` is ignored.
+    public var repCount: Double? {
+        get {
+            guard let reps else { return nil }
+            if let exactReps, exactReps.rounded(.down) == Double(reps) { return exactReps }
+            return Double(reps)
+        }
+        set {
+            guard let value = newValue else { reps = nil; return }
+            // Two decimal places, as the keypad takes them.
+            let count = (value * 100).rounded() / 100
+            // A value too large for a count becomes one that validation refuses.
+            reps = count.isFinite && abs(count) < 1_000_000_000 ? Int(count.rounded(.down)) : count < 0 ? -1 : 10_001
+            if count.rounded(.down) != count { exactReps = count }
+        }
+    }
     public var seconds: Double?
     public var meters: Double?
     public var rpe: Double?
@@ -265,14 +285,14 @@ public struct LoggedSet: Identifiable, Codable, Equatable, Sendable {
     /// A plan default or an older workout has no source and follows its target only while equal to it.
     enum RepSource: String, Codable, Sendable { case entered, automatic }
     var repSource: RepSource?
-    var followsRepTarget: Bool { repSource == nil && reps == plan.initialReps }
-    public mutating func enterReps(_ count: Int?) {
-        reps = count
+    var followsRepTarget: Bool { repSource == nil && repCount == plan.initialReps.map(Double.init) }
+    public mutating func enterReps(_ count: Double?) {
+        repCount = count
         repSource = .entered
     }
     mutating func fillRepsOnCheck(previous: LoggedSet?) {
         guard let count = filledReps(previous: previous) else { return }
-        reps = count
+        repCount = count
         repSource = .automatic
     }
     mutating func undoFilledReps() {
@@ -290,9 +310,9 @@ public struct LoggedSet: Identifiable, Codable, Equatable, Sendable {
     /// this set when today's weight is the same or lighter. Nil when the set has a count or another target, or
     /// there is no such count to go on; the bottom of a range or an AMRAP goal is never assumed, so the set is
     /// then logged without a count, as it was before counts were filled.
-    public func filledReps(previous: LoggedSet?) -> Int? {
+    public func filledReps(previous: LoggedSet?) -> Double? {
         guard repSource == nil, reps == nil, plan.repRange != nil || plan.amrap else { return nil }
-        if let previous, let count = previous.reps, (weight ?? 0) <= (previous.weight ?? 0) + 0.0001 { return count }
+        if let previous, let count = previous.repCount, (weight ?? 0) <= (previous.weight ?? 0) + 0.0001 { return count }
         return nil
     }
 }
@@ -495,7 +515,7 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
     private func volume(warmups: Bool) -> Double {
         exercises.reduce(0) { total, exercise in
             exercise.sets.filter { $0.completedAt != nil && ($0.plan.kind == .warmup) == warmups }
-                .reduce(total) { $0 + (exercise.load(of: $1, bodyWeight: bodyWeight) ?? 0) * Double($1.reps ?? 0) }
+                .reduce(total) { $0 + (exercise.load(of: $1, bodyWeight: bodyWeight) ?? 0) * ($1.repCount ?? 0) }
         }
     }
 }

@@ -176,8 +176,11 @@ public enum ExternalHistoryCSV {
             guard ["m", "meter", "meters", "km", "kilometers", "mi", "mile", "miles"].contains(distanceUnit) else { throw TrainingError.invalid("Unknown distance unit on row \(row).") }
             let meters = try numeric(.distance).map { $0 * (distanceUnit == "km" || distanceUnit == "kilometers" ? 1000 : ["mi", "mile", "miles"].contains(distanceUnit) ? 1609.344 : 1) }
             let repValue = try numeric(.reps), ceiling = try numeric(.repMaximum)
-            guard [repValue, ceiling].compactMap({ $0 }).allSatisfy({ $0.rounded() == $0 && $0 <= 10000 }) else { throw TrainingError.invalid("Reps must be whole numbers on row \(row).") }
-            let reps = repValue.map(Int.init), rpe = try numeric(.rpe, maximum: 10)
+            // A logged count can hold a part rep; a range's bounds are whole.
+            let repsAreMinimum = ["repmin", "minreps"].contains(normalized(options.columns[.reps] ?? ""))
+            guard [repsAreMinimum ? repValue : nil, ceiling].compactMap({ $0 }).allSatisfy({ $0.rounded() == $0 }),
+                  [repValue, ceiling].compactMap({ $0 }).allSatisfy({ $0 <= 10000 }) else { throw TrainingError.invalid("Reps must be whole numbers on row \(row).") }
+            let reps = repValue.map { Int($0.rounded(.down)) }, rpe = try numeric(.rpe, maximum: 10)
             // A row with nothing logged (a planned or skipped line) is left out rather than failing the file. Maximum
             // reps alone is a target, not a logged value.
             guard weight != nil || reps != nil || seconds != nil || meters != nil || rpe != nil else { skipped += 1; continue }
@@ -250,7 +253,7 @@ public enum ExternalHistoryCSV {
             var set = LoggedSet(plan: plan, variant: data.variants[track])
             set.rpe = rpe
             // A range starts a set with no count; the reps column is the count done unless it holds the range's minimum.
-            if !["repmin", "minreps"].contains(normalized(options.columns[.reps] ?? "")) { set.reps = reps }
+            if !repsAreMinimum { set.repCount = repValue }
             let key = "\(sessionID)|\(variantID)|\(text(.setIndex))|\(text(.group))"
             let ordinal = occurrences[key, default: 0]; occurrences[key] = ordinal + 1
             set.id = stableID("\(namespace)|set|\(key)|\(ordinal)"); set.completedAt = started; set.sourceFields = raw

@@ -33,12 +33,15 @@ public struct NumericEntry: Equatable {
     public let integer: Bool
     /// Allows a leading minus, for assisted bodyweight loads.
     public let signed: Bool
+    /// The most digits typed after the decimal point. Nil takes any number.
+    public let decimals: Int?
 
-    public init(value: Double?, maximum: Double, integer: Bool, signed: Bool = false) {
+    public init(value: Double?, maximum: Double, integer: Bool, signed: Bool = false, decimals: Int? = nil) {
         text = value.map(Self.format) ?? ""
         self.maximum = maximum
         self.integer = integer
         self.signed = signed
+        self.decimals = decimals
     }
     public var value: Double? { Double(text) }
 
@@ -100,6 +103,7 @@ public struct NumericEntry: Equatable {
         var next = replacing ? "" : String(text.drop { $0 == "-" })
         next += input
         guard next.count <= 14, next.filter({ $0 == "." }).count <= 1 else { return }
+        if let decimals, let point = next.firstIndex(of: "."), next[next.index(after: point)...].count > decimals { return }
         if next.first == "." { next = "0" + next }
         while next.count > 1, next.first == "0", next.dropFirst().first != "." { next.removeFirst() }
         text = (negative ? "-" : "") + next; replacing = false; edited = true; zeroFromSign = false
