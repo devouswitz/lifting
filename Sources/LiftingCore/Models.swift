@@ -593,9 +593,12 @@ public struct HistoryImportLink: Codable, Equatable, Sendable {
 
 public struct TrainingData: Codable, Equatable, Sendable {
     public var schemaVersion: Int = 1
-    /// A fallback save may predate the local sync revisions. This follows local
-    /// edits and relaunches until a successful pull or an explicit restore.
+    /// A library loaded from an older copy while device sync is on, which may predate this device's synced copy.
+    /// It follows edits and relaunches until the pull that reconciles it, a restore, or device sync being turned off.
     public var needsSyncRecovery: Bool?
+    /// A digest of each synced record as the recovered library held it, by sync key, so the reconciling pull tells
+    /// records changed since then from the older copy's own.
+    public var syncRecoveryBaseline: [String: String]?
     public var exercises: [Exercise] = []
     public var variants: [Variant] = []
     public var routines: [Routine] = []
@@ -613,11 +616,12 @@ public struct TrainingData: Codable, Equatable, Sendable {
     /// deletes them. Local to this device, like the Health values themselves.
     public var healthCopiesToDelete: [UUID]?
     public init() {}
-    enum CodingKeys: String, CodingKey { case schemaVersion, needsSyncRecovery, exercises, variants, routines, programs, warmupPresets, customSetTypes, bodyWeights, activeProgramID, sessions, historyImports, activeSession, restDeadline, settings, healthCopiesToDelete }
+    enum CodingKeys: String, CodingKey { case schemaVersion, needsSyncRecovery, syncRecoveryBaseline, exercises, variants, routines, programs, warmupPresets, customSetTypes, bodyWeights, activeProgramID, sessions, historyImports, activeSession, restDeadline, settings, healthCopiesToDelete }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
         needsSyncRecovery = try c.decodeIfPresent(Bool.self, forKey: .needsSyncRecovery)
+        syncRecoveryBaseline = try c.decodeIfPresent([String: String].self, forKey: .syncRecoveryBaseline)
         exercises = try c.decode([Exercise].self, forKey: .exercises)
         variants = try c.decode([Variant].self, forKey: .variants)
         routines = try c.decode([Routine].self, forKey: .routines)
