@@ -117,13 +117,13 @@ final class AppStore: ObservableObject {
         let root = testDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!.appendingPathComponent("Lifting", isDirectory: true)
         repository = LocalRepository(url: root.appendingPathComponent("training.json"))
         saver = SaveQueue(repository!)
+        let deviceSync = FolderSyncConfiguration.deviceSyncSaved(in: root)
         do {
-            let loaded = try repository!.load()
+            let loaded = try repository!.load(deviceSync: deviceSync)
             data = loaded?.data ?? (showcase ? .showcase() : demo ? .demo() : .starter(unit: Locale.current.measurementSystem == .us ? .lb : .kg))
-            // Even without local revisions, the saved device ID can resume a published replica.
-            if loaded == nil, [syncStateURL, syncConfigURL].compactMap({ $0 }).contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
-                data.needsSyncRecovery = true
-            }
+            // With device sync on, a starter library opened for a missing one waits for the next pull to take back what
+            // this device synced. Even without local revisions, the saved device ID can resume a published replica.
+            if loaded == nil, deviceSync { data.markForSyncRecovery() }
             if loaded?.recoveredBackup == true { error = "Recovered the previous local save. Export a backup now." }
         } catch {
             data = TrainingData(); storageBlocked = true; self.error = error.localizedDescription
@@ -660,7 +660,7 @@ final class AppStore: ObservableObject {
         var next = incoming
         next.settings.health = before.settings.health
         // Restore was explicitly confirmed, including its deletion count.
-        next.needsSyncRecovery = nil
+        next.clearSyncRecovery()
         do {
             defer { pendingSave = nil }
             next.keepRestoredHealthValues()

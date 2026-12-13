@@ -11,6 +11,12 @@ struct FolderSyncConfiguration: Codable {
     /// The same value as the marker file beside this one, which device backups leave out. A copy of this file
     /// restored or moved to another device finds no marker there. Nil in a configuration an earlier build wrote.
     var installMarker: UUID?
+    static let fileName = "folder-sync.json"
+    /// Whether the configuration saved in `directory` has device sync on, read before the library loads.
+    static func deviceSyncSaved(in directory: URL) -> Bool {
+        let saved = try? JSONDecoder().decode(Self.self, from: Data(contentsOf: directory.appendingPathComponent(fileName)))
+        return saved?.deviceSync == true
+    }
 }
 
 /// The sync pass under way, and what the last one left, so a pass over a library and folder that have not changed
@@ -157,7 +163,7 @@ extension AppStore {
             await syncNow()
         }
     }
-    var syncConfigURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("folder-sync.json") }
+    var syncConfigURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent(FolderSyncConfiguration.fileName) }
     var syncStateURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.json") }
     /// The install marker. Device backups leave this file out.
     var syncInstallURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-install") }
@@ -209,6 +215,9 @@ extension AppStore {
         var next = syncConfiguration; change(&next)
         do {
             try saveSyncConfiguration(next)
+            // With device sync off, a library waiting for recovery stops waiting, so turning sync on again later
+            // captures it like any other.
+            if !next.deviceSync, data.needsSyncRecovery != nil || data.syncRecoveryBaseline != nil { perform { $0.clearSyncRecovery() } }
             syncGeneration += 1
             // A backup in the previous folder cannot cover the first ten minutes
             // in a new one. Keep only the local replica and any pass still finishing.
@@ -292,12 +301,6 @@ extension AppStore {
             if !syncing { syncing = true }
             // Capturing, merging and encoding years of history happen off the main thread, on a snapshot.
             let snapshot = data, pull = wantsPull && snapshot.activeSession == nil, remote = read?.replicas
-            // A workout can start while the folder is being read. Keep the last good
-            // replica and backup until the recovered snapshot can actually merge.
-            if configuration.deviceSync, snapshot.needsSyncRecovery == true, !pull {
-                showSyncStatus("Device merge waits until the workout ends.")
-                return
-            }
             let state = syncState ?? DeviceSyncState(deviceID: configuration.deviceID), beforeSync = repository?.url.appendingPathExtension("before-sync"), resumed = syncMemory.resumed
             let pass = try await Task.detached(priority: .utility) { try SyncPass(snapshot: snapshot, state: state, remote: pull ? remote : nil, resumed: resumed, backup: backup, beforeSync: beforeSync) }.value
             guard generation == syncGeneration else { return }
@@ -333,11 +336,10 @@ extension AppStore {
         } catch {
             guard generation == syncGeneration else { return }
             let message = error.localizedDescription
-            // Never replace a replica or its latest backup with an unreconciled fallback.
-            if configuration.deviceSync, data.needsSyncRecovery == true { showSyncStatus(message); return }
             // A folder that can't be read or merged still gets this device's own changes and its backup; a replica
             // that can't be captured still leaves the backup. The replica first takes up this device's own copy in
-            // the folder, if it hasn't yet; while that copy can't be read, only the backup is written.
+            // the folder, if it hasn't yet; while that copy can't be read, or the library waits for recovery, only
+            // the backup is written.
             if !syncing { syncing = true }
             let configuration = syncConfiguration, snapshot = data, stateURL = syncStateURL, saved = syncMemory.savedState, resumed = syncMemory.resumed
             let state = syncState ?? DeviceSyncState(deviceID: configuration.deviceID)
@@ -381,14 +383,15 @@ private struct SyncPass: Sendable {
     /// The library before that merge, without Apple Health values, for the shared folder, which may be iCloud Drive.
     /// The local copy, with them, is written to `beforeSync`.
     var recovery: Data?
-    /// Nil while the replica waits to take up this device's own copy in the folder.
+    /// Nil while the replica waits to take up this device's own copy in the folder, and while the library waits for
+    /// the pull that reconciles it.
     var stateBytes: Data?
     var backup: Data?
 
     /// `resumed` says the replica already took up this device's own copy in the folder, as a pass given `remote` does.
     init(snapshot: TrainingData, state: DeviceSyncState, remote: [DeviceSyncState]?, resumed: Bool, backup: Bool, beforeSync: URL?) throws {
         var state = state
-        let waiting = remote == nil && !resumed
+        let waiting = remote == nil && (!resumed || snapshot.needsSyncRecovery == true)
         if let remote {
             let merged = try state.synchronize(snapshot, with: remote)
             if merged != snapshot {
