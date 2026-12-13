@@ -9,7 +9,7 @@ public enum ExerciseCategory: String, CaseIterable {
         case .equipment:
             return ["Barbell", "Dumbbell", "Cable", "Machine", "Smith Machine", "Bodyweight", "Kettlebell", "Resistance Band", "Suspension Trainer", "Plate", "Bike", "Rower", "Treadmill", "Other"]
         case .muscle:
-            return ["Chest", "Back", "Shoulders", "Arms", "Biceps", "Triceps", "Forearms", "Core", "Legs", "Quadriceps", "Hamstrings", "Glutes", "Calves", "Adductors", "Abductors", "Traps", "Cardio", "Full Body", "Other"]
+            return ["Chest", "Back", "Lats", "Upper Back", "Lower Back", "Shoulders", "Front Delts", "Side Delts", "Rear Delts", "Arms", "Biceps", "Triceps", "Forearms", "Core", "Legs", "Quadriceps", "Hamstrings", "Glutes", "Calves", "Adductors", "Abductors", "Traps", "Cardio", "Full Body", "Other"]
         }
     }
 

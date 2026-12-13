@@ -15,8 +15,8 @@ struct SetformApp: App {
                 #endif
                 .task { store.prepareNotifications(); await store.startHealth() }
                 .task { await store.runSyncLoop() }
-                // Older libraries, and restored backups, get the starter exercises' specific muscles once.
-                .onChange(of: store.data.settings.muscleRevision == nil, initial: true) { _, pending in if pending { store.refineStarterMusclesOnce() } }
+                // Older libraries, and restored backups, get the catalog exercises' specific muscles once.
+                .onChange(of: (store.data.settings.muscleRevision ?? 0) < TrainingData.currentMuscleRevision, initial: true) { _, pending in if pending { store.refineMusclesOnce() } }
                 // Every lift reads in the Settings unit; a lift given its own by build 27 or 28, here or synced in, takes it again.
                 .onChange(of: store.data.exercises.contains { $0.unit != nil }, initial: true) { _, pending in if pending { store.clearExerciseUnits() } }
                 .onOpenURL { store.open($0) }

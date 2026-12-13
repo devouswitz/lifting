@@ -51,12 +51,15 @@ public enum MuscleGroups {
     /// Broad groups and the muscles inside them.
     public static let parents: [String: [String]] = [
         "Legs": ["Quadriceps", "Hamstrings", "Glutes", "Calves", "Adductors", "Abductors"],
-        "Arms": ["Biceps", "Triceps", "Forearms"]]
+        "Arms": ["Biceps", "Triceps", "Forearms"],
+        "Back": ["Lats", "Upper Back", "Traps", "Lower Back"],
+        "Shoulders": ["Front Delts", "Side Delts", "Rear Delts"]]
     /// Row order. Anything else follows, A to Z.
-    public static let order = ["Chest", "Back", "Shoulders", "Biceps", "Triceps", "Forearms",
-                               "Quadriceps", "Hamstrings", "Glutes", "Calves", "Core"]
-    /// Muscles that have a target unless the lifter clears it.
-    public static let targeted = ["Chest", "Back", "Shoulders", "Biceps", "Triceps",
+    public static let order = ["Chest", "Back", "Lats", "Upper Back", "Traps", "Lower Back", "Shoulders", "Front Delts", "Side Delts", "Rear Delts",
+                               "Biceps", "Triceps", "Forearms", "Quadriceps", "Hamstrings", "Glutes", "Calves", "Core"]
+    /// Muscles that have a target unless the lifter clears it. Traps, Lower Back, and Front Delts are left out: rows,
+    /// hinges, and presses work them plenty.
+    public static let targeted = ["Chest", "Back", "Lats", "Upper Back", "Shoulders", "Side Delts", "Rear Delts", "Biceps", "Triceps",
                                   "Quadriceps", "Hamstrings", "Glutes", "Calves"]
     public static func parent(of muscle: String) -> String? {
         parents.first { $0.value.contains(muscle) }?.key
@@ -85,13 +88,23 @@ public enum MuscleGroups {
     private static let spellings: [String: String] = [
         "bicep": "Biceps", "tricep": "Triceps", "forearm": "Forearms", "shoulder": "Shoulders",
         "quad": "Quadriceps", "quads": "Quadriceps", "quadricep": "Quadriceps", "hamstring": "Hamstrings", "hams": "Hamstrings",
-        "glute": "Glutes", "calf": "Calves", "adductor": "Adductors", "abductor": "Abductors", "trap": "Traps"]
+        "glute": "Glutes", "calf": "Calves", "adductor": "Adductors", "abductor": "Abductors", "trap": "Traps",
+        "lat": "Lats", "latissimus": "Lats", "latissimus dorsi": "Lats",
+        "front delt": "Front Delts", "front deltoid": "Front Delts", "front deltoids": "Front Delts",
+        "anterior delt": "Front Delts", "anterior delts": "Front Delts", "anterior deltoid": "Front Delts", "anterior deltoids": "Front Delts",
+        "side delt": "Side Delts", "side deltoid": "Side Delts", "side deltoids": "Side Delts",
+        "lateral delt": "Side Delts", "lateral delts": "Side Delts", "lateral deltoid": "Side Delts", "lateral deltoids": "Side Delts",
+        "rear delt": "Rear Delts", "rear deltoid": "Rear Delts", "rear deltoids": "Rear Delts",
+        "posterior delt": "Rear Delts", "posterior delts": "Rear Delts", "posterior deltoid": "Rear Delts", "posterior deltoids": "Rear Delts"]
     /// Trimmed, with runs of spaces made one, and capitalized, singular names made plural; empty is Other.
     public static func clean(_ value: String) -> String {
         let cleaned = ExerciseCategory.clean(value)
         guard !cleaned.isEmpty else { return "Other" }
         return spellings[cleaned.lowercased()] ?? cleaned.localizedCapitalized
     }
+    /// The key a target or move saved under `key` belongs to now: the one spelling's, for a name such as Rear Delt
+    /// that is read as another.
+    static func respelled(key: String) -> String { spellings[key].map(ExerciseCategory.key) ?? key }
     /// `order` first, then A to Z.
     public static func sorted(_ names: [String]) -> [String] {
         names.sorted { a, b in
@@ -473,22 +486,84 @@ public extension TrainingData {
             exercises[index].muscle = entry.primary
             if !entry.secondary.isEmpty { exercises[index].secondaryMuscles = entry.secondary }
         }
-        settings.muscleRevision = 1
+        settings.muscleRevision = Swift.max(settings.muscleRevision ?? 0, 1)
+    }
+
+    /// The muscles revision this build brings a library to (`refineMuscles`).
+    static let currentMuscleRevision = 2
+
+    /// Brings a library's catalog exercises to this build's muscles, one revision at a time: 1 gives the starter
+    /// exercises their specific muscles, 2 splits Back and Shoulders into their parts. Each changes only exercises
+    /// still as the catalog made them, and running it again changes nothing.
+    mutating func refineMuscles() {
+        if settings.muscleRevision == nil { refineStarterMuscles() }
+        if (settings.muscleRevision ?? 0) < 2 { splitBackAndShoulders() }
+    }
+
+    /// Gives exercises still on the muscles the catalog gave them through Build 44 the catalog's parts of the back and
+    /// shoulders: Lats, Upper Back, Lower Back, and Front, Side, and Rear Delts. An exercise is matched by the catalog's
+    /// id or name and changes only when its muscles are exactly those, so a lifter's own choice stays, and two synced
+    /// devices make the same change. Logged workouts are left as they are and count toward the exercise's new muscles.
+    /// A muscle's own weekly target goes to its area when nothing names that muscle any longer and the area has none;
+    /// targets and moves saved under a spelling now read as another name, such as Rear Delt, follow it.
+    mutating func splitBackAndShoulders() {
+        let before = namedMuscles()
+        for index in exercises.indices {
+            let exercise = exercises[index]
+            guard let entry = ExerciseCatalog.exercise(exercise.id) ?? ExerciseCatalog.exercise(named: exercise.name),
+                  let earlier = ExerciseCatalog.beforeSplit[entry.name],
+                  exercise.muscle == earlier.muscle, (exercise.secondaryMuscles ?? []) == earlier.secondary else { continue }
+            exercises[index].muscle = entry.muscle
+            exercises[index].secondaryMuscles = entry.secondaryMuscles
+        }
+        func respelled<Value>(_ saved: [String: Value]?) -> [String: Value]? {
+            guard var saved else { return nil }
+            for key in saved.keys.sorted() where MuscleGroups.respelled(key: key) != key {
+                let now = MuscleGroups.respelled(key: key)
+                if saved[now] == nil { saved[now] = saved[key] }
+                saved[key] = nil
+            }
+            return saved.isEmpty ? nil : saved
+        }
+        settings.muscleTargets = respelled(settings.muscleTargets)
+        settings.muscleAreas = respelled(settings.muscleAreas)
+        for muscle in before.subtracting(namedMuscles()).sorted() {
+            let key = ExerciseCategory.key(muscle), area = settings.muscleAreaMap.area(of: muscle)
+            guard let own = settings.muscleTargets?[key], !own.isNone, settings.areaTarget(for: area) == nil else { continue }
+            settings.setAreaTarget(own, for: area)
+            settings.muscleTargets?[key] = nil
+        }
+        if settings.muscleTargets?.isEmpty == true { settings.muscleTargets = nil }
+        settings.muscleRevision = Swift.max(settings.muscleRevision ?? 0, 2)
+    }
+
+    /// Every muscle a row on the Muscles screen can name: the library's, and those recorded with workouts whose
+    /// exercise is no longer in it.
+    private func namedMuscles() -> Set<String> {
+        var names = musclesInUse()
+        let library = Set(exercises.map(\.id))
+        for item in (sessions + [activeSession].compactMap { $0 }).flatMap(\.exercises) where item.mode != .cardio && !library.contains(item.exerciseID) {
+            let muscles = muscles(of: item, exercise: nil)
+            names.insert(muscles.primary); names.formUnion(muscles.secondary)
+        }
+        return names
     }
 }
 
 /// The starter catalog's muscles as first shipped, and the specific muscle and secondary muscles each gets.
 enum StarterMuscles {
     static let table: [(name: String, original: String, primary: String, secondary: [String])] = [
-        ("Bench press", "Chest", "Chest", ["Triceps", "Shoulders"]), ("Push-up", "Chest", "Chest", ["Triceps", "Shoulders"]),
-        ("Dip", "Chest", "Chest", ["Triceps", "Shoulders"]), ("Incline dumbbell press", "Chest", "Chest", ["Shoulders", "Triceps"]),
-        ("Overhead press", "Shoulders", "Shoulders", ["Triceps"]), ("Seated dumbbell press", "Shoulders", "Shoulders", ["Triceps"]),
-        ("Face pull", "Shoulders", "Shoulders", ["Back"]),
-        ("Barbell row", "Back", "Back", ["Biceps"]), ("Chest-supported row", "Back", "Back", ["Biceps"]), ("Lat pulldown", "Back", "Back", ["Biceps"]),
-        ("Seated cable row", "Back", "Back", ["Biceps"]), ("Pull-up", "Back", "Back", ["Biceps"]), ("Chin-up", "Back", "Back", ["Biceps"]),
+        ("Bench press", "Chest", "Chest", ["Triceps", "Front Delts"]), ("Push-up", "Chest", "Chest", ["Triceps", "Front Delts"]),
+        ("Dip", "Chest", "Chest", ["Triceps", "Front Delts"]), ("Incline dumbbell press", "Chest", "Chest", ["Front Delts", "Triceps"]),
+        ("Cable lateral raise", "Shoulders", "Side Delts", []), ("Dumbbell lateral raise", "Shoulders", "Side Delts", []),
+        ("Overhead press", "Shoulders", "Front Delts", ["Triceps"]), ("Seated dumbbell press", "Shoulders", "Front Delts", ["Triceps"]),
+        ("Face pull", "Shoulders", "Rear Delts", ["Upper Back"]),
+        ("Barbell row", "Back", "Upper Back", ["Lats", "Biceps"]), ("Chest-supported row", "Back", "Upper Back", ["Lats", "Biceps"]),
+        ("Lat pulldown", "Back", "Lats", ["Upper Back", "Biceps"]), ("Seated cable row", "Back", "Upper Back", ["Lats", "Biceps"]),
+        ("Pull-up", "Back", "Lats", ["Upper Back", "Biceps"]), ("Chin-up", "Back", "Lats", ["Biceps", "Upper Back"]),
         ("Squat", "Legs", "Quadriceps", ["Glutes"]), ("Front squat", "Legs", "Quadriceps", ["Glutes"]), ("Leg press", "Legs", "Quadriceps", ["Glutes"]),
         ("Bulgarian split squat", "Legs", "Quadriceps", ["Glutes"]), ("Leg extension", "Legs", "Quadriceps", []),
-        ("Deadlift", "Legs", "Hamstrings", ["Glutes", "Back"]), ("Romanian deadlift", "Legs", "Hamstrings", ["Glutes"]), ("Leg curl", "Legs", "Hamstrings", []),
+        ("Deadlift", "Legs", "Hamstrings", ["Glutes", "Lower Back"]), ("Romanian deadlift", "Legs", "Hamstrings", ["Glutes"]), ("Leg curl", "Legs", "Hamstrings", []),
         ("Hip thrust", "Glutes", "Glutes", ["Hamstrings"]), ("Calf raise", "Legs", "Calves", []),
         ("Cable curl", "Arms", "Biceps", []), ("Dumbbell curl", "Arms", "Biceps", []), ("Hammer curl", "Arms", "Biceps", ["Forearms"]),
         ("Triceps pressdown", "Arms", "Triceps", []), ("Overhead triceps extension", "Arms", "Triceps", []),

@@ -738,10 +738,11 @@ struct TargetRows: View {
 }
 
 extension AppStore {
-    /// Gives an older library's starter exercises their specific muscles, once. A lifter's own changes stay.
-    func refineStarterMusclesOnce() {
-        guard !storageBlocked, data.settings.muscleRevision == nil else { return }
-        perform { $0.refineStarterMuscles() }
+    /// Gives an older library's catalog exercises this build's muscles, once (`TrainingData.refineMuscles`). A lifter's
+    /// own changes stay.
+    func refineMusclesOnce() {
+        guard !storageBlocked, (data.settings.muscleRevision ?? 0) < TrainingData.currentMuscleRevision else { return }
+        perform { $0.refineMuscles() }
     }
 
     /// Gives lifts with a unit of their own the app's unit (`TrainingData.clearExerciseUnits`).

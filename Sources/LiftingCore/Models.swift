@@ -572,7 +572,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var rpeOnlyWhenUsed: Bool?
     /// How drop sets and MYO mini-sets count toward a muscle's weekly sets. Nil counts each as a set.
     public var clusterSets: ClusterCount?
-    /// 1 once the starter exercises have their specific muscles.
+    /// 1 once the starter exercises have their specific muscles, 2 once catalog exercises on Back or Shoulders have
+    /// their parts (`TrainingData.refineMuscles`).
     public var muscleRevision: Int?
     /// The body weight to reach, on Progress > Body. Nil is none.
     public var bodyWeightGoal: BodyWeightGoal?

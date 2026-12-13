@@ -4876,7 +4876,7 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Lats"), "Shoulders")
         XCTAssertEqual(data.settings.muscleTarget(for: "Delts"), MuscleTarget(low: 6, high: 12))
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Delts"), "Arms")
-        XCTAssertNil(data.settings.muscleTarget(for: "Side Delts"))
+        XCTAssertFalse(data.settings.hasOwnMuscleTarget("Side Delts"))
         XCTAssertFalse(data.settings.muscleAreaMap.isMoved("Side Delts"))
     }
 
@@ -4913,11 +4913,11 @@ final class TrainingTests: XCTestCase {
     func testAMuscleTakesItsOwnTargetOrNone() {
         var settings = Settings()
         // A muscle with no default target gets one, and clearing it leaves nothing stored.
-        XCTAssertNil(settings.muscleTarget(for: "Lats"))
-        settings.setMuscleTarget(MuscleTarget(low: 8, high: 14), for: "Lats")
-        XCTAssertEqual(settings.muscleTarget(for: "lats"), MuscleTarget(low: 8, high: 14))
-        settings.setMuscleTarget(nil, for: "Lats")
-        XCTAssertNil(settings.muscleTarget(for: "Lats"))
+        XCTAssertNil(settings.muscleTarget(for: "Lower Back"))
+        settings.setMuscleTarget(MuscleTarget(low: 8, high: 14), for: "Lower Back")
+        XCTAssertEqual(settings.muscleTarget(for: "lower back"), MuscleTarget(low: 8, high: 14))
+        settings.setMuscleTarget(nil, for: "Lower Back")
+        XCTAssertNil(settings.muscleTarget(for: "Lower Back"))
         XCTAssertNil(settings.muscleTargets)
         // A muscle with the default keeps an explicit none, and Use Default brings the default back.
         XCTAssertEqual(settings.muscleTarget(for: "Chest"), .standard)
@@ -5274,7 +5274,7 @@ final class TrainingTests: XCTestCase {
 
     func testStarterMusclesAreRefinedOnceAndOnlyWhereUntouched() {
         var data = TrainingData.starter()
-        XCTAssertEqual(data.settings.muscleRevision, 1)
+        XCTAssertEqual(data.settings.muscleRevision, 2)
         XCTAssertEqual(data.exercises.first { $0.name == "Squat" }?.muscle, "Quadriceps")
         XCTAssertFalse(data.exercises.contains { $0.muscle == "Legs" || $0.muscle == "Arms" })
         // An older library: Squat still on Legs, and a lifter's own choices.
@@ -5536,7 +5536,7 @@ final class TrainingTests: XCTestCase {
         try data.saveBodyWeight(BodyWeightEntry(date: data.sessions[1].startedAt.addingTimeInterval(-3600), kilograms: 80))
         XCTAssertEqual(data.sessions[0].bodyWeight, 80); XCTAssertEqual(data.sessions[1].bodyWeight, 80)
         XCTAssertEqual(data.muscleCredits().map(\.volume), [800, 900])
-        XCTAssertEqual(data.muscleSummary().first { $0.name == "Back" }?.volume, 1700)
+        XCTAssertEqual(data.muscleSummary().first { $0.name == "Lats" }?.volume, 1700)
         // The lift's card, its records, and History weigh it the same way, so they agree with Muscles.
         let pullUp = data.sessions[0].exercises[0].exerciseID
         XCTAssertEqual(data.points(exerciseID: pullUp, metric: .volume).map(\.value), [800, 900])
