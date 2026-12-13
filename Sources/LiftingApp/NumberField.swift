@@ -22,11 +22,12 @@ struct NumberRow: View {
         self.init(title, value: Binding(get: { Double(value.wrappedValue) }, set: { if let valueToSave = $0 { value.wrappedValue = Int(valueToSave) } }), placeholder: "0", integer: true)
     }
     var body: some View {
+        // As tall as a form's other rows: the field and the row's target keep 44 points by reaching into the row's margins.
         HStack(spacing: 12) {
             Text(title).frame(maxWidth: .infinity, alignment: .leading)
             NumberField(title: title, value: $value, placeholder: placeholder, factor: factor, integer: integer, signed: signed, focused: $focused)
-                .frame(minWidth: 88, maxWidth: 140)
-        }.frame(minHeight: 44).contentShape(Rectangle()).onTapGesture { focused = true }
+                .frame(minWidth: 88, maxWidth: 140).padding(.vertical, -11)
+        }.padding(.vertical, 11).frame(minHeight: 44).contentShape(Rectangle()).onTapGesture { focused = true }.padding(.vertical, -11)
     }
 }
 
