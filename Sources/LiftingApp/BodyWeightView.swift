@@ -41,7 +41,7 @@ struct BodyWeightView: View {
                         .accessibilityLabel(today == nil ? "Log Body Weight" : "Edit Today's Weigh-in")
                         .accessibilityValue("\(number(unit.display(latest.kilograms))) \(unit.rawValue)")
                         .accessibilityIdentifier("bodyweight.latest")
-                        .longPress(goalAction) { settingGoal = true }
+                        .longPress(goalAction, teaches: .bodyGoal) { settingGoal = true }
                         if !typeSize.isAccessibilitySize { Spacer() }
                         Text(latest.date, format: .dateTime.month(.abbreviated).day().year()).font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -78,7 +78,7 @@ struct BodyWeightView: View {
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(height: 200)
                 .accessibilityLabel("Body weight: weigh-ins and 7-day average").accessibilityIdentifier("bodyweight.chart")
-                .longPress(goalAction) { settingGoal = true }
+                .longPress(goalAction, teaches: .bodyGoal) { settingGoal = true }
                 if entries.count > 1 {
                     HStack(spacing: 16) {
                         HStack(spacing: 6) { Circle().fill(color.opacity(0.45)).frame(width: 7, height: 7); Text("Weigh-in") }
@@ -106,6 +106,8 @@ struct BodyWeightView: View {
                 }
             }
         }
+        // The goal holds are on the latest weight and the chart, both there once a weigh-in is logged.
+        .preference(key: GestureHintsKey.self, value: history.entries.isEmpty ? [] : [.bodyGoal])
         .sheet(item: $editing) { BodyWeightEditor(entry: $0).environmentObject(store) }
         .sheet(isPresented: $settingGoal) { BodyWeightGoalSheet().environmentObject(store) }
     }

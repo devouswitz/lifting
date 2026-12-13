@@ -1,12 +1,14 @@
 import SwiftUI
 import LiftingCore
 
-/// A gesture with no control to show it is there. A hold is taught by one line at the top of a workout or day
-/// until the lifter uses the gesture or closes the line; then it never shows again. A swipe is taught once by
-/// motion instead, at the edges of the row (`SwipeToDelete.lesson`). With Reduce Motion or VoiceOver on,
+/// A gesture with no control to show it is there. A hold is taught by one line at the top of a workout, a day, or a
+/// Progress view until the lifter uses the gesture or closes the line; then it never shows again. A swipe is taught
+/// once by motion instead, at the edges of the row (`SwipeToDelete.lesson`). With Reduce Motion or VoiceOver on,
 /// where that motion is not shown or not seen, a swipe has a line like the holds.
 enum GestureHint: String, CaseIterable {
     case swipe, sets, reps, weight, badge, move, quick, rest, note, setup, columns, bar
+    /// Progress: a lift's goal on Exercises, the goal weight on Body, and on Muscles a target and the swipe on a muscle.
+    case goal, bodyGoal, target, muscleSwipe
     /// A workout's sets can also be skipped; a day's cannot. Cardio has no working weight beside Rest, only the space.
     func text(workout: Bool, lifts: Bool) -> String {
         switch self {
@@ -22,9 +24,13 @@ enum GestureHint: String, CaseIterable {
         case .setup: return lifts ? "Hold the working weight or the space beside Rest to write an exercise's setup." : "Hold the space beside Rest to write an exercise's setup."
         case .columns: return "Hold the column names to show RPE only where a set has one."
         case .bar: return "Hold the plates line on a weight's keypad to choose the lift's bar."
+        case .goal: return "Hold the latest value, the chart or a lift in the list to set a goal."
+        case .bodyGoal: return "Hold the latest weight or the chart to set a goal weight."
+        case .target: return "Hold an area or a muscle for its lifts and its weekly set target."
+        case .muscleSwipe: return "Swipe a muscle right to move it to another area or rename it."
         }
     }
-    var isSwipe: Bool { self == .swipe || self == .sets }
+    var isSwipe: Bool { self == .swipe || self == .sets || self == .muscleSwipe }
     var symbol: String { isSwipe ? "hand.draw" : "hand.tap" }
     /// The gestures a workout has, in the order they are taught. Cardio has no weights, reps, or quick-add buttons,
     /// only a lift loaded on a bar (`bar`) has the plates line, and an exercise moves only when there is another.
@@ -40,6 +46,12 @@ enum GestureHint: String, CaseIterable {
     }
 }
 
+/// What a Progress view has on screen to hold or swipe, for the hint line above its card.
+struct GestureHintsKey: PreferenceKey {
+    static let defaultValue: [GestureHint] = []
+    static func reduce(value: inout [GestureHint], nextValue: () -> [GestureHint]) { value += nextValue() }
+}
+
 extension AppStore {
     /// The first of these gestures not yet used or closed, when hints are on.
     func nextHint(among hints: [GestureHint]) -> GestureHint? {
@@ -47,9 +59,9 @@ extension AppStore {
         let learned = Set(data.settings.learnedGestures ?? [])
         return hints.first { !learned.contains($0.rawValue) }
     }
-    /// Whether a swipe is due its lesson by motion: hints are on and it is the first swipe not yet learned, so the
-    /// exercise's name shows its swipes first and a set after it.
-    func teachesSwipe(_ hint: GestureHint) -> Bool { nextHint(among: [.swipe, .sets]) == hint }
+    /// Whether a swipe is due its lesson by motion: hints are on and it is the first swipe not yet learned where it
+    /// is, so the exercise's name shows its swipes first and a set after it. A muscle's swipe is on Progress alone.
+    func teachesSwipe(_ hint: GestureHint) -> Bool { nextHint(among: hint == .muscleSwipe ? [hint] : [.swipe, .sets]) == hint }
     /// Records that a gesture was used, shown by motion, or its hint closed, so the hint is not shown again.
     func learn(_ hint: GestureHint) {
         guard !storageBlocked, data.settings.learnedGestures?.contains(hint.rawValue) != true else { return }
