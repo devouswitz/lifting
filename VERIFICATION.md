@@ -2,6 +2,15 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Goals, area targets and the Back and Shoulders split, build 44 for Spencer only (December 13, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/gestures` at `20b1b20`.
+
+- Added: a goal per lift and a body weight goal, set by holding a lift row, the card's figure or chart, or the body weight figure or chart; a weekly set target per area, set by holding the area row; Back split into Lats, Upper Back, Traps and Lower Back, and Shoulders into Front, Side and Rear Delts, with catalog lifts moved once on launch where their muscles are still the catalog's.
+- `./scripts/check.sh`: 425 core tests passed. `swift test`: 17 app tests passed. The full UI suite passed, 95 of 95. Typecheck against the iOS simulator SDK was clean.
+- Seen on screen with the sample library: the lift's hold menu with Set Goal, the goal sheet, the dashed goal line and "Goal 335 lb · 70 lb to go" on the Squat card, the body weight goal line and its remaining weight, the Back target sheet, and Back and Shoulders opening into their parts with the area bars and bands.
+- Not checked: the migration on a real Build 43 library on a device, a body weight goal across devices (Settings do not sync), and Cardio goals (none yet).
+
 ## Review of the December 12 pass, and build 43 for Spencer only (December 13, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`. Spencer asked for a review of the December 12 pass, which another coding agent made (`6ccbb30` plus uncommitted work, committed as `fc6064d`), then for its genuine fixes to ship and the rest to go.
