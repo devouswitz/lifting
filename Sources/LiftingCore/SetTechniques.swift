@@ -274,11 +274,19 @@ public extension Variant {
             let ids = Set(sets.dropFirst(index + 1).prefix { $0.kind == .myoMini }.map(\.id))
             sets.removeAll { ids.contains($0.id) }
         }
-        sets[index] = result.set
+        replaceSet(result.set)
         if technique == .drop, index > 0, sets[index - 1].kind != .warmup { sets[index - 1].restSeconds = 0 }
         if technique == .myo, index > 0, [.myoActivation, .myoMini].contains(sets[index - 1].kind), sets[index - 1].restSeconds == nil {
             sets[index - 1].restSeconds = sets.prefix(index).last(where: { $0.kind == .myoActivation })?.restSeconds ?? defaults.myoRest
         }
         sets.insert(contentsOf: result.following, at: index + 1)
+    }
+
+    /// Puts an edited set in place of the saved one. A drop that becomes another type gives the set before it back
+    /// the rest it gave up to lead into the drop, as in a workout.
+    mutating func replaceSet(_ plan: SetPlan) {
+        guard let index = sets.firstIndex(where: { $0.id == plan.id }) else { return }
+        if sets[index].kind == .drop, plan.kind != .drop, index > 0, sets[index - 1].restSeconds == 0 { sets[index - 1].restSeconds = nil }
+        sets[index] = plan
     }
 }

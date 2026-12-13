@@ -164,9 +164,12 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         if reps != nil { amrap = true }
     }
     /// Changes the set's type. Moving between warm-up and work trades a working load for a percentage and back,
-    /// and drops the set's own rest, which was chosen for the other kind, so the kind's rest applies. A set that
+    /// and drops the set's own rest, which was chosen for the other kind, so the kind's rest applies. A drop's
+    /// percentage is a share of the set before it, so a drop that becomes a working, failure or custom set takes
+    /// the working load instead; as a warm-up it keeps the percentage, now of the working weight. A set that
     /// becomes a warm-up, drop or MYO mini-set goes back in its superset or circuit.
     public mutating func changeType(to newKind: SetKind, customTypeID: UUID? = nil) {
+        let reduction = isReduction
         if (newKind == .warmup) != (kind == .warmup) {
             restSeconds = nil
             if newKind == .warmup && load == .working { load = .percent }
@@ -176,6 +179,7 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         else if kind == .failure && newKind != .failure && amrap { amrap = false }
         if self.customTypeID != customTypeID { reducesPrevious = nil }
         kind = newKind; self.customTypeID = customTypeID
+        if reduction, !isReduction, kind != .warmup { load = .working }
         if !canLeaveGroup { outOfGroup = nil }
     }
     /// The set's load from a working weight. A percentage rounds down to the increment, and for a lift loaded on a

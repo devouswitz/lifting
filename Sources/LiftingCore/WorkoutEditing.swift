@@ -75,7 +75,11 @@ public extension TrainingData {
 
     mutating func setExerciseExpanded(_ exerciseID: UUID, expanded: Bool, focus: Bool = false) {
         guard var session = activeSession, let index = session.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
-        if focus { for i in session.exercises.indices { session.exercises[i].collapsed = i != index } }
+        if focus {
+            let parts = session.swapParts(above: index)
+            for i in session.exercises.indices { session.exercises[i].collapsed = i != index && !parts.contains(i) }
+            for part in parts { session.exercises[part].keepExpanded = true }
+        }
         session.exercises[index].collapsed = !expanded
         if session.exercises[index].sets.allSatisfy({ !$0.isPending }) { session.exercises[index].keepExpanded = expanded }
         activeSession = session
@@ -97,6 +101,8 @@ public extension TrainingData {
               let index = session.exercises.firstIndex(where: { $0.id == exerciseID }), session.exercises[index].collapsed != true,
               session.exercises[index].isSettled, session.exercises[index].keepExpanded != true else { return nil }
         session.exercises[index].collapsed = true
+        // The sets done before a swap close with the exercise swapped in for them.
+        for part in session.swapParts(above: index) { session.exercises[part].collapsed = true }
         let pending = session.exercises.indices.filter { i in session.exercises[i].sets.contains(where: \.isPending) }
         let next = pending.first(where: { $0 > index }) ?? pending.first
         if let next { session.exercises[next].collapsed = false }
@@ -114,8 +120,14 @@ public extension TrainingData {
         if previous.plan.kind == .myoMini && plan.kind != .myoMini {
             activeSession!.exercises[e].forgetCluster(after: setID)
         }
+        // A drop that becomes another type gives the set before it back the rest it gave up to lead into the drop.
+        if previous.plan.kind == .drop, plan.kind != .drop, s > 0, item.sets[s - 1].plan.restSeconds == 0 {
+            activeSession!.exercises[e].sets[s - 1].plan.restSeconds = nil
+        }
+        // A weight typed for a drop stays with the set when it becomes a set at the working load.
+        let keepsEntry = keepEnteredWeight || (previous.plan.isReduction && !plan.isReduction && plan.load == .working)
         if previous.completedAt == nil {
-            if !previous.plan.hasSameLoad(as: plan), !(keepEnteredWeight && previous.weightIsEdited == true) {
+            if !previous.plan.hasSameLoad(as: plan), !(keepsEntry && previous.weightIsEdited == true) {
                 let increment = item.roundingIncrement ?? variant.rounding, plates = plateSet(for: item.exerciseID)
                 let weight = item.plannedWeight(for: plan, at: s, fallback: variant.workingWeight, increment: increment, plates: plates)
                 let entered = (plan.load == .working && plan.weightOverride != nil)
@@ -536,5 +548,20 @@ public struct PreviousSets {
         let ordinal = item.sets.prefix(index).filter { $0.plan.kind == set.plan.kind }.count
         let match = prior.lazy.filter { $0.plan.kind == set.plan.kind }.dropFirst(ordinal).first
         return match?.completedAt == nil ? nil : match
+    }
+}
+
+extension Session {
+    /// The cards right above an exercise that hold the sets done before it was swapped in: settled, in the same
+    /// place in the day, for the same planned exercise. They open and close with it.
+    func swapParts(above index: Int) -> [Int] {
+        let item = exercises[index]
+        var parts: [Int] = []
+        for above in exercises.indices.prefix(index).reversed() {
+            let part = exercises[above]
+            guard part.isSettled, part.slotID == item.slotID, (part.substitutedFrom ?? part.name) == (item.substitutedFrom ?? item.name) else { break }
+            parts.append(above)
+        }
+        return parts
     }
 }

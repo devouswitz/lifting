@@ -278,7 +278,8 @@ public extension TrainingData {
             item.progressionEligible = false
             activeSession!.exercises.insert(item, at: index + 1)
         } else { activeSession!.exercises[index] = item }
-        // The exercise swapped in arrives open, and as when a card is opened, the others close.
+        // The exercise swapped in arrives open, and as when a card is opened, the others close. The sets already
+        // done stay open right above it, where they were, until the exercise swapped in is finished.
         setExerciseExpanded(item.id, expanded: true, focus: true)
         if future, let routineID = activeSession!.routineID,
            let r = routines.firstIndex(where: { $0.id == routineID }),

@@ -334,6 +334,40 @@ final class CoreFlowTests: XCTestCase {
         expect("1 change from the plan")
     }
 
+    func testSwapMidExerciseKeepsTheSetsDoneInView() {
+        launch()
+        startWorkout(collapsed: false)
+        // Both warm-ups and two working sets checked, then a swap from the exercise's menu.
+        tap("Complete warm-up set W1"); tap("rest.skip")
+        tap("Complete warm-up set W2"); tap("rest.skip")
+        tap("Complete working set 1"); tap("rest.skip")
+        tap("Complete working set 2"); tap("rest.skip")
+        expect("4 of 19")
+        app.buttons["Options for Bench press"].firstMatch.tap()
+        app.buttons["Swap Exercise"].firstMatch.tap()
+        tap("exercise.search")
+        app.typeText("Dumbbell bench")
+        tap("Dumbbell bench press")
+        // The sets done stay open where they were, above the exercise swapped in, past the moment a done card closes.
+        expect("Collapse Dumbbell bench press")
+        sleep(2)
+        expect("Collapse Bench press")
+        for label in ["Undo warm-up set W1", "Undo warm-up set W2", "Undo working set 1", "Undo working set 2"] { expect(label) }
+        expect("4 of 19")
+
+        // Swapped again from the swipe strip, they stay open above the next one.
+        expect("Collapse Dumbbell bench press").swipeRight()
+        tap("Swap Dumbbell bench press")
+        tap("exercise.search")
+        app.typeText("Seated dumbbell")
+        tap("Seated dumbbell press")
+        expect("Collapse Seated dumbbell press")
+        sleep(2)
+        expect("Collapse Bench press")
+        for label in ["Undo warm-up set W1", "Undo warm-up set W2", "Undo working set 1", "Undo working set 2"] { expect(label) }
+        expect("4 of 19")
+    }
+
     func testDeletingASetCanBeUndoneAndALoggedSetNeedsATap() {
         launch()
         startWorkout(collapsed: false)
