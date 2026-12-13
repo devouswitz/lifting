@@ -670,7 +670,6 @@ private struct LiftChart: View {
         // The height is fixed, so past the largest standard text size the axis labels would run into each other.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: Self.height)
-        .id(ProgressChartID.lift(range: range, metric: series.metric, exercise: lift.id))
         .accessibilityLabel("\(lift.name), \(series.metric.title) by date")
     }
 

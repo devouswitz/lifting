@@ -375,7 +375,6 @@ struct MuscleAnalyticsView: View {
         // The height is fixed, so past the largest standard text size the axis labels would run into each other.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: 200)
-        .id(ProgressChartID.muscles(days: days, volume: volume, secondary: secondary, selection: board.selection?.saved))
         .accessibilityLabel("\(volume ? "Volume" : "Sets") a week by \(monthly ? "month" : "week")\(board.selection.map { ", \($0.name)" } ?? "")")
         .accessibilityIdentifier("muscles.chart")
     }

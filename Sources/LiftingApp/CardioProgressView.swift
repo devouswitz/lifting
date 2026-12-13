@@ -147,7 +147,6 @@ struct CardioProgressView: View {
         // The height is fixed, so past the largest standard text size the axis labels would run into each other.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: 200)
-        .id(ProgressChartID.cardio(days: days, distance: distance, exercise: exerciseID))
         .accessibilityLabel("\(monthly ? "Monthly" : "Weekly") cardio \(distance ? "distance" : "time"), average \(amount(average))")
     }
 
