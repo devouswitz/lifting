@@ -803,9 +803,11 @@ enum DistanceDisplay {
     static func meters(_ value: Double) -> Double { value * unit.meters }
 }
 /// "5.2 km" or "3.11 mi".
-func distanceText(_ meters: Double) -> String {
+func distanceText(_ meters: Double) -> String { "\(distanceNumber(meters)) \(DistanceDisplay.unit.rawValue)" }
+/// The distance without its unit, under a column header that names it: "1.24".
+func distanceNumber(_ meters: Double) -> String {
     let value = DistanceDisplay.value(meters)
-    return "\(number(value, decimals: value < 10 ? 2 : 1)) \(DistanceDisplay.unit.rawValue)"
+    return number(value, decimals: value < 10 ? 2 : 1)
 }
 /// Minutes and seconds per display unit, from seconds per kilometer: "5:24 /km".
 func paceText(_ secondsPerKilometer: Double) -> String { "\(clockText(secondsPerKilometer * DistanceDisplay.unit.meters / 1000)) /\(DistanceDisplay.unit.rawValue)" }

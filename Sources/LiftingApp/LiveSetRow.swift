@@ -107,8 +107,10 @@ struct LiveSetRow: View {
         // Only a set still to do is filled; a logged or skipped one reads last time's set and takes no tap.
         let logged = set?.isPending != true
         if inline {
-            // The column header names the unit, so the column leaves it out.
-            let text = Text(setText(previous, mode: item.mode, unit: unit, rpe: false, unitLabel: false)).font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(minWidth: 44, maxWidth: 64, minHeight: 44)
+            // The column header names the unit, so the column leaves it out. A time and a distance stack so both fit.
+            let lines = setText(previous, mode: item.mode, unit: unit, rpe: false, unitLabel: false).components(separatedBy: " · ")
+            let text = Text(lines.joined(separator: "\n")).font(.footnote).monospacedDigit().foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .lineLimit(lines.count).minimumScaleFactor(0.7).frame(minWidth: 44, maxWidth: 64, minHeight: 44)
             if logged { text.contentShape(Rectangle()).accessibilityLabel("Previous: \(summary)") }
             else { Button { copy() } label: { text.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Copy previous: \(summary)") }
         } else if logged {
