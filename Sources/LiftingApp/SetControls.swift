@@ -52,8 +52,8 @@ private struct PressRecognizer: UIGestureRecognizerRepresentable {
 /// The set column's width: a percentage sits beside the badge where the table is roomy, under it otherwise.
 func setBadgeWidth(hasPercentage: Bool, roomy: Bool) -> CGFloat { hasPercentage && roomy ? 44 + 4 + 44 : 44 }
 
-/// Keep both targets 44 points tall. Show them side by side when the table has room; stacked, they sit close,
-/// each target reaching past its row and the percentage's taking the overlap.
+/// Keep both targets 44 points tall. Show them side by side when the table has room; stacked, the badge sits at the
+/// foot of its target and the percentage at the head of its own, so the two read together and neither target shrinks.
 struct SetBadgeControls<Badge: View>: View {
     @Environment(\.palette) private var palette
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -66,7 +66,7 @@ struct SetBadgeControls<Badge: View>: View {
         if plan.load == .percent {
             if sizeClass == .regular {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 4) { badge(); percentage }
+                    HStack(spacing: 4) { badge(); percentage(.center) }
                     stacked
                 }
             } else { stacked }
@@ -74,14 +74,14 @@ struct SetBadgeControls<Badge: View>: View {
     }
 
     private var stacked: some View {
-        VStack(spacing: 0) { badge().frame(height: 30); percentage.frame(height: 30) }
+        VStack(spacing: 0) { badge().environment(\.setBadgeFace, .bottom); percentage(.top) }
     }
 
-    private var percentage: some View {
+    private func percentage(_ alignment: Alignment) -> some View {
         Button(action: editPercent) {
             Text("\(number(plan.percent))%").font(.caption).lineLimit(1).minimumScaleFactor(0.6)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .frame(width: 44, height: 44).contentShape(Rectangle())
+                .frame(width: 44, height: 44, alignment: alignment).contentShape(Rectangle())
         }
         .buttonStyle(.plain).foregroundStyle(palette.action)
         .longPress("Weight settings", teaches: .weight, perform: loadSettings)
@@ -94,6 +94,7 @@ struct SetBadgeControls<Badge: View>: View {
 /// still opens Set Details.
 struct SetTypeButton<Label: View>: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.setBadgeFace) private var faceAlignment
     let plan: SetPlan
     let preceding: SetPlan?
     let change: (SetPlan) -> Void
@@ -145,7 +146,7 @@ struct SetTypeButton<Label: View>: View {
         return [percent, out].compactMap { $0 }.joined(separator: ", ")
     }
     @ViewBuilder private var badge: some View {
-        let face = label().dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44).contentShape(Rectangle())
+        let face = label().dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44, alignment: faceAlignment).contentShape(Rectangle())
         if let reorder, reorder.enabled {
             // The tap and the hold-to-drag sit on the same view; a Button's own gesture would outrank the drag.
             face.onTapGesture { choosing = true }
@@ -262,5 +263,14 @@ struct EquipmentMenu: View {
     private func title(_ exercise: Exercise) -> String {
         let equipment = EquipmentFamily.equipment(exercise)
         return equipment.isEmpty ? "Equipment" : equipment
+    }
+}
+
+/// Where a set badge sits in its 44-point target: at the foot when its percentage is stacked under it.
+private struct SetBadgeFaceKey: EnvironmentKey { static let defaultValue: Alignment = .center }
+extension EnvironmentValues {
+    var setBadgeFace: Alignment {
+        get { self[SetBadgeFaceKey.self] }
+        set { self[SetBadgeFaceKey.self] = newValue }
     }
 }
