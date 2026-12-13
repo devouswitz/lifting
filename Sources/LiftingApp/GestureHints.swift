@@ -6,34 +6,38 @@ import LiftingCore
 /// motion instead, at the edges of the row (`SwipeToDelete.lesson`). With Reduce Motion or VoiceOver on,
 /// where that motion is not shown or not seen, a swipe has a line like the holds.
 enum GestureHint: String, CaseIterable {
-    case swipe, sets, reps, weight, badge, quick, rest, note, setup, columns, bar
+    case swipe, sets, reps, weight, badge, move, quick, rest, note, setup, columns, bar
     /// A workout's sets can also be skipped; a day's cannot. Cardio has no working weight beside Rest, only the space.
     func text(workout: Bool, lifts: Bool) -> String {
         switch self {
         case .swipe: return "Swipe an exercise's name left to remove it, right to swap or link it."
         case .sets: return workout ? "Swipe a set left to delete it, right to skip or duplicate it." : "Swipe a set left to delete it, right to duplicate it."
-        case .reps: return "Hold a reps box to set a target or a range."
+        case .reps: return "Hold a reps box to set a target, a range or AMRAP."
         case .weight: return "Hold a set's weight to make it fixed or a percentage."
-        case .badge: return "Hold a set's number for its details."
-        case .quick: return "Hold a button beside Add Set to change it."
+        case .badge: return "Hold a set's number for its details, or hold and drag to move the set."
+        case .move: return "Hold an exercise's name and drag to move it."
+        case .quick: return "Hold a button beside Add Set for its setup or to change it."
         case .rest: return "Hold Rest for warm-up and missed-target rest."
         case .note: return "Hold a note to pin it to this day."
         case .setup: return lifts ? "Hold the working weight or the space beside Rest to write an exercise's setup." : "Hold the space beside Rest to write an exercise's setup."
         case .columns: return "Hold the column names to show RPE only where a set has one."
-        case .bar: return "Hold the plates under a weight to choose the lift's bar."
+        case .bar: return "Hold the plates line on a weight's keypad to choose the lift's bar."
         }
     }
     var isSwipe: Bool { self == .swipe || self == .sets }
     var symbol: String { isSwipe ? "hand.draw" : "hand.tap" }
-    /// The gestures a workout has, in the order they are taught. Cardio has no weights, reps, or quick-add buttons, and
-    /// only a lift loaded on a bar (`bar`) has the plates line.
-    static func workout(lifts: Bool, bar: Bool) -> [GestureHint] {
-        (lifts ? allCases : [.swipe, .sets, .badge, .rest, .note, .setup, .columns]).filter { bar || $0 != .bar }
+    /// The gestures a workout has, in the order they are taught. Cardio has no weights, reps, or quick-add buttons,
+    /// only a lift loaded on a bar (`bar`) has the plates line, and an exercise moves only when there is another.
+    static func workout(lifts: Bool, bar: Bool, moves: Bool) -> [GestureHint] {
+        (lifts ? [.swipe, .sets, .reps, .weight, .badge, .move, .quick, .rest, .note, .setup, .columns, .bar]
+               : [.swipe, .sets, .badge, .move, .rest, .note, .setup, .columns]).filter { (bar || $0 != .bar) && (moves || $0 != .move) }
     }
     /// A day sets rep targets with a tap, so it has no hold on reps, and a swipe on its sets only deletes. Its note
     /// field is the pinned note itself, so there is nothing to pin. Its RPE column always shows, as that is where RPE
     /// is planned, and its keypads have no plates line.
-    static func day(lifts: Bool) -> [GestureHint] { workout(lifts: lifts, bar: false).filter { $0 != .reps && $0 != .sets && $0 != .note && $0 != .columns } }
+    static func day(lifts: Bool, moves: Bool) -> [GestureHint] {
+        workout(lifts: lifts, bar: false, moves: moves).filter { $0 != .reps && $0 != .sets && $0 != .note && $0 != .columns }
+    }
 }
 
 extension AppStore {

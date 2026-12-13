@@ -62,9 +62,9 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
             // A tap toggles; holding lifts the card to drag. Both live on the header itself, so neither steals the other.
             header
                 .onTapGesture(perform: toggle)
-                .reorderHandle(order.id, order.reordering, enabled: order.canMoveUp || order.canMoveDown)
+                .reorderHandle(order.id, order.reordering, enabled: order.canMoveUp || order.canMoveDown, teaches: .move)
                 .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction(.default, toggle)
-                .modifier(ReorderActions(canMoveUp: order.canMoveUp, canMoveDown: order.canMoveDown, move: order.move))
+                .modifier(ReorderActions(canMoveUp: order.canMoveUp, canMoveDown: order.canMoveDown) { store.learn(.move); order.move($0) })
                 .accessibilityLabel("\(expanded ? "Collapse" : "Expand") \(name)").accessibilityValue([link, accessibilityValue.isEmpty ? nil : accessibilityValue].compactMap { $0 }.joined(separator: ", "))
                 .accessibilityIdentifier(identifier.map { "\($0).collapse" } ?? "")
             Menu(content: menu) {
