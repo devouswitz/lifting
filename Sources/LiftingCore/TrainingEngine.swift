@@ -67,7 +67,7 @@ public extension TrainingData {
     /// Correcting the count of a checked set does not check it again. A
     /// corrected miss can end or restore its MYO cluster and change the rest
     /// that started with this set. Preserve a skipped, expired or adjusted rest.
-    mutating func setLoggedReps(_ reps: Int?, exerciseID: UUID, setID: UUID, now: Date = Date()) throws {
+    mutating func setLoggedReps(_ reps: Double?, exerciseID: UUID, setID: UUID, now: Date = Date()) throws {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
               let s = activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }) else {
             throw TrainingError.invalid("Set unavailable.")
@@ -263,7 +263,7 @@ public extension TrainingData {
                 var replacementSet = LoggedSet(plan: plan, variant: replacement, plates: plates)
                 if let match, plan.load == .working { replacementSet.weight = match.weight }
                 if let match, exercise.mode == .bodyweight { replacementSet.weightIsEdited = match.weightIsEdited }
-                replacementSet.reps = logged.reps; replacementSet.rpe = logged.rpe
+                replacementSet.repCount = logged.repCount; replacementSet.rpe = logged.rpe
                 replacementSet.repSource = logged.repSource
                 replacementSet.skipped = logged.skipped
                 // A substitute with no working weight yet has an unknown load, not an empty bar.
@@ -331,15 +331,15 @@ public extension TrainingData {
             // A top weight needs a rep, as records do, or a time or distance, as a carry or hold logs it: a missed
             // attempt or a set checked without a count is not one.
             case .weight: values = sets.filter { $0.reps.map { $0 >= 1 } ?? (($0.seconds ?? 0) > 0 || ($0.meters ?? 0) > 0) }.compactMap(\.weight)
-            case .volume: values = completed.compactMap { s in guard let w = s.load, let reps = s.set.reps else { return nil }; return w * Double(reps) }
+            case .volume: values = completed.compactMap { s in guard let w = s.load, let reps = s.set.repCount else { return nil }; return w * reps }
             // Estimates and most reps leave out drop and MYO mini-sets, which are done fatigued.
             case .estimatedMax, .bodyWeightRatio:
-                let estimates = completed.filter { ![.drop, .myoMini].contains($0.set.plan.kind) }.compactMap { s in s.load.flatMap { load in s.set.reps.flatMap { estimatedMax(load: load, reps: $0, cap: repCap) } } }
+                let estimates = completed.filter { ![.drop, .myoMini].contains($0.set.plan.kind) }.compactMap { s in s.load.flatMap { load in s.set.repCount.flatMap { estimatedMax(load: load, reps: $0, cap: repCap) } } }
                 if metric == .estimatedMax { values = estimates }
                 else if let body = session.bodyWeight ?? firstWeighIn, body > 0 { values = estimates.map { $0 / body } }
                 else { values = [] }
-            case .topReps: values = sets.filter { ![.drop, .myoMini].contains($0.plan.kind) }.compactMap { $0.reps.map(Double.init) }
-            case .reps: values = sets.compactMap { $0.reps.map(Double.init) }
+            case .topReps: values = sets.filter { ![.drop, .myoMini].contains($0.plan.kind) }.compactMap(\.repCount)
+            case .reps: values = sets.compactMap(\.repCount)
             // A zero time or distance is none, as the cardio efforts read it.
             case .duration: values = sets.compactMap { s in s.seconds.flatMap { $0 > 0 ? $0 / 60 : nil } }
             case .distance: values = sets.compactMap { s in s.meters.flatMap { $0 > 0 ? $0 / 1000 : nil } }
@@ -371,7 +371,7 @@ public extension TrainingData {
                     if set.weight != nil, set.reps.map({ $0 >= 1 }) ?? ((set.seconds ?? 0) > 0 || (set.meters ?? 0) > 0) {
                         found.insert(.weight)
                     }
-                    if let reps = set.reps {
+                    if let reps = set.repCount {
                         found.insert(.reps)
                         if load != nil { found.insert(.volume) }
                         if !fatigued { found.insert(.topReps) }
@@ -404,7 +404,7 @@ public extension TrainingData {
         for value in [set.seconds, set.meters].compactMap({ $0 }) {
             guard value.isFinite && value >= 0 && value <= 10_000_000 else { throw TrainingError.invalid("Enter a valid nonnegative value.") }
         }
-        if let reps = set.reps, !(0...10000).contains(reps) { throw TrainingError.invalid("Reps must be between 0 and 10,000.") }
+        if let reps = set.repCount, !(0...10000).contains(reps) { throw TrainingError.invalid("Reps must be between 0 and 10,000.") }
         if let rpe = set.rpe, !rpe.isFinite || !(0...10).contains(rpe) { throw TrainingError.invalid("RPE must be between 0 and 10.") }
     }
 

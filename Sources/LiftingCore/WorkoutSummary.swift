@@ -8,7 +8,7 @@ public struct RecordSet: Equatable, Identifiable, Sendable {
     public var mode: ExerciseMode
     /// As entered; the added weight for bodyweight lifts.
     public var weight: Double?
-    public var reps: Int
+    public var reps: Double
     public var kind: RecordKind
     /// Weight: the record weight. Estimated 1RM: the estimate. Reps: the rep count.
     public var value: Double
@@ -22,7 +22,7 @@ public enum LiftDifference: Equatable, Sendable {
     /// A different top load, in kilograms.
     case load(Double)
     /// The same top load, and this many more (or fewer) reps in the top set.
-    case reps(Int)
+    case reps(Double)
     case same
 }
 
@@ -42,14 +42,14 @@ public func roundDown(_ weight: Double, to increment: Double) -> Double {
     increment > 0 ? floor((weight + 0.000001) / increment) * increment : weight
 }
 /// A heavier set, or the same weight for more reps.
-public func outlifts(_ a: (weight: Double, reps: Int), _ b: (weight: Double, reps: Int)) -> Bool {
+public func outlifts(_ a: (weight: Double, reps: Double), _ b: (weight: Double, reps: Double)) -> Bool {
     sameWeight(a.weight, b.weight) ? a.reps > b.reps : a.weight > b.weight
 }
 
 public extension LoggedSet {
     /// A completed working set with a weight and reps, the kind that can be a best.
-    var lifted: (weight: Double, reps: Int)? {
-        guard completedAt != nil, plan.kind != .warmup, let weight, weight > 0, let reps, reps > 0 else { return nil }
+    var lifted: (weight: Double, reps: Double)? {
+        guard completedAt != nil, plan.kind != .warmup, let weight, weight > 0, let reps = repCount, reps >= 1 else { return nil }
         return (weight, reps)
     }
 }
@@ -156,7 +156,7 @@ public extension TrainingData {
         guard item.mode == earlier.mode, let top = topSet(item.comparableSets), let previous = topSet(earlier.comparableSets) else { return nil }
         let load = (top.weight ?? 0) - (previous.weight ?? 0)
         if !sameWeight(top.weight ?? 0, previous.weight ?? 0) { return .load(load) }
-        let reps = (top.reps ?? 0) - (previous.reps ?? 0)
+        let reps = (top.repCount ?? 0) - (previous.repCount ?? 0)
         return reps == 0 ? .same : .reps(reps)
     }
 
@@ -165,7 +165,7 @@ public extension TrainingData {
         for set in sets {
             guard let held = top else { top = set; continue }
             let weight = set.weight ?? 0, heldWeight = held.weight ?? 0
-            if weight > heldWeight + 0.001 || (sameWeight(weight, heldWeight) && (set.reps ?? 0) > (held.reps ?? 0)) { top = set }
+            if weight > heldWeight + 0.001 || (sameWeight(weight, heldWeight) && (set.repCount ?? 0) > (held.repCount ?? 0)) { top = set }
         }
         return top
     }

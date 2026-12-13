@@ -1,10 +1,11 @@
 import Foundation
 
 /// Epley. Nil for a load of zero or less, or reps outside 1...cap.
-public func estimatedMax(load: Double, reps: Int, cap: Int = 12) -> Double? {
-    guard load > 0, reps >= 1, reps <= cap else { return nil }
-    return reps == 1 ? load : load * (1 + Double(reps) / 30)
+public func estimatedMax(load: Double, reps: Double, cap: Int = 12) -> Double? {
+    guard load > 0, reps >= 1, reps <= Double(cap) else { return nil }
+    return reps == 1 ? load : load * (1 + reps / 30)
 }
+public func estimatedMax(load: Double, reps: Int, cap: Int = 12) -> Double? { estimatedMax(load: load, reps: Double(reps), cap: cap) }
 
 /// A completed working set of a lift, with a rep count.
 public struct LiftSet: Equatable, Sendable {
@@ -13,7 +14,7 @@ public struct LiftSet: Equatable, Sendable {
     public var weight: Double?
     /// What was moved: `SessionExercise.load(of:bodyWeight:)`.
     public var load: Double?
-    public var reps: Int
+    public var reps: Double
     public var kind: SetKind
 }
 
@@ -38,7 +39,7 @@ public struct LiftSession: Identifiable, Equatable, Sendable {
     public var highRepMax: Double?
     public var highRepSet: LiftSet?
     /// Most reps in one set; 0 when no set has reps.
-    public var mostReps: Int
+    public var mostReps: Double
     /// That set; of equals, the one with more entered weight.
     public var mostRepsSet: LiftSet?
 }
@@ -119,10 +120,10 @@ public extension TrainingData {
                 && (variantID == nil || item.variantID == variantID) {
                 for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup {
                     lift.setCount += 1
-                    guard let reps = set.reps, reps >= 1 else { lift.setsWithoutReps += 1; continue }
+                    guard let reps = set.repCount, reps >= 1 else { lift.setsWithoutReps += 1; continue }
                     let load = item.load(of: set, bodyWeight: session.bodyWeight)
                     lift.sets.append(LiftSet(setID: set.id, weight: set.weight, load: load, reps: reps, kind: set.plan.kind))
-                    if let load { lift.volume += load * Double(reps) }
+                    if let load { lift.volume += load * reps }
                 }
             }
             guard lift.setCount > 0 else { return nil }
@@ -183,7 +184,7 @@ public extension TrainingData {
             switch basis {
             case .estimatedMax: value = session.estimatedMax
             case .highRep: value = session.highRepMax
-            case .reps: value = session.mostReps > 0 ? Double(session.mostReps) : nil
+            case .reps: value = session.mostReps > 0 ? session.mostReps : nil
             }
             return value.map { (session.id, session.date, $0) }
         }
@@ -238,8 +239,8 @@ public extension TrainingData {
                     || (bests.weight.map { sameWeight($0.value, weight) && session.id == $0.sessionID && set.reps > ($0.set?.reps ?? 0) } ?? false) {
                     bests.weight = LiftBest(value: weight, sessionID: session.id, date: session.date, set: set, setCount: 0)
                 }
-                if mode == .bodyweight, (set.weight ?? 0) >= 0, better(Double(set.reps), than: bests.reps) {
-                    bests.reps = LiftBest(value: Double(set.reps), sessionID: session.id, date: session.date, set: set, setCount: 0)
+                if mode == .bodyweight, (set.weight ?? 0) >= 0, better(set.reps, than: bests.reps) {
+                    bests.reps = LiftBest(value: set.reps, sessionID: session.id, date: session.date, set: set, setCount: 0)
                 }
             }
             if session.volume > 0, better(session.volume, than: bests.volume) {
@@ -266,7 +267,7 @@ public extension TrainingData {
         var heaviest: Double?, bestEstimate: Double?
         // Each weight used before, once, with the most reps done at it: all the rep check needs, and it stays as
         // short as the weights a lift has seen however many sets are logged.
-        var earlier: [(weight: Double, reps: Int)] = []
+        var earlier: [(weight: Double, reps: Double)] = []
         var records: [LiftRecord] = []
         for (index, session) in sessions.enumerated() {
             let eligible = session.sets.filter { $0.kind != .drop && $0.kind != .myoMini }
@@ -294,14 +295,14 @@ public extension TrainingData {
                 if let highest, let bestEstimate, highest.value > bestEstimate + 0.001, !taken.contains(highest.set.setID) {
                     record(.estimatedMax, highest.set, value: highest.value, previous: bestEstimate)
                 }
-                let repCandidates = weighted.compactMap { entry -> (set: LiftSet, weight: Double, previous: Int)? in
+                let repCandidates = weighted.compactMap { entry -> (set: LiftSet, weight: Double, previous: Double)? in
                     guard earlier.contains(where: { sameWeight($0.weight, entry.weight) }) else { return nil }
                     let previous = earlier.filter { $0.weight > entry.weight - 0.001 }.map(\.reps).max() ?? 0
                     return entry.set.reps > previous ? (entry.set, entry.weight, previous) : nil
                 }
                 if let best = repCandidates.max(by: { sameWeight($0.weight, $1.weight) ? $0.set.reps < $1.set.reps : $0.weight < $1.weight }),
                    !taken.contains(best.set.setID) {
-                    record(.reps, best.set, value: Double(best.set.reps), previous: Double(best.previous))
+                    record(.reps, best.set, value: best.set.reps, previous: best.previous)
                 }
             }
             for entry in weighted {

@@ -60,7 +60,7 @@ public enum HistoryCSV {
             for exercise in session.exercises {
                 for set in exercise.sets where set.completedAt != nil {
                     var row: [String] = [format.string(from: session.startedAt), session.name, exercise.name, exercise.label, exercise.variantID.uuidString, set.plan.kind.rawValue]
-                    row += [set.weight.map { String($0) } ?? "", set.reps.map { String($0) } ?? "", set.seconds.map { String($0) } ?? "", set.meters.map { String($0) } ?? "", set.rpe.map { String($0) } ?? "", exercise.notes]
+                    row += [set.weight.map { String($0) } ?? "", set.repCount.map { $0.rounded(.down) == $0 && abs($0) < 1e9 ? String(Int($0)) : String($0) } ?? "", set.seconds.map { String($0) } ?? "", set.meters.map { String($0) } ?? "", set.rpe.map { String($0) } ?? "", exercise.notes]
                     row += [session.id.uuidString, session.endedAt.map(format.string) ?? "", session.notes, exercise.exerciseID.uuidString, exercise.mode.rawValue, exercise.muscle ?? data.exercise(exercise.exerciseID)?.muscle ?? "", data.exercise(exercise.exerciseID)?.equipment ?? "", exercise.id.uuidString, set.id.uuidString, exercise.recurringNotes]
                     row += [set.plan.restSeconds.map { String($0) } ?? "", String(exercise.restSeconds), set.completedAt.map(format.string) ?? ""]
                     row += [session.programID?.uuidString ?? "", session.programName ?? session.programID.flatMap(data.program)?.name ?? "", set.plan.reps.map(String.init) ?? "", set.plan.repCeiling.map(String.init) ?? ""]
@@ -184,8 +184,8 @@ public enum HistoryCSV {
                 data.sessions[s].exercises.append(item)
             }
             guard let kind = SetKind(rawValue: r.choice("kind", default: "working")) else { throw TrainingError.invalid("Invalid kind on row \(r.number).") }
-            let weight = try r.double("weight_kg", minimum: -10_000_000), reps = try r.int("reps")
-            let targetReps = columns["target_reps"] != nil ? try r.int("target_reps") : reps
+            let weight = try r.double("weight_kg", minimum: -10_000_000), reps = try r.double("reps")
+            let targetReps = columns["target_reps"] != nil ? try r.int("target_reps") : reps.map { Int($0.rounded(.down)) }
             let plan = SetPlan(kind: kind, load: weight == nil ? .none : .fixed, fixedWeight: weight ?? 0, reps: targetReps, repCeiling: try r.int("target_rep_ceiling"), seconds: try r.double("seconds"), meters: try r.double("meters"), rpe: try r.double("rpe", maximum: 10), restSeconds: try r.int("rest_seconds"))
             var typedPlan = plan
             // AMRAP and Failure goals ("5+", "8+"); files from earlier builds have no column and read as plain targets.
@@ -194,7 +194,7 @@ public enum HistoryCSV {
             if try r.bool("out_of_group") { typedPlan.outOfGroup = true }
             typedPlan.customTypeID = data.csvSetType(name: r.text("set_type_name"), badge: r.text("set_type_badge"), color: "", countsAs: kind)
             var logged = LoggedSet(plan: typedPlan, variant: data.variants[v])
-            logged.reps = reps; logged.rpe = plan.rpe
+            logged.repCount = reps; logged.rpe = plan.rpe
             if !r.text("source_fields").isEmpty {
                 logged.sourceFields = try decoder.decode([String: String].self, from: Data(r.text("source_fields").utf8))
             }

@@ -204,8 +204,8 @@ public extension TrainingData {
             set.weight = was.weight
             set.weightIsEdited = was.weightIsEdited
         }
-        if current.reps == became.reps && current.repSource == became.repSource {
-            set.reps = was.reps
+        if current.repCount == became.repCount && current.repSource == became.repSource {
+            set.repCount = was.repCount
             set.repSource = was.repSource
         }
         if current.seconds == became.seconds { set.seconds = was.seconds }
@@ -297,7 +297,7 @@ public extension TrainingData {
               let s = activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { throw TrainingError.invalid("Set unavailable.") }
         guard activeSession!.exercises[e].sets[s].isPending else { return }
         try setLoggedWeight(previous.weight, exerciseID: exerciseID, setID: setID)
-        activeSession!.exercises[e].sets[s].enterReps(previous.reps)
+        activeSession!.exercises[e].sets[s].enterReps(previous.repCount)
         activeSession!.exercises[e].sets[s].seconds = previous.seconds
         activeSession!.exercises[e].sets[s].meters = previous.meters
         activeSession!.exercises[e].sets[s].rpe = previous.rpe

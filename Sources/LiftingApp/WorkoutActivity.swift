@@ -25,7 +25,7 @@ final class WorkoutActivity {
     /// Shows the workout as it stands now, or ends the activity when there is none. Only the newest state
     /// is sent; a call made while another is being applied replaces it. `fill` is the count checking the
     /// next set will log, when Settings fills one.
-    func show(_ data: TrainingData, restStartedAt: Date?, fill: Int? = nil) {
+    func show(_ data: TrainingData, restStartedAt: Date?, fill: Double? = nil) {
         wanted = data.activeSession.map { Target(attributes: Self.attributes(data.settings), state: Self.state($0, data, restStartedAt, fill)) }
         timeRestEnd(wanted?.state.restDone == false ? wanted?.state.restEnd : nil)
         guard !running else { return }
@@ -88,7 +88,7 @@ final class WorkoutActivity {
                                          completedLight: colors.hex(.completed, dark: false), completedDark: colors.hex(.completed, dark: true))
     }
 
-    private static func state(_ session: Session, _ data: TrainingData, _ restStartedAt: Date?, _ fill: Int?) -> WorkoutActivityAttributes.ContentState {
+    private static func state(_ session: Session, _ data: TrainingData, _ restStartedAt: Date?, _ fill: Double?) -> WorkoutActivityAttributes.ContentState {
         let next = session.nextSet
         let paused = (session.pauses ?? []).reduce(0) { $0 + $1.duration }
         // After a relaunch the rest's start is the set that began it.
@@ -120,9 +120,9 @@ final class WorkoutActivity {
 
 /// "Set 3 of 4 · 185 lb × 8", "Warm-up 1 of 2 · 95 lb × 10", "Set 1 of 1 · 20:00". A range or AMRAP set shows
 /// `fill`, the count Complete Set will log, as its reps box does in grey; without one, its target.
-func nextSetText(_ next: NextSet, unit: WeightUnit, fill: Int? = nil) -> String {
+func nextSetText(_ next: NextSet, unit: WeightUnit, fill: Double? = nil) -> String {
     var set = next.set
-    if set.reps == nil { set.reps = fill }
+    if set.reps == nil { set.repCount = fill }
     let shown = setText(set, mode: next.exercise.mode, unit: unit, rpe: false)
     return ["\(set.plan.kind == .warmup ? "Warm-up" : "Set") \(next.number) of \(next.count)", shown].filter { !$0.isEmpty }.joined(separator: " · ")
 }

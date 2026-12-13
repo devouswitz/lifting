@@ -832,7 +832,7 @@ final class CoreFlowTests: XCTestCase {
         startWorkout(collapsed: false)
         setCell("reps").tap()
         let number = expect("number.value")
-        XCTAssertFalse(app.buttons["Decimal point"].firstMatch.isEnabled)
+        XCTAssertTrue(app.buttons["Decimal point"].firstMatch.isEnabled)
         app.buttons["1"].firstMatch.doubleTap()
         expectValue(number, "11")
         // A second contact during one confirmation must not also log the next set's suggested count.
@@ -847,6 +847,25 @@ final class CoreFlowTests: XCTestCase {
         expect("Undo warm-up set W1")
         expect("Complete warm-up set W2")
         expect("Warm-up set W2, Reps, 7")
+    }
+
+    func testRepsTakeAPartRepAndRepTargetsHaveNoDecimalKey() {
+        launch()
+        startWorkout(collapsed: false)
+        let reps = setCell("reps")
+        reps.press(forDuration: 0.8)
+        expect("reps.mode")
+        XCTAssertFalse(app.buttons["Decimal point"].exists)
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        reps.tap()
+        let number = expect("number.value")
+        for key in ["8", "Decimal point", "5"] { app.buttons[key].firstMatch.tap() }
+        expectValue(number, "8.5")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("1 of 19")
+        XCTAssertTrue(reps.label.contains("8.5"))
     }
 
     func testClearingASuggestedCountDoesNotLogTheSetOrRefillIt() {

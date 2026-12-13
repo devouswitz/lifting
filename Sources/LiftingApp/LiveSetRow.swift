@@ -132,9 +132,9 @@ struct LiveSetRow: View {
             let target = untypedTarget(set.plan)
             let fill = store.fillCount(set, in: item)
             let caption = fill != nil || (set.completedAt != nil && set.reps == nil) ? target : nil
-            cell(title: set.plan.amrap ? "AMRAP" : "REPS", value: set.reps.map(String.init), field: .reps, labeled: labeled,
-                 placeholder: fill.map(String.init) ?? (set.completedAt == nil ? target : nil), caption: caption,
-                 spokenPlaceholder: fill.map { "\($0) when checked" + (target.map { ", target \($0)" } ?? "") } ?? target.map { "target \($0)" })
+            cell(title: set.plan.amrap ? "AMRAP" : "REPS", value: set.repCount.map(repsText), field: .reps, labeled: labeled,
+                 placeholder: fill.map(repsText) ?? (set.completedAt == nil ? target : nil), caption: caption,
+                 spokenPlaceholder: fill.map { "\(repsText($0)) when checked" + (target.map { ", target \($0)" } ?? "") } ?? target.map { "target \($0)" })
                 .longPress("Edit rep target", teaches: .reps) { present(.reps(setID)) }
         }
         if columns.time { cell(title: "TIME", value: set.seconds.map(clockText), field: .time, labeled: labeled) }
@@ -222,7 +222,7 @@ extension AppStore {
         switch field {
         case .percent: value = set.plan.percent
         case .weight: value = set.weight.map(unit.display)
-        case .reps: value = set.reps.map(Double.init)
+        case .reps: value = set.repCount
         case .time: value = set.seconds
         case .distance: value = set.meters.map(DistanceDisplay.value)
         case .rpe: value = set.rpe
@@ -252,12 +252,12 @@ extension AppStore {
                 return self?.data.activeSession?.exercises.first { $0.id == exerciseID }?.sets.first { $0.id == id }?.weight.map(unit.display)
             } : nil,
             // Grey on the keypad: the target RPE, or the count a range or AMRAP set will be logged with.
-            base: field == .rpe ? set.plan.rpe : field == .reps ? fillCount(set, in: item).map(Double.init) : nil
+            base: field == .rpe ? set.plan.rpe : field == .reps ? fillCount(set, in: item) : nil
         ) { newValue in
             self.perform { data in
                 switch field {
                 case .weight: try data.setLoggedWeight(newValue.map(unit.kilograms), exerciseID: exerciseID, setID: id)
-                case .reps: try data.setLoggedReps(newValue.map(Int.init), exerciseID: exerciseID, setID: id)
+                case .reps: try data.setLoggedReps(newValue, exerciseID: exerciseID, setID: id)
                 case .percent:
                     guard var plan = data.activeSession?.exercises.first(where: { $0.id == exerciseID })?.sets.first(where: { $0.id == id })?.plan else { throw TrainingError.invalid("Set unavailable.") }
                     plan.percent = newValue ?? 0
@@ -376,7 +376,7 @@ enum SetField: String {
         case .percent: title = "Percent of Working Set"; step = 5; maximum = 1000
         }
         return NumericEdit(title: title, context: context, bar: bar, value: value, base: base, canClearSuggestion: self == .reps,
-                           step: step, maximum: maximum, integer: self == .reps, format: format,
+                           step: step, maximum: maximum, decimals: self == .reps ? 2 : nil, format: format,
                            presets: self == .rest ? restPresets : [], previous: previous, next: next, confirm: confirm, onSave: save)
     }
 }
@@ -414,7 +414,7 @@ func untypedTarget(_ plan: SetPlan) -> String? { plan.repRange != nil || plan.am
 func loggedSetSummary(_ set: LoggedSet, mode: ExerciseMode = .strength, unit: WeightUnit) -> String {
     var parts: [String] = []
     if let load = loadText(set.weight, mode: mode, unit: unit) { parts.append(mode == .bodyweight && load == "BW" ? load : "\(load) \(unit.rawValue)") }
-    if let reps = set.reps { parts.append("\(reps) reps") }
+    if let reps = set.repCount { parts.append("\(repsText(reps)) reps") }
     else if let target = untypedTarget(set.plan) { parts.append(set.plan.amrap && set.plan.reps == nil ? target : "\(target) reps") }
     if let seconds = set.seconds { parts.append(clockText(seconds)) }
     if let meters = set.meters { parts.append(distanceText(meters)) }

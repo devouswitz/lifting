@@ -41,7 +41,7 @@ public struct HistoryPeriodStats {
     public let workouts: Int
     public let restDays: Int?
     public let sets: Int
-    public let reps: Int
+    public let reps: Double
     public let duration: Double
     public let volume: Double
     public var averageDuration: Double { workouts > 0 ? duration / Double(workouts) : 0 }
@@ -64,7 +64,7 @@ public struct HistoryPeriodStats {
             restDays = max(0, days - Set(workouts.map { calendar.startOfDay(for: $0.startedAt) }).count)
         }
         sets = completed.count
-        reps = completed.reduce(0) { $0 + ($1.reps ?? 0) }
+        reps = completed.reduce(0) { $0 + ($1.repCount ?? 0) }
         duration = workouts.reduce(0) { $0 + $1.duration() }
         volume = workouts.reduce(0) { $0 + $1.volume }
     }

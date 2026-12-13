@@ -19,6 +19,8 @@ struct NumericEdit: Identifiable {
     let step: Double
     let maximum: Double
     var integer = false
+    /// The most digits typed after the decimal point; nil takes any number.
+    var decimals: Int? = nil
     var format = Format.number
     /// One-tap durations, in seconds.
     var presets: [Double] = []
@@ -61,7 +63,7 @@ enum KeypadValue: Equatable {
         let value = value ?? edit.value
         self = edit.format == .duration
             ? .duration(DurationEntry(seconds: value, maximum: edit.maximum))
-            : .number(NumericEntry(value: value, maximum: edit.maximum, integer: edit.integer, signed: edit.format == .signed))
+            : .number(NumericEntry(value: value, maximum: edit.maximum, integer: edit.integer, signed: edit.format == .signed, decimals: edit.decimals))
     }
     static func integer(_ value: Int?) -> KeypadValue { .number(NumericEntry(value: value.map(Double.init), maximum: 10000, integer: true)) }
 
@@ -587,7 +589,7 @@ private struct NumericKeys: View {
     private var duration: Bool { if case .duration = entry { return true }; return false }
     private var stepColumns: Int {
         // The short rep steps fit across even at the largest size, leaving room for both range bounds.
-        if case .number(let value) = entry, value.integer { return 4 }
+        if case .number(let value) = entry, value.integer || value.decimals != nil { return 4 }
         return typeSize.isAccessibilitySize ? 2 : 4
     }
     var body: some View {
@@ -620,13 +622,15 @@ private struct NumericKeys: View {
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(["1", "2", "3", "4", "5", "6", "7", "8", "9", duration ? "00" : ".", "0", "⌫"], id: \.self) { key in
+                    // Whole numbers have no decimal key; its place stays empty so the other keys keep theirs.
+                    let blank = key == "." && !entry.allowsDecimal
                     Button { key == "⌫" ? entry.press(.backspace) : entry.press(.digit(key)) } label: {
                         // The decimal key types a period and shows the region's separator.
                         Group { if key == "⌫" { Image(systemName: "delete.left") } else { Text(key == "." ? decimalSeparator : key) } }
                             .font(.title2.weight(.medium)).frame(maxWidth: .infinity, minHeight: 52)
                             .background(palette.field, in: RoundedRectangle(cornerRadius: 12))
                             .contentShape(Rectangle())
-                    }.buttonStyle(KeypadButtonStyle()).disabled(key == "." && !entry.allowsDecimal)
+                    }.buttonStyle(KeypadButtonStyle()).disabled(blank).opacity(blank ? 0 : 1).allowsHitTesting(!blank).accessibilityHidden(blank)
                         .accessibilityLabel(key == "⌫" ? "Backspace" : key == "." ? (decimalSeparator == "," ? "Decimal comma" : "Decimal point") : key)
                 }
             }

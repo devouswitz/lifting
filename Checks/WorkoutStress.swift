@@ -26,12 +26,12 @@ enum WorkoutStress {
                 if let updated, set.weightIsEdited == true, updated.weight != set.weight {
                     throw TrainingError.invalid("Manual weight changed in \(item.name).")
                 }
-                if let updated, set.repSource == .entered, updated.reps != set.reps || updated.repSource != .entered {
+                if let updated, set.repSource == .entered, updated.repCount != set.repCount || updated.repSource != .entered {
                     throw TrainingError.invalid("Entered reps changed in \(item.name).")
                 }
                 guard set.completedAt != nil else { continue }
                 guard let copy = updated,
-                      copy.completedAt == set.completedAt, copy.weight == set.weight, copy.reps == set.reps,
+                      copy.completedAt == set.completedAt, copy.weight == set.weight, copy.repCount == set.repCount,
                       copy.rpe == set.rpe, copy.seconds == set.seconds, copy.meters == set.meters else {
                     throw TrainingError.invalid("Another logged set changed in \(item.name).")
                 }
@@ -81,7 +81,7 @@ enum WorkoutStress {
                         try data.setLoggedWeight(action == 2 ? nil : weight, exerciseID: item.id, setID: set.id)
                     }
                 case 3, 4:
-                    let count = random.pick(25)
+                    let count = Double(random.pick(50)) / 2
                     try data.setLoggedReps(action == 4 && count == 0 && set.isPending ? nil : count, exerciseID: item.id, setID: set.id, now: now)
                 case 5:
                     data.activeSession!.exercises[e].sets[s].rpe = Double(random.pick(21)) / 2
@@ -95,10 +95,10 @@ enum WorkoutStress {
                         let last = action == 6 ? previous : nil
                         try data.toggleSet(exerciseID: item.id, setID: set.id, now: now, previous: last)
                         let expected = set.isPending
-                            ? (set.reps ?? set.filledReps(previous: last))
-                            : (set.repSource == .automatic ? set.plan.initialReps : set.reps)
+                            ? (set.repCount ?? set.filledReps(previous: last))
+                            : (set.repSource == .automatic ? set.plan.initialReps.map(Double.init) : set.repCount)
                         guard let updated = data.activeSession?.exercises.first(where: { $0.id == item.id })?.sets.first(where: { $0.id == set.id }),
-                              updated.reps == expected, (updated.completedAt != nil) == set.isPending else {
+                              updated.repCount == expected, (updated.completedAt != nil) == set.isPending else {
                             throw TrainingError.invalid("Checking or undoing the set changed its count.")
                         }
                         undo = nil
@@ -240,7 +240,7 @@ enum WorkoutStress {
             let byID = Dictionary(sets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             guard byID.count == logged.count, sets.count == logged.count else { throw TrainingError.invalid("Lost or duplicated sets in \(path).") }
             for set in logged {
-                guard let read = byID[set.id], read.reps == set.reps, read.weight == set.weight, read.rpe == set.rpe,
+                guard let read = byID[set.id], read.repCount == set.repCount, read.weight == set.weight, read.rpe == set.rpe,
                       read.seconds == set.seconds, read.meters == set.meters else {
                     throw TrainingError.invalid("Changed \(set.plan.kind.rawValue) set in \(path).")
                 }
