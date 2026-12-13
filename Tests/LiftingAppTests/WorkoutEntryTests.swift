@@ -1,0 +1,624 @@
+import XCTest
+import LiftingCore
+@testable import LiftingApp
+
+/// Exercises the same keypad callbacks and derived values as a live workout, using disposable data.
+final class WorkoutEntryTests: XCTestCase {
+    func testFinishAndHistoryShowTheSameSeconds() {
+        for (duration, finish, history) in [(0.0, "0 s", "0:00"), (47.1, "48 s", "0:48"),
+                                             (59, "59 s", "0:59"), (59.2, "1 min", "1:00"),
+                                             (4200, "1 h 10 min", "1:10:00")] {
+            XCTAssertEqual(durationText(duration), finish)
+            XCTAssertEqual(clockText(duration), history)
+        }
+    }
+
+    func testFilePreviewsKeepNativeRoutinesAndExternalMappingsSeparate() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let csv = folder.appendingPathComponent("workout.csv")
+        let json = folder.appendingPathComponent("history.JSON")
+        try Data("program,day,exercise\nUpper,Push,Bench Press".utf8).write(to: csv)
+        XCTAssertEqual(try CSVPreview(url: csv).routines?.dayCount, 1)
+        try Data("Date,Exercise,Weight,,,\n2026-10-18,Curl,20,12,,".utf8).write(to: csv)
+        let external = try XCTUnwrap(CSVPreview(url: csv).external)
+        XCTAssertEqual(external.headers, ["Date", "Exercise", "Weight", "Column 4"])
+        try Data("""
+        {"workouts":[{"title":"Upper","start_time":"2026-10-18T09:00:00Z","exercises":[{"title":"Curl","sets":[{"weight_kg":20,"reps":12}]}]}]}
+        """.utf8).write(to: json)
+        let converted = try XCTUnwrap(CSVPreview(url: json).external)
+        let options = ExternalHistoryCSV.detect(converted.headers)
+        let imported = try ExternalHistoryCSV.decode(converted.bytes, options: options)
+        let set = try XCTUnwrap(imported.content.sessions.first?.exercises.first?.sets.first)
+        XCTAssertEqual(set.weight, 20)
+        XCTAssertEqual(set.reps, 12)
+        try files.removeItem(at: csv)
+        XCTAssertThrowsError(try CSVPreview(url: csv))
+    }
+
+    @MainActor func testAnUnreadableLibraryKeepsRecoveryReachableUntilRestore() async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("training.json")
+        let unreadable = Data("partial".utf8)
+        try unreadable.write(to: file)
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        XCTAssertTrue(store.storageBlocked)
+        store.error = nil
+        store.emptyWorkout()
+        XCTAssertNotNil(store.error)
+        XCTAssertNil(store.data.activeSession)
+        XCTAssertFalse(store.workoutPresented)
+        XCTAssertEqual(try Data(contentsOf: file), unreadable)
+
+        let restored = await store.importBackup(.starter(unit: .kg))
+        XCTAssertTrue(restored)
+        XCTAssertFalse(store.storageBlocked)
+        XCTAssertNil(store.error)
+        XCTAssertEqual(try Data(contentsOf: file.appendingPathExtension("before-import")), unreadable)
+        store.emptyWorkout()
+        XCTAssertTrue(store.workoutPresented)
+        let workout = try XCTUnwrap(store.data.activeSession)
+        try store.saver?.flush()
+        XCTAssertEqual(try store.repository?.load()?.data.activeSession?.id, workout.id)
+    }
+
+    @MainActor func testRestoreKeepsACorrectionDuringEncodingAndPreservesItOnRetry() async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        let file = try XCTUnwrap(store.repository?.url)
+        let preserved = file.appendingPathExtension("before-import")
+        let replacement = TrainingData.starter(unit: .kg)
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        let set = try XCTUnwrap(item.sets.first)
+        let correction = Task { @MainActor in
+            XCTAssertEqual(store.pendingSave, .restore)
+            let duplicate = await store.importBackup(replacement)
+            XCTAssertFalse(duplicate)
+            XCTAssertTrue(store.perform { try $0.setLoggedWeight(55.625, exerciseID: item.id, setID: set.id) })
+        }
+        let overwritten = await store.importBackup(replacement)
+        await correction.value
+        XCTAssertFalse(overwritten)
+        XCTAssertNil(store.pendingSave)
+        XCTAssertNotNil(store.error)
+        XCTAssertEqual(store.restoreRevision, 0)
+        XCTAssertFalse(files.fileExists(atPath: preserved.path))
+        try store.saver?.flush()
+        XCTAssertEqual(try store.repository?.load()?.data.activeSession?.exercises[0].sets[0].weight, 55.625)
+
+        // A failed pre-import copy must leave the source library where it was.
+        try files.createDirectory(at: preserved, withIntermediateDirectories: false)
+        store.error = nil
+        let failed = await store.importBackup(replacement)
+        XCTAssertFalse(failed)
+        XCTAssertNotNil(store.error)
+        XCTAssertEqual(try store.repository?.load()?.data.activeSession?.exercises[0].sets[0].weight, 55.625)
+        try files.removeItem(at: preserved)
+
+        let restored = await store.importBackup(replacement)
+        XCTAssertTrue(restored)
+        XCTAssertNil(store.error)
+        XCTAssertNil(store.pendingSave)
+        XCTAssertEqual(store.restoreRevision, 1)
+        XCTAssertNil(store.data.activeSession)
+        XCTAssertNil(try store.repository?.load()?.data.activeSession)
+        let previous = try LocalRepository.decode(Data(contentsOf: preserved))
+        XCTAssertEqual(previous.activeSession?.exercises[0].sets[0].weight, 55.625)
+    }
+
+    @MainActor func testCorrectionsDuringFinishReachDiskOnce() async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        let before = store.data.sessions.count
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let session = try XCTUnwrap(store.data.activeSession)
+        let item = try XCTUnwrap(session.exercises.first)
+        let set = try XCTUnwrap(item.sets.first)
+        XCTAssertTrue(store.perform {
+            try $0.setLoggedWeight(50, exerciseID: item.id, setID: set.id)
+            try $0.toggleSet(exerciseID: item.id, setID: set.id)
+        })
+        // This main-actor job runs when Finish yields to encode the library.
+        let corrections = Task { @MainActor in
+            XCTAssertEqual(store.pendingSave, .finish)
+            let duplicate = await store.finish()
+            let discard = await store.discard()
+            XCTAssertFalse(duplicate)
+            XCTAssertFalse(discard)
+            XCTAssertTrue(store.perform {
+                try $0.setLoggedWeight(55.625, exerciseID: item.id, setID: set.id)
+                $0.activeSession?.exercises[0].sets[0].enterReps(11)
+            })
+        }
+        let finished = await store.finish()
+        await corrections.value
+        XCTAssertTrue(finished)
+        XCTAssertNil(store.pendingSave)
+        let saved = try XCTUnwrap(store.repository?.load()?.data)
+        XCTAssertEqual(saved.sessions.count, before + 1)
+        XCTAssertNil(saved.activeSession)
+        let workout = try XCTUnwrap(saved.sessions.first { $0.id == session.id })
+        let logged = try XCTUnwrap(workout.exercises.flatMap(\.sets).first { $0.id == set.id })
+        XCTAssertEqual(logged.weight, 55.625)
+        XCTAssertEqual(logged.reps, 11)
+    }
+
+    @MainActor func testFailedFinishDiscardAndDeleteKeepTheWorkoutAvailableForRetry() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = root.appendingPathComponent("Library", isDirectory: true)
+        let moved = root.appendingPathComponent("Offline", isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        let repository = try XCTUnwrap(store.repository)
+        func blockWrites() throws {
+            try store.saver?.flush()
+            try files.moveItem(at: folder, to: moved)
+            // A file in place of the directory fails even with elevated privileges.
+            try Data([0]).write(to: folder)
+        }
+        func reconnect() throws {
+            XCTAssertNotNil(store.error)
+            store.error = nil
+            try files.removeItem(at: folder)
+            try files.moveItem(at: moved, to: folder)
+        }
+
+        let count = store.data.sessions.count
+        let day = try XCTUnwrap(store.data.routines.first)
+        store.start(day)
+        let session = try XCTUnwrap(store.data.activeSession)
+        let item = try XCTUnwrap(session.exercises.first)
+        let set = try XCTUnwrap(item.sets.first)
+        XCTAssertTrue(store.perform {
+            try $0.setLoggedWeight(45.625, exerciseID: item.id, setID: set.id)
+            try $0.toggleSet(exerciseID: item.id, setID: set.id)
+        })
+        try blockWrites()
+        let failed = await store.finish()
+        XCTAssertFalse(failed)
+        XCTAssertTrue(store.workoutPresented)
+        XCTAssertEqual(store.data.activeSession?.id, session.id)
+        XCTAssertEqual(store.data.sessions.count, count)
+        try reconnect()
+        let saved = await store.finish()
+        XCTAssertTrue(saved)
+        XCTAssertFalse(store.workoutPresented)
+        let stored = try XCTUnwrap(repository.load()?.data)
+        XCTAssertNil(stored.activeSession)
+        XCTAssertEqual(stored.sessions.count, count + 1)
+        let record = try XCTUnwrap(stored.sessions.first { $0.id == session.id })
+        XCTAssertEqual(record.exercises.flatMap(\.sets).first { $0.id == set.id }?.weight, 45.625)
+
+        try blockWrites()
+        let deleted = await store.deleteSession(session.id)
+        XCTAssertFalse(deleted)
+        XCTAssertTrue(store.data.sessions.contains { $0.id == session.id })
+        try reconnect()
+        let retried = await store.deleteSession(session.id)
+        XCTAssertTrue(retried)
+        XCTAssertEqual(try repository.load()?.data.sessions.count, count)
+
+        store.start(day)
+        let running = store.data.activeSession?.id
+        try blockWrites()
+        let discarded = await store.discard()
+        XCTAssertFalse(discarded)
+        XCTAssertTrue(store.workoutPresented)
+        XCTAssertEqual(store.data.activeSession?.id, running)
+        try reconnect()
+        let closed = await store.discard()
+        XCTAssertTrue(closed)
+        XCTAssertNil(try repository.load()?.data.activeSession)
+    }
+
+    #if os(macOS)
+    @MainActor func testSwitchingBackupFoldersDuringAWorkoutWritesTheFirstCopyImmediately() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let old = root.appendingPathComponent("First", isDirectory: true)
+        let new = root.appendingPathComponent("Second", isDirectory: true)
+        try files.createDirectory(at: old, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        try files.createDirectory(at: new, withIntermediateDirectories: true)
+        let library = TrainingData.starter(unit: .kg)
+        try LocalRepository(url: root.appendingPathComponent("training.json")).save(library)
+        let store = AppStore(arguments: ["--demo", "--data-directory", root.path])
+        defer { store.pendingSync?.cancel() }
+        store.start(library.routines[0])
+        let bookmark = try old.bookmarkData(options: SyncFolderIO.bookmarkOptions)
+        try store.saveSyncConfiguration(.init(bookmark: bookmark, name: "First", automaticBackup: true))
+        await store.syncNow(force: true)
+        let relative = "Lifting Sync/Backups/\(store.syncConfiguration.deviceID.uuidString)-latest.json"
+        let original = try Data(contentsOf: old.appendingPathComponent(relative))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        let set = try XCTUnwrap(item.sets.first)
+        let weight = try XCTUnwrap(store.liveEdit(exerciseID: item.id, setID: set.id, field: .weight))
+        XCTAssertTrue(weight.onSave(77.625))
+        store.pendingSync?.cancel()
+        store.chooseSyncFolder(new)
+        for _ in 0..<200 where store.syncMemory.data == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(store.syncStatus, "Saved")
+        let copy = try LocalRepository.decode(Data(contentsOf: new.appendingPathComponent(relative)))
+        XCTAssertEqual(copy.activeSession?.id, store.data.activeSession?.id)
+        XCTAssertEqual(copy.activeSession?.exercises, store.data.activeSession?.exercises)
+        XCTAssertEqual(copy.activeSession?.exercises.first?.sets.first?.weight, 77.625)
+        XCTAssertEqual(try Data(contentsOf: old.appendingPathComponent(relative)), original)
+
+        // Simulate another pass still checking the directory. Cancelling Sync Now
+        // must release the waiter even before the outstanding check completes.
+        let saved = store.lastFolderSync
+        store.syncMemory.running = true
+        let waiter = Task { await store.syncNow(force: true) }
+        await Task.yield()
+        waiter.cancel()
+        await waiter.value
+        store.syncMemory.running = false
+        XCTAssertEqual(store.lastFolderSync, saved)
+    }
+
+    @MainActor func testFolderSyncWaitsForTheWorkoutAndKeepsBothDevicesCorrections() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = root.appendingPathComponent("Shared", isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let bookmark = try folder.bookmarkData(options: SyncFolderIO.bookmarkOptions)
+        let library = TrainingData.starter(unit: .kg)
+
+        func install(_ name: String) throws -> AppStore {
+            let path = root.appendingPathComponent(name, isDirectory: true)
+            try LocalRepository(url: path.appendingPathComponent("training.json")).save(library)
+            let store = AppStore(arguments: ["--demo", "--data-directory", path.path])
+            try store.saveSyncConfiguration(.init(bookmark: bookmark, name: "Shared", automaticBackup: true, deviceSync: true))
+            return store
+        }
+        func sync(_ store: AppStore) async throws {
+            store.pendingSync?.cancel()
+            try store.saver?.flush()
+            await store.syncNow(force: true)
+            XCTAssertNil(store.error)
+            XCTAssertNotNil(store.lastFolderSync, store.syncStatus)
+        }
+        let first = try install("First"), second = try install("Second")
+        defer { first.pendingSync?.cancel(); second.pendingSync?.cancel() }
+        var expected = [UUID: Double]()
+        for (index, store) in [first, second].enumerated() {
+            try await sync(store)
+            store.start(library.routines[0])
+            let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+            let set = try XCTUnwrap(item.sets.first { $0.plan.kind == .working })
+            let weight = try XCTUnwrap(store.liveEdit(exerciseID: item.id, setID: set.id, field: .weight))
+            let reps = try XCTUnwrap(store.liveEdit(exerciseID: item.id, setID: set.id, field: .reps))
+            let load = 60.625 + Double(index)
+            XCTAssertTrue(weight.onSave(65))
+            XCTAssertTrue(weight.onSave(load))
+            XCTAssertTrue(reps.onSave(12))
+            XCTAssertTrue(reps.onSave(9))
+            XCTAssertNil(reps.confirm?())
+            expected[set.id] = load
+        }
+        let pending = second.data.activeSession
+        await first.finish()
+        try await sync(first)
+        try await sync(second)
+        XCTAssertEqual(second.data.activeSession, pending)
+        XCTAssertTrue(second.data.sessions.isEmpty)
+        await second.finish()
+        try await sync(second)
+        try await sync(first)
+        for store in [first, second] {
+            let local = try XCTUnwrap(store.repository?.load()?.data)
+            let id = store.syncConfiguration.deviceID.uuidString
+            let file = folder.appendingPathComponent("Lifting Sync/Backups/\(id)-latest.json")
+            for saved in [local, try LocalRepository.decode(Data(contentsOf: file))] {
+                let sets = saved.sessions.flatMap(\.exercises).flatMap(\.sets).filter { $0.completedAt != nil }
+                XCTAssertEqual(Set(sets.map(\.id)), Set(expected.keys))
+                XCTAssertEqual(sets.count, 2)
+                for set in sets {
+                    XCTAssertEqual(set.weight, expected[set.id])
+                    XCTAssertEqual(set.reps, 9)
+                }
+            }
+        }
+    }
+    #endif
+
+    @MainActor func testRecordsAndChartsKeepBarWeightsSeparateFromAddedWeight() async throws {
+        let store = AppStore(arguments: ["--demo"])
+        var lift = Exercise(name: "Dip", mode: .strength)
+        let plan = Variant(exerciseID: lift.id, label: "Day", sets: [SetPlan(reps: 8, repCeiling: nil)])
+        var day = Routine(name: "Day")
+        day.slots = [RoutineSlot(variantID: plan.id)]
+        var data = TrainingData()
+        data.exercises = [lift]
+        data.variants = [plan]
+        data.routines = [day]
+        for (index, weight) in [100.0, 110, 5, 10].enumerated() {
+            let start = Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 86400)
+            if index == 2 {
+                lift.mode = .bodyweight
+                data.updateExercise(lift)
+            }
+            try data.start(routineID: day.id, now: start)
+            let item = try XCTUnwrap(data.activeSession?.exercises.first)
+            try data.setLoggedWeight(weight, exerciseID: item.id, setID: item.sets[0].id)
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(5))
+            store.data = data
+            let record: RecordKind? = index.isMultiple(of: 2) ? nil : .weight
+            let logged = try XCTUnwrap(data.activeSession?.exercises.first?.sets.first)
+            XCTAssertEqual(store.recordKind(logged), record)
+            try data.finish(now: start.addingTimeInterval(20))
+            XCTAssertEqual(data.records(in: try XCTUnwrap(data.sessions.last)).first?.kind, record)
+        }
+        for mode in [ExerciseMode.bodyweight, .strength, .cardio] {
+            lift.mode = mode
+            data.updateExercise(lift)
+            let history = ProgressHistory.current(data)
+            let records = history.liftRecords(lift.id).filter { $0.kind == .weight }
+            XCTAssertEqual(records.map(\.value), [110, 10])
+            XCTAssertEqual(records.map(\.previous), [100, 5])
+            XCTAssertEqual(data.sessions.flatMap { data.records(in: $0) }.map(\.value), [110, 10])
+            let expected: [Double] = mode == .strength ? [100, 110] : mode == .bodyweight ? [5, 10] : []
+            XCTAssertEqual(history.liftBests(lift.id).weight?.value, expected.last)
+            XCTAssertEqual(data.points(exerciseID: lift.id, metric: .weight).map(\.value), expected)
+            XCTAssertEqual(data.loggedMetrics(exerciseID: lift.id).contains(.weight), !expected.isEmpty)
+        }
+    }
+
+    @MainActor func testAWeighInWhileLiftingRefreshesTheRecordStar() async throws {
+        let store = AppStore(arguments: ["--showcase"])
+        let lift = Exercise(name: "Pull-up", mode: .bodyweight)
+        let variant = Variant(exerciseID: lift.id, label: "Day", sets: [SetPlan(load: .none, reps: 8, repCeiling: nil)])
+        var day = Routine(name: "Day")
+        day.slots = [RoutineSlot(variantID: variant.id)]
+        var data = TrainingData()
+        data.exercises = [lift]
+        data.variants = [variant]
+        data.routines = [day]
+        let now = Date()
+        try data.saveBodyWeight(BodyWeightEntry(date: now.addingTimeInterval(-7 * 86400), kilograms: 70))
+        for start in [now.addingTimeInterval(-86400), now.addingTimeInterval(-600)] {
+            try data.start(routineID: day.id, now: start)
+            let item = try XCTUnwrap(data.activeSession?.exercises.first)
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(60))
+            if data.sessions.isEmpty { try data.finish(now: start.addingTimeInterval(300)) }
+        }
+        store.data = data
+        let set = try XCTUnwrap(data.activeSession?.exercises.first?.sets.first)
+        XCTAssertNil(store.recordKind(set))
+        // Only today's load changes. The history, rep count and active workout stay identical.
+        let entry = BodyWeightEntry(date: now.addingTimeInterval(-3600), kilograms: 80)
+        XCTAssertTrue(store.perform { try $0.saveBodyWeight(entry) })
+        XCTAssertEqual(store.recordKind(set), .estimatedMax)
+        let live = WorkTotal(running: try XCTUnwrap(store.data.activeSession), data: store.data, at: now)
+        var saved = store.data
+        try saved.finish(now: now)
+        let history = WorkTotal(try XCTUnwrap(saved.sessions.last), settings: saved.settings)
+        XCTAssertEqual(live.value, history.value)
+        XCTAssertEqual(live.caption, history.caption)
+        XCTAssertEqual(saved.sessions.last?.volume, 640)
+        XCTAssertTrue(store.perform { $0.removeBodyWeight(entry.id) })
+        XCTAssertNil(store.recordKind(set))
+    }
+
+    @MainActor func testEditingAPlanKeepsSeparatelyChosenAssistanceEvenWhenTheLoadsMatch() async throws {
+        let store = AppStore(arguments: ["--demo"])
+        let lift = Exercise(name: "Dip", mode: .bodyweight)
+        let plan = Variant(exerciseID: lift.id, label: "Day", sets: [
+            SetPlan(load: .fixed, fixedWeight: -10), SetPlan(load: .none), SetPlan(load: .none)
+        ])
+        var day = Routine(name: "Day")
+        day.slots = [RoutineSlot(variantID: plan.id)]
+        var data = TrainingData()
+        data.exercises = [lift]
+        data.variants = [plan]
+        data.routines = [day]
+        store.data = data
+        var edited = plan
+        // Set Details chooses the same assistance as the preceding set.
+        edited.sets[1].load = .fixed
+        edited.sets[1].fixedWeight = -10
+        XCTAssertTrue(store.saveVariant(edited))
+        var restEdit = try XCTUnwrap(store.data.variant(plan.id))
+        restEdit.restSeconds = 30
+        XCTAssertTrue(store.saveVariant(restEdit))
+        store.start(day)
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        let first = try XCTUnwrap(store.liveEdit(exerciseID: item.id, setID: item.sets[0].id, field: .weight))
+        XCTAssertTrue(first.onSave(-5))
+        XCTAssertEqual(store.data.activeSession?.exercises[0].sets[1].weight, -10)
+        let second = try XCTUnwrap(first.next?())
+        XCTAssertTrue(second.onSave(5))
+        let sets = try XCTUnwrap(store.data.activeSession?.exercises.first?.sets)
+        XCTAssertEqual(sets[1].weight, sets[2].weight)
+        XCTAssertGreaterThan(try XCTUnwrap(sets[2].weight), 0)
+    }
+
+    @MainActor func testAnOpenKeypadCannotEraseTheLoadAfterALockScreenCheck() async throws {
+        let store = AppStore(arguments: ["--showcase"])
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        let set = try XCTUnwrap(item.sets.first)
+        func editor() throws -> NumericEdit {
+            try XCTUnwrap(store.liveEdit(exerciseID: item.id, setID: set.id, field: .weight))
+        }
+        let openedBeforeCheck = try editor()
+        XCTAssertFalse(openedBeforeCheck.requiresValue)
+        XCTAssertTrue(openedBeforeCheck.onSave(155))
+        store.toggle(item.id, set.id)
+        XCTAssertTrue(try editor().requiresValue)
+        // A check from a second surface arrived during Clear.
+        XCTAssertFalse(openedBeforeCheck.onSave(nil))
+        XCTAssertEqual(try editor().value, 155)
+        XCTAssertEqual(store.data.activeSession?.completedSets, 1)
+        store.error = nil
+        XCTAssertTrue(try editor().onSave(155.625))
+        XCTAssertEqual(try editor().value, 155.625)
+        store.toggle(item.id, set.id)
+        XCTAssertTrue(try editor().onSave(nil))
+        XCTAssertNil(try editor().value)
+    }
+
+    @MainActor func testAnOldLockScreenWeightLinkCannotReplaceTheCurrentEditor() async throws {
+        let store = AppStore(arguments: ["--showcase"])
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        let id = try XCTUnwrap(item.sets.first?.id)
+        let url = try XCTUnwrap(URL(string: "setform://workout/weight?exercise=\(item.id)&set=\(id)"))
+        let editor = try XCTUnwrap(store.liveEdit(exerciseID: item.id, setID: id, field: .weight))
+        XCTAssertTrue(editor.onSave(nil))
+        store.workoutPresented = false
+        store.open(url)
+        XCTAssertTrue(store.workoutPresented)
+        XCTAssertEqual(store.weightRequest, SetAddress(exerciseID: item.id, setID: id))
+
+        // Another edit can land while the workout is still being presented.
+        XCTAssertTrue(editor.onSave(155.625))
+        XCTAssertNil(store.weightRequest)
+        store.open(url)
+        XCTAssertNil(store.weightRequest)
+        XCTAssertTrue(editor.onSave(nil))
+        store.skipSet(item.id, id)
+        store.open(url)
+        XCTAssertNil(store.weightRequest)
+        XCTAssertTrue(store.data.activeSession?.exercises.first?.sets.first?.isSkipped == true)
+    }
+
+    @MainActor func testRepeatedConfirmationAfterEnteringAWeightLogsOnlyOneSet() async throws {
+        for unit in [WeightUnit.kg, .lb] {
+            let store = AppStore(arguments: ["--showcase"])
+            var data = TrainingData.starter(unit: unit)
+            data.settings.completesSetOnReps = true
+            try data.start(routineID: data.routines[0].id)
+            let item = try XCTUnwrap(data.activeSession?.exercises.first)
+            let setID = item.sets[0].id
+            try data.setLoggedWeight(nil, exerciseID: item.id, setID: setID)
+            store.data = data
+            let reps = try XCTUnwrap(store.liveEdit(exerciseID: item.id, setID: setID, field: .reps))
+            XCTAssertTrue(reps.onSave(11))
+            let weight = try XCTUnwrap(reps.confirm?())
+            XCTAssertTrue(weight.requiresValue)
+            XCTAssertNil(weight.confirm?())
+            XCTAssertEqual(store.data.activeSession?.completedSets, 0)
+            var entry = KeypadValue(weight)
+            for digit in ["5", "5", ",", "6", "2", "5"] { entry.press(.digit(digit)) }
+            XCTAssertTrue(entry.isValid)
+            XCTAssertEqual(entry.value, 55.625)
+            XCTAssertTrue(weight.onSave(entry.value))
+            for _ in 0..<2 {
+                XCTAssertNil(weight.confirm?())
+                XCTAssertNil(reps.confirm?())
+            }
+            let updated = try XCTUnwrap(store.data.activeSession)
+            XCTAssertEqual(updated.completedSets, 1)
+            let logged = try XCTUnwrap(updated.exercises.first?.sets.first)
+            XCTAssertEqual(logged.reps, 11)
+            XCTAssertEqual(logged.weight, unit.kilograms(55.625))
+            XCTAssertNil(store.error)
+        }
+    }
+
+    @MainActor func testAWeightPromptOnRepsKeepsNextSetInTheSuperset() async throws {
+        let store = AppStore(arguments: ["--showcase"])
+        var data = TrainingData()
+        let press = Exercise(name: "Press")
+        let row = Exercise(name: "Row")
+        data.exercises = [press, row]
+        data.variants = [
+            Variant(exerciseID: press.id, label: "Press", sets: [SetPlan()]),
+            Variant(exerciseID: row.id, label: "Row", workingWeight: 40, sets: [SetPlan()])
+        ]
+        var day = Routine(name: "Day")
+        day.slots = data.variants.map { RoutineSlot(variantID: $0.id) }
+        data.routines = [day]
+        data.settings.completesSetOnReps = true
+        try data.start(routineID: day.id)
+        let items = try XCTUnwrap(data.activeSession?.exercises)
+        try data.linkSessionExercises(Set(items.map(\.id)), rest: 60, transition: 10)
+        store.data = data
+        let reps = try XCTUnwrap(store.liveEdit(exerciseID: items[0].id, setID: items[0].sets[0].id, field: .reps))
+        XCTAssertTrue(reps.onSave(6))
+        let prompt = try XCTUnwrap(reps.confirm?())
+        XCTAssertTrue(prompt.onSave(25))
+        XCTAssertNil(prompt.confirm?())
+        XCTAssertEqual(store.data.activeSession?.completedSets, 1)
+        let partner = try XCTUnwrap(prompt.next?())
+        XCTAssertEqual(partner.title, "Reps")
+        XCTAssertTrue(partner.onSave(11))
+        XCTAssertNil(partner.confirm?())
+        let session = try XCTUnwrap(store.data.activeSession)
+        XCTAssertEqual(session.completedSets, 2)
+        XCTAssertEqual(session.exercises[1].sets[0].reps, 11)
+        XCTAssertEqual(session.exercises[1].sets[0].weight, 40)
+    }
+
+    @MainActor func testLogTimeKeepsThePausedDurationThroughAWeightPrompt() async throws {
+        let store = AppStore(arguments: ["--showcase"])
+        let now = Date()
+        var data = TrainingData.starter(unit: .kg)
+        try data.start(routineID: data.routines[0].id, now: now.addingTimeInterval(-600))
+        let item = try XCTUnwrap(data.activeSession?.exercises.first)
+        try data.setLoggedWeight(nil, exerciseID: item.id, setID: item.sets[0].id)
+        data.activeSession?.exercises[0].timerStartedAt = now.addingTimeInterval(-180)
+        data.activeSession?.exercises[0].pauseTimer(at: now.addingTimeInterval(-60))
+        store.data = data
+        let weight = try XCTUnwrap(store.logTime(item.id))
+        XCTAssertNil(store.logTime(item.id))
+        XCTAssertEqual(store.data.activeSession?.completedSets, 0)
+        XCTAssertTrue(weight.onSave(12.5))
+        XCTAssertNil(weight.confirm?())
+        XCTAssertNil(store.logTime(item.id))
+        let session = try XCTUnwrap(store.data.activeSession)
+        XCTAssertEqual(session.completedSets, 1)
+        XCTAssertFalse(session.exercises[0].hasTimer)
+        XCTAssertEqual(session.exercises[0].sets[0].seconds, 120)
+        var saved = try LocalRepository.decode(LocalRepository.encode(store.data))
+        try saved.finish()
+        XCTAssertEqual(saved.sessions[0].completedSets, 1)
+        XCTAssertEqual(saved.sessions[0].exercises[0].sets[0].seconds, 120)
+    }
+
+    @MainActor func testDraggingPastZeroEndsRestNowAndRepeatedMinusCannotBackdateIt() async throws {
+        let store = AppStore(arguments: ["--showcase"])
+        var data = TrainingData.starter(unit: .lb)
+        try data.start(routineID: data.routines[0].id)
+        data.restDeadline = Date().addingTimeInterval(5)
+        store.data = data
+        let before = Date()
+        store.adjustRest(-180)
+        let ended = try XCTUnwrap(store.data.restDeadline)
+        XCTAssertGreaterThanOrEqual(ended, before)
+        XCTAssertLessThanOrEqual(ended, Date())
+        store.adjustRest(-60)
+        XCTAssertEqual(store.data.restDeadline, ended)
+        let added = Date()
+        store.adjustRest(15)
+        let restarted = try XCTUnwrap(store.restStartedAt)
+        XCTAssertGreaterThanOrEqual(restarted, added)
+        XCTAssertEqual(store.data.restDeadline, restarted.addingTimeInterval(15))
+        store.skipRest()
+        XCTAssertNil(store.data.restDeadline)
+        XCTAssertNil(store.restStartedAt)
+        store.undo()
+        XCTAssertEqual(store.restStartedAt, restarted)
+        XCTAssertEqual(store.data.restDeadline, restarted.addingTimeInterval(15))
+    }
+}

@@ -53,7 +53,14 @@ public struct CardioEffort: Equatable, Sendable {
     public var pacedSeconds: Double = 0
     public var pacedMeters: Double = 0
     /// Seconds per kilometer over the sets that logged both time and distance.
-    public var pace: Double? { pacedSeconds > 0 && pacedMeters > 0 ? pacedSeconds / pacedMeters * 1000 : nil }
+    public var pace: Double? { Self.pace(seconds: pacedSeconds, meters: pacedMeters) }
+    static func pace(seconds: Double, meters: Double) -> Double? {
+        guard seconds > 0, meters > 0 else { return nil }
+        let pace = seconds / meters * 1000
+        // An extremely small imported distance can overflow even a finite duration when shown per mile.
+        guard Int(exactly: (pace * DistanceUnit.mi.meters / 1000).rounded(.up)) != nil else { return nil }
+        return pace
+    }
 }
 
 public struct BodyWeightTrend: Equatable, Sendable {
@@ -182,7 +189,7 @@ public extension TrainingData {
         var trend: [BodyWeightTrend] = [], start = 0, sum = 0.0
         for (index, entry) in entries.enumerated() {
             sum += entry.kilograms
-            while entries[start].date <= entry.date.addingTimeInterval(-7 * 86_400) { sum -= entries[start].kilograms; start += 1 }
+            while start < index, entries[start].date <= entry.date.addingTimeInterval(-7 * 86_400) { sum -= entries[start].kilograms; start += 1 }
             if entry.date >= since { trend.append(BodyWeightTrend(date: entry.date, average: sum / Double(index - start + 1))) }
         }
         return trend

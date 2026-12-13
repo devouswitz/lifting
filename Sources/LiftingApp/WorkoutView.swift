@@ -16,6 +16,7 @@ struct WorkoutView: View {
     /// When Finish was tapped, while the finish sheet is open: its duration and the saved workout's end, so the two
     /// agree. The sheet is handed it, since a time only the sheet reads would reach it stale.
     @State private var finishing: FinishTime?
+    @State private var finishWeight: NumericEdit?
     @State private var discard = false
     @State private var cancelling = false
     @State private var sessionNotes = false
@@ -25,11 +26,16 @@ struct WorkoutView: View {
     @State private var closeCardSheets = 0
     /// True while an exercise card has a sheet open.
     @State private var cardSheetOpen = false
-    /// How far the screen has followed a pull on its top bar, and whether the pull is far enough to minimize.
-    @State private var pull: CGFloat = 0
-    @State private var pullReady = false
+    /// A system-interrupted pull springs back just like one released short of the threshold.
+    @GestureState(resetTransaction: Transaction(animation: .snappy)) private var pull: CGFloat = 0
+    #if os(iOS)
+    @State private var titleCenter: CGFloat = 22
+    @State private var minimizeX: CGFloat?
+    @State private var optionsX: CGFloat?
+    #endif
     /// True while the day's note at the top is a field.
     @State private var dayNoteEditing = false
+    @State private var cardNoteFocused = false
     var body: some View {
         NavigationStack {
             ScrollViewReader { reader in
@@ -59,6 +65,7 @@ struct WorkoutView: View {
                 }
             }.reorderingScroll().background(palette.background)
             .onPreferenceChange(CardSheetKey.self) { cardSheetOpen = $0 }
+            .onPreferenceChange(CardNoteKey.self) { cardNoteFocused = $0 }
             // Under the top bar, so a notice never covers Finish.
             .modifier(NoticeBanner(undo: false))
             .scrollDismissesKeyboard(.interactively)
@@ -69,32 +76,51 @@ struct WorkoutView: View {
             }
             }
             .navigationTitle(store.workoutSession?.name ?? "Workout").inlineTitle()
+            .keepActionsVisible()
             .toolbar {
                 #if os(iOS)
-                ToolbarItem(placement: .cancellationAction) { minimizeButton }
-                ToolbarItem(placement: .primaryAction) { workoutMenu }
+                ToolbarItem(placement: .cancellationAction) {
+                    minimizeButton
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midX } action: { minimizeX = $0 }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    workoutMenu
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midX } action: { optionsX = $0 }
+                }
                 if #available(iOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
-                ToolbarItem(placement: .primaryAction) { finishButton }
+                ToolbarItem(placement: .primaryAction) {
+                    finishButton
+                        .onGeometryChange(for: CGFloat.self) { proxy in
+                            proxy.frame(in: .global).midY
+                        } action: { titleCenter = $0 }
+                }
                 #endif
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     // The one undo, above the rest bar and within reach of a thumb.
-                    UndoPill(workout: true)
+                    ZStack {
+                        if let step = store.undoStep, step.workout { UndoPill(step: step) }
+                    }.animation(.snappy, value: store.undoStep)
                     RestBar().animation(.snappy, value: store.data.restDeadline).dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    #if os(macOS)
+                    #if os(iOS)
+                    // Keep Done with the inset as the keyboard slides. SwiftUI's keyboard
+                    // toolbar can receive a negative frame while a note gains focus.
+                    if dayNoteEditing || cardNoteFocused {
+                        HStack {
+                            Spacer()
+                            Button {
+                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                            } label: {
+                                Text("Done").fontWeight(.semibold).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                            }
+                        }.padding(.horizontal, 16).background(.bar)
+                    }
+                    #elseif os(macOS)
                     HStack { minimizeButton; workoutMenu; Spacer(); finishButton }.padding(12).background(.bar)
                     #endif
                 }
             }
-            #if os(iOS)
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }.fontWeight(.semibold)
-                }
-            }
-            #endif
             .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.perform { data in for exercise in exercises { try data.addExerciseToSession(exercise.id) } } } }).environmentObject(store).sheetSize() }
             .sheet(item: $weightEntry) { NumberEditor(edit: $0).environmentObject(store) }
             .task(id: store.weightRequest) {
@@ -105,6 +131,7 @@ struct WorkoutView: View {
                 if cardSheetOpen { closeCardSheets += 1 }
                 // Let the workout screen finish coming up, or the sheet finish closing, before a keypad is put over it.
                 do { try await Task.sleep(for: .milliseconds(covered ? 900 : 500)) } catch { return }
+                guard store.weightRequest == request else { return }
                 store.perform { $0.setExerciseExpanded(request.exerciseID, expanded: true, focus: true) }
                 store.autoFocusedExerciseID = request.exerciseID; store.autoFocusRevision += 1
                 weightEntry = store.weightBeforeLogging(exerciseID: request.exerciseID, setID: request.setID)
@@ -112,7 +139,7 @@ struct WorkoutView: View {
             }
             .sheet(item: $finishing) { finishSheet(at: $0.date) }
             .alert("Discard this workout?", isPresented: $cancelling) {
-                Button("Discard Workout", role: .destructive) { store.discard() }
+                Button("Discard Workout", role: .destructive) { Task { await store.discard() } }
                 Button("Keep Workout", role: .cancel) {}
             }
             .sheet(isPresented: $sessionNotes) {
@@ -127,12 +154,23 @@ struct WorkoutView: View {
             }
         }.tint(palette.action)
         #if os(iOS)
-        .offset(y: pull)
-        .overlay(alignment: .top) { pullStrip }
+        .offset(y: reduceMotion ? 0 : min(96, pull * 0.45))
+        .overlay(alignment: .top) {
+            // The toolbar can be hosted outside this stack. Compare both centers
+            // in the window so the safe area isn't added a second time.
+            GeometryReader { strip in
+                let frame = strip.frame(in: .global)
+                pullStrip
+                    .padding(.leading, buttonClearance(minimizeX, in: frame, minimum: 64))
+                    .padding(.trailing, buttonClearance(optionsX, in: frame, minimum: 164))
+                    .offset(y: max(0, titleCenter - frame.midY))
+            }.frame(height: 44)
+        }
         // What a pull uncovers above the bar is the screen's own background.
         .presentationBackground(palette.background)
         #endif
         .modifier(ForgottenWorkoutPrompt())
+        .allowsHitTesting(store.pendingSave == nil)
         .storeErrorAlert()
         .onAppear {
             store.requestWorkoutAlerts()
@@ -156,28 +194,30 @@ struct WorkoutView: View {
         }
     }
     #if os(iOS)
+    /// Window controls can shift the chevron toward the title on iPad.
+    /// Leave the button's full hit area free on either layout direction.
+    private func buttonClearance(_ x: CGFloat?, in frame: CGRect, minimum: CGFloat) -> CGFloat {
+        guard let x else { return minimum }
+        return max(minimum, min(x - frame.minX, frame.maxX - x) + 28)
+    }
+
     /// The top bar between its buttons. Pulled down, the screen follows the finger part of the way, ticks once the
     /// pull is far enough, and minimizes the workout when let go there; let go sooner, it springs back. The chevron
     /// does the same with a tap, for VoiceOver and gloves.
     private var pullStrip: some View {
         let far: CGFloat = 64
-        return Color.clear.contentShape(Rectangle()).frame(height: 44)
-            .padding(.leading, 64).padding(.trailing, 164)
+        return Color.clear.contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                .onChanged { value in
-                    let down = max(0, value.translation.height)
-                    pull = reduceMotion ? 0 : min(96, down * 0.45)
-                    let ready = down >= far
-                    if ready != pullReady {
-                        pullReady = ready
-                        if ready { Haptic.light.play() }
-                    }
+                .updating($pull) { value, pull, _ in
+                    let down = value.translation.height
+                    pull = down > abs(value.translation.width) ? down : 0
                 }
                 .onEnded { value in
-                    pullReady = false
-                    if value.translation.height >= far || value.predictedEndTranslation.height >= 240 { store.workoutPresented = false }
-                    else { withAnimation(.snappy) { pull = 0 } }
+                    let down = value.translation.height
+                    guard down > abs(value.translation.width), down >= far / 2 else { return }
+                    if down >= far || value.predictedEndTranslation.height >= 240 { store.workoutPresented = false }
                 })
+            .onChange(of: pull >= far) { _, ready in if ready { Haptic.light.play() } }
             .accessibilityHidden(true)
     }
     #endif
@@ -203,41 +243,71 @@ struct WorkoutView: View {
         } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Workout options").accessibilityIdentifier("workout.options")
     }
     private var finishButton: some View {
-        Button("Finish") { finishing = FinishTime(date: Date()) }.fontWeight(.semibold).primaryButtonStyle().accessibilityIdentifier("workout.finish")
+        Button("Finish") { finishing = FinishTime(date: Date()) }.fontWeight(.semibold).primaryButtonStyle()
+            .tint(palette.textColor(.action)).accessibilityIdentifier("workout.finish")
     }
     func finishSheet(at finishedAt: Date) -> some View {
         NavigationStack {
             ThemedForm {
-                if let session = store.workoutSession {
+                if let active = store.workoutSession {
+                    let session = active.includingTimedSets(at: finishedAt)
                     Section {
                         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout())
                         layout {
                             MetricTile(value: "\(session.completedSets)", label: "Sets")
                             MetricTile(value: durationText(session.duration(at: finishedAt)), label: "Duration")
-                            let total = WorkTotal(session, settings: store.data.settings)
+                            let total = WorkTotal(running: session, data: store.data, at: finishedAt)
                             MetricTile(value: total.value, label: total.caption)
                         }.padding(.vertical, 4)
                     } footer: {
                         if session.completedSets == 0 { Text("No sets logged.") }
                         else if session.completedSets < session.totalSets { Text(counted(session.totalSets - session.completedSets, "unchecked set")) }
                     }
+                    // A timed lift still missing its load stays unchecked. Let the lifter
+                    // enter it here without restarting the timer or closing Finish.
+                    ForEach(active.exercises) { item in
+                        if let set = item.timedSet(at: finishedAt), item.requiresWeight(set) {
+                            let unit = store.data.unit(for: item.exerciseID)
+                            let value = set.weight.map { "\(weightNumber(unit.display($0))) \(unit.rawValue)" }
+                            Button {
+                                var weight = store.liveEdit(exerciseID: item.id, setID: set.id, field: .weight)
+                                weight?.next = nil
+                                weight?.previous = nil
+                                finishWeight = weight
+                            } label: {
+                                LabeledContent(item.name, value: value ?? "Weight (\(unit.rawValue))")
+                            }.accessibilityIdentifier("finish.weight.\(set.id)")
+                        }
+                    }
                     Section("Name") { DeferredTextField(title: "Name", value: session.name, accepts: isValidName) { value in store.editActive { $0.name = value } }.accessibilityIdentifier("finish.name") }
                     Section("Workout note") { DeferredTextField(title: "Note", value: session.notes, axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(3...6) }
                     Section {
-                        Button { store.finish(at: finishedAt); finishing = nil } label: { Text("Save Workout").frame(maxWidth: .infinity, minHeight: 26) }.buttonStyle(AccentButtonStyle()).disabled(session.completedSets == 0).accessibilityIdentifier("workout.save")
+                        Button {
+                            Task { if await store.finish(at: finishedAt) { finishing = nil } }
+                        } label: {
+                            Text("Save Workout").frame(maxWidth: .infinity, minHeight: 26)
+                                .opacity(store.pendingSave == .finish ? 0 : 1)
+                                .overlay { if store.pendingSave == .finish { SwiftUI.ProgressView().tint(palette.on(.action)) } }
+                        }.buttonStyle(AccentButtonStyle()).disabled(session.completedSets == 0).accessibilityIdentifier("workout.save")
                             .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                     }
                     Section { Button("Discard Workout", role: .destructive) { discard = true }.frame(maxWidth: .infinity) }
                 }
             }.formStyle(.grouped).navigationTitle("Finish Workout").inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { finishing = nil } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { finishing = nil }.tint(palette.textColor(.action)) }
             }
+            .sheet(item: $finishWeight) { NumberEditor(edit: $0).environmentObject(store) }
             .alert("Discard this workout?", isPresented: $discard) {
-                Button("Discard Workout", role: .destructive) { finishing = nil; store.discard() }
+                Button("Discard Workout", role: .destructive) {
+                    Task { if await store.discard() { finishing = nil } }
+                }
                 Button("Keep Workout", role: .cancel) {}
             }
         }.sheetSize()
+        .disabled(store.pendingSave != nil)
+        .interactiveDismissDisabled(store.pendingSave != nil)
+        .storeErrorAlert()
     }
 }
 
@@ -251,7 +321,7 @@ struct WorkoutSummaryHeader: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 0) {
                 TimelineView(.periodic(from: .now, by: 1)) { context in stat("Duration", clockText(session.duration(at: context.date))) }
-                let total = WorkTotal(session, settings: store.data.settings)
+                let total = WorkTotal(running: session, data: store.data)
                 stat(total.title, total.value, note: total.note)
                 stat("Sets", "\(session.completedSets) of \(session.totalSets)")
             }
@@ -282,21 +352,22 @@ struct RestBar: View {
     @State private var total: Double = 1
     /// The rest that last ran out. Each rest has its own end, so each one vibrates.
     @State private var ended: Date?
-    /// Seconds a drag across the time has added or taken so far.
-    @State private var dragged: Double = 0
+    @State private var drag = StepDrag()
+    @State private var dragDeadline: Date?
     /// The time and the buttons follow Dynamic Type; WorkoutView stops them at the first accessibility size.
     @ScaledMetric(relativeTo: .title2) private var timeSize: CGFloat = 22
     @ScaledMetric(relativeTo: .subheadline) private var buttonHeight: CGFloat = 36
     var body: some View {
         if let deadline = store.data.restDeadline {
             TimelineView(.periodic(from: .now, by: 0.25)) { context in
+                let step = store.data.settings.restAdjustment
+                let dragged = dragDeadline == deadline ? Double(drag.steps * step) : 0
                 let remaining = max(0, deadline.timeIntervalSince(context.date)) + dragged
                 let over = remaining <= 0
                 // Whether the rest itself has run out, whatever a drag is showing.
                 let ran = deadline <= context.date
-                let step = store.data.settings.restAdjustment
-                let ink = over ? palette.on(.rest) : palette.rest
-                HStack(spacing: 12) {
+                let ink = over ? palette.on(.rest) : palette.textColor(.rest)
+                HStack(spacing: buttonHeight > 44 ? 8 : 12) {
                     ZStack {
                         Circle().stroke(ink.opacity(0.25), lineWidth: 4)
                         Circle().trim(from: 0, to: over ? 1 : total > 0 ? remaining / total : 0).stroke(ink, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
@@ -306,15 +377,19 @@ struct RestBar: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         // The drag takes the bar's height, not only the digits'.
                         .padding(.vertical, 10).contentShape(Rectangle()).padding(.vertical, -10)
-                        .modifier(HorizontalSwipe(changed: { _, translation in
-                            let next = (translation.width / 24).rounded(.towardZero) * Double(step)
-                            if next != dragged { dragged = next; Haptic.step.play() }
+                        .modifier(HorizontalSwipe(fromTouchDown: true, changed: { _, translation in
+                            if dragDeadline == nil { dragDeadline = deadline }
+                            guard dragDeadline == deadline else { return }
+                            let old = drag.steps
+                            drag.update(translation: translation.width)
+                            if old != drag.steps { Haptic.step.play() }
                         }, ended: {
-                            let change = dragged
-                            dragged = 0
+                            defer { resetDrag() }
+                            guard dragDeadline == store.data.restDeadline else { return }
+                            let change = Double(drag.steps * step)
                             // A rest that has run out has nothing to take away.
                             if change > 0 || (change < 0 && deadline > Date()) { store.adjustRest(change) }
-                        }))
+                        }, cancelled: resetDrag))
                         .accessibilityLabel(over ? "Rest complete" : "Rest, \(clockText(remaining)) left")
                         .accessibilityAdjustableAction { direction in
                             switch direction {
@@ -346,15 +421,20 @@ struct RestBar: View {
                 total = max(1, deadline.timeIntervalSince(start ?? Date()))
             }
             .transition(.move(edge: .bottom).combined(with: .opacity))
+            .onDisappear(perform: resetDrag)
         }
+    }
+    private func resetDrag() {
+        drag = StepDrag()
+        dragDeadline = nil
     }
     private func stepText(_ seconds: Int) -> String { seconds % 60 == 0 ? "\(seconds / 60)m" : "\(seconds)" }
     /// A capsule drawn as before, with a hit area at least 44 points tall that takes no extra room.
     private func capsuleButton(_ title: String, ink: Color, fill: Color, width: CGFloat, action: @escaping () -> Void) -> some View {
         let margin = max(0, (44 - buttonHeight) / 2)
         return Button(action: action) {
-            Text(title).font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(ink).lineLimit(1)
-                .padding(.horizontal, 8).frame(minWidth: width, minHeight: buttonHeight)
+            Text(title).font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.65)
+                .padding(.horizontal, 6).frame(minWidth: width, minHeight: buttonHeight)
                 .background(fill, in: Capsule())
                 .padding(.vertical, margin).contentShape(Rectangle())
         }.buttonStyle(.plain).padding(.vertical, -margin)
@@ -437,14 +517,15 @@ struct WorkoutExerciseCard: View {
                              store.perform { $0.moveSessionExercise(exerciseID, offset: offset) }
                          },
                          accessibilityValue: "\(item.collapsed == true ? "Collapsed" : "Expanded"), \(done) of \(total) sets" + (passed > 0 ? ", \(passed) skipped" : ""),
-                         remove: { store.removeExercise(exerciseID) }, swap: logged ? nil : { sheet = .substitute },
+                         remove: { store.removeExercise(exerciseID) }, fullSwipeRemoval: done == 0,
+                         swap: logged ? nil : { sheet = .substitute },
                          linking: linking(item, above: exercises.prefix { $0.id != exerciseID }.last),
                          struck: item.isSkipped,
                          identifier: "workout.\(exerciseID)") {
                 // Skipped whole, it shows the forward glyph a skipped set does; with anything logged, its check.
                 if item.isSkipped { Image(systemName: "forward.fill").font(.system(size: min(statusSize, 20), weight: .semibold)).foregroundStyle(.secondary).transition(.scale.combined(with: .opacity)) }
                 else if completed { Image(systemName: "checkmark.circle.fill").font(.system(size: min(doneSize, 30))).foregroundStyle(palette.completed).transition(.scale.combined(with: .opacity)) }
-                else { Text("\(done) of \(total)").font(.system(size: min(statusSize, 20), weight: .medium).monospacedDigit()).foregroundStyle(.secondary).contentTransition(.numericText()) }
+                else { Text("\(done) of \(total)").font(.system(size: min(statusSize, 20), weight: .medium).monospacedDigit()).foregroundStyle(palette.detailText).contentTransition(.numericText()) }
             } menu: { menuItems(item) } content: {
                 ExerciseInfoRow(exerciseID: item.exerciseID, swap: { id in store.perform { try $0.substitute(sessionExerciseID: exerciseID, with: id, future: false) } }, swapDisabled: logged,
                                 load: workingLoadSummary(item.sets.map(\.plan), weights: item.sets.map(\.weight), mode: item.mode, unit: store.data.unit(for: item.exerciseID)), rest: item.restSeconds,
@@ -484,7 +565,9 @@ struct WorkoutExerciseCard: View {
                         store.perform { $0.setPinnedNote(value, variantID: item.variantID) }
                     }
                 }
-                if item.mode == .cardio || item.sets.contains(where: { $0.seconds != nil }) { CardioTimer(exerciseID: exerciseID) { sheet = .keypad($0) } }
+                if item.mode == .cardio || item.hasTimer || item.sets.contains(where: { $0.seconds != nil }) {
+                    CardioTimer(exerciseID: exerciseID) { sheet = .keypad($0) }
+                }
                 if !item.sets.isEmpty { setTable(item) }
                 ExerciseActions(addTitle: item.mode == .cardio ? "Add Interval" : item.sets.last?.plan.kind == .myoMini ? "Add Mini-set" : "Add Set",
                                 quickAdds: item.mode != .cardio, adder: adder(item), customize: { sheet = .technique($0) }, identifier: "workout.\(exerciseID)")
@@ -497,6 +580,7 @@ struct WorkoutExerciseCard: View {
             .sheet(item: $sheet) { sheetContent($0, item: item).environmentObject(store) }
             .onChange(of: closeSheets) { _, _ in sheet = nil }
             .preference(key: CardSheetKey.self, value: sheet != nil)
+            .preference(key: CardNoteKey.self, value: noteFocused)
         }
     }
     /// Last time's note for this plan, unless today's note or the pinned note already says it.
@@ -570,7 +654,7 @@ struct WorkoutExerciseCard: View {
                                warmupRest: Binding(get: { self.item?.warmupRestSeconds }, set: { value in _ = editItem { $0.warmupRestSeconds = value } }),
                                failRest: Binding(get: { self.item?.failRestSeconds }, set: { value in _ = editItem { $0.failRestSeconds = value } }))
         case .setup: SetupEditor(exerciseID: item.exerciseID)
-        case .keypad(let edit): NumberEditor(edit: edit)
+        case .keypad(let edit): NumberEditor(edit: edit) { self.sheet = .keypad($0) }
         case .load(let id):
             if let plan = set(id)?.plan {
                 LoadRuleEditor(plan: plan, unit: unit, suggestedWeight: set(id)?.weight, mode: item.mode) { plan in store.perform { try $0.replaceSetPlan(exerciseID: exerciseID, setID: id, plan: plan) } }
@@ -594,25 +678,32 @@ struct WorkoutExerciseCard: View {
         return VStack(alignment: .leading, spacing: 8) {
             if !typeSize.isAccessibilitySize {
                 HStack(spacing: 6) {
-                    Text("Set").frame(width: 44)
+                    setHeading("Set", maxWidth: columns.badgeWidth)
                     // Tapping the heading fills every set still to do from last time.
                     let fills = item.sets.contains { $0.isPending && store.previousSet($0, in: item) != nil }
                     Button { store.fillFromPrevious(exerciseID) } label: {
-                        Text("Previous").foregroundStyle(fills ? palette.action : Color.secondary).frame(width: 64).padding(.vertical, 14).contentShape(Rectangle())
-                    }.buttonStyle(.plain).padding(.vertical, -14).disabled(!fills)
+                        Text("Previous").foregroundStyle(fills ? palette.textColor(.action) : palette.detailText)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .frame(minWidth: 44, maxWidth: columns.wraps(at: typeSize) ? 104 : 64, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(!fills)
                         .accessibilityLabel("Fill all sets from Previous").accessibilityIdentifier("workout.\(exerciseID).fillPrevious")
-                    if columns.weight { Text(item.mode == .bodyweight ? "+\(unit)" : unit).frame(maxWidth: .infinity) }
-                    if columns.reps { Text("Reps").frame(maxWidth: .infinity) }
-                    if columns.time { Text("Time").frame(maxWidth: .infinity) }
-                    if columns.distance { Text(DistanceDisplay.unit.rawValue).frame(maxWidth: .infinity) }
-                    if columns.rpe { Text("RPE").frame(maxWidth: columns.hasMeasurements ? 44 : .infinity) }
-                    Color.clear.frame(width: 40, height: 1)
-                }.font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 2)
-                // Holding the column names chooses whether RPE shows on every exercise or only where a set has one.
+                    if columns.wraps(at: typeSize) {
+                        Spacer(minLength: 0)
+                    } else {
+                        if columns.weight { setHeading(item.mode == .bodyweight ? "+\(unit)" : unit, minWidth: SetTableColumns.minimumWeightWidth) }
+                        if columns.reps { setHeading("Reps") }
+                        if columns.time { setHeading("Time") }
+                        if columns.distance { setHeading(DistanceDisplay.unit.rawValue) }
+                        if columns.rpe { setHeading("RPE", maxWidth: columns.hasMeasurements ? 44 : .infinity) }
+                        Color.clear.frame(width: 44, height: 1)
+                    }
+                }.font(.caption.weight(.medium)).foregroundStyle(palette.detailText).padding(.horizontal, 2)
+                // The hold belongs to the header, not to each small label. Previous keeps its own tap.
                 .contentShape(Rectangle())
-                .longPress("RPE column", teaches: .columns) { rpeColumn = true }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("workout.\(exerciseID).columns")
+                .longPress("RPE column", teaches: .columns) { rpeColumn = true }
                 .confirmationDialog("RPE Column", isPresented: $rpeColumn, titleVisibility: .visible) {
                     let onlyWhenUsed = store.data.settings.rpeOnlyWhenUsed == true
                     Button(onlyWhenUsed ? "Always Show" : "Show Only When Used") {
@@ -621,23 +712,27 @@ struct WorkoutExerciseCard: View {
                 }
             }
             if !warmups.isEmpty {
-                SetGroupLabel(title: "Warm-up", color: palette.warmup) { sheet = .warmups }
-                ForEach(warmups, id: \.element.id) { index, set in row(set, index: index, among: warmups.map(\.element.id)) }
+                SetGroupLabel(title: "Warm-up", color: palette.textColor(.warmup)) { sheet = .warmups }
+                ForEach(warmups, id: \.element.id) { index, set in row(set, index: index, columns: columns, among: warmups) }
             }
             if !work.isEmpty {
-                if !warmups.isEmpty { SetGroupLabel(title: item.mode == .cardio ? "Intervals" : "Working sets", color: .secondary).padding(.top, 6) }
-                ForEach(work, id: \.element.id) { index, set in row(set, index: index, among: work.map(\.element.id)) }
+                if !warmups.isEmpty { SetGroupLabel(title: item.mode == .cardio ? "Intervals" : "Working sets", color: palette.detailText).padding(.top, 6) }
+                ForEach(work, id: \.element.id) { index, set in row(set, index: index, columns: columns, among: work) }
             }
         }.reorderingStack("sets.\(exerciseID)")
     }
+    private func setHeading(_ name: String, minWidth: CGFloat = 44, maxWidth: CGFloat = .infinity) -> some View {
+        Text(name).frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: 44)
+            .contentShape(Rectangle()).accessibilityAddTraits(.isHeader)
+    }
     /// A set row. Holding its number and dragging moves it among its group, as in a day; warm-ups and work each
     /// keep their own rows, so a set is only ever dropped among its own kind.
-    private func row(_ set: LoggedSet, index: Int, among group: [UUID]) -> some View {
+    private func row(_ set: LoggedSet, index: Int, columns: SetTableColumns, among group: [(offset: Int, element: LoggedSet)]) -> some View {
         let reordering = Reordering(space: "sets.\(exerciseID)", lifted: $liftedSet, rows: set.plan.kind == .warmup ? warmupRows : workRows) { source, target, after in
             store.perform { $0.moveSessionSet(exerciseID: exerciseID, setID: source, relativeTo: target, after: after) }
         }
-        return LiveSetRow(exerciseID: exerciseID, setID: set.id, index: index,
-                          reorder: (reordering, group.first != set.id, group.last != set.id)) { sheet = $0 }
+        return LiveSetRow(exerciseID: exerciseID, setID: set.id, index: index, columns: columns,
+                          reorder: (reordering, group.first?.offset != index, group.last?.offset != index)) { sheet = $0 }
             .reorderRow(set.id, reordering)
     }
     private func addWarmup() {
@@ -674,6 +769,11 @@ private struct CardSheetKey: PreferenceKey {
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
+private struct CardNoteKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 struct CardioTimer: View {
     @EnvironmentObject var store: AppStore
     let exerciseID: UUID
@@ -683,22 +783,21 @@ struct CardioTimer: View {
     var body: some View {
         if let item {
             HStack {
-                TimelineView(.periodic(from: .now, by: 1)) { context in Text(clockText(item.timerElapsed + (item.timerStartedAt.map { context.date.timeIntervalSince($0) } ?? 0))).font(.title3.weight(.semibold)).monospacedDigit() }
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(clockText(item.timerDuration(at: context.date))).font(.title3.weight(.semibold)).monospacedDigit()
+                }
                 Spacer()
                 Button(item.timerStartedAt == nil ? "Start timer" : "Pause") {
                     if item.timerStartedAt == nil, store.data.activeSession?.pausedAt != nil { store.pauseWorkout(false) }
-                    store.editExercise(exerciseID) { e in if let start = e.timerStartedAt { e.timerElapsed += Date().timeIntervalSince(start); e.timerStartedAt = nil } else { e.timerStartedAt = Date() } }
+                    store.editExercise(exerciseID) { e in
+                        if e.timerStartedAt == nil { e.timerStartedAt = Date() } else { e.pauseTimer(at: Date()) }
+                    }
                 }.buttonStyle(.bordered).accessibilityIdentifier("workout.\(exerciseID).timerStart")
-                if item.timerStartedAt != nil || item.timerElapsed > 0 {
+                if item.hasTimer {
                     Button("Log time") {
-                        guard let set = item.sets.first(where: \.isPending) else { return }
-                        let elapsed = item.timerElapsed + (item.timerStartedAt.map { Date().timeIntervalSince($0) } ?? 0)
-                        store.editSet(exerciseID, set.id) { $0.seconds = elapsed }
-                        store.editExercise(exerciseID) { $0.timerStartedAt = nil; $0.timerElapsed = 0 }
-                        // The time is kept on the set; a weighted lift with no weight logs it once the weight is entered.
-                        if let weight = store.weightBeforeLogging(exerciseID: exerciseID, setID: set.id) { askWeight(weight) }
-                        else { store.toggle(exerciseID, set.id) }
-                    }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.\(exerciseID).timerLog")
+                        if let weight = store.logTime(exerciseID) { askWeight(weight) }
+                    }.buttonStyle(AccentButtonStyle()).disabled(!item.sets.contains(where: \.isPending))
+                        .accessibilityIdentifier("workout.\(exerciseID).timerLog")
                 }
             }
         }

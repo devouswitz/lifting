@@ -32,6 +32,7 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
     /// Swiping the header left removes the exercise, and nothing else. Swiping it right shows Swap, when one is
     /// given, and `linking`, each named on the strip.
     var remove: (() -> Void)? = nil
+    var fullSwipeRemoval = true
     var swap: (() -> Void)? = nil
     /// Link or Unlink, beside Swap.
     var linking: SwipeAction? = nil
@@ -47,10 +48,10 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             if let remove {
                 let swapping = swap.map { SwipeAction(title: "Swap \(name)", symbol: "arrow.triangle.2.circlepath", label: "Swap", run: $0) }
-                // The first exercise's name shows its swipes once, by sliding open and shut.
+                // The first exercise's name hints its swipes once.
                 let teaches = !order.canMoveUp && !reduceMotion && !voiceOver && store.teachesSwipe(.swipe)
                 SwipeToDelete(deleteLabel: "Remove \(name)", covers: true, used: { store.learn(.swipe) }, leading: [swapping, linking].compactMap { $0 },
-                              lesson: teaches ? { store.learn(.swipe) } : nil, action: remove) { headerRow }
+                              fullSwipe: fullSwipeRemoval, lesson: teaches ? { store.learn(.swipe) } : nil, action: remove) { headerRow }
             } else { headerRow }
             if expanded { content().transition(.opacity) }
         }.card(padding: 16).reorderRow(order.id, order.reordering)
@@ -80,13 +81,12 @@ struct ExerciseCard<Status: View, MenuItems: View, Content: View>: View {
         return layout {
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(.headline).foregroundStyle(struck ? .secondary : .primary).strikethrough(struck)
-                if let link { Label(link, systemImage: "link").font(.footnote.weight(.medium)).foregroundStyle(palette.technique).lineLimit(2) }
-                if !expanded { Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? nil : 1) }
+                if let link { Label(link, systemImage: "link").font(.footnote.weight(.medium)).foregroundStyle(palette.textColor(.technique)).lineLimit(2) }
+                if !expanded { Text(summary).font(.subheadline).foregroundStyle(palette.detailText).lineLimit(typeSize.isAccessibilitySize ? nil : 1) }
             }
-            // The text takes the row's width before the spacer, so a superset line wraps only when it must.
-            .layoutPriority(1)
-            if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
-            status()
+            // Let a long superset name wrap before it squeezes the count into a column of letters.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            status().fixedSize()
         }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
     }
 }
@@ -138,20 +138,19 @@ struct ExerciseInfoRow: View {
     /// row's empty space, which is the way in before there is a line.
     var editSetup: (() -> Void)? = nil
     var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 14))
-        // The setup line keeps clear of the rest time above it: a hold near the rest's edge is matched to the rest.
         VStack(alignment: .leading, spacing: 10) {
-            layout {
-                if let swap { EquipmentMenu(exerciseID: exerciseID, choose: swap).disabled(swapDisabled).fixedSize() }
-                // The working load gives way first, so the row stays on one line in either unit.
-                if let load { held(Text(load).font(.subheadline.weight(.medium)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 30).contentShape(Rectangle()).accessibilityLabel("Working sets, " + load)) }
-                HStack(spacing: 12) {
-                    token("Rest", rest, action: editRest).accessibilityLabel("Rest between sets, \(clockText(Double(rest)))")
-                    if let warmupRest { token("Warm-up", warmupRest, action: editWarmupRest).accessibilityLabel("Rest after warm-ups, \(clockText(Double(warmupRest)))") }
-                }.fixedSize().longPress("Rest settings", teaches: .rest, perform: restSettings).modifier(SetupAction(edit: onlySpace ? editSetup : nil))
-                // The empty space gives way to the load. With nothing else to hold it stays at accessibility sizes, as a row of its own.
-                if !typeSize.isAccessibilitySize || onlySpace {
-                    held(Color.clear.frame(maxWidth: .infinity).frame(height: 30).contentShape(Rectangle()).accessibilityHidden(true)).layoutPriority(-1)
+            // Move the timers to another line before a weight can lose digits.
+            ViewThatFits(in: .horizontal) {
+                if !typeSize.isAccessibilitySize {
+                    HStack(spacing: 0) {
+                        HStack(spacing: 8) { equipmentAndLoad; timers }
+                        setupSpace
+                    }
+                }
+                VStack(alignment: .leading, spacing: 14) {
+                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) : AnyLayout(HStackLayout(spacing: 10))
+                    layout { equipmentAndLoad }
+                    HStack(spacing: 0) { timers; setupSpace }
                 }
             }
             if let setup, !setup.isEmpty {
@@ -160,6 +159,29 @@ struct ExerciseInfoRow: View {
                     .accessibilityLabel("Setup: \(setup)").accessibilityIdentifier("exercise.setup"))
             }
         }.buttonStyle(.plain)
+    }
+    @ViewBuilder private var equipmentAndLoad: some View {
+        if let swap { EquipmentMenu(exerciseID: exerciseID, choose: swap).disabled(swapDisabled) }
+        if let load {
+            held(Text(load).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true).frame(minHeight: 30).contentShape(Rectangle())
+                .accessibilityLabel("Working sets, " + load))
+        }
+    }
+    private var timers: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { restButtons }
+            VStack(alignment: .leading, spacing: 14) { restButtons }
+        }
+        .longPress("Rest settings", teaches: .rest, perform: restSettings)
+        .modifier(SetupAction(edit: onlySpace ? editSetup : nil))
+    }
+    @ViewBuilder private var restButtons: some View {
+        token("Rest", rest, action: editRest).accessibilityLabel("Rest between sets, \(clockText(Double(rest)))")
+        if let warmupRest { token("Warm-up", warmupRest, action: editWarmupRest).accessibilityLabel("Rest after warm-ups, \(clockText(Double(warmupRest)))") }
+    }
+    private var setupSpace: some View {
+        held(Color.clear.frame(maxWidth: .infinity).frame(height: 30).contentShape(Rectangle()).accessibilityHidden(true)).layoutPriority(-1)
     }
     /// A part of the row that takes a still hold for the setup editor, where there is one.
     @ViewBuilder private func held<V: View>(_ view: V) -> some View {
@@ -200,8 +222,8 @@ private extension ExerciseInfoRow {
     func token(_ title: String, _ seconds: Int, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Text(title).foregroundStyle(.secondary)
-                Text(clockText(Double(seconds))).foregroundStyle(palette.rest).fontWeight(.semibold).monospacedDigit()
+                Text(title).foregroundStyle(palette.detailText)
+                Text(clockText(Double(seconds))).foregroundStyle(palette.textColor(.rest)).fontWeight(.semibold).monospacedDigit()
             }.font(.subheadline).frame(minHeight: 30).padding(.vertical, 7).contentShape(Rectangle())
         }.padding(.vertical, -7) // A 44-point hit area that takes the row's 30 points.
     }
@@ -244,7 +266,9 @@ struct SetGroupLabel: View {
     var hold: (() -> Void)? = nil
     var body: some View {
         let label = Text(title).font(.footnote.weight(.semibold)).foregroundStyle(color).padding(.leading, 2).padding(.vertical, 2)
-        if let hold { label.contentShape(Rectangle()).longPress("Warm-ups", perform: hold) } else { label }
+        if let hold {
+            label.frame(minHeight: 44).contentShape(Rectangle()).longPress("Warm-ups", perform: hold).padding(.vertical, -6)
+        } else { label }
     }
 }
 
@@ -267,14 +291,16 @@ struct SetValueCell: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: caption == nil ? 3 : 0) {
-                if labeled { Text(title).font(.caption2).foregroundStyle(.secondary) }
+                if labeled { Text(title).font(.caption2).foregroundStyle(palette.detailText) }
                 Text(value).font(labeled ? .title3.monospacedDigit() : .system(size: min(valueSize, 24), weight: .semibold).monospacedDigit())
-                    .foregroundStyle(dimmed || struck ? .secondary : .primary).strikethrough(struck).lineLimit(1).minimumScaleFactor(0.7)
+                    .foregroundStyle(dimmed || struck ? palette.detailText : Color.primary).strikethrough(struck).lineLimit(1)
+                    .minimumScaleFactor(labeled ? 0.7 : min(0.7, 12 / valueSize))
                     // Digits roll when a value is filled in or put back, rather than switching.
                     .contentTransition(.numericText())
-                if let caption { Text(caption).font(.caption2).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7) }
-            }.frame(maxWidth: .infinity, minHeight: 44)
+                if let caption { Text(caption).font(.caption2).monospacedDigit().foregroundStyle(palette.detailText).lineLimit(1).minimumScaleFactor(0.7) }
+            }.frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
                 .background(filled ? palette.field : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
 }
@@ -317,7 +343,7 @@ struct ExerciseActions: View {
                 ForEach(0..<2, id: \.self) { index in
                     QuickAddButton(index: index, run: { slot in withAnimation(.snappy(duration: 0.35)) { adder.run(slot, types: store.data.customSetTypes) } }, customize: customize)
                         .frame(width: typeSize.isAccessibilitySize ? nil : 96)
-                        .accessibilityIdentifier(identifier.map { index == 0 ? "\($0).addDrop" : "\($0).addMyo" } ?? "")
+                        .accessibilityIdentifier(identifier.map { "\($0).quickAdd.\(index + 1)" } ?? "")
                 }
             }
         }.padding(.top, 2)

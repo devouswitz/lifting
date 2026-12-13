@@ -33,11 +33,16 @@ struct TemplatePlanEditor: View {
             edited.sets[currentIndex] = plan
             return save(edited)
         }) {
+            let exercise = store.data.exercise(variant.exerciseID)
+            let mode = exercise?.mode ?? .strength
             if plan.kind == .warmup {
-                WarmupSetEditor(plan: $plan, badge: variant.sets.firstIndex { $0.id == plan.id }.map { setBadge(variant.sets, index: $0, types: store.data.customSetTypes) },
-                                name: store.data.exercise(variant.exerciseID)?.name, unit: store.data.unit(for: variant.exerciseID), weight: variant.weight(for: plan), remove: remove, convert: convert)
+                WarmupSetEditor(plan: $plan, badge: draftSetBadge(plan, in: variant.sets, types: store.data.customSetTypes),
+                                name: exercise?.name, unit: store.data.unit(for: variant.exerciseID), mode: mode,
+                                weight: variant.weight(for: plan, plates: store.data.plateSet(for: variant.exerciseID)), remove: remove, convert: convert)
             } else {
-                PlanEditor(plan: $plan, unit: store.data.unit(for: variant.exerciseID), suggestedWeight: variant.weight(for: plan), ownsDraft: false, convert: convert)
+                PlanEditor(plan: $plan, unit: store.data.unit(for: variant.exerciseID), mode: mode,
+                           suggestedWeight: variant.inheritedWeight(for: plan, plates: store.data.plateSet(for: variant.exerciseID)),
+                           ownsDraft: false, convert: convert, preceding: variant.sets.prefix { $0.id != plan.id }.last)
             }
         }
     }

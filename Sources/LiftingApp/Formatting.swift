@@ -16,7 +16,7 @@ func recordWeightText(_ weight: Double?, mode: ExerciseMode, unit: WeightUnit) -
         let load = loadText(weight, mode: .bodyweight, unit: unit) ?? "BW"
         return load == "BW" ? load : "\(load) \(unit.rawValue)"
     }
-    return "\(number(unit.display(weight ?? 0))) \(unit.rawValue)"
+    return "\(weightNumber(unit.display(weight ?? 0))) \(unit.rawValue)"
 }
 
 /// An estimate, whole: estimates are not exact.
@@ -97,8 +97,9 @@ private func kindNote(_ kind: SetKind) -> String? {
 /// A total time: "1 h 10 min", "2 h", "52 min", or "45 s" under a minute. A clock that is running stays a clock.
 func durationText(_ seconds: Double) -> String {
     let seconds = max(0, seconds)
-    if seconds < 59.5 { return "\(Int(seconds.rounded())) s" }
-    let minutes = Int((seconds / 60).rounded())
+    // Finish and the history clock agree when both show individual seconds.
+    if seconds <= 59 { return "\(Int(seconds.rounded(.up))) s" }
+    guard let minutes = Int(exactly: (seconds / 60).rounded()) else { return "–" }
     guard minutes >= 60 else { return "\(minutes) min" }
     return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
 }

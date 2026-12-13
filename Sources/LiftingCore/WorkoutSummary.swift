@@ -54,6 +54,14 @@ public extension LoggedSet {
     }
 }
 
+extension SessionExercise {
+    /// Prefer the next row after the last logged set, even when an earlier warm-up is still unchecked.
+    var pendingIndexAfterLastLog: Int? {
+        let logged = sets.lastIndex { $0.completedAt != nil } ?? -1
+        return sets[(logged + 1)...].firstIndex(where: \.isPending)
+    }
+}
+
 public extension Session {
     /// The name of a workout started without a day. Such workouts share nothing but the name.
     static let unplannedName = "Workout"
@@ -65,9 +73,7 @@ public extension Session {
     var nextSet: NextSet? {
         func pending(_ item: SessionExercise) -> Bool { item.sets.contains(where: \.isPending) }
         guard let item = exercises.first(where: { $0.collapsed == false && pending($0) }) ?? exercises.first(where: pending) else { return nil }
-        let logged = item.sets.lastIndex { $0.completedAt != nil } ?? -1
-        guard let index = item.sets.indices.first(where: { $0 > logged && item.sets[$0].isPending })
-                ?? item.sets.firstIndex(where: \.isPending) else { return nil }
+        guard let index = item.pendingIndexAfterLastLog ?? item.sets.firstIndex(where: \.isPending) else { return nil }
         let warmup = item.sets[index].plan.kind == .warmup
         let alike = item.sets.indices.filter { (item.sets[$0].plan.kind == .warmup) == warmup && !item.sets[$0].isSkipped }
         return NextSet(exercise: item, set: item.sets[index], number: (alike.firstIndex(of: index) ?? 0) + 1, count: alike.count)
@@ -90,8 +96,8 @@ public extension TrainingData {
         guard session.skipped != true else { return [] }
         var records: [LiftRecord] = []
         for id in Self.liftOrder(session) {
-            guard let mode = exercise(id)?.mode ?? session.exercises.first(where: { $0.exerciseID == id })?.mode else { continue }
-            let lift = liftSessions(exerciseID: id)
+            guard let mode = session.exercises.first(where: { $0.exerciseID == id && $0.mode != .cardio })?.mode else { continue }
+            let lift = liftSessions(exerciseID: id, mode: mode)
             guard let index = lift.firstIndex(where: { $0.id == session.id }) else { continue }
             records += Self.liftRecords(Array(lift[...index]), exerciseID: id, mode: mode).filter { $0.sessionID == session.id }
         }
@@ -109,8 +115,8 @@ public extension TrainingData {
         var alone = TrainingData(); alone.sessions = [running]
         var records: [LiftRecord] = []
         for id in Self.liftOrder(session) {
-            guard let mode = exercise(id)?.mode ?? session.exercises.first(where: { $0.exerciseID == id })?.mode,
-                  let now = alone.liftSessions(exerciseID: id).first else { continue }
+            guard let mode = session.exercises.first(where: { $0.exerciseID == id && $0.mode != .cardio })?.mode,
+                  let now = alone.liftSessions(exerciseID: id, mode: mode).first else { continue }
             let earlier = history(id).filter { $0.id != session.id && $0.date < session.startedAt }
             records += Self.liftRecords(earlier + [now], exerciseID: id, mode: mode).filter { $0.sessionID == session.id }
         }
@@ -130,7 +136,7 @@ public extension TrainingData {
             let left = order.firstIndex(of: $0.exerciseID) ?? 0, right = order.firstIndex(of: $1.exerciseID) ?? 0
             return left != right ? left < right : (kinds.firstIndex(of: $0.kind) ?? 0) < (kinds.firstIndex(of: $1.kind) ?? 0)
         }.compactMap { record in
-            guard let item = session.exercises.first(where: { $0.exerciseID == record.exerciseID }) else { return nil }
+            guard let item = session.exercises.first(where: { $0.exerciseID == record.exerciseID && $0.sets.contains { $0.id == record.id } }) else { return nil }
             return RecordSet(exerciseID: record.exerciseID, setID: record.id, name: item.name, mode: item.mode, weight: record.set.weight, reps: record.set.reps,
                              kind: record.kind, value: record.value, previous: record.previous)
         }
@@ -138,7 +144,7 @@ public extension TrainingData {
 
     /// The same lift in an earlier workout: the same track, else the same exercise.
     static func sameLift(as item: SessionExercise, in session: Session) -> SessionExercise? {
-        let logged = session.exercises.filter { $0.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup } }
+        let logged = session.exercises.filter { $0.mode == item.mode && $0.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup } }
         return logged.first { $0.variantID == item.variantID } ?? logged.first { $0.exerciseID == item.exerciseID }
     }
 
@@ -147,7 +153,7 @@ public extension TrainingData {
     /// total reps. A lift with no load compares its set with the most reps. Nil when either has no working set
     /// with reps.
     static func difference(_ item: SessionExercise, from earlier: SessionExercise) -> LiftDifference? {
-        guard let top = topSet(item.comparableSets), let previous = topSet(earlier.comparableSets) else { return nil }
+        guard item.mode == earlier.mode, let top = topSet(item.comparableSets), let previous = topSet(earlier.comparableSets) else { return nil }
         let load = (top.weight ?? 0) - (previous.weight ?? 0)
         if !sameWeight(top.weight ?? 0, previous.weight ?? 0) { return .load(load) }
         let reps = (top.reps ?? 0) - (previous.reps ?? 0)

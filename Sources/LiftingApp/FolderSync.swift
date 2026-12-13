@@ -209,9 +209,19 @@ extension AppStore {
         var next = syncConfiguration; change(&next)
         do {
             try saveSyncConfiguration(next)
-            syncGeneration += 1; syncMemory.data = nil; syncMemory.replicas = nil; syncMemory.resumed = false
+            syncGeneration += 1
+            // A backup in the previous folder cannot cover the first ten minutes
+            // in a new one. Keep only the local replica and any pass still finishing.
+            syncMemory = FolderSyncMemory(running: syncMemory.running, savedState: syncMemory.savedState)
+            lastFolderSync = nil
             if !next.automaticBackup && !next.deviceSync { syncStatus = "Off" }
-            else { Task { await syncNow() } }
+            else {
+                let generation = syncGeneration
+                Task {
+                    guard await waitForFolderSync(), generation == syncGeneration else { return }
+                    await syncNow()
+                }
+            }
         } catch { syncStatus = error.localizedDescription }
     }
     func chooseSyncFolder(_ url: URL) {
@@ -235,6 +245,12 @@ extension AppStore {
             do { try await Task.sleep(for: .seconds(30)) } catch { return }
         }
     }
+    private func waitForFolderSync() async -> Bool {
+        while syncMemory.running {
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return false }
+        }
+        return !Task.isCancelled
+    }
     #if os(iOS)
     /// Runs the sync a change scheduled, or the one under way, to its end before the app can be suspended, so a
     /// workout finished just before leaving reaches the folder.
@@ -243,8 +259,7 @@ extension AppStore {
         pendingSync?.cancel()
         let time = BackgroundTime("Folder sync")
         Task {
-            while syncMemory.running { try? await Task.sleep(for: .milliseconds(200)) }
-            await syncNow()
+            if await waitForFolderSync() { await syncNow() }
             time.end()
         }
     }
@@ -252,7 +267,10 @@ extension AppStore {
     /// `force` writes everything now, as Sync Now does, even when nothing has changed.
     func syncNow(force: Bool = false) async {
         // A pass under way may only be checking the folder; Sync Now runs when it ends.
-        if force { while syncMemory.running { try? await Task.sleep(for: .milliseconds(200)) } }
+        if force {
+            let requested = syncGeneration
+            guard await waitForFolderSync(), requested == syncGeneration else { return }
+        }
         let configuration = syncConfiguration, generation = syncGeneration
         guard !syncMemory.running, !storageBlocked, repository != nil, configuration.bookmark != nil,
               configuration.automaticBackup || configuration.deviceSync else { return }

@@ -101,7 +101,8 @@ final class WorkoutActivity {
                      clockStart: session.startedAt.addingTimeInterval(paused),
                      pausedAfter: session.pausedAt.map { _ in session.duration() },
                      exerciseID: next?.exercise.id, setID: next?.set.id, restStep: data.settings.restAdjustment,
-                     needsWeight: next.map { $0.exercise.needsWeight($0.set) } == true ? true : nil)
+                     needsWeight: next.map { $0.exercise.needsWeight($0.set) } == true ? true : nil,
+                     restID: data.currentRestID)
     }
 }
 

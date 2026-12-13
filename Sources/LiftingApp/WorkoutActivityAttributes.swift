@@ -30,6 +30,8 @@ struct WorkoutActivityAttributes: ActivityAttributes, Equatable {
         var restStep: Int?
         /// The named set is on a lift that uses weight and has none yet, so it is logged from the app's keypad.
         var needsWeight: Bool?
+        /// Identifies the rest the buttons belong to. Absent in older activities.
+        var restID: String?
     }
     /// The app's rest color for each appearance, as 0xRRGGBB.
     var restLight: UInt32

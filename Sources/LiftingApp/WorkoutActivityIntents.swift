@@ -12,9 +12,11 @@ struct SkipRestIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Skip Rest"
     static let isDiscoverable = false
     static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
+    @Parameter(title: "Rest") var restID: String?
     init() {}
+    init(restID: String?) { self.restID = restID }
     func perform() async throws -> some IntentResult {
-        try await WorkoutControl.skipRest.run()
+        try await WorkoutControl.skipRest(restID).run()
         return .result()
     }
 }
@@ -25,10 +27,11 @@ struct AdjustRestIntent: LiveActivityIntent {
     static let isDiscoverable = false
     static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
     @Parameter(title: "Seconds") var seconds: Int
+    @Parameter(title: "Rest") var restID: String?
     init() {}
-    init(seconds: Int) { self.seconds = seconds }
+    init(seconds: Int, restID: String?) { self.seconds = seconds; self.restID = restID }
     func perform() async throws -> some IntentResult {
-        try await WorkoutControl.adjustRest(seconds).run()
+        try await WorkoutControl.adjustRest(seconds, restID).run()
         return .result()
     }
 }
@@ -52,8 +55,8 @@ struct CompleteSetIntent: LiveActivityIntent {
 
 /// What a Live Activity button asks of the workout.
 enum WorkoutControl: Sendable {
-    case skipRest
-    case adjustRest(Int)
+    case skipRest(String?)
+    case adjustRest(Int, String?)
     case completeSet(exerciseID: UUID, setID: UUID)
 }
 #endif

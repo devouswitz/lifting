@@ -20,8 +20,10 @@ extension WorkoutControl {
     @MainActor func run() async throws {
         let store = AppStore.shared
         switch self {
-        case .skipRest: if Self.takesStep() { store.skipRest() }
-        case .adjustRest(let seconds): store.adjustRest(Double(seconds))
+        case .skipRest(let restID):
+            if let restID, store.data.currentRestID == restID, Self.takesStep() { store.skipRest() }
+        case .adjustRest(let seconds, let restID):
+            if let restID, store.data.currentRestID == restID { store.adjustRest(Double(seconds)) }
         case .completeSet(let exerciseID, let setID):
             guard Self.takesStep() else { break }
             let shown = store.notice?.id

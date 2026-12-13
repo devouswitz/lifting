@@ -1,6 +1,17 @@
 import Foundation
 
 public enum SetTechniques {
+    /// Each drop stores its percentage of the load at the start of the chain. Appending another
+    /// group of drops continues that series, just like adding them in one tap.
+    static func continuingReductions(_ plans: [SetPlan], after previous: SetPlan?) -> [SetPlan] {
+        guard let previous, previous.isReduction else { return plans }
+        return plans.map { plan in
+            var copy = plan
+            if copy.isReduction { copy.percent *= previous.percent / 100 }
+            return copy
+        }
+    }
+
     public static func drops(workingWeight: Double, rounding: Double, reductionPercent: Double = 20, count: Int = 1, reps: Int? = 10, repCeiling: Int? = nil, rpe: Double? = nil, seconds: Double? = nil, meters: Double? = nil, amrap: Bool = false) -> [SetPlan] {
         let total = max(1, min(count, 10))
         return (1...total).map { index in
@@ -65,7 +76,7 @@ public struct TechniqueDefaults: Codable, Equatable, Sendable {
     /// activation and the mini-sets that should follow it are returned.
     func convert(_ plan: SetPlan, to technique: Technique, after previous: SetPlan?, followedByMini: Bool) -> (set: SetPlan, following: [SetPlan]) {
         var set = plan
-        set.customTypeID = nil
+        set.customTypeID = nil; set.reducesPrevious = nil
         let continuing = technique == .myo && (previous?.kind == .myoActivation || previous?.kind == .myoMini)
         let target = technique == .drop ? drop : continuing ? mini : activation
         set.reps = target.reps; set.repCeiling = target.repCeiling; set.amrap = target.amrap; set.rpe = target.rpe
@@ -74,7 +85,7 @@ public struct TechniqueDefaults: Codable, Equatable, Sendable {
             // A drop follows the previous set's load, unless a weight was already entered for it. After another
             // drop it chains, 80% then 64% of the working weight, as the Drop button's chain does.
             if set.load == .working && set.weightOverride == nil {
-                let from = previous.flatMap { $0.kind == .drop && $0.load == .percent ? $0.percent : nil } ?? 100
+                let from = previous.flatMap { $0.isReduction ? $0.percent : nil } ?? 100
                 set.load = .percent; set.percent = from * (1 - dropPercent / 100)
             }
             set.restSeconds = nil
@@ -86,6 +97,27 @@ public struct TechniqueDefaults: Codable, Equatable, Sendable {
         set.restSeconds = continuing && !followedByMini ? nil : myoRest
         guard !continuing, !followedByMini else { return (set, []) }
         return (set, Array(plans(.myo).dropFirst()))
+    }
+}
+
+extension SessionExercise {
+    /// Quick adds and custom types use the same reduction chain. Apply rounding
+    /// once per load, unless a logged or entered weight starts a new calculation.
+    func setsToAppend(_ plans: [SetPlan], variant: Variant, base: Double, plates: PlateSet?) -> [LoggedSet] {
+        var live = variant
+        live.workingWeight = base
+        live.rounding = roundingIncrement ?? variant.rounding
+        let previous = sets.last?.plan
+        return SetTechniques.continuingReductions(plans, after: previous).map { plan in
+            var set = LoggedSet(plan: plan, variant: live, plates: plates)
+            // Resolve against the row as displayed, even for the first drop.
+            // A prior logged cluster can have ended before a new working set.
+            if plan.load == .percent {
+                set.weight = plannedWeight(for: plan, at: sets.count, fallback: variant.workingWeight,
+                                           increment: live.rounding, plates: plates)
+            }
+            return set
+        }
     }
 }
 
@@ -107,17 +139,14 @@ public extension TrainingData {
         if item.sets[s].weightIsEdited == true || item.sets[s].completedAt != nil, converting.load == .working { converting.weightOverride = item.sets[s].weight }
         let defaults = techniqueDefaults(for: item.exerciseID)
         let result = defaults.convert(converting, to: technique, after: s > 0 ? item.sets[s - 1].plan : nil, followedByMini: followed)
-        try replaceSetPlan(exerciseID: exerciseID, setID: setID, plan: result.set)
+        // A percentage can become a working load here. Keeping the entry also preserves
+        // an intentional clear without sending it down the original chain of working sets.
+        try replaceSetPlan(exerciseID: exerciseID, setID: setID, plan: result.set, keepEnteredWeight: true)
         // A set that continues a cluster puts the cluster's rest on the mini-set before it, as Add Set does.
         if technique == .myo, s > 0, [.myoActivation, .myoMini].contains(item.sets[s - 1].plan.kind), item.sets[s - 1].plan.restSeconds == nil {
             activeSession!.exercises[e].sets[s - 1].plan.restSeconds = item.sets.prefix(s).last(where: { $0.plan.kind == .myoActivation })?.plan.restSeconds ?? defaults.myoRest
         }
         if technique == .drop {
-            // A weight typed for the drop before this one is what this drop comes off.
-            if result.set.load == .percent, s > 0, item.sets[s - 1].plan.kind == .drop, item.sets[s - 1].weightIsEdited == true, let previous = item.sets[s - 1].weight {
-                var drop = result.set; drop.percent = 100 - defaults.dropPercent
-                activeSession!.exercises[e].sets[s].weight = drop.resolvedWeight(working: previous, increment: item.roundingIncrement ?? variant.rounding, plates: plateSet(for: item.exerciseID))
-            }
             // An activation turned into a drop leaves its pending mini-sets behind.
             if item.sets[s].plan.kind == .myoActivation {
                 let ids = Set(item.sets.dropFirst(s + 1).prefix { $0.plan.kind == .myoMini && $0.completedAt == nil }.map(\.id))
@@ -125,14 +154,19 @@ public extension TrainingData {
             }
             if s > 0, item.sets[s - 1].completedAt == nil, item.sets[s - 1].plan.kind != .warmup { activeSession!.exercises[e].sets[s - 1].plan.restSeconds = 0 }
         }
+        let activation = activeSession!.exercises[e].sets[s]
         var live = variant
-        live.workingWeight = activeSession!.exercises[e].sets[s].weight ?? item.workingLoad(fallback: variant.workingWeight)
+        live.workingWeight = activation.weight ?? (activation.weightIsEdited == true ? 0 : item.workingLoad(fallback: variant.workingWeight))
         live.rounding = item.roundingIncrement ?? variant.rounding
         let plates = plateSet(for: item.exerciseID)
         let following = result.following.map { plan -> LoggedSet in
             var copy = plan
             if item.mode != .strength { copy.load = .none }
-            return LoggedSet(plan: copy, variant: live, plates: plates)
+            var mini = LoggedSet(plan: copy, variant: live, plates: plates)
+            if item.mode == .bodyweight || (copy.load == .working && copy.weightOverride == nil && activation.weightIsEdited == true) {
+                mini.weight = activation.weight
+            }
+            return mini
         }
         activeSession!.exercises[e].sets.insert(contentsOf: following, at: s + 1)
     }
@@ -143,21 +177,35 @@ public extension TrainingData {
         guard activeSession!.exercises[e].mode != .cardio else { throw TrainingError.invalid("Use intervals for cardio.") }
         let old = activeSession!.exercises[e]
         let currentLoad = old.workingLoad(fallback: variants[v].workingWeight)
-        let base = isDrop ? (old.sets.last(where: { $0.completedAt != nil && $0.plan.kind != .warmup })?.weight ?? old.sets.last(where: { $0.plan.kind != .warmup })?.weight ?? currentLoad) : currentLoad
+        let work = old.sets.last { $0.plan.kind != .warmup && $0.plan.kind != .drop && !$0.isSkipped }
         // Only the work still to do is replaced; sets already logged today stay, here and in the day.
         let replaced = Set(old.sets.filter { $0.completedAt == nil && $0.plan.kind != .warmup }.map(\.plan.id))
         if replaceRemaining { activeSession!.exercises[e].sets.removeAll { $0.completedAt == nil && $0.plan.kind != .warmup } }
         // The set before a drop has no rest after it. A rest already running belongs to the set just logged and keeps going.
         if isDrop, let last = activeSession!.exercises[e].sets.indices.last { activeSession!.exercises[e].sets[last].plan.restSeconds = 0 }
-        var liveVariant = variants[v]; liveVariant.workingWeight = base; liveVariant.rounding = old.roundingIncrement ?? variants[v].rounding
-        var adjusted = plans
-        if old.mode == .bodyweight { for p in adjusted.indices { adjusted[p].load = .none } }
+        let adjusted = plans.map { plan in
+            var copy = plan
+            copy.id = UUID()
+            if old.mode == .bodyweight { copy.load = .none }
+            return copy
+        }
         let plates = plateSet(for: old.exerciseID)
-        activeSession!.exercises[e].sets.append(contentsOf: adjusted.map { LoggedSet(plan: $0, variant: liveVariant, plates: plates) })
+        let item = activeSession!.exercises[e]
+        var added = item.setsToAppend(adjusted, variant: variants[v], base: currentLoad, plates: plates)
+        if !isDrop, let work {
+            // MYO repeats the last working load, including assistance or a deliberate clear.
+            for index in added.indices {
+                let plan = added[index].plan
+                if old.mode == .bodyweight || (plan.load == .working && plan.weightOverride == nil) {
+                    added[index].weight = work.weight
+                }
+            }
+        }
+        activeSession!.exercises[e].sets.append(contentsOf: added)
         if saveFuture {
             if replaceRemaining { variants[v].sets.removeAll { replaced.contains($0.id) } }
             if isDrop, let last = variants[v].sets.indices.last { variants[v].sets[last].restSeconds = 0 }
-            variants[v].sets.append(contentsOf: adjusted)
+            variants[v].sets.append(contentsOf: added.map(\.plan))
         }
     }
 
@@ -167,7 +215,16 @@ public extension TrainingData {
     @discardableResult mutating func addSessionSet(to exerciseID: UUID, warmup: Bool = false) throws -> UUID {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }), let variant = variant(activeSession!.exercises[e].variantID) else { throw TrainingError.invalid("Exercise unavailable.") }
         let item = activeSession!.exercises[e]
-        var set = item.sets.last ?? LoggedSet(plan: SetPlan(), variant: variant)
+        let work = item.sets.lastIndex { $0.plan.kind != .warmup }
+        var set: LoggedSet
+        if let work {
+            set = item.sets[work]
+        } else {
+            let plan = variant.sets.last { $0.kind == .working } ?? SetPlan.standard(for: item.mode)
+            var current = variant
+            current.workingWeight = item.workingLoad(fallback: variant.workingWeight)
+            set = LoggedSet(plan: plan, variant: current, plates: plateSet(for: item.exerciseID))
+        }
         if !warmup, set.plan.kind == .drop {
             if let source = item.sets.last(where: { ![.warmup, .drop, .myoActivation, .myoMini].contains($0.plan.kind) }) {
                 set = source
@@ -179,16 +236,17 @@ public extension TrainingData {
             // The set a drop came off has no rest before the drop; the repeat takes the exercise's rest.
             set.plan.restSeconds = nil
         }
-        set.id = UUID(); set.plan.id = UUID(); set.completedAt = nil; set.skipped = nil; set.weightIsEdited = false; set.plan.weightOverride = nil
+        set.id = UUID(); set.plan.id = UUID(); set.completedAt = nil; set.skipped = nil; set.weightIsEdited = false; set.plan.clearWeightEntry()
+        set.rpe = nil; set.repSource = nil; set.sourceFields = nil
         if warmup {
             var current = variant; current.workingWeight = item.workingLoad(fallback: variant.workingWeight); current.rounding = item.roundingIncrement ?? variant.rounding
             set = LoggedSet(plan: SetPlan(kind: .warmup, load: .percent, reps: 5, repCeiling: nil), variant: current, plates: plateSet(for: item.exerciseID))
         }
         else if set.plan.kind == .myoMini || set.plan.kind == .myoActivation {
             let rest = item.sets.last(where: { $0.plan.kind == .myoActivation })?.plan.restSeconds ?? 20
-            if let last = activeSession!.exercises[e].sets.indices.last { activeSession!.exercises[e].sets[last].plan.restSeconds = rest }
+            if let work { activeSession!.exercises[e].sets[work].plan.restSeconds = rest }
             set.plan.kind = .myoMini; set.plan.amrap = false; set.plan.restSeconds = nil
-            if item.sets.last?.plan.kind == .myoActivation { set.reps = 5; set.plan.reps = 5; set.plan.repCeiling = nil }
+            if let work, item.sets[work].plan.kind == .myoActivation { set.reps = 5; set.plan.reps = 5; set.plan.repCeiling = nil }
         }
         if set.plan.initialReps == nil { set.reps = nil }
         let position = warmup ? item.sets.lastIndex { $0.plan.kind == .warmup }.map { $0 + 1 } ?? 0 : item.sets.count
@@ -202,7 +260,8 @@ public extension Variant {
     mutating func addTechnique(_ technique: Technique, plans: [SetPlan], replacing: Bool) {
         if replacing { sets.removeAll { $0.kind != .warmup } }
         if technique == .drop, let last = sets.indices.last { sets[last].restSeconds = 0 }
-        sets.append(contentsOf: plans.map { plan in var copy = plan; copy.id = UUID(); return copy })
+        let added = technique == .drop ? SetTechniques.continuingReductions(plans, after: sets.last) : plans
+        sets.append(contentsOf: added.map { plan in var copy = plan; copy.id = UUID(); return copy })
     }
 
     mutating func convertSet(_ id: UUID, to technique: Technique, defaults: TechniqueDefaults) {

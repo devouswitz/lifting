@@ -103,10 +103,17 @@ public extension TrainingData {
     }
 
     mutating func advanceLinkedFlow(after exerciseID: UUID, setID: UUID, now: Date) {
+        guard let step = linkedStep(after: exerciseID, setID: setID) else { return }
+        restDeadline = settings.autoRest && step.rest > 0 ? now.addingTimeInterval(Double(step.rest)) : nil
+        if let target = step.target { setExerciseExpanded(target, expanded: true, focus: true) }
+    }
+
+    /// A correction can change the rest without moving the lifter to another card.
+    internal func linkedStep(after exerciseID: UUID, setID: UUID) -> (target: UUID?, rest: Int)? {
         guard let session = activeSession, let current = session.exercises.first(where: { $0.id == exerciseID }),
-              let logged = current.sets.first(where: { $0.id == setID }), session.linkTitle(for: exerciseID) != nil else { return }
+              let logged = current.sets.first(where: { $0.id == setID }), session.linkTitle(for: exerciseID) != nil else { return nil }
         let members = session.linkedExercises(for: exerciseID)
-        guard let index = members.firstIndex(where: { $0.id == exerciseID }) else { return }
+        guard let index = members.firstIndex(where: { $0.id == exerciseID }) else { return nil }
         // A warm-up left unchecked before a logged set was passed over, as in `nextSet`, and holds nothing up.
         // A skipped set is never waited for or moved on to.
         let pendingWarmups = members.filter { member in
@@ -120,10 +127,10 @@ public extension TrainingData {
             target = pendingWarmups.first(where: { $0.id == exerciseID }) ?? pendingWarmups.first
         } else if logged.plan.kind == .warmup {
             target = members.first { $0.sets.contains(where: \.isPending) }
-        } else if let next = current.sets.first(where: \.isPending), [.drop, .myoMini].contains(next.plan.kind) {
+        } else if let index = current.pendingIndexAfterLastLog, [.drop, .myoMini].contains(current.sets[index].plan.kind) {
             // Finish a drop/MYO chain before advancing to the next linked movement.
             target = current; chained = true
-            if next.plan.kind == .drop { rest = 0 }
+            if current.sets[index].plan.kind == .drop { rest = current.setRest(after: logged) ?? 0 }
         } else {
             let order = Array(members.indices.dropFirst(index + 1)) + Array(members.indices.prefix(index + 1))
             if let next = order.first(where: { i in members[i].sets.contains(where: \.isPending) }) {
@@ -134,7 +141,6 @@ public extension TrainingData {
         // As unlinked: a set's own rest, warm-up rest, and the step into a drop or mini-set are kept after a miss.
         // A rest that gave way to a skipped chain is not the set's own (`setRest`).
         if current.setRest(after: logged) == nil, logged.plan.kind != .warmup, !chained, let fail = current.failRest(after: logged, settings: settings) { rest = max(rest, fail) }
-        restDeadline = settings.autoRest && rest > 0 ? now.addingTimeInterval(Double(rest)) : nil
-        if let target { setExerciseExpanded(target.id, expanded: true, focus: true) }
+        return (target?.id, rest)
     }
 }

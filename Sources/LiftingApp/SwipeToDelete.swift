@@ -33,7 +33,7 @@ struct SwipeToDelete<Content: View>: View {
     var leadingCommits = false
     /// False where a swipe must stop at Delete and wait for a tap, as on a logged set.
     var fullSwipe = true
-    /// Given, the row slides open and shut once, to each side it has, to show its swipes are there, then calls this.
+    /// Given, each available swipe is hinted once at the edge of the row.
     var lesson: (() -> Void)? = nil
     /// Delete. A row without it only swipes right.
     var action: (() -> Void)? = nil
@@ -44,33 +44,35 @@ struct SwipeToDelete<Content: View>: View {
     @State private var width: CGFloat = 320
     /// True while the swipe is past the point where letting go acts.
     @State private var armed = false
-    /// True while the lesson moves the row. The row still takes touches then.
-    @State private var teaching = false
+    @State private var hint: Edge?
     private let slot: CGFloat = 76
     /// The space between tiles, and between the tiles and the row.
     private let gap: CGFloat = 4
     /// Where the row rests with its actions showing, and how far a swipe must go to act outright.
     private var open: CGFloat { secondary == nil ? slot : slot * 2 }
-    private var full: CGFloat { max(open + 44, min(220, width * 0.6)) }
+    private var full: CGFloat { max(open + 44, min(220, width * 0.65), -origin + 96) }
     private var leadingOpen: CGFloat { slot * CGFloat(leading.count) }
     /// A thumb's reach on any phone: with three actions the strip is nearly the row's width, so the point of no
     /// return never lies past about three quarters of the row.
-    private var leadingFull: CGFloat { max(min(leadingOpen + 44, width * 0.72), min(220, width * 0.6)) }
+    private var leadingFull: CGFloat { max(min(leadingOpen + 44, width * 0.72), min(220, width * 0.65), origin + 96) }
 
     var body: some View {
         content
-            .disabled(axis == .horizontal || (offset != 0 && !teaching))
-            .overlay { if offset != 0, !teaching { Color.clear.contentShape(Rectangle()).onTapGesture { close() } } }
+            .disabled(axis == .horizontal || offset != 0)
+            .overlay { if offset != 0 { Color.clear.contentShape(Rectangle()).onTapGesture { close() } } }
             // Swiped right, the row always moves, so its name is never covered.
             .offset(x: covers && offset < 0 ? 0 : offset)
             .background(alignment: .trailing) { if !covers { trailingStrip } }
             .background(alignment: .leading) { leadingStrip }
             .overlay(alignment: .trailing) { if covers { trailingStrip } }
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(Rectangle())
+            .overlay(alignment: .trailing) { if hint == .trailing { cue(left: true) } }
+            .overlay(alignment: .leading) { if hint == .leading { cue(left: false) } }
             .background { GeometryReader { proxy in Color.clear.onAppear { width = proxy.size.width }.onChange(of: proxy.size.width) { width = $1 } } }
             // A swipe begins only toward a side with something on it, or to shut a side that is open.
             .modifier(HorizontalSwipe(begins: { rightward in rightward ? offset < 0 || !leading.isEmpty : offset > 0 || action != nil },
-                                      changed: { _, translation in changed(translation) }, ended: ended))
+                                      changed: { _, translation in changed(translation) }, ended: ended, cancelled: cancel))
             .modifier(DeleteAccessibilityAction(label: deleteLabel, used: used, action: action))
             .modifier(SwipeAccessibilityActions(actions: leading + (secondary.map { [$0] } ?? []), used: used))
             // A system alert over the app, such as the one asking to allow notifications on the first workout, makes the
@@ -104,6 +106,7 @@ struct SwipeToDelete<Content: View>: View {
             .frame(width: reveal, alignment: .trailing)
             .background(covers ? palette.card : .clear)
             .clipped()
+            .allowsHitTesting(axis == nil && origin < 0)
             .animation(.snappy(duration: 0.22), value: all)
         }
     }
@@ -127,6 +130,7 @@ struct SwipeToDelete<Content: View>: View {
                 }
             }
             .frame(width: offset, alignment: .trailing).clipped()
+            .allowsHitTesting(axis == nil && origin > 0)
             .animation(.snappy(duration: 0.22), value: all)
         }
     }
@@ -154,27 +158,36 @@ struct SwipeToDelete<Content: View>: View {
             else if y > x * 1.5 { axis = .vertical }
         }
         guard axis == .horizontal else { return }
-        teaching = false
-        let raw = origin + translation.width
+        hint = nil
+        // A swipe back closes the open side. Overshooting must never run the opposite action.
+        var raw = origin + translation.width
+        if origin < 0 { raw = min(0, raw) }
+        if origin > 0 { raw = max(0, raw) }
         // A side that will not act on a longer swipe gives a little past its strip and no more.
         let low = action == nil ? 0 : fullSwipe ? -width : -open, high = leading.isEmpty ? 0 : leadingCommits ? width : leadingOpen
         let give: CGFloat = 0.2
-        offset = raw < low ? low + (raw - low) * give : raw > high ? high + (leading.isEmpty ? 0 : (raw - high) * give) : raw
+        offset = raw < low ? low + (action == nil ? 0 : (raw - low) * give) : raw > high ? high + (leading.isEmpty ? 0 : (raw - high) * give) : raw
         let ready = (action != nil && fullSwipe && -offset >= full) || (leadingCommits && offset >= leadingFull)
         if ready != armed {
             armed = ready
             if ready { Haptic.light.play() }
         }
     }
+    private func cancel() {
+        guard axis != nil else { return }
+        axis = nil
+        armed = false
+        withAnimation(.snappy) { offset = origin }
+    }
     private func ended() {
         defer { axis = nil; armed = false }
         guard axis == .horizontal else { return }
         if offset < 0 {
             if action != nil, fullSwipe, -offset >= full { used?(); remove(); return }
-            settle(offset < -38 ? -open : 0)
+            settle(offset < (origin < 0 ? origin + 38 : -38) ? -open : 0)
         } else if offset > 0 {
             if leadingCommits, offset >= leadingFull, let first = leading.first { used?(); close(); first.run(); return }
-            settle(offset > 38 ? leadingOpen : 0)
+            settle(offset > (origin > 0 ? origin - 38 : 38) ? leadingOpen : 0)
         } else { origin = 0 }
     }
     /// Comes to rest open or shut. Opening from shut is felt.
@@ -193,27 +206,38 @@ struct SwipeToDelete<Content: View>: View {
         withAnimation(.snappy) { action(); offset = 0; origin = 0 }
     }
 
-    /// Shows the swipes by motion: the row slides open to each side it has, far enough to read what is there, and
-    /// shuts. A finger on the row ends it.
+    /// Only the cue moves, in the card's margin. Moving the row itself put Reps or even Delete
+    /// under a finger already heading for Weight during the first workout.
+    private func cue(left: Bool) -> some View {
+        Image(systemName: left ? "chevron.compact.left" : "chevron.compact.right")
+            .font(.body.weight(.semibold))
+            .foregroundStyle(left ? Color.red : palette.action)
+            .frame(width: 14)
+            .offset(x: left ? 14 : -14)
+            .transition(.offset(x: left ? 5 : -5).combined(with: .opacity))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     private func teach() async {
         guard let lesson, scenePhase == .active else { return }
         do {
             try await Task.sleep(for: .milliseconds(900))
             guard offset == 0, axis == nil, scenePhase == .active else { return }
-            teaching = true
-            Haptic.light.play()
             if action != nil {
-                withAnimation(.snappy(duration: 0.4)) { offset = -slot }
-                try await Task.sleep(for: .milliseconds(800))
+                withAnimation(.snappy) { hint = .trailing }
+                try await Task.sleep(for: .milliseconds(650))
+                guard hint != nil else { return }
             }
-            if !leading.isEmpty, teaching {
-                withAnimation(.snappy(duration: 0.5)) { offset = leadingOpen }
-                try await Task.sleep(for: .milliseconds(900))
+            if !leading.isEmpty {
+                withAnimation(.snappy) { hint = .leading }
+                try await Task.sleep(for: .milliseconds(650))
+                guard hint != nil else { return }
             }
-            if teaching { close(); teaching = false }
+            withAnimation(.snappy) { hint = nil }
             lesson()
         } catch {
-            if teaching { teaching = false; offset = 0; origin = 0 }
+            hint = nil
         }
     }
 }
@@ -245,11 +269,14 @@ struct HorizontalSwipe: ViewModifier {
     /// Whether a swipe to that side has anything to do. One that has not never begins, and a swipe right that
     /// starts at the screen's leading edge never does, so a pushed screen's back swipe is left alone.
     var begins: ((_ rightward: Bool) -> Bool)? = nil
+    /// Stepping needs the whole stroke. Rows start moving only once the pan is recognized.
+    var fromTouchDown = false
     let changed: (_ location: CGPoint, _ translation: CGSize) -> Void
     let ended: () -> Void
+    var cancelled: () -> Void = {}
     func body(content: Content) -> some View {
         #if os(iOS)
-        content.gesture(SidewaysPan(begins: begins, changed: changed, ended: ended))
+        content.gesture(SidewaysPan(begins: begins, fromTouchDown: fromTouchDown, changed: changed, ended: ended, cancelled: cancelled))
         #else
         dragGesture(content)
         #endif
@@ -262,19 +289,41 @@ struct HorizontalSwipe: ViewModifier {
 }
 
 #if os(iOS)
+/// UIKit resets translation when the pan begins. The movement it discards varies by
+/// device and finger speed. Measure steps in the window, from the actual first touch.
+private final class StepPan: UIPanGestureRecognizer {
+    private var start: CGPoint?
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        if start == nil { start = touches.first?.location(in: nil) }
+    }
+    override func reset() {
+        super.reset()
+        start = nil
+    }
+    var movement: CGPoint {
+        guard let start else { return translation(in: nil) }
+        let current = location(in: nil)
+        return CGPoint(x: current.x - start.x, y: current.y - start.y)
+    }
+}
+
 private struct SidewaysPan: UIGestureRecognizerRepresentable {
     let begins: ((Bool) -> Bool)?
+    let fromTouchDown: Bool
     let changed: (CGPoint, CGSize) -> Void
     let ended: () -> Void
+    let cancelled: () -> Void
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var begins: ((Bool) -> Bool)?
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
-            let velocity = pan.velocity(in: pan.view)
-            guard abs(velocity.x) > abs(velocity.y) * 1.5 else { return false }
+            // Decide from the path since touch-down. A noisy velocity sample can steal a vertical scroll.
+            let travel = pan.translation(in: nil)
+            guard abs(travel.x) > abs(travel.y) * 1.5 else { return false }
             guard let begins else { return true }
-            let rightward = velocity.x > 0
-            if rightward, pan.location(in: nil).x < 28 { return false }
+            let rightward = travel.x > 0
+            if rightward, pan.location(in: nil).x - travel.x < 28 { return false }
             return begins(rightward)
         }
         /// The scroll view decides after this pan does; both wait for the same movement, so scrolling isn't delayed.
@@ -284,7 +333,8 @@ private struct SidewaysPan: UIGestureRecognizerRepresentable {
     }
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let recognizer = UIPanGestureRecognizer()
+        let recognizer = fromTouchDown ? StepPan() : UIPanGestureRecognizer()
+        recognizer.maximumNumberOfTouches = 1
         context.coordinator.begins = begins
         recognizer.delegate = context.coordinator
         return recognizer
@@ -292,10 +342,11 @@ private struct SidewaysPan: UIGestureRecognizerRepresentable {
     func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) { context.coordinator.begins = begins }
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
         switch recognizer.state {
-        case .began, .changed:
-            let translation = recognizer.translation(in: recognizer.view)
+        case .began, .changed, .ended:
+            let translation = (recognizer as? StepPan)?.movement ?? recognizer.translation(in: recognizer.view)
             changed(context.converter.localLocation, CGSize(width: translation.x, height: translation.y))
-        case .ended, .cancelled, .failed: ended()
+            if recognizer.state == .ended { ended() }
+        case .cancelled, .failed: cancelled()
         default: break
         }
     }

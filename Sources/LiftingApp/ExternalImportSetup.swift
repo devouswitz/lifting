@@ -2,14 +2,23 @@ import SwiftUI
 import LiftingCore
 
 struct ExternalImportSetup: View {
-    @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
     let bytes: Data
-    @State private var headers: [String] = []
-    @State private var options = ExternalCSVOptions()
+    let headers: [String]
+    @State private var options: ExternalCSVOptions
     @State private var preview: HistoryBundle?
     @State private var error: String?
     @State private var reading = false
+    init(bytes: Data, headers: [String], unit: WeightUnit) {
+        self.bytes = bytes
+        self.headers = headers
+        var options = ExternalHistoryCSV.detect(headers)
+        if let column = options.columns[.weight] {
+            let name = ExternalHistoryCSV.normalized(column)
+            if !name.contains("kg"), !name.contains("lb") { options.weightUnit = unit }
+        }
+        _options = State(initialValue: options)
+    }
     var body: some View {
         Group {
             if let preview { CSVImportPreview(routines: nil, history: preview, onBack: { self.preview = nil }) }
@@ -35,6 +44,7 @@ struct ExternalImportSetup: View {
                         }
                         if let error { Text(error).foregroundStyle(.red) }
                     }.formStyle(.grouped).navigationTitle("Import \(options.source)").inlineTitle()
+                    .disabled(reading)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                         ToolbarItem(placement: .confirmationAction) {
@@ -44,12 +54,6 @@ struct ExternalImportSetup: View {
                     }
                 }
             }
-        }.onAppear {
-            guard headers.isEmpty else { return }
-            do {
-                headers = try CSVCodec.header(bytes); options = ExternalHistoryCSV.detect(headers)
-                if let column = options.columns[.weight], !ExternalHistoryCSV.normalized(column).contains("kg"), !ExternalHistoryCSV.normalized(column).contains("lb") { options.weightUnit = store.data.settings.unit }
-            } catch { self.error = error.localizedDescription }
         }
     }
     /// Years of history take seconds to read, so the file is read off the main thread.

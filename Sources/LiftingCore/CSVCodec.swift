@@ -5,6 +5,9 @@ public enum CSVCodec {
     /// JSON, about a third larger than the library: 70,000 Strong or Hevy sets in a 25 MB file make a sync copy
     /// under 90 MB, within the 100 MB other devices read. The 25 MB file limit alone would allow 300,000 short rows.
     public static let rowLimit = 70_000
+    static let columnLimit = 128
+    static let fieldByteLimit = 1_000_000
+    static let fileByteLimit = 25_000_000
 
     /// Starts an exported file, so Excel opens it as UTF-8 rather than in the computer's older encoding.
     static let byteOrderMark = Data([0xEF, 0xBB, 0xBF])
@@ -27,7 +30,7 @@ public enum CSVCodec {
     }
 
     private static func parse(_ data: Data, headerOnly: Bool) throws -> [[String]] {
-        guard data.count <= 25_000_000 else { throw TrainingError.invalid("CSV files must be under 25 MB.") }
+        guard data.count <= fileByteLimit else { throw TrainingError.invalid("CSV files must be under 25 MB.") }
         guard var text = text(data) else { throw TrainingError.invalid("This CSV isn't UTF-8 text. Save it as CSV UTF-8 and try again.") }
         if text.first == "\u{FEFF}" { text.removeFirst() }
         let header = text.prefix { $0 != "\n" && $0 != "\r\n" && $0 != "\r" }
@@ -36,6 +39,12 @@ public enum CSVCodec {
         var rows: [[String]] = [], row: [String] = [], field: [UInt8] = []
         var quoted = false, closedQuote = false, i = 0
         func value() -> String { String(decoding: field, as: UTF8.self) }
+        func finishRow() throws {
+            row.append(value())
+            guard row.contains(where: { !$0.isEmpty }) else { return }
+            guard rows.count <= rowLimit else { throw TrainingError.invalid("The CSV has more than \(rowLimit.formatted()) rows.") }
+            rows.append(row)
+        }
         while i < bytes.count {
             let byte = bytes[i]
             if quoted {
@@ -47,8 +56,9 @@ public enum CSVCodec {
                 row.append(value()); field.removeAll(keepingCapacity: true); closedQuote = false
             } else if byte == 10 || byte == 13 {
                 if byte == 13, i + 1 < bytes.count, bytes[i + 1] == 10 { i += 1 }
-                row.append(value()); field.removeAll(keepingCapacity: true); closedQuote = false
-                if row.contains(where: { !$0.isEmpty }) { rows.append(row); if headerOnly { return rows } }
+                try finishRow()
+                if headerOnly, !rows.isEmpty { return rows }
+                field.removeAll(keepingCapacity: true); closedQuote = false
                 row.removeAll(keepingCapacity: true)
             } else if byte == 34 {
                 guard field.isEmpty && !closedQuote else { throw TrainingError.invalid("Invalid quote near CSV row \(rows.count + 1).") }
@@ -56,12 +66,12 @@ public enum CSVCodec {
             } else if closedQuote {
                 guard byte == 32 || byte == 9 else { throw TrainingError.invalid("Unexpected text after a quote near CSV row \(rows.count + 1).") }
             } else { field.append(byte) }
-            guard rows.count <= rowLimit + 1 else { throw TrainingError.invalid("The CSV has more than \(rowLimit.formatted()) rows.") }
-            guard row.count <= 128, field.count <= 1_000_000 else { throw TrainingError.invalid("The CSV has too many columns or oversized fields.") }
+            // A separator commits a column and starts one more, even at EOF.
+            guard row.count < columnLimit, field.count <= fieldByteLimit else { throw TrainingError.invalid("The CSV has too many columns or oversized fields.") }
             i += 1
         }
         guard !quoted else { throw TrainingError.invalid("The CSV contains an unclosed quote.") }
-        if !row.isEmpty || !field.isEmpty || closedQuote { row.append(value()); if row.contains(where: { !$0.isEmpty }) { rows.append(row) } }
+        if !row.isEmpty || !field.isEmpty || closedQuote { try finishRow() }
         guard let first = rows.first, !first.isEmpty, rows.allSatisfy({ $0.count == first.count }) else { throw TrainingError.invalid("CSV rows must have the same number of columns as the header.") }
         // A spreadsheet saves empty columns past the data with blank headers. Those are left out; a blank header
         // over values is named by its place, so every column has a name of its own.
@@ -87,14 +97,15 @@ public enum CSVCodec {
     }
     static func groupsThousands(_ text: String) -> Bool { text.range(of: #"^-?[1-9][0-9]{0,2}(,[0-9]{3})+$"#, options: .regularExpression) != nil }
 
+    static func escape(_ text: String) -> String {
+        let first = text.first(where: { !$0.isWhitespace })
+        // A negative number, such as an assisted set's load, cannot run as a formula and stays a number in a spreadsheet.
+        let formula = first.map({ "=+-@".contains($0) }) == true && text.range(of: #"^-[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) == nil
+        let protected = text.first == "'" || formula || text.first == "\t" || text.first == "\r" ? "'" + text : text
+        return "\"" + protected.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
     public static func render(_ rows: [[String]]) -> Data {
-        func escape(_ text: String) -> String {
-            let first = text.first(where: { !$0.isWhitespace })
-            // A negative number, such as an assisted set's load, cannot run as a formula and stays a number in a spreadsheet.
-            let formula = first.map({ "=+-@".contains($0) }) == true && text.range(of: #"^-[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) == nil
-            let protected = text.first == "'" || formula || text.first == "\t" || text.first == "\r" ? "'" + text : text
-            return "\"" + protected.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-        }
         return Data(rows.map { $0.map(escape).joined(separator: ",") }.joined(separator: "\r\n").utf8)
     }
 
@@ -137,9 +148,15 @@ public enum CSVImport: Sendable {
 }
 
 struct CSVRow {
-    let values: [String: String]
+    /// All rows share one column lookup. A long log can contain tens of
+    /// thousands of sets with the same dozens of field names.
+    let columns: [String: Int]
+    let fields: [String]
     let number: Int
-    func text(_ key: String, default fallback: String = "") -> String { CSVCodec.unprotect(values[key] ?? fallback) }
+    func text(_ key: String, default fallback: String = "") -> String {
+        guard let index = columns[key], fields.indices.contains(index) else { return fallback }
+        return CSVCodec.unprotect(fields[index])
+    }
     /// A named choice such as a mode, set type or variant; a blank cell reads as a missing column.
     func choice(_ key: String, default fallback: String) -> String {
         let value = text(key).trimmingCharacters(in: .whitespacesAndNewlines)

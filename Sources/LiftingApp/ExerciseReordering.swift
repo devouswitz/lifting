@@ -1,5 +1,8 @@
 import SwiftUI
 
+private let liftDuration: TimeInterval = 0.4
+private let holdSlop: CGFloat = 10
+
 /// A row being held and dragged: which one, how far it has moved, and where the finger is.
 struct LiftedRow: Equatable {
     var id: UUID
@@ -25,7 +28,7 @@ struct Reordering {
     let place: (_ source: UUID, _ target: UUID, _ after: Bool) -> Void
 
     /// For a card shown alone, with nothing to reorder against.
-    static let none = Reordering(space: "none", lifted: .constant(nil), rows: RowFrames()) { _, _, _ in }
+    static var none: Reordering { Reordering(space: "none", lifted: .constant(nil), rows: RowFrames()) { _, _, _ in } }
 
     /// The row nearest the finger, gaps between rows included, and whether the lifted row goes after it.
     /// Rows below the lifted one take it after them and rows above take it before, so a tall row is passed
@@ -81,10 +84,11 @@ private struct ReorderRow: ViewModifier {
     let reordering: Reordering
     func body(content: Content) -> some View {
         let lifted = reordering.lifted
+        let space = reordering.space
         let isLifted = lifted.map { reordering.linked($0.id).contains(id) } ?? false
         let target = lifted.flatMap { reordering.target(for: $0) }
         content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(reordering.space)) } action: { reordering.rows.frames[id] = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { reordering.rows.frames[id] = $0 }
             .onDisappear { reordering.rows.frames[id] = nil }
             .overlay(alignment: target?.after == true ? .bottom : .top) {
                 if target?.id == id { Capsule().fill(palette.action).frame(height: 3).padding(.horizontal, 8).offset(y: target?.after == true ? 6 : -6).allowsHitTesting(false) }
@@ -111,6 +115,7 @@ private struct ReorderHandle: ViewModifier {
             holdToDrag(content)
                 // A light tap as the row lifts, silent when Settings turns haptics off.
                 .onChange(of: reordering.lifted?.id == id) { _, lifted in if lifted { Haptic.light.play() } }
+                .onDisappear { if reordering.lifted?.id == id { reordering.lifted = nil } }
                 .accessibilityHint("Hold and drag to reorder")
         } else { content }
     }
@@ -127,7 +132,7 @@ private struct ReorderHandle: ViewModifier {
 
     private func swiftUIHold(_ content: Content) -> some View {
         content.gesture(
-            LongPressGesture(minimumDuration: 0.3)
+            LongPressGesture(minimumDuration: liftDuration)
                 .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(reordering.space)))
                 .updating($active) { _, active, _ in active = true }
                 .onChanged { value in
@@ -149,9 +154,9 @@ private struct ReorderHandle: ViewModifier {
         let target = cancelled ? nil : reordering.target(for: LiftedRow(id: id, offset: offset, location: location))
         withAnimation(.snappy) {
             reordering.lifted = nil
-            if let target, hold == nil || abs(offset) >= 6 { reordering.place(id, target.id, target.after) }
+            if let target, hold == nil || abs(offset) >= holdSlop { reordering.place(id, target.id, target.after) }
         }
-        if !cancelled, let hold, abs(offset) < 6 { hold() }
+        if !cancelled, let hold, abs(offset) < holdSlop { hold() }
     }
 }
 
@@ -161,20 +166,27 @@ private struct HoldRecognizer: UIGestureRecognizerRepresentable {
     let space: String
     let moved: (CGPoint, CGFloat) -> Void
     let released: (CGPoint, CGFloat, _ cancelled: Bool) -> Void
-    final class Coordinator { var startY: CGFloat = 0 }
+    final class Coordinator {
+        var start = CGPoint.zero
+        var dragged = false
+    }
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
     func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
         let recognizer = UILongPressGestureRecognizer()
-        recognizer.minimumPressDuration = 0.3
+        recognizer.minimumPressDuration = liftDuration
         return recognizer
     }
     func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
         let location = context.converter.location(in: .named(space))
-        if recognizer.state == .began { context.coordinator.startY = location.y }
-        let offset = location.y - context.coordinator.startY
+        let state = context.coordinator
+        if recognizer.state == .began { state.start = location; state.dragged = false }
+        let offset = location.y - state.start.y
+        if hypot(location.x - state.start.x, offset) >= holdSlop { state.dragged = true }
         switch recognizer.state {
         case .began, .changed: moved(location, offset)
-        case .ended: released(location, offset, false)
+        case .ended:
+            // Dragging sideways or back to the original row cancels the move. It was not a still hold.
+            released(location, offset, state.dragged && abs(offset) < holdSlop)
         case .cancelled, .failed: released(location, offset, true)
         default: break
         }

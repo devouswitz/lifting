@@ -205,7 +205,7 @@ struct SmallWorkout: View {
             // Hidden, not removed, when dimmed, so the layout keeps one size awake and dimmed.
             Group {
                 if workout.resting != nil {
-                    Button(intent: SkipRestIntent()) { ButtonLabel(text: "Skip", ink: colors.onRest, fill: colors.rest).frame(width: 56) }
+                    Button(intent: SkipRestIntent(restID: context.state.restID)) { ButtonLabel(text: "Skip", ink: colors.onRest, fill: colors.rest).frame(width: 56) }
                         .buttonStyle(.plain).accessibilityLabel("Skip rest")
                 } else if context.state.needsWeight != true, let exerciseID = context.state.exerciseID, let setID = context.state.setID {
                     Button(intent: CompleteSetIntent(exerciseID: exerciseID, setID: setID)) {
@@ -236,11 +236,11 @@ struct WorkoutButtons: View {
         if workout.resting != nil {
             let step = context.state.restStep ?? 15
             HStack(spacing: 8) {
-                Button(intent: AdjustRestIntent(seconds: -step)) { ButtonLabel(text: "−\(stepText(step))", ink: colors.rest, fill: colors.rest.opacity(0.2)) }
+                Button(intent: AdjustRestIntent(seconds: -step, restID: context.state.restID)) { ButtonLabel(text: "−\(stepText(step))", ink: colors.rest, fill: colors.rest.opacity(0.2)) }
                     .accessibilityLabel("Subtract \(step) seconds")
-                Button(intent: AdjustRestIntent(seconds: step)) { ButtonLabel(text: "+\(stepText(step))", ink: colors.rest, fill: colors.rest.opacity(0.2)) }
+                Button(intent: AdjustRestIntent(seconds: step, restID: context.state.restID)) { ButtonLabel(text: "+\(stepText(step))", ink: colors.rest, fill: colors.rest.opacity(0.2)) }
                     .accessibilityLabel("Add \(step) seconds")
-                Button(intent: SkipRestIntent()) { ButtonLabel(text: "Skip", ink: colors.onRest, fill: colors.rest) }
+                Button(intent: SkipRestIntent(restID: context.state.restID)) { ButtonLabel(text: "Skip", ink: colors.onRest, fill: colors.rest) }
                     .accessibilityLabel("Skip rest")
             }.buttonStyle(.plain)
         } else if let exerciseID = context.state.exerciseID, let setID = context.state.setID {

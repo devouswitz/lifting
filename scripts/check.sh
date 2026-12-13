@@ -2,6 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build/checks
+if [[ "${1:-}" == "--stress" ]]; then
+    shift
+    swiftc -swift-version 5 -O -parse-as-library Sources/LiftingCore/*.swift Checks/WorkoutStress.swift -o .build/checks/WorkoutStress
+    exec .build/checks/WorkoutStress "$@"
+fi
 python3 - <<'PY'
 from pathlib import Path
 import re

@@ -46,6 +46,7 @@ public struct HealthPart: Codable, Equatable, Sendable {
     }
     var isValid: Bool {
         activityName.count <= 100 && sourceName.count <= 200 && duration.isFinite && duration >= 0
+            && start.isTrainingDate && start.addingTimeInterval(duration).isTrainingDate
             && (activeKcal.map { $0.isFinite && (0...100_000).contains($0) } ?? true)
     }
 }

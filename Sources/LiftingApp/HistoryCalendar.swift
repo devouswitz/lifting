@@ -206,7 +206,10 @@ private struct MonthPager: View {
             }
         }
         .contentShape(Rectangle())
-        .modifier(HorizontalSwipe(changed: { _, translation in changed(translation) }, ended: ended))
+        .modifier(HorizontalSwipe(changed: { _, translation in changed(translation) }, ended: ended, cancelled: {
+            axis = nil
+            withAnimation(.snappy) { drag = 0 }
+        }))
         .sensoryFeedback(.selection, trigger: monthStart) { _, _ in store.data.settings.haptics }
     }
 

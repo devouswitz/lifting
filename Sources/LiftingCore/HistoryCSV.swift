@@ -1,6 +1,31 @@
 import Foundation
 import CryptoKit
 
+/// For logs without an exercise type, use all the lift's rows. The cases run from
+/// weakest to strongest evidence. For example, a single assisted set identifies
+/// a bodyweight lift even if its other sets have added weight.
+enum ImportedMeasurements: Int {
+    case empty, zeroWeight, timed, repsOnly, weighted, assisted
+
+    mutating func include(weight: Double?, reps: Double?, seconds: Double?, meters: Double?) {
+        let row: Self
+        if let weight, weight < 0 { row = .assisted }
+        else if (weight ?? 0) > 0 || (reps ?? 0) > 0 && weight != nil { row = .weighted }
+        else if (reps ?? 0) > 0 { row = .repsOnly }
+        else if (seconds ?? 0) > 0 || (meters ?? 0) > 0 { row = .timed }
+        else { row = weight == nil ? .empty : .zeroWeight }
+        if row.rawValue > rawValue { self = row }
+    }
+
+    var mode: ExerciseMode {
+        switch self {
+        case .empty, .repsOnly, .assisted: return .bodyweight
+        case .timed: return .cardio
+        case .weighted, .zeroWeight: return .strength
+        }
+    }
+}
+
 public struct HistoryBundle: Sendable {
     public var content: TrainingData
     public var warnings: [String]
@@ -72,15 +97,23 @@ public enum HistoryCSV {
             guard let date = fractional.date(from: value) ?? formatter.date(from: value) else { throw TrainingError.invalid("Invalid date on CSV row \(row).") }
             return date
         }
-        let rows = table.dropFirst().enumerated().map { CSVRow(values: Dictionary(uniqueKeysWithValues: zip(header, $0.element)), number: $0.offset + 2) }
-        var modes: [String: ExerciseMode] = [:]
-        for row in rows {
-            let name = row.text("exercise")
-            if !row.text("weight_kg").isEmpty { modes[name] = .strength }
-            else if modes[name] != .strength, !row.text("seconds").isEmpty || !row.text("meters").isEmpty { modes[name] = .cardio }
-            else if modes[name] == nil { modes[name] = .bodyweight }
+        let columns = Dictionary(uniqueKeysWithValues: zip(header, header.indices))
+        let rows = table.dropFirst().enumerated().lazy.map { CSVRow(columns: columns, fields: $0.element, number: $0.offset + 2) }
+        func exerciseKey(_ row: CSVRow) throws -> UUID {
+            try row.uuid("exercise_id") ?? stableID("exercise|\(row.text("exercise"))|\(row.text("equipment"))")
+        }
+        var inferred: [UUID: ImportedMeasurements] = [:]
+        for row in rows where row.text("mode").isEmpty {
+            try inferred[exerciseKey(row), default: .empty].include(
+                weight: row.double("weight_kg", minimum: -10_000_000), reps: row.double("reps"),
+                seconds: row.double("seconds"), meters: row.double("meters"))
         }
         var data = TrainingData()
+        // A file may interleave workouts. Resolve each row by id without
+        // scanning all earlier workouts twice for every set.
+        var sessionIndices: [UUID: Int] = [:]
+        var variantIndices: [UUID: Int] = [:]
+        var exerciseIndices: [UUID: Int] = [:]
         for r in rows {
             let name = r.text("exercise"), workout = r.text("workout")
             guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !workout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TrainingError.invalid("Missing exercise or workout on row \(r.number).") }
@@ -88,52 +121,76 @@ public enum HistoryCSV {
             let ended = r.text("ended_at").isEmpty ? started : try date(r.text("ended_at"), row: r.number)
             let pauses = r.text("pause_intervals").isEmpty ? nil : try decoder.decode([DateInterval].self, from: Data(r.text("pause_intervals").utf8))
             let sessionID = try r.uuid("session_id") ?? stableID("session|\(r.text("date"))|\(workout)")
+            let exerciseID = try exerciseKey(r)
             let mode: ExerciseMode
-            if r.text("mode").isEmpty { mode = modes[name] ?? .strength }
+            if r.text("mode").isEmpty { mode = inferred[exerciseID]?.mode ?? .strength }
             else { guard let parsed = ExerciseMode(rawValue: r.text("mode")) else { throw TrainingError.invalid("Invalid mode on row \(r.number).") }; mode = parsed }
-            let exerciseID = try r.uuid("exercise_id") ?? stableID("exercise|\(name)|\(r.text("equipment"))")
-            if data.exercise(exerciseID) == nil {
+            let lift: Int
+            if let index = exerciseIndices[exerciseID] {
+                lift = index
+            } else {
                 let exercise = Exercise(id: exerciseID, name: name, muscle: r.text("muscle", default: "Other"), equipment: r.text("equipment"), mode: mode)
                 // Files from builds 27 and 28 may name a lift's own unit; every lift now reads in the app's.
                 _ = try r.weightUnit("weight_unit")
+                lift = data.exercises.count
+                exerciseIndices[exerciseID] = lift
                 data.exercises.append(exercise)
             }
             let label = r.text("variant").isEmpty ? workout : r.text("variant")
             let variantID = try r.uuid("variant_id") ?? stableID("variant|\(exerciseID)|\(label)")
-            if let existing = data.variant(variantID) { guard existing.exerciseID == exerciseID else { throw TrainingError.invalid("Conflicting variant on row \(r.number).") } }
-            else { data.variants.append(Variant(id: variantID, exerciseID: exerciseID, label: label, restSeconds: try r.int("exercise_rest_seconds", default: 90)!, notes: r.text("recurring_notes"), sets: [])) }
+            let recurring = r.text("recurring_notes")
+            let rest = try r.int("exercise_rest_seconds") ?? 90
+            let v: Int
+            if let index = variantIndices[variantID] {
+                v = index
+                guard data.variants[v].exerciseID == exerciseID else { throw TrainingError.invalid("Conflicting variant on row \(r.number).") }
+            } else {
+                v = data.variants.count
+                variantIndices[variantID] = v
+                data.variants.append(Variant(id: variantID, exerciseID: exerciseID, label: label, restSeconds: rest, notes: recurring, sets: []))
+            }
             let programID = try r.uuid("program_id")
             let programName = r.text("program_name").isEmpty ? nil : r.text("program_name")
-            if let existing = data.sessions.first(where: { $0.id == sessionID }) {
+            let s: Int
+            if let index = sessionIndices[sessionID] {
+                s = index
+                let existing = data.sessions[s]
                 guard existing.name == workout, existing.startedAt == started, existing.endedAt == ended, existing.notes == r.text("workout_notes"), existing.programID == programID, existing.programName == programName, existing.pauses == pauses else { throw TrainingError.invalid("Conflicting workout details on row \(r.number).") }
             } else {
                 var session = Session(id: sessionID, name: workout, startedAt: started, endedAt: ended); session.notes = r.text("workout_notes"); session.programID = programID; session.programName = programName
                 session.pauses = pauses
                 let kcal = try r.double("active_kcal", maximum: 100_000), heartRate = try r.double("average_heart_rate", maximum: 300)
                 if kcal != nil || heartRate != nil { session.health = HealthLink(sourceName: String(r.text("health_source").prefix(200)), activeKcal: kcal, averageHeartRate: heartRate.flatMap { (20...300).contains($0) ? $0 : nil }) }
+                s = data.sessions.count
+                sessionIndices[sessionID] = s
                 data.sessions.append(session)
             }
-            let s = data.sessions.firstIndex { $0.id == sessionID }!
             let sessionExerciseID = try r.uuid("session_exercise_id") ?? stableID("session-exercise|\(sessionID)|\(variantID)")
-            if let existing = data.sessions[s].exercises.first(where: { $0.id == sessionExerciseID }) {
-                guard existing.exerciseID == exerciseID, existing.variantID == variantID, existing.name == name, existing.notes == r.text("notes"), existing.recurringNotes == r.text("recurring_notes") else { throw TrainingError.invalid("Conflicting exercise details on row \(r.number).") }
+            let e: Int
+            if let index = data.sessions[s].exercises.firstIndex(where: { $0.id == sessionExerciseID }) {
+                e = index
+                let existing = data.sessions[s].exercises[e]
+                guard existing.exerciseID == exerciseID, existing.variantID == variantID, existing.name == name, existing.mode == mode,
+                      existing.label == label, existing.notes == r.text("notes"), existing.recurringNotes == recurring,
+                      existing.restSeconds == rest else { throw TrainingError.invalid("Conflicting exercise details on row \(r.number).") }
             } else {
-                var item = SessionExercise(variant: data.variant(variantID)!, exercise: data.exercise(exerciseID)!)
+                var item = SessionExercise(variant: data.variants[v], exercise: data.exercises[lift])
                 item.id = sessionExerciseID; item.name = name; item.mode = mode; item.label = label; item.notes = r.text("notes"); item.sets = []
+                item.recurringNotes = recurring; item.restSeconds = rest
                 item.group = r.text("group").isEmpty ? nil : r.text("group"); item.groupRestSeconds = try r.int("group_rest_seconds"); item.transitionSeconds = try r.int("transition_seconds")
                 item.muscle = r.text("muscle", default: "Other"); item.secondaryMuscles = r.list("secondary_muscles")
+                e = data.sessions[s].exercises.count
                 data.sessions[s].exercises.append(item)
             }
-            let e = data.sessions[s].exercises.firstIndex { $0.id == sessionExerciseID }!
             guard let kind = SetKind(rawValue: r.choice("kind", default: "working")) else { throw TrainingError.invalid("Invalid kind on row \(r.number).") }
             let weight = try r.double("weight_kg", minimum: -10_000_000), reps = try r.int("reps")
-            let targetReps = header.contains("target_reps") ? try r.int("target_reps") : reps
+            let targetReps = columns["target_reps"] != nil ? try r.int("target_reps") : reps
             let plan = SetPlan(kind: kind, load: weight == nil ? .none : .fixed, fixedWeight: weight ?? 0, reps: targetReps, repCeiling: try r.int("target_rep_ceiling"), seconds: try r.double("seconds"), meters: try r.double("meters"), rpe: try r.double("rpe", maximum: 10), restSeconds: try r.int("rest_seconds"))
             var typedPlan = plan
             // AMRAP and Failure goals ("5+", "8+"); files from earlier builds have no column and read as plain targets.
             typedPlan.amrap = try r.bool("target_amrap")
             typedPlan.customTypeID = data.csvSetType(name: r.text("set_type_name"), badge: r.text("set_type_badge"), color: "", countsAs: kind)
-            var logged = LoggedSet(plan: typedPlan, variant: data.variant(variantID)!)
+            var logged = LoggedSet(plan: typedPlan, variant: data.variants[v])
             logged.reps = reps; logged.rpe = plan.rpe
             if !r.text("source_fields").isEmpty {
                 logged.sourceFields = try decoder.decode([String: String].self, from: Data(r.text("source_fields").utf8))
@@ -142,9 +199,29 @@ public enum HistoryCSV {
             logged.completedAt = r.text("completed_at").isEmpty ? started : try date(r.text("completed_at"), row: r.number)
             data.sessions[s].exercises[e].sets.append(logged)
         }
-        for v in data.variants.indices {
-            let id = data.variants[v].id
-            data.variants[v].sets = data.sessions.flatMap(\.exercises).first(where: { $0.variantID == id })?.sets.map(\.plan) ?? []
+        // History keeps the snapshot from each workout. A new library or program starts
+        // from the latest settings, even when the file was sorted oldest first.
+        var latestLifts: [UUID: Date] = [:]
+        var latestTracks: [UUID: (date: Date, mode: ExerciseMode)] = [:]
+        for session in data.sessions {
+            for item in session.exercises {
+                if let lift = exerciseIndices[item.exerciseID], session.startedAt > latestLifts[item.exerciseID] ?? .distantPast {
+                    latestLifts[item.exerciseID] = session.startedAt
+                    data.exercises[lift].name = item.name
+                    data.exercises[lift].mode = item.mode
+                    data.exercises[lift].muscle = item.muscle ?? "Other"
+                    data.exercises[lift].secondaryMuscles = item.secondaryMuscles
+                }
+                let prior = latestTracks[item.variantID]
+                if let v = variantIndices[item.variantID], session.startedAt > prior?.date ?? .distantPast {
+                    latestTracks[item.variantID] = (session.startedAt, item.mode)
+                    data.variants[v].label = item.label
+                    data.variants[v].notes = item.recurringNotes
+                    data.variants[v].restSeconds = item.restSeconds
+                    // Keep the first prescription unless the exercise changed type.
+                    if prior?.mode != item.mode { data.variants[v].sets = item.sets.map(\.plan) }
+                }
+            }
         }
         guard !data.sessions.isEmpty else { throw TrainingError.invalid("The CSV has no logged sets.") }
         let warnings = header.contains("ended_at") ? [] : ["Legacy CSV has no workout duration. Exercise types were inferred."]
@@ -157,39 +234,63 @@ public enum HistoryCSV {
     }
 }
 
+private extension Variant {
+    /// Keep the logged load if a percentage would round to a different weight with this
+    /// library's units, increment or plates. A drop follows the set before the chain.
+    mutating func takeImportedSets(_ item: SessionExercise, plates: PlateSet?) {
+        let first = item.sets.first { $0.plan.kind != .warmup && $0.weight != nil }?.weight
+        let work = item.sets.first { [.working, .failure, .myoActivation].contains($0.plan.kind) }?.weight
+        workingWeight = item.mode == .bodyweight ? 0 : max(0, work ?? first ?? 0)
+        var dropBase = workingWeight
+        sets = item.sets.map { logged in
+            var plan = logged.plan
+            plan.id = UUID()
+            if let weight = logged.weight, plan.load == .fixed, workingWeight > 0 {
+                if plan.kind == .warmup || plan.kind == .drop {
+                    let base = plan.kind == .warmup ? first ?? workingWeight : dropBase
+                    if weight > 0, base > 0 {
+                        var relative = plan
+                        relative.load = .percent
+                        relative.percent = weight / base * 100
+                        if relative.isValid, let resolved = relative.resolvedWeight(working: base, increment: rounding, plates: plates),
+                           abs(resolved - weight) < 0.000001 { plan = relative }
+                    }
+                } else if abs(weight - workingWeight) < 0.000001 { plan.load = .working }
+            }
+            if plan.suppliesReductionWeight, let weight = logged.weight { dropBase = weight }
+            return plan
+        }
+        for s in sets.indices.dropLast() where sets[s + 1].kind == .drop { sets[s].restSeconds = 0 }
+    }
+}
+
 public extension TrainingData {
     mutating func createProgramFromHistory(_ bundle: HistoryBundle, name: String) throws {
         let programID = try createProgram(name: name)
         let latest = Dictionary(grouping: bundle.content.sessions, by: { "\($0.programName ?? "")|\($0.name)" }).values.compactMap { $0.max { $0.startedAt < $1.startedAt } }.sorted { $0.name < $1.name }
-        var dayMap: [String: UUID] = [:]
+        var dayMap: [String: UUID] = [:], dayNames = Set<String>()
+        let links = Dictionary(historyImports.map { ($0.sourceVariantID, $0.variantID) }, uniquingKeysWith: { first, _ in first })
+        let tracks = Dictionary(variants.indices.map { (variants[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+        var used = Set(routines.flatMap(\.slots).map(\.variantID))
         for session in latest {
-            let existingNames = program(programID)!.dayIDs.compactMap(routine).map(\.name)
-            let dayID = try addDay(to: programID, name: Self.uniqueName(session.name, among: existingNames))
+            let dayID = try addDay(to: programID, name: Self.reserveName(session.name, in: &dayNames))
             dayMap["\(session.programName ?? "")|\(session.name)"] = dayID
             let r = routines.firstIndex { $0.id == dayID }!
             routines[r].notes = session.notes
             for item in session.exercises {
                 let sourceIDs = [item.variantID] + (bundle.previousVariantIDs[item.variantID] ?? [])
-                let mapped = sourceIDs.compactMap { id in historyImports.first { $0.sourceVariantID == id }?.variantID }.first ?? item.variantID
-                guard let track = variant(mapped) else { throw TrainingError.invalid("Import the workout history before building its program.") }
+                let mapped = sourceIDs.compactMap { links[$0] }.first ?? item.variantID
+                guard let original = tracks[mapped] else { throw TrainingError.invalid("Import the workout history before building its program.") }
                 // A plan that a day already uses stays that day's; this day gets its own.
-                let taken = routines.contains { $0.slots.contains { $0.variantID == track.id } }
-                let planID = taken ? copyPlan(track, label: [program(programID)?.name, routines[r].name].compactMap { $0 }.joined(separator: " · ")) : track.id
-                if let index = variants.firstIndex(where: { $0.id == planID }) {
-                    // A bodyweight exercise's logged weight is added or assisted load, kept as each set's fixed load.
-                    let base = item.mode == .bodyweight ? 0 : item.sets.first(where: { $0.plan.kind == .working || $0.plan.kind == .failure || $0.plan.kind == .myoActivation })?.weight ?? item.sets.first(where: { $0.plan.kind != .warmup })?.weight ?? 0
-                    variants[index].workingWeight = base
-                    variants[index].sets = item.sets.map { logged in
-                        var plan = logged.plan; plan.id = UUID()
-                        if let weight = logged.weight, base > 0, plan.load == .fixed {
-                            if plan.kind == .warmup || plan.kind == .drop { plan.load = .percent; plan.percent = weight / base * 100 }
-                            else if abs(weight - base) < 0.000001 { plan.load = .working }
-                        }
-                        return plan
-                    }
-                    for s in variants[index].sets.indices.dropLast() where variants[index].sets[s + 1].kind == .drop { variants[index].sets[s].restSeconds = 0 }
+                let index: Int
+                if used.insert(mapped).inserted { index = original }
+                else {
+                    index = variants.endIndex
+                    copyPlan(variants[original], label: [program(programID)?.name, routines[r].name].compactMap { $0 }.joined(separator: " · "))
                 }
-                var slot = RoutineSlot(variantID: planID, group: item.group ?? "")
+                let plates = plateSet(for: variants[index].exerciseID)
+                variants[index].takeImportedSets(item, plates: plates)
+                var slot = RoutineSlot(variantID: variants[index].id, group: item.group ?? "")
                 slot.groupRestSeconds = item.groupRestSeconds; slot.transitionSeconds = item.transitionSeconds
                 routines[r].slots.append(slot)
             }
@@ -218,15 +319,20 @@ public extension TrainingData {
         let incoming = source.sessions.filter { !bundle.isImported($0.id, in: known) }
         guard !incoming.isEmpty else { return 0 }
         var next = self
-        let priorVariants = Set(next.variants.map(\.id)), priorSessions = Set(next.sessions.map(\.id))
+        let priorVariants = Set(next.variants.map(\.id))
+        var links = Dictionary(next.historyImports.map { ($0.sourceVariantID, $0) }, uniquingKeysWith: { first, _ in first })
+        func addLink(_ link: HistoryImportLink) {
+            next.historyImports.append(link)
+            links[link.sourceVariantID] = link
+        }
         // Recover identities for CSVs imported before import links were stored.
         let existingSessions = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) })
         for session in source.sessions where known.contains(session.id) {
             guard let existing = existingSessions[session.id] else { continue }
             for item in session.exercises {
-                guard !next.historyImports.contains(where: { $0.sourceVariantID == item.variantID }),
+                guard links[item.variantID] == nil,
                       let old = existing.exercises.first(where: { $0.id == item.id }) else { continue }
-                next.historyImports.append(HistoryImportLink(sourceVariantID: item.variantID, variantID: old.variantID, sourceExerciseID: item.exerciseID, exerciseID: old.exerciseID))
+                addLink(HistoryImportLink(sourceVariantID: item.variantID, variantID: old.variantID, sourceExerciseID: item.exerciseID, exerciseID: old.exerciseID))
             }
         }
         let neededVariants = Set(incoming.flatMap(\.exercises).map(\.variantID))
@@ -247,26 +353,32 @@ public extension TrainingData {
                 catalog.removeAll { key.covers(ExerciseCatalog.Key($0)) }
             }
         }
+        var trackOwners: [UUID: UUID] = [:], labels: [UUID: Set<String>] = [:]
+        for track in next.variants {
+            trackOwners[track.id] = track.exerciseID
+            labels[track.exerciseID, default: []].insert(track.label.lowercased())
+        }
         for variant in source.variants where neededVariants.contains(variant.id) {
             let sourceIDs = [variant.id] + (bundle.previousVariantIDs[variant.id] ?? [])
-            let link = sourceIDs.compactMap { id in next.historyImports.first { $0.sourceVariantID == id } }.first
+            let link = sourceIDs.compactMap { links[$0] }.first
             if let link {
                 guard link.sourceExerciseID == variant.exerciseID, link.exerciseID == exerciseMap[variant.exerciseID] else { throw TrainingError.invalid("An imported track refers to a different exercise than its previous import.") }
                 variantMap[variant.id] = link.variantID
             }
-            else if let existing = next.variant(variant.id), existing.exerciseID == exerciseMap[variant.exerciseID] { variantMap[variant.id] = existing.id }
+            else if let owner = trackOwners[variant.id], owner == exerciseMap[variant.exerciseID] { variantMap[variant.id] = variant.id }
             else {
                 let stable = ExternalHistoryCSV.stableID("import|variant|\(variant.id)")
-                var copy = variant; copy.id = next.variant(stable) == nil ? stable : UUID(); copy.exerciseID = exerciseMap[variant.exerciseID]!
+                var copy = variant; copy.id = trackOwners[stable] == nil ? stable : UUID(); copy.exerciseID = exerciseMap[variant.exerciseID]!
                 copy.substitutionSourceID = nil
                 // Logged history carries no rounding or progression step; start from the exercise's unit.
                 let unit = next.unit(for: copy.exerciseID)
                 copy.rounding = unit.defaultRounding; copy.progression.increment = unit.defaultIncrement
-                copy.label = Self.uniqueName(copy.label, among: next.variants.filter { $0.exerciseID == copy.exerciseID }.map(\.label))
+                copy.label = Self.reserveName(copy.label, in: &labels[copy.exerciseID, default: []])
                 copy.sets = copy.sets.map { value in var plan = value; plan.id = UUID(); return plan }
+                trackOwners[copy.id] = copy.exerciseID
                 next.variants.append(copy); variantMap[variant.id] = copy.id
             }
-            if link?.sourceVariantID != variant.id { next.historyImports.append(HistoryImportLink(sourceVariantID: variant.id, variantID: variantMap[variant.id]!, sourceExerciseID: variant.exerciseID, exerciseID: exerciseMap[variant.exerciseID]!)) }
+            if link?.sourceVariantID != variant.id { addLink(HistoryImportLink(sourceVariantID: variant.id, variantID: variantMap[variant.id]!, sourceExerciseID: variant.exerciseID, exerciseID: exerciseMap[variant.exerciseID]!)) }
         }
         for var session in incoming {
             session.routineID = nil; session.advancesProgram = nil
@@ -277,7 +389,7 @@ public extension TrainingData {
             next.sessions.append(session)
         }
         next.sessions.sort { $0.startedAt < $1.startedAt }
-        next.adoptSetTypes(from: source, existingVariants: priorVariants, existingSessions: priorSessions)
+        next.adoptSetTypes(from: source, existingVariants: priorVariants, existingSessions: known)
         self = try next.validated()
         return incoming.count
     }

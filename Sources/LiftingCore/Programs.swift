@@ -136,14 +136,19 @@ public extension TrainingData {
     }
 
     static func uniqueName(_ base: String, among values: [String]) -> String {
+        var taken = Set(values.map { $0.lowercased() })
+        return reserveName(base, in: &taken)
+    }
+
+    /// A batch of new days or tracks can reuse one set of lowercased names.
+    internal static func reserveName(_ base: String, in taken: inout Set<String>) -> String {
         let clean = String(base.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
-        let taken = Set(values.map { $0.lowercased() })
-        if !taken.contains(clean.lowercased()) { return clean }
+        if taken.insert(clean.lowercased()).inserted { return clean }
         var count = 2
         while true {
             let suffix = " (\(count))"
             let candidate = String(clean.prefix(200 - suffix.count)) + suffix
-            if !taken.contains(candidate.lowercased()) { return candidate }
+            if taken.insert(candidate.lowercased()).inserted { return candidate }
             count += 1
         }
     }

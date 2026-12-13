@@ -57,6 +57,7 @@ public extension TrainingData {
     /// A planned exercise is remembered by name for History.
     @discardableResult mutating func removeSessionExercise(_ exerciseID: UUID) -> (item: SessionExercise, index: Int)? {
         guard let index = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return nil }
+        cancelRest(forRemovedSets: Set(activeSession!.exercises[index].sets.map(\.id)))
         let item = activeSession!.exercises.remove(at: index)
         if item.slotID != nil { activeSession!.removedExercises = (activeSession!.removedExercises ?? []) + [item.substitutedFrom ?? item.name] }
         return (item, index)
@@ -103,25 +104,25 @@ public extension TrainingData {
         return next.map { session.exercises[$0].id }
     }
 
-    mutating func replaceSetPlan(exerciseID: UUID, setID: UUID, plan: SetPlan) throws {
+    mutating func replaceSetPlan(exerciseID: UUID, setID: UUID, plan: SetPlan, keepEnteredWeight: Bool = false) throws {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
               let s = activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }),
               let variant = variant(activeSession!.exercises[e].variantID) else { throw TrainingError.invalid("Set unavailable.") }
         let item = activeSession!.exercises[e]
         let previous = item.sets[s]
         activeSession!.exercises[e].sets[s].plan = plan
+        if previous.plan.kind == .myoMini && plan.kind != .myoMini {
+            activeSession!.exercises[e].forgetCluster(after: setID)
+        }
         if previous.completedAt == nil {
-            let loadChanged = previous.plan.load != plan.load || previous.plan.weightOverride != plan.weightOverride
-                || previous.plan.fixedWeight != plan.fixedWeight || previous.plan.percent != plan.percent
-            if loadChanged {
-                // With no working set before it, a set's percentage is of the plan's working weight, as the plan reads it.
-                let base = plan.kind == .warmup ? item.workingLoad(fallback: variant.workingWeight)
-                    : item.sets.prefix(s).last(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.weight ?? variant.workingWeight
-                let weight = plan.resolvedWeight(working: base, increment: item.roundingIncrement ?? variant.rounding, plates: plateSet(for: item.exerciseID))
-                try setLoggedWeight(weight, exerciseID: exerciseID, setID: setID)
-                activeSession!.exercises[e].sets[s].weightIsEdited = plan.load == .working ? plan.weightOverride != nil : false
+            if !previous.plan.hasSameLoad(as: plan), !(keepEnteredWeight && previous.weightIsEdited == true) {
+                let increment = item.roundingIncrement ?? variant.rounding, plates = plateSet(for: item.exerciseID)
+                let weight = item.plannedWeight(for: plan, at: s, fallback: variant.workingWeight, increment: increment, plates: plates)
+                let entered = (plan.load == .working && plan.weightOverride != nil)
+                    || (item.mode == .bodyweight && (plan.load == .fixed || plan.load == .none))
+                try updateWeight(weight, exerciseID: exerciseID, setID: setID, entered: entered)
             }
-            if previous.reps == previous.plan.initialReps { activeSession!.exercises[e].sets[s].reps = plan.initialReps }
+            if previous.followsRepTarget { activeSession!.exercises[e].sets[s].reps = plan.initialReps }
             if previous.seconds == previous.plan.seconds { activeSession!.exercises[e].sets[s].seconds = plan.seconds }
             if previous.meters == previous.plan.meters { activeSession!.exercises[e].sets[s].meters = plan.meters }
         }
@@ -135,7 +136,7 @@ public extension TrainingData {
         let sets = activeSession!.exercises[e].sets, old = sets[s].plan
         for i in sets.indices where i == s || (i > s && sets[i].completedAt == nil && sets[i].plan.kind == old.kind && sets[i].plan.hasSameTarget(as: old)) {
             var set = sets[i]
-            let untyped = set.completedAt == nil && set.reps == set.plan.initialReps
+            let untyped = set.completedAt == nil && set.followsRepTarget
             set.plan.takeTarget(from: plan)
             if untyped { set.reps = set.plan.initialReps }
             activeSession!.exercises[e].sets[i] = set
@@ -152,23 +153,56 @@ public extension TrainingData {
     mutating func undoSessionChange(from before: Session, to after: Session) {
         guard var session = activeSession, session.id == before.id else { return }
         if session == after { activeSession = before; return }
+        if session.interruptedRest == after.interruptedRest { session.interruptedRest = before.interruptedRest }
         session.exercises = Self.takingBack(session.exercises, before: before.exercises, after: after.exercises) { current, was, became in
+            // A swap can reuse the row identity. Never copy the old exercise's sets onto its replacement.
+            guard current.exerciseID == became.exerciseID else { return current }
             var item = current
-            if was.group != became.group { item.group = was.group }
-            if was.groupRestSeconds != became.groupRestSeconds { item.groupRestSeconds = was.groupRestSeconds }
-            if was.transitionSeconds != became.transitionSeconds { item.transitionSeconds = was.transitionSeconds }
-            if was.workingWeight != became.workingWeight { item.workingWeight = was.workingWeight }
-            if was.roundingIncrement != became.roundingIncrement { item.roundingIncrement = was.roundingIncrement }
-            if was.removedMiniSets != became.removedMiniSets { item.removedMiniSets = was.removedMiniSets }
-            if was.collapsed != became.collapsed { item.collapsed = was.collapsed }
-            if was.keepExpanded != became.keepExpanded { item.keepExpanded = was.keepExpanded }
-            if was.recurringNotes != became.recurringNotes { item.recurringNotes = was.recurringNotes }
-            if was.notes != became.notes { item.notes = was.notes }
-            item.sets = Self.takingBack(current.sets, before: was.sets, after: became.sets) { _, was, _ in was }
+            func revert<Value: Equatable>(_ key: WritableKeyPath<SessionExercise, Value>) {
+                if current[keyPath: key] == became[keyPath: key] { item[keyPath: key] = was[keyPath: key] }
+            }
+            revert(\.group)
+            revert(\.groupRestSeconds)
+            revert(\.transitionSeconds)
+            revert(\.workingWeight)
+            revert(\.roundingIncrement)
+            revert(\.removedMiniSets)
+            revert(\.endedClusters)
+            revert(\.collapsed)
+            revert(\.keepExpanded)
+            revert(\.recurringNotes)
+            revert(\.notes)
+            item.sets = Self.takingBack(current.sets, before: was.sets, after: became.sets, restore: Self.undoSetChange)
+            if was.sets != became.sets, current.sets != became.sets, let plan = variant(item.variantID) {
+                item.replayWeightEdits(in: current, since: became, fallback: plan.workingWeight, plates: plateSet(for: item.exerciseID))
+            }
             return item
         }
-        if before.removedExercises != after.removedExercises { session.removedExercises = before.removedExercises }
+        if session.removedExercises == after.removedExercises { session.removedExercises = before.removedExercises }
         activeSession = session
+    }
+
+    /// A fill or skip can be undone after the lifter has already corrected another value on that same set.
+    private static func undoSetChange(_ current: LoggedSet, _ was: LoggedSet, _ became: LoggedSet) -> LoggedSet {
+        if current == became { return was }
+        guard current.completedAt == became.completedAt else { return current }
+        var set = current
+        // Weight and its inheritance flag describe a single entry.
+        if current.weight == became.weight && current.weightIsEdited == became.weightIsEdited {
+            set.weight = was.weight
+            set.weightIsEdited = was.weightIsEdited
+        }
+        if current.reps == became.reps && current.repSource == became.repSource {
+            set.reps = was.reps
+            set.repSource = was.repSource
+        }
+        if current.seconds == became.seconds { set.seconds = was.seconds }
+        if current.meters == became.meters { set.meters = was.meters }
+        if current.rpe == became.rpe { set.rpe = was.rpe }
+        if current.skipped == became.skipped { set.skipped = was.skipped }
+        // Duplicating the last mini-set can change the rest on its source.
+        if current.plan.restSeconds == became.plan.restSeconds { set.plan.restSeconds = was.plan.restSeconds }
+        return set
     }
 
     /// `current` with one change taken back: what the change added is dropped, what it altered is handed to `restore`,
@@ -190,8 +224,18 @@ public extension TrainingData {
 
     /// Takes a set out of the workout.
     mutating func removeSessionSet(exerciseID: UUID, setID: UUID) {
-        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
-        activeSession!.exercises[e].sets.removeAll { $0.id == setID }
+        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
+              let s = activeSession!.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { return }
+        cancelRest(forRemovedSets: [setID])
+        activeSession!.exercises[e].sets.remove(at: s)
+        activeSession!.exercises[e].forgetCluster(after: setID)
+    }
+
+    private mutating func cancelRest(forRemovedSets ids: Set<UUID>) {
+        if let owner = activeSession?.latestCompletion?.id, ids.contains(owner) { restDeadline = nil }
+        if let rest = activeSession?.interruptedRest, ids.contains(rest.owner) || ids.contains(rest.interruptedBy) {
+            activeSession!.interruptedRest = nil
+        }
     }
 
     /// Passes over a set still to do. It keeps its place and its values, leaves the set counts, and is never
@@ -240,7 +284,7 @@ public extension TrainingData {
               let s = activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { throw TrainingError.invalid("Set unavailable.") }
         guard activeSession!.exercises[e].sets[s].isPending else { return }
         try setLoggedWeight(previous.weight, exerciseID: exerciseID, setID: setID)
-        activeSession!.exercises[e].sets[s].reps = previous.reps
+        activeSession!.exercises[e].sets[s].enterReps(previous.reps)
         activeSession!.exercises[e].sets[s].seconds = previous.seconds
         activeSession!.exercises[e].sets[s].meters = previous.meters
         activeSession!.exercises[e].sets[s].rpe = previous.rpe
@@ -268,7 +312,8 @@ public extension TrainingData {
         let sets = activeSession!.exercises[e].sets, source = sets[s]
         var copy = source
         copy.id = UUID(); copy.plan.id = UUID(); copy.completedAt = nil; copy.skipped = nil; copy.sourceFields = nil
-        copy.weightIsEdited = false; copy.plan.weightOverride = nil
+        copy.weightIsEdited = false; copy.plan.clearWeightEntry()
+        copy.repSource = nil
         copy.reps = copy.plan.initialReps; copy.seconds = copy.plan.seconds; copy.meters = copy.plan.meters; copy.rpe = nil
         var place = s + 1
         switch source.plan.kind {
@@ -383,23 +428,48 @@ public extension TrainingData {
     /// Saves an edit to an exercise in the library. A change of type gives its plans the loads the new type reads, as
     /// a swap does: a bodyweight set's weight is the added or assisted load, so working weights and percentages
     /// become bodyweight only, and a strength set with no weight follows the working weight, a warm-up a percentage
-    /// of it. Fixed loads stay, and a change to cardio, which carries no load, leaves the plans as they are.
+    /// of it. Positive fixed loads stay. Cardio carries no load and leaves the plans as they are.
     mutating func updateExercise(_ value: Exercise) {
         guard let index = exercises.firstIndex(where: { $0.id == value.id }) else { return }
         let old = exercises[index].mode
         exercises[index] = value
         guard value.mode != old, value.mode != .cardio else { return }
         for v in variants.indices where variants[v].exerciseID == value.id {
-            for s in variants[v].sets.indices {
-                switch (value.mode, variants[v].sets[s].load) {
-                case (.bodyweight, .working), (.bodyweight, .percent):
-                    variants[v].sets[s].load = .none; variants[v].sets[s].weightOverride = nil; variants[v].sets[s].fixedWeight = 0
-                case (.strength, .none):
-                    variants[v].sets[s].load = variants[v].sets[s].kind == .warmup ? .percent : .working
-                default:
-                    continue
+            variants[v].adaptLoads(to: value.mode)
+        }
+    }
+}
+
+extension Variant {
+    mutating func adaptLoads(to mode: ExerciseMode) {
+        guard mode != .cardio else { return }
+        if mode == .strength { removeAssistance() }
+        for i in sets.indices {
+            let load = sets[i].load
+            if mode == .strength {
+                sets[i].bodyweightEntry = nil
+                if load == .none || (load == .fixed && sets[i].fixedWeight == 0) || (load == .working && sets[i].weightOverride == 0) {
+                    sets[i].load = sets[i].kind == .warmup ? .percent : .working
+                    sets[i].clearWeightEntry()
                 }
+            } else if load == .working || load == .percent {
+                sets[i].load = .none
+                sets[i].clearWeightEntry()
+                sets[i].fixedWeight = 0
             }
+        }
+    }
+
+    /// A negative entry only describes assistance. Older libraries can
+    /// still hold one on a plan that changed from bodyweight to strength.
+    mutating func removeAssistance() {
+        for i in sets.indices where sets[i].fixedWeight < 0 || (sets[i].weightOverride ?? 0) < 0 {
+            if sets[i].load == .fixed && sets[i].fixedWeight < 0 {
+                sets[i].load = sets[i].kind == .warmup ? .percent : .working
+                sets[i].clearWeightEntry()
+            }
+            if sets[i].fixedWeight < 0 { sets[i].fixedWeight = 0 }
+            if (sets[i].weightOverride ?? 0) < 0 { sets[i].clearWeightEntry() }
         }
     }
 }
@@ -414,31 +484,52 @@ public extension Variant {
 
     /// A new exercise's plan, rounding and progressing in the exercise's unit.
     static func standard(for exercise: Exercise, label: String, unit: WeightUnit = .lb) -> Variant {
-        var variant = Variant(exerciseID: exercise.id, label: label, rounding: unit.defaultRounding)
+        let count = exercise.mode == .cardio ? 1 : 3
+        var variant = Variant(exerciseID: exercise.id, label: label, rounding: unit.defaultRounding,
+                              sets: (0..<count).map { _ in SetPlan.standard(for: exercise.mode) })
         variant.progression.increment = unit.defaultIncrement
-        if exercise.mode == .cardio { variant.sets = [SetPlan(load: .none, reps: nil, repCeiling: nil, seconds: 1200, rpe: 6)]; variant.restSeconds = 0 }
-        if exercise.mode == .bodyweight { variant.sets = (0..<3).map { _ in SetPlan(load: .none) } }
+        if exercise.mode == .cardio { variant.restSeconds = 0 }
         return variant
+    }
+}
+
+public extension SetPlan {
+    /// Shared by a new plan and Add Set when there is no working set to copy.
+    static func standard(for mode: ExerciseMode) -> SetPlan {
+        switch mode {
+        case .strength: return SetPlan()
+        case .bodyweight: return SetPlan(load: .none)
+        case .cardio: return SetPlan(load: .none, reps: nil, repCeiling: nil, seconds: 1200, rpe: 6)
+        }
     }
 }
 
 /// Last completed sets on each plan. Only a workout started without a day may borrow
 /// another plan's history. The same lookup drives Previous, tap-to-fill and automatic reps.
+/// Changing the exercise type must not turn a bar weight into added weight or assistance.
 public struct PreviousSets {
-    private var byVariant: [UUID: [LoggedSet]] = [:]
-    private var byExercise: [UUID: [LoggedSet]] = [:]
+    private struct Source: Hashable {
+        let id: UUID
+        let mode: ExerciseMode
+    }
+    private var byVariant: [Source: [LoggedSet]] = [:]
+    private var byExercise: [Source: [LoggedSet]] = [:]
 
     public init(sessions: [Session]) {
         for session in sessions.filter({ $0.skipped != true }).sorted(by: { $0.startedAt > $1.startedAt }) {
             for item in session.exercises where item.sets.contains(where: { $0.completedAt != nil }) {
-                if byVariant[item.variantID] == nil { byVariant[item.variantID] = item.sets }
-                if byExercise[item.exerciseID] == nil { byExercise[item.exerciseID] = item.sets }
+                let plan = Source(id: item.variantID, mode: item.mode)
+                let lift = Source(id: item.exerciseID, mode: item.mode)
+                if byVariant[plan] == nil { byVariant[plan] = item.sets }
+                if byExercise[lift] == nil { byExercise[lift] = item.sets }
             }
         }
     }
 
     public func set(matching set: LoggedSet, in item: SessionExercise, unplanned: Bool) -> LoggedSet? {
-        guard let prior = byVariant[item.variantID] ?? (unplanned ? byExercise[item.exerciseID] : nil),
+        let plan = Source(id: item.variantID, mode: item.mode)
+        let lift = Source(id: item.exerciseID, mode: item.mode)
+        guard let prior = byVariant[plan] ?? (unplanned ? byExercise[lift] : nil),
               let index = item.sets.firstIndex(where: { $0.id == set.id }) else { return nil }
         let ordinal = item.sets.prefix(index).filter { $0.plan.kind == set.plan.kind }.count
         let match = prior.lazy.filter { $0.plan.kind == set.plan.kind }.dropFirst(ordinal).first

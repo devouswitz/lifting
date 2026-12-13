@@ -12,6 +12,7 @@ struct WarmupSetEditor: View {
     var name: String? = nil
     /// The exercise's unit; nil is the app's.
     var unit: WeightUnit? = nil
+    var mode: ExerciseMode = .strength
     /// The resolved weight, shown under the percentage.
     var weight: Double? = nil
     var loggedSet: Binding<LoggedSet>? = nil
@@ -93,17 +94,22 @@ struct WarmupSetEditor: View {
 
     private var load: (title: String, value: String, caption: String, edit: NumericEdit?) {
         let unit = shownUnit
-        let weightCaption = weight.map { "\(number(unit.display($0))) \(unit.rawValue)" } ?? ""
+        let weightCaption = weight.map { "\(weightNumber(unit.display($0))) \(unit.rawValue)" } ?? ""
         switch plan.load {
         case .percent:
             return ("% of working", number(plan.percent), weightCaption,
                     NumericEdit(title: "Percent of Working Set", context: name, value: plan.percent, step: 5, maximum: 1000) { plan.percent = $0 ?? 0; return true })
-        case .fixed:
-            return ("Weight", number(unit.display(plan.fixedWeight)), unit.rawValue,
-                    NumericEdit(title: "Weight", context: name, value: unit.display(plan.fixedWeight), step: unit == .kg ? 2.5 : 5, maximum: 10000) { plan.fixedWeight = unit.kilograms($0 ?? 0); return true })
-        case .working:
-            return ("Weight", weight.map { number(unit.display($0)) } ?? "–", unit.rawValue,
-                    NumericEdit(title: "Weight", context: name, value: plan.weightOverride.map(unit.display), step: unit == .kg ? 2.5 : 5, maximum: 10000) { plan.weightOverride = $0.map(unit.kilograms); return true })
+        case .fixed, .working:
+            let fixed = plan.load == .fixed
+            let current = fixed ? plan.fixedWeight : plan.weightOverride
+            let edit = SetField.weight.edit(value: current.map(unit.display), context: name ?? "Warm-up", unit: unit,
+                                            mode: mode, previous: nil, next: nil, base: current == nil ? weight.map(unit.display) : nil) { value in
+                if fixed { plan.fixedWeight = unit.kilograms(value ?? 0) }
+                else { plan.weightOverride = value.map(unit.kilograms) }
+                return true
+            }
+            let display = (fixed ? current : weight).map { weightNumber(unit.display($0)) } ?? "–"
+            return (mode == .bodyweight ? "Added Weight" : "Weight", display, unit.rawValue, edit)
         case .none:
             return ("Weight", "–", "", nil)
         }
@@ -118,12 +124,13 @@ struct WarmupSetEditor: View {
 }
 
 /// A set's type as one picker value, a built-in kind or a custom type.
-func setTypeChoice(_ plan: Binding<SetPlan>, types: [CustomSetType]) -> Binding<SetTypeChoice> {
+func setTypeChoice(_ plan: Binding<SetPlan>, types: [CustomSetType], preceding: SetPlan? = nil) -> Binding<SetTypeChoice> {
     Binding(get: { plan.wrappedValue.customTypeID.flatMap { id in types.contains { $0.id == id } ? .custom(id) : nil } ?? .kind(plan.wrappedValue.kind) }, set: { choice in
         switch choice {
         case .kind(let kind): plan.wrappedValue.changeType(to: kind)
         case .custom(let id):
-            if let type = types.first(where: { $0.id == id }) { type.assign(to: &plan.wrappedValue) } else { plan.wrappedValue.changeType(to: .working, customTypeID: id) }
+            if let type = types.first(where: { $0.id == id }) { type.assign(to: &plan.wrappedValue, after: preceding) }
+            else { plan.wrappedValue.changeType(to: .working, customTypeID: id) }
         }
     })
 }

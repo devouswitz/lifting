@@ -18,20 +18,26 @@ public struct PlateSet: Equatable, Sendable {
     public struct Loading: Equatable, Sendable {
         public var plates: [Double]
         public var short: Double
-        public var exact: Bool { short < 0.005 }
+        public var exact: Bool { short < 0.0005 }
     }
 
     /// The heaviest weight at or below `kilograms` the plates make on the bar. A weight under the bar is the bar,
     /// the lightest anything on it can be.
     public func loadable(atMost kilograms: Double) -> Double {
-        guard let side = bestSide(kilograms) else { return bar }
+        guard let side = bestSide(kilograms, listPlates: false) else { return bar }
         return unit.kilograms(unit.display(bar) + 2 * Double(side.load) / Self.scale)
     }
 
+    /// Percentage sets below the bar keep their own load. Rounding never needs a list of individual plates.
+    func roundedPercentage(_ kilograms: Double) -> Double {
+        guard kilograms > 0, unit.display(kilograms) >= unit.display(bar) - Self.tolerance else { return kilograms }
+        return loadable(atMost: kilograms)
+    }
+
     /// The plates on each side for `kilograms`, or the nearest lighter weight when it cannot be made, with what
-    /// that leaves out. Nil under the bar.
+    /// that leaves out. Nil under the bar or if the list is too large to display.
     public func loading(_ kilograms: Double) -> Loading? {
-        guard let side = bestSide(kilograms) else { return nil }
+        guard let side = bestSide(kilograms, listPlates: true) else { return nil }
         let total = unit.display(kilograms), made = unit.display(bar) + 2 * Double(side.load) / Self.scale
         return Loading(plates: side.plates.map { Double($0) / Self.scale }, short: max(0, total - made))
     }
@@ -39,36 +45,66 @@ public struct PlateSet: Equatable, Sendable {
     /// Weights are worked in thousandths of the unit, so 1.25 and 2.5, and plates as small as 0.625 or 0.125,
     /// add up exactly.
     private static let scale = 1000.0
+    private static let tolerance = 0.000001
 
     /// The heaviest per-side load up to the target, in thousandths, with its plates. Of the ways to make it, the one
     /// with the heaviest plates first, as a lifter loads a bar: 45 + 10 + 5 rather than 35 + 25.
-    private func bestSide(_ kilograms: Double) -> (load: Int, plates: [Int])? {
+    private func bestSide(_ kilograms: Double, listPlates: Bool) -> (load: Int, plates: [Int])? {
         let total = unit.display(kilograms), barWeight = unit.display(bar)
-        guard total.isFinite, barWeight.isFinite, total >= barWeight - 0.005 else { return nil }
-        let sizes = Array(Set(plates.filter { $0.isFinite && $0 > 0 }.map { Int(($0 * Self.scale).rounded()) }.filter { $0 > 0 })).sorted(by: >)
-        // A little allowance, half a hundredth, so a pound weight stored in kilograms still reaches the plates that make it.
-        let target = Int(((total - barWeight) / 2 * Self.scale + Self.scale / 200).rounded(.down))
-        guard target > 0, !sizes.isEmpty else { return (0, []) }
-        // Every per-side load is a multiple of the sizes' common divisor, so the table counts in those steps.
+        guard total.isFinite, barWeight.isFinite, total >= barWeight - Self.tolerance else { return nil }
+        // Allow a unit conversion's rounding error, less than the smallest plate.
+        guard let target = Int(exactly: ((total - barWeight + Self.tolerance) / 2 * Self.scale).rounded(.down)) else { return nil }
+        let sizes = Set(plates.compactMap { Int(exactly: ($0 * Self.scale).rounded()) }
+            .filter { $0 > 0 && $0 <= target }).sorted(by: >)
+        guard target > 0, let smallest = sizes.last else { return (0, []) }
+        // Every per-side load is a multiple of the sizes' common divisor.
         let step = sizes.reduce(0) { gcd($0, $1) }
-        let limit = target / step
-        guard limit < 200_000 else {
-            // A table this long means odd plate sizes and an extreme weight: heaviest plates first, without it.
-            var rest = target, chosen: [Int] = []
-            for size in sizes { while rest >= size { chosen.append(size); rest -= size } }
-            return (target - rest, chosen)
+        // Ordinary plate sets reach the best multiple greedily. Count repeated plates in one division:
+        // an unfinished entry or tiny custom size can imply millions of plates.
+        let previewLimit = 128
+        var rest = target, chosen: [Int] = []
+        for size in sizes {
+            let count = rest / size
+            rest %= size
+            if listPlates && chosen.count <= previewLimit {
+                chosen.append(contentsOf: repeatElement(size, count: min(count, previewLimit + 1 - chosen.count)))
+            }
         }
-        let units = sizes.map { $0 / step }
-        var reachable = [Bool](repeating: false, count: limit + 1)
-        reachable[0] = true
-        if limit > 0 {
-            for value in 1...limit { reachable[value] = units.contains { $0 <= value && reachable[value - $0] } }
+        let greedy = chosen.count <= previewLimit ? (target - rest, chosen) : nil
+        if rest < step { return greedy }
+
+        // A greedy choice can leave a gap (25 and 20 for a target of 40). For each
+        // remainder modulo the smallest plate we only need the lightest combination:
+        // adding copies of that plate reaches every heavier load with the same remainder.
+        // This keeps the search independent of the number of thousandths in a normal load.
+        var lightest = [0: 0], queue = [0], index = 0
+        var budget = 500_000
+        while index < queue.count {
+            let load = queue[index]
+            index += 1
+            guard lightest[load % smallest] == load else { continue }
+            for plate in sizes.dropLast().reversed() {
+                guard plate <= target - load else { break }
+                // Bound work on pathological imported plate lists and extreme targets.
+                guard budget > 0 else { return greedy }
+                budget -= 1
+                let next = load + plate, remainder = next % smallest
+                if let old = lightest[remainder], old <= next { continue }
+                lightest[remainder] = next
+                queue.append(next)
+            }
         }
-        guard var remaining = (0...limit).last(where: { reachable[$0] }) else { return (0, []) }
-        let load = remaining * step
-        var chosen: [Int] = []
-        while remaining > 0, let plate = units.first(where: { $0 <= remaining && reachable[remaining - $0] }) {
-            chosen.append(plate * step); remaining -= plate
+        let load = lightest.values.reduce(0) { max($0, target - (target - $1) % smallest) }
+        guard listPlates else { return (load, []) }
+        var remaining = load
+        chosen.removeAll(keepingCapacity: true)
+        while remaining > 0 {
+            guard chosen.count < previewLimit, let plate = sizes.first(where: {
+                let rest = remaining - $0
+                return rest >= 0 && (lightest[rest % smallest] ?? Int.max) <= rest
+            }) else { return nil }
+            chosen.append(plate)
+            remaining -= plate
         }
         return (load, chosen)
     }

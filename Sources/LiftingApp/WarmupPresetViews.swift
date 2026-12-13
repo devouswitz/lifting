@@ -141,12 +141,12 @@ struct WarmupsSheet: View {
             case .percent:
                 SetValueCell(title: "Percent", value: number(plan.percent)) { sheet = .keypad(percentEdit(plan)) }
             case .fixed:
-                SetValueCell(title: "Weight", value: number(unit.display(plan.fixedWeight))) { sheet = .keypad(weightEdit(plan, unit: unit)) }
+                SetValueCell(title: "Weight", value: weightNumber(unit.display(plan.fixedWeight))) { sheet = .keypad(weightEdit(plan, unit: unit)) }
             case .working, .none:
                 SetValueCell(title: "Load", value: plan.load == .working ? "Work" : "–", dimmed: true) { sheet = .details(plan.id) }
             }
             if let basis {
-                Text(plan.load == .none ? "–" : plan.resolvedWeight(working: basis.referenceWeight, increment: basis.rounding, plates: store.data.plateSet(for: basis.exerciseID)).map { number(unit.display($0)) } ?? "–")
+                Text(basis.weight(for: plan, plates: store.data.plateSet(for: basis.exerciseID)).map { weightNumber(unit.display($0)) } ?? "–")
                     .font(.figure(17, weight: .regular)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             }
             SetValueCell(title: "Reps", value: plan.repTarget.map(displayTarget) ?? "–") { sheet = .reps(plan.id) }
@@ -179,12 +179,17 @@ struct WarmupsSheet: View {
 
     private var actions: some View {
         VStack(spacing: 4) {
-            Button(action: isPresetScope ? savePreset : apply) {
+            Button {
+                if isPresetScope { savePreset() } else { apply() }
+            } label: {
                 Text(primaryTitle).frame(maxWidth: .infinity)
             }.buttonStyle(AccentButtonStyle()).disabled(!canFinish).accessibilityIdentifier("warmups.apply")
             if !isPresetScope, let title = secondaryTitle {
-                Button(title) { if case .preset(let id) = source, editablePreset(id) != nil { saveChanges(id) } else { newName = ""; naming = true } }
-                    .font(.subheadline.weight(.medium)).frame(minHeight: 40)
+                Button {
+                    if case .preset(let id) = source, editablePreset(id) != nil { saveChanges(id) } else { newName = ""; naming = true }
+                } label: {
+                    Text(title).font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+                }
             }
         }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4).background(palette.background)
     }
@@ -196,9 +201,10 @@ struct WarmupsSheet: View {
             if let plan = rows.first(where: { $0.id == id }) { RepValuesEditor(plan: plan) { edited in replace(edited); return true } }
         case .details(let id):
             if let index = rows.firstIndex(where: { $0.id == id }) {
+                let original = rows[index]
                 NavigationStack {
-                    WarmupSetEditor(plan: Binding(get: { rows.first { $0.id == id } ?? rows[min(index, rows.count - 1)] }, set: replace),
-                                    badge: "W\(index + 1)", name: focus?.name, unit: shownUnit, weight: basis.flatMap { b in rows[index].resolvedWeight(working: b.referenceWeight, increment: b.rounding, plates: store.data.plateSet(for: b.exerciseID)) },
+                    WarmupSetEditor(plan: Binding(get: { rows.first { $0.id == id } ?? original }, set: { replace($0) }),
+                                    badge: "W\(index + 1)", name: focus?.name, unit: shownUnit, weight: basis.flatMap { b in b.weight(for: original, plates: store.data.plateSet(for: b.exerciseID)) },
                                     remove: rows.count > 1 ? { rows.removeAll { $0.id == id } } : nil)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton() } }
                 }.sheetSize()
@@ -247,6 +253,8 @@ struct WarmupsSheet: View {
         case .variant(let id): return store.data.variant(id)
         case .sessionExercise(let id):
             guard let item = store.data.activeSession?.exercises.first(where: { $0.id == id }), var variant = store.data.variant(item.variantID) else { return nil }
+            // Today's first load already includes its percentage and any entered weight.
+            variant.sets = []
             variant.workingWeight = item.workingLoad(fallback: variant.workingWeight); variant.rounding = item.roundingIncrement ?? variant.rounding
             return variant
         default: return nil
@@ -254,7 +262,7 @@ struct WarmupsSheet: View {
     }
     private func subtitle(_ focus: Item) -> String? {
         let unit = shownUnit
-        guard let basis, let load = loadText(basis.referenceWeight, mode: .strength, unit: unit) else { return focus.name }
+        guard let basis, let load = loadText(basis.referenceWeight(plates: store.data.plateSet(for: basis.exerciseID)), mode: .strength, unit: unit) else { return focus.name }
         return "\(focus.name) · \(load) \(unit.rawValue) working"
     }
 

@@ -20,6 +20,16 @@ public extension Session {
 }
 
 public extension TrainingData {
+    /// The Lock Screen can still show buttons for an earlier rest. Adjustments
+    /// change its deadline, so identify the check that began it, including a
+    /// second check of the same set. Restoring the earlier rest restores its ID.
+    var currentRestID: String? {
+        guard restDeadline != nil, let session = activeSession else { return nil }
+        guard let owner = session.latestCompletion,
+              let time = Int64(exactly: (owner.date.timeIntervalSince1970 * 1000).rounded()) else { return session.id.uuidString }
+        return "\(owner.id.uuidString).\(time)"
+    }
+
     /// The running workout, else the loaded program's next day, as Train offers them.
     var nextWorkout: NextWorkout {
         if activeSession != nil { return .resume }

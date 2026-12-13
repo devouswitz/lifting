@@ -48,6 +48,7 @@ struct TemplateExerciseCard: View {
     var body: some View {
         let plates = store.data.plateSet(for: variant.exerciseID)
         let weights = variant.resolvedWeights(plates: plates)
+        let badgeWidth = setBadgeWidth(hasPercentage: variant.sets.contains { $0.load == .percent })
         ExerciseCard(name: exercise?.name ?? "Exercise", link: groupTitle, summary: planSummary(variant, unit: unit, plates: plates), expanded: expanded, toggle: toggle,
                      order: CardOrder(id: slotID, canMoveUp: canMoveUp, canMoveDown: canMoveDown, reordering: reordering, move: move), remove: remove, swap: substitute,
                      linking: link.map { SwipeAction(title: "Superset or circuit with \(exercise?.name ?? "exercise")", symbol: "link", label: "Link", role: .technique, run: $0) }) {
@@ -67,7 +68,7 @@ struct TemplateExerciseCard: View {
             }.font(.subheadline).lineLimit(1...5).padding(.bottom, 4)
             if !typeSize.isAccessibilitySize {
                 HStack(spacing: 8) {
-                    Text("Set").frame(width: 44)
+                    Text("Set").frame(width: badgeWidth)
                     // Cardio reads as it does in the workout: time and distance.
                     if mode == .cardio {
                         Text("Time").frame(maxWidth: .infinity)
@@ -77,16 +78,16 @@ struct TemplateExerciseCard: View {
                         Text("Reps").frame(maxWidth: .infinity)
                     }
                     Text("RPE").frame(width: 50)
-                }.font(.caption.weight(.medium)).foregroundStyle(.secondary).accessibilityHidden(true)
+                }.font(.caption.weight(.medium)).foregroundStyle(palette.detailText).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(variant.sets.enumerated()), id: \.element.id) { index, plan in
                     if plan.kind == .warmup && (index == 0 || variant.sets[index - 1].kind != .warmup) {
-                        SetGroupLabel(title: "Warm-up", color: palette.warmup) { sheet = .warmups }
+                        SetGroupLabel(title: "Warm-up", color: palette.textColor(.warmup)) { sheet = .warmups }
                     } else if index > 0 && plan.kind != .warmup && variant.sets[index - 1].kind == .warmup {
-                        SetGroupLabel(title: "Working sets", color: .secondary).padding(.top, 6)
+                        SetGroupLabel(title: "Working sets", color: palette.detailText).padding(.top, 6)
                     }
-                    SwipeToDelete(action: { variant.sets.removeAll { $0.id == plan.id } }) { row(plan, index: index, weight: weights[index]) }
+                    SwipeToDelete(action: { variant.sets.removeAll { $0.id == plan.id } }) { row(plan, index: index, weight: weights[index], badgeWidth: badgeWidth) }
                         .reorderRow(plan.id, setReordering)
                 }
             }.reorderingStack("sets.\(slotID)")
@@ -110,7 +111,9 @@ struct TemplateExerciseCard: View {
         switch sheet {
         case .keypad(let edit): NumberEditor(edit: edit)
         case .reps(let plan): RepValuesEditor(plan: plan, save: saveReps, adjacent: adjacentPlan)
-        case .load(let plan): LoadRuleEditor(plan: plan, unit: unit, suggestedWeight: variant.weight(for: plan), mode: mode) { edited in update(plan.id) { $0 = edited } }
+        case .load(let plan):
+            let inherited = variant.inheritedWeight(for: plan, plates: store.data.plateSet(for: variant.exerciseID))
+            LoadRuleEditor(plan: plan, unit: unit, suggestedWeight: inherited, mode: mode) { edited in update(plan.id) { $0 = edited } }
         case .details(let plan): TemplatePlanEditor(variant: variant, plan: plan) { edited in store.saveVariant(edited) }.sheetSize()
         case .technique(let technique):
             TechniqueEditor(technique: technique, exerciseID: variant.exerciseID) { plans, replace, _ in
@@ -124,29 +127,23 @@ struct TemplateExerciseCard: View {
         }
     }
 
-    private func row(_ plan: SetPlan, index: Int, weight: Double?) -> some View {
+    private func row(_ plan: SetPlan, index: Int, weight: Double?, badgeWidth: CGFloat) -> some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
         let labeled = typeSize.isAccessibilitySize
-        let load = loadText(weight.flatMap { $0 == 0 && plan.load != .fixed && mode != .bodyweight ? nil : $0 }, mode: mode, unit: unit) ?? "–"
+        let load = loadText(plan.initialWeight(weight), mode: mode, unit: unit) ?? "–"
         // VoiceOver names each set by its badge, W1 or 1, as the workout does.
         let badge = setBadge(variant.sets, index: index, types: store.data.customSetTypes)
         return layout {
-            VStack(spacing: 0) {
+            SetBadgeControls(plan: plan, editPercent: { open(plan.id, .percent) }, loadSettings: { sheet = .load(plan) }) {
                 // Hold the badge and drag to move the set; hold without moving for Set Details.
-                SetTypeButton(plan: plan, change: { edited in update(plan.id) { $0 = edited } }, convert: { technique in
+                SetTypeButton(plan: plan, preceding: variant.sets.prefix(index).last, change: { edited in update(plan.id) { $0 = edited } }, convert: { technique in
                     withAnimation(.snappy) { var edited = variant; edited.convertSet(plan.id, to: technique, defaults: store.data.techniqueDefaults(for: variant.exerciseID)); variant = edited }
                 }, details: { sheet = .details(plan) }, duplicate: { withAnimation(.snappy) { duplicate(plan) } }, delete: { withAnimation(.snappy) { variant.sets.removeAll { $0.id == plan.id } } },
                     reorder: (plan.id, setReordering, variant.sets.count > 1)) {
                     SetBadge(text: badge, plan: plan)
                 }.accessibilityLabel("\(palette.title(plan)), set \(badge), change set type")
                 .modifier(ReorderActions(canMoveUp: index > 0, canMoveDown: index + 1 < variant.sets.count) { moveSet(plan.id, by: $0) })
-                if plan.load == .percent {
-                    // The whole cell under the badge takes the tap and the hold, not only the text.
-                    Button { open(plan.id, .percent) } label: { Text("\(number(plan.percent))%").frame(minWidth: 44, minHeight: 20).contentShape(Rectangle()) }
-                        .font(.caption)
-                        .longPress("Weight settings", teaches: .weight) { sheet = .load(plan) }
-                }
-            }
+            }.frame(width: labeled ? nil : badgeWidth)
             if mode == .cardio {
                 let time = plan.seconds.map(clockText), distance = plan.meters.map { number(DistanceDisplay.value($0), decimals: 2) }
                 SetValueCell(title: "Time", value: time ?? "–", labeled: labeled) { open(plan.id, .time) }
@@ -181,7 +178,9 @@ struct TemplateExerciseCard: View {
         let plan = variant.sets[index]
         let value: Double?
         switch field {
-        case .weight: value = variant.weight(for: plan).map(unit.display)
+        case .weight:
+            let weight = variant.weight(for: plan, plates: store.data.plateSet(for: variant.exerciseID))
+            value = plan.initialWeight(weight).map(unit.display)
         case .time: value = plan.seconds
         case .distance: value = plan.meters.map(DistanceDisplay.value)
         case .rpe: value = plan.rpe
@@ -193,12 +192,15 @@ struct TemplateExerciseCard: View {
             next: adjacentNumericID(id, offset: 1, field: field) != nil ? { adjacentNumeric(id, offset: 1, field: field) } : nil
         ) { value in
             if field == .weight, let value {
-                var edited = variant; edited.setWeight(unit.kilograms(value), for: id)
+                var edited = variant; edited.setWeight(unit.kilograms(value), for: id, mode: mode)
                 return store.saveVariant(edited)
             }
             return update(id) { plan in
                 switch field {
-                case .weight: plan.load = plan.kind == .warmup || mode == .bodyweight ? .none : .working; plan.weightOverride = nil
+                case .weight:
+                    plan.load = plan.kind == .warmup || mode == .bodyweight ? .none : .working
+                    plan.clearWeightEntry()
+                    if mode == .bodyweight { plan.bodyweightEntry = true }
                 case .time: plan.seconds = value
                 case .distance: plan.meters = value.map(DistanceDisplay.meters)
                 case .rpe: plan.rpe = value
@@ -263,7 +265,7 @@ struct TemplateExerciseCard: View {
         variant.sets.insert(SetPlan(kind: .warmup, load: .percent, reps: 5, repCeiling: nil), at: index)
     }
     private func addSet() {
-        var plan = variant.sets.last(where: { $0.kind == .working }) ?? exercise.flatMap { Variant.standard(for: $0, label: "").sets.first } ?? SetPlan()
-        plan.id = UUID(); plan.weightOverride = nil; variant.sets.append(plan)
+        var plan = variant.sets.last(where: { $0.kind == .working }) ?? SetPlan.standard(for: exercise?.mode ?? .strength)
+        plan.id = UUID(); plan.clearWeightEntry(); variant.sets.append(plan)
     }
 }

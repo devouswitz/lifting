@@ -60,7 +60,9 @@ public struct LocalRepository {
         try? FileManager.default.copyItem(at: file, to: file.appendingPathExtension("unreadable-\(Int64(modified.timeIntervalSince1970 * 1000))"))
     }
     public func save(_ data: TrainingData) throws {
-        let bytes = try Self.encode(data)
+        try save(encoded: Self.encode(data))
+    }
+    fileprivate func save(encoded bytes: Data) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         // The current file becomes `.previous` only when it holds a valid library. One this process read or wrote
         // is known to; anything else is decoded first, so a damaged file never replaces a good copy.
@@ -76,6 +78,7 @@ public struct LocalRepository {
     /// A replica holds only the records devices share: the library is the replica's, and this device's settings,
     /// list order and Apple Health links stay as `local` has them.
     public static func restoring(_ bytes: Data, onto local: TrainingData) throws -> TrainingData {
+        guard bytes.count <= sizeLimit else { throw TrainingError.invalid("The backup is too large.") }
         guard (try? JSONDecoder().decode(BackupFileKind.self, from: bytes))?.isReplica == true else { return try decode(bytes) }
         let replica = try DeviceSyncState.decode(bytes)
         // A replica carries no running workout, so the restored library has none.
@@ -128,8 +131,9 @@ public final class SaveQueue: @unchecked Sendable {
         let failed: @Sendable (Error) -> Void
     }
     private var pending: Pending?
-    // Accessed only on queue. A barrier reports the result of the newest write.
-    private var lastFailure: Error?
+    // Accessed only on queue. Keep the newest failed write for a retry when
+    // the app is suspended. An invalid library has no bytes to retry.
+    private var lastFailure: (error: Error, encoded: Data?)?
     private var draining = false
     public init(_ repository: LocalRepository) { self.repository = repository }
 
@@ -141,8 +145,16 @@ public final class SaveQueue: @unchecked Sendable {
         draining = true
         queue.async {
             while let next = self.takePending() {
-                do { try self.repository.save(next.data); self.lastFailure = nil }
-                catch { self.lastFailure = error; next.failed(error) }
+                var encoded: Data?
+                do {
+                    let bytes = try LocalRepository.encode(next.data)
+                    encoded = bytes
+                    try self.repository.save(encoded: bytes)
+                    self.lastFailure = nil
+                } catch {
+                    self.lastFailure = (error, encoded)
+                    next.failed(error)
+                }
             }
         }
     }
@@ -151,6 +163,41 @@ public final class SaveQueue: @unchecked Sendable {
         let next = pending; pending = nil
         if next == nil { draining = false }
         return next
+    }
+    /// Validate and encode a candidate change off the main thread, behind
+    /// pending edits. The store can then check that the candidate is still
+    /// current before replacing the file and updating the screen together.
+    public struct PreparedSave: Sendable {
+        fileprivate let bytes: Data
+    }
+    public func prepare(_ data: TrainingData) async throws -> PreparedSave {
+        try await withCheckedThrowingContinuation { result in
+            queue.async {
+                result.resume(with: Result { try PreparedSave(bytes: LocalRepository.encode(data)) })
+            }
+        }
+    }
+    public func write(_ save: PreparedSave) throws {
+        try queue.sync {
+            try repository.save(encoded: save.bytes)
+            lastFailure = nil
+        }
+    }
+    /// A confirmed restore keeps the entire old library apart from rolling
+    /// recovery. Nil means the on-disk file couldn't be decoded at launch.
+    public func restore(_ replacement: PreparedSave, preserving previous: PreparedSave?) throws {
+        try queue.sync {
+            let url = repository.url
+            let snapshot = url.appendingPathExtension("before-import")
+            if let previous {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try previous.bytes.write(to: snapshot, options: .atomic)
+            } else if FileManager.default.fileExists(atPath: url.path) {
+                try Data(contentsOf: url).write(to: snapshot, options: .atomic)
+            }
+            try repository.save(encoded: replacement.bytes)
+            lastFailure = nil
+        }
     }
     /// A synchronous replacement waits for earlier edits. If it fails, those edits
     /// still reached disk and the caller retains its previous in-memory state.
@@ -161,6 +208,11 @@ public final class SaveQueue: @unchecked Sendable {
         }
     }
     public func flush() throws {
-        try queue.sync { if let lastFailure { throw lastFailure } }
+        try queue.sync {
+            guard let failure = lastFailure else { return }
+            guard let bytes = failure.encoded else { throw failure.error }
+            try repository.save(encoded: bytes)
+            lastFailure = nil
+        }
     }
 }

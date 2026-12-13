@@ -1,5 +1,10 @@
 import Foundation
 
+extension Date {
+    // JSON can carry finite timestamps far beyond what calendars and timers can represent.
+    var isTrainingDate: Bool { self >= .distantPast && self <= .distantFuture }
+}
+
 public enum WeightUnit: String, Codable, CaseIterable, Identifiable, Sendable {
     case lb, kg
     public var id: String { rawValue }
@@ -87,8 +92,21 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
     public var restSeconds: Int?
     /// A user-named set type. `kind` still decides how the set counts.
     public var customTypeID: UUID?
+    /// A custom "lighter" set can count as ordinary work while reducing the
+    /// preceding load. Older plans have only the built-in drop kind to go by.
+    var reducesPrevious: Bool?
     /// An explicit working-set entry. Nil inherits the preceding working-set entry.
     public var weightOverride: Double?
+    /// A bodyweight load can be stored as a fixed weight or a working
+    /// override. Either can follow the preceding set. Nil uses the original
+    /// plan rules for files written before separate entries were recorded.
+    public var bodyweightEntry: Bool?
+
+    public mutating func clearWeightEntry() {
+        weightOverride = nil
+        bodyweightEntry = nil
+    }
+
     public init(id: UUID = UUID(), kind: SetKind = .working, load: LoadRule = .working, fixedWeight: Double = 0, percent: Double = 50, reps: Int? = 8, repCeiling: Int? = 12, seconds: Double? = nil, meters: Double? = nil, rpe: Double? = nil, amrap: Bool = false, restSeconds: Int? = nil) {
         self.id = id; self.kind = kind; self.load = load; self.fixedWeight = fixedWeight; self.percent = percent
         self.reps = reps; self.repCeiling = repCeiling; self.seconds = seconds; self.meters = meters; self.rpe = rpe; self.amrap = amrap; self.restSeconds = restSeconds
@@ -116,6 +134,15 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         return repRange.map { "\($0.lowerBound)-\($0.upperBound)" } ?? String(reps)
     }
     public func hasSameTarget(as other: SetPlan) -> Bool { reps == other.reps && repCeiling == other.repCeiling && amrap == other.amrap }
+    public func hasSameLoad(as other: SetPlan) -> Bool {
+        load == other.load && weightOverride == other.weightOverride && fixedWeight == other.fixedWeight && percent == other.percent
+            && isReduction == other.isReduction
+    }
+    /// A zero calculated from an unset working weight is still blank. A fixed or entered zero is a real entry.
+    public func initialWeight(_ resolved: Double?) -> Double? {
+        if resolved == 0, load != .fixed, !(load == .working && weightOverride == 0) { return nil }
+        return resolved
+    }
     public mutating func takeTarget(from other: SetPlan) { reps = other.reps; repCeiling = other.repCeiling; amrap = other.amrap }
     /// A failure set aims past its target: the target's minimum becomes an AMRAP goal, so 8-12 reads "8+".
     /// The range is kept, so leaving failure restores it.
@@ -133,6 +160,7 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         }
         if newKind == .failure && customTypeID == nil { markToFailure() }
         else if kind == .failure && newKind != .failure && amrap { amrap = false }
+        if self.customTypeID != customTypeID { reducesPrevious = nil }
         kind = newKind; self.customTypeID = customTypeID
     }
     /// The set's load from a working weight. A percentage rounds down to the increment, and for a lift loaded on a
@@ -147,8 +175,7 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         case .percent:
             let weight = roundDown(working * percent / 100, to: increment)
             // An unset working weight stays unknown rather than becoming the empty bar.
-            guard weight > 0, let plates, plates.loading(weight) != nil else { return weight }
-            return plates.loadable(atMost: weight)
+            return plates?.roundedPercentage(weight) ?? weight
         }
     }
 }
@@ -231,10 +258,30 @@ public struct LoggedSet: Identifiable, Codable, Equatable, Sendable {
     }
     /// Explicit entries survive later changes to the exercise's suggested load.
     public var weightIsEdited: Bool?
+    /// A check can take last time's count. Remember where it came from even across a relaunch.
+    /// A cleared count and a typed count matching the target are both explicit entries.
+    /// A plan default or an older workout has no source and follows its target only while equal to it.
+    enum RepSource: String, Codable, Sendable { case entered, automatic }
+    var repSource: RepSource?
+    var followsRepTarget: Bool { repSource == nil && reps == plan.initialReps }
+    public mutating func enterReps(_ count: Int?) {
+        reps = count
+        repSource = .entered
+    }
+    mutating func fillRepsOnCheck(previous: LoggedSet?) {
+        guard let count = filledReps(previous: previous) else { return }
+        reps = count
+        repSource = .automatic
+    }
+    mutating func undoFilledReps() {
+        guard repSource == .automatic else { return }
+        reps = plan.initialReps
+        repSource = nil
+    }
     /// RPE starts empty: the plan's RPE is a target, and only an entered RPE is logged.
     public init(plan: SetPlan, variant: Variant, plates: PlateSet? = nil) {
         id = UUID(); self.plan = plan; weightIsEdited = plan.load == .working && plan.weightOverride != nil
-        weight = plan.resolvedWeight(working: variant.workingWeight, increment: variant.rounding, plates: plates)
+        weight = plan.initialWeight(plan.resolvedWeight(working: variant.workingWeight, increment: variant.rounding, plates: plates))
         reps = plan.initialReps; seconds = plan.seconds; meters = plan.meters
     }
     /// The count a range or AMRAP set is logged with when it is checked without one: last time's reps for
@@ -242,7 +289,7 @@ public struct LoggedSet: Identifiable, Codable, Equatable, Sendable {
     /// there is no such count to go on; the bottom of a range or an AMRAP goal is never assumed, so the set is
     /// then logged without a count, as it was before counts were filled.
     public func filledReps(previous: LoggedSet?) -> Int? {
-        guard reps == nil, plan.repRange != nil || plan.amrap else { return nil }
+        guard repSource == nil, reps == nil, plan.repRange != nil || plan.amrap else { return nil }
         if let previous, let count = previous.reps, (weight ?? 0) <= (previous.weight ?? 0) + 0.0001 { return count }
         return nil
     }
@@ -269,6 +316,8 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     public var substitutedFrom: String?
     public var progressionEligible: Bool
     public var timerStartedAt: Date?
+    /// Beginning of the first stretch, retained through pauses until this time is logged.
+    var timerOrigin: Date?
     public var timerElapsed: Double
     public var workingWeight: Double?
     public var roundingIncrement: Double?
@@ -277,9 +326,17 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     /// Mini-sets a missed mini-set took out of its MYO cluster, by that set's id, so unchecking it puts back
     /// exactly those. Kept only while the workout runs.
     public var removedMiniSets: [String: Int]?
+    /// Keep the actual rows as well as the count understood by older versions.
+    struct EndedCluster: Codable, Equatable, Sendable {
+        var restSeconds: Int?
+        var following: [LoggedSet]
+    }
+    var endedClusters: [String: EndedCluster]?
     public var sets: [LoggedSet]
     /// `plates` rounds percentage loads for a lift loaded on a bar (`TrainingData.plateSet(for:)`).
     public init(variant: Variant, exercise: Exercise, slotID: UUID? = nil, plates: PlateSet? = nil) {
+        var variant = variant
+        if exercise.mode == .strength { variant.removeAssistance() }
         id = UUID(); self.slotID = slotID; variantID = variant.id; exerciseID = exercise.id
         name = exercise.name; label = variant.label; mode = exercise.mode; recurringNotes = variant.notes
         muscle = exercise.muscle; secondaryMuscles = exercise.secondaryMuscles
@@ -287,10 +344,17 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
         warmupRestSeconds = variant.warmupRestSeconds; failRestSeconds = variant.failRestSeconds
         workingWeight = variant.workingWeight; roundingIncrement = variant.rounding
         let weights = variant.resolvedWeights(plates: plates)
+        var previousLoad: Double?
         sets = variant.sets.enumerated().map { index, plan in
             var set = LoggedSet(plan: plan, variant: variant)
-            // A load derived from an unset working weight is unknown, not zero.
-            set.weight = weights[index].flatMap { $0 == 0 && plan.load != .fixed ? nil : $0 }
+            set.weight = plan.initialWeight(weights[index])
+            if exercise.mode == .bodyweight, plan.load != .percent {
+                // In older plans there is no marker. Preserve a different
+                // fixed load, while repeated equal loads still follow.
+                let distinct = plan.load == .fixed && previousLoad.map { !sameWeight(plan.fixedWeight, $0) } == true
+                set.weightIsEdited = plan.bodyweightEntry ?? (distinct || set.weightIsEdited == true)
+            }
+            if plan.kind != .warmup { previousLoad = set.weight ?? 0 }
             return set
         }
     }
@@ -301,8 +365,33 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     /// The load working sets are built from. A bodyweight exercise's entries are added or assisted weight,
     /// not a working weight, so its working weight stays as planned.
     public func workingLoad(fallback: Double) -> Double {
-        guard mode != .bodyweight else { return workingWeight ?? fallback }
-        return sets.first(where: { $0.plan.kind != .warmup && $0.plan.load != .none })?.weight ?? workingWeight ?? fallback
+        guard mode != .bodyweight, let lead = sets.first(where: { $0.plan.kind != .warmup && $0.plan.load != .none }) else {
+            return workingWeight ?? fallback
+        }
+        // A set whose weight was cleared has no load to take a percentage of.
+        return lead.weight ?? 0
+    }
+    /// Only use the plan's base if there is no preceding working set. A blank one means the
+    /// load is unknown, including after a bar change or a percentage edit.
+    func loadBase(for plan: SetPlan, at index: Int, fallback: Double) -> Double {
+        if plan.kind == .warmup { return workingLoad(fallback: fallback) }
+        if plan.isReduction {
+            // Use the actual load lifted or entered within this run of work.
+            // A working set after a back-off starts a fresh run.
+            var nearest: Double?
+            for set in sets.prefix(index).reversed() where set.plan.kind != .warmup && !set.isSkipped {
+                if let nearest, set.plan.load != .working { return nearest }
+                guard set.plan.suppliesReductionWeight else { continue }
+                if set.plan.load != .working || set.completedAt != nil || set.weightIsEdited == true {
+                    return set.weight ?? 0
+                }
+                if nearest == nil { nearest = set.weight ?? 0 }
+            }
+            return nearest ?? fallback
+        }
+        let prior = sets.prefix(index).last { $0.plan.kind != .warmup && $0.plan.load == .working }
+        guard let prior else { return fallback }
+        return prior.weight ?? 0
     }
     /// Rest after a logged set: its own rest or none before a drop (`setRest`), else warm-up rest, else the longer
     /// rest after a missed target when one is set, else the exercise's rest.
@@ -363,6 +452,21 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
     public var pausedAt: Date?
     public var pauses: [DateInterval]?
     public var lastActivityAt: Date?
+    /// A second check can interrupt a live countdown. Keep just that one rest for an undo,
+    /// including when the phone has since relaunched the app.
+    struct InterruptedRest: Codable, Equatable, Sendable {
+        let owner: UUID
+        let interruptedBy: UUID
+        let deadline: Date
+        let startedAt: Date?
+    }
+    var interruptedRest: InterruptedRest?
+    public var interruptedRestStart: Date? { interruptedRest?.startedAt }
+    var latestCompletion: (id: UUID, date: Date)? {
+        exercises.lazy.flatMap(\.sets).compactMap { set in
+            set.completedAt.map { (set.id, $0) }
+        }.max { $0.1 < $1.1 }
+    }
     public var notes: String
     public var exercises: [SessionExercise]
     /// Planned exercises taken out during the workout, by name, so History can show what changed.

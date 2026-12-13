@@ -13,11 +13,23 @@ final class AppStore: ObservableObject {
     static let shared = AppStore()
     @Published var data: TrainingData {
         didSet {
+            if let weightRequest, !weightRequest.needsWeight(in: data.activeSession) { self.weightRequest = nil }
+            if restStartedAt != nil, data.restDeadline == nil || oldValue.activeSession?.id != data.activeSession?.id {
+                restStartedAt = nil
+            }
             if oldValue.sessions != data.sessions { previous = nil; lastNotes = nil; liftHistory = [:]; runningRecords = nil }
+            if oldValue.activeSession?.id != data.activeSession?.id { liftHistory = [:] }
+            // A weigh-in or change of lift mode can affect today's record without
+            // changing any earlier workout or even the active set.
+            if oldValue.bodyWeights != data.bodyWeights || oldValue.exercises != data.exercises { runningRecords = nil }
             DistanceDisplay.unit = data.settings.distance
             if oldValue.activeSession != data.activeSession || oldValue.restDeadline != data.restDeadline || oldValue.settings != data.settings { refreshLiveActivity() }
             // One place schedules the rest-end alert, so no path that starts, moves, or ends a rest can leave a stale one.
-            if oldValue.restDeadline != data.restDeadline { restAlerts.schedule(data.restDeadline); clearRestDone() }
+            if oldValue.restDeadline != data.restDeadline {
+                // A disposable workout must not replace a real rest notification or fire after the demo closes.
+                if !demo { restAlerts.schedule(data.restDeadline) }
+                clearRestDone()
+            }
         }
     }
     private var previous: PreviousSets?
@@ -32,6 +44,8 @@ final class AppStore: ObservableObject {
     /// The one change that can be taken back, shown as a pill above the bottom edge. It stays until it is used or
     /// closed, a set is logged, or another change that can be taken back replaces it.
     @Published var undoStep: UndoStep?
+    enum SaveAction { case finish, discard, delete, importCSV, restore }
+    @Published private(set) var pendingSave: SaveAction?
     @Published var error: String?
     /// Screens able to show `error`, in the order they appeared; the last one shows it (StoreErrorAlert).
     private(set) var errorPresenters: [UUID] = []
@@ -91,9 +105,8 @@ final class AppStore: ObservableObject {
     #endif
     let demo: Bool
 
-    init() {
+    init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         defer { DistanceDisplay.unit = data.settings.distance }
-        let arguments = ProcessInfo.processInfo.arguments
         let showcase = arguments.contains("--showcase")
         demo = arguments.contains("--demo") || showcase
         let directoryIndex = arguments.firstIndex(of: "--data-directory")
@@ -117,32 +130,76 @@ final class AppStore: ObservableObject {
         }
     }
 
-    @discardableResult func perform(saveBeforePublishing: Bool = false, _ change: (inout TrainingData) throws -> Void) -> Bool {
-        guard !storageBlocked else { error = "Use Restore Backup in Settings to recover your preserved data."; return false }
+    private func editableLibrary() throws -> TrainingData {
+        guard !storageBlocked else { throw TrainingError.invalid("Use Restore Backup in Settings to recover your preserved data.") }
+        return data
+    }
+
+    private nonisolated static func edit<Value>(_ data: TrainingData, _ change: (inout TrainingData) throws -> Value) throws -> (library: TrainingData, value: Value)? {
         var next = data
+        let result = try change(&next)
+        guard next != data else { return nil }
+        // Imported, finished, or redated workouts take their body weight from the log.
+        if next.sessions != data.sessions && !next.sessions.elementsEqual(data.sessions, by: {
+            $0.id == $1.id && ($0.endedAt ?? $0.startedAt) == ($1.endedAt ?? $1.startedAt)
+        }) {
+            next.refreshSessionBodyWeights()
+        }
+        next.refreshBars(since: data)
+        if next.activeSession != data.activeSession, next.activeSession != nil { next.activeSession?.lastActivityAt = Date() }
+        try next.validateEdit(from: data)
+        return (next, result)
+    }
+
+    private func publish(_ next: TrainingData) {
+        let workoutChanged = next.activeSession != data.activeSession
+        let remindersChanged = next.settings.workoutReminders != data.settings.workoutReminders
+        data = next
+        if workoutChanged || remindersChanged { refreshWorkoutReminders() }
+        if workoutChanged { watchForForgottenWorkout() }
+        scheduleFolderSync()
+    }
+
+    @discardableResult func perform(saveBeforePublishing: Bool = false, _ change: (inout TrainingData) throws -> Void) -> Bool {
         do {
-            try change(&next)
-            guard next != data else { return true }
-            // Imported, finished, or redated workouts take their body weight from the log.
-            if next.sessions.map(\.id) != data.sessions.map(\.id) || next.sessions.map({ $0.endedAt ?? $0.startedAt }) != data.sessions.map({ $0.endedAt ?? $0.startedAt }) {
-                next.refreshSessionBodyWeights()
-            }
-            next.refreshBars(since: data)
-            let workoutChanged = next.activeSession != data.activeSession
-            if workoutChanged, next.activeSession != nil { next.activeSession?.lastActivityAt = Date() }
-            _ = try next.validated()
+            guard let next = try Self.edit(editableLibrary(), change)?.library else { return true }
             if saveBeforePublishing {
                 try saver?.write(next)
             } else {
                 saver?.schedule(next) { [weak self] error in Task { @MainActor in self?.error = "Could not save. \(error.localizedDescription)" } }
             }
-            let remindersChanged = next.settings.workoutReminders != data.settings.workoutReminders
-            data = next
-            if workoutChanged || remindersChanged { refreshWorkoutReminders() }
-            if workoutChanged { watchForForgottenWorkout() }
-            scheduleFolderSync()
+            publish(next)
             return true
         } catch { self.error = error.localizedDescription; return false }
+    }
+
+    /// Keep a workout or import available for retry until the write succeeds.
+    /// The edit runs on a snapshot and may repeat. Only use its return value
+    /// for side effects (dismissal, Health changes or success feedback).
+    func saveAndPublish<Value: Sendable>(_ action: SaveAction,
+                                         _ change: @escaping @Sendable (inout TrainingData) throws -> Value?) async -> Value? {
+        guard pendingSave == nil else { return nil }
+        pendingSave = action
+        do {
+            // Re-enable the form before publishing a failure. A system alert
+            // presented from a disabled form keeps its OK button disabled.
+            defer { pendingSave = nil }
+            while true {
+                let before = try editableLibrary()
+                let edit = try await Task.detached(priority: .userInitiated) { try Self.edit(before, change) }.value
+                guard data == before else { continue }
+                guard let edit, let value = edit.value else { return nil }
+                if let saver {
+                    let prepared = try await saver.prepare(edit.library)
+                    // A Lock Screen action or sync may have edited the library
+                    // during encoding. Reapply to the latest copy in that case.
+                    guard data == before else { continue }
+                    try saver.write(prepared)
+                }
+                publish(edit.library)
+                return value
+            }
+        } catch { self.error = error.localizedDescription; return nil }
     }
 
     func previousSet(_ set: LoggedSet, in item: SessionExercise) -> LoggedSet? {
@@ -163,7 +220,8 @@ final class AppStore: ObservableObject {
         if runningRecords?.session != session {
             let records = data.records(inRunning: session) { id in
                 if let saved = liftHistory[id] { return saved }
-                let saved = data.liftSessions(exerciseID: id)
+                let mode = session.exercises.first { $0.exerciseID == id && $0.mode != .cardio }?.mode
+                let saved = data.liftSessions(exerciseID: id, mode: mode)
                 liftHistory[id] = saved
                 return saved
             }
@@ -332,32 +390,61 @@ final class AppStore: ObservableObject {
         autoFocusedExerciseID = exerciseID; autoFocusRevision += 1
     }
 
-    func start(_ routine: Routine) { perform { try $0.start(routineID: routine.id) }; if data.activeSession != nil { closingSession = nil; workoutPresented = true } }
-    func emptyWorkout() { perform { d in guard d.activeSession == nil else { return }; d.activeSession = Session(name: Session.unplannedName) }; closingSession = nil; workoutPresented = true }
+    func start(_ routine: Routine) {
+        guard perform({ try $0.start(routineID: routine.id) }), data.activeSession != nil else { return }
+        closingSession = nil
+        workoutPresented = true
+    }
+    func emptyWorkout() {
+        guard perform({ library in
+            if library.activeSession == nil { library.activeSession = Session(name: Session.unplannedName) }
+        }) else { return }
+        closingSession = nil
+        workoutPresented = true
+    }
     /// Saves the workout and opens it on Train, where Back returns to the first screen.
     /// A forgotten workout ends when it was last touched instead of now. `end` is when Finish was tapped, so the
     /// time spent on the Finish sheet is not counted; a set logged after it moves the end to that set.
-    func finish(forgotten: Bool = false, at end: Date? = nil) {
+    @discardableResult func finish(forgotten: Bool = false, at end: Date? = nil) async -> Bool {
+        guard pendingSave == nil, let id = data.activeSession?.id else { return false }
         commitPendingText()
-        let ending = workoutPresented ? data.activeSession : nil
-        let lastSet = data.activeSession?.exercises.flatMap(\.sets).compactMap(\.completedAt).max() ?? .distantPast
-        let now = max(end ?? Date(), lastSet)
-        guard let id = data.activeSession?.id, perform({ try forgotten ? $0.finishForgotten() : $0.finish(now: now) }) else { return }
-        closingSession = ending; undoStep = nil
+        let requested = end ?? Date()
+        let saved = await saveAndPublish(.finish) { library -> Session? in
+            guard let session = library.activeSession, session.id == id else { return nil }
+            let lastSet = session.exercises.flatMap(\.sets).compactMap(\.completedAt).max() ?? .distantPast
+            if forgotten { try library.finishForgotten() }
+            else { try library.finish(now: max(requested, lastSet)) }
+            return session
+        }
+        guard let ending = saved else { return false }
+        closingSession = workoutPresented ? ending : nil; undoStep = nil
         workoutPresented = false; trainPath = NavigationPath([SessionRoute(id: id)]); trainRevision += 1; scheduleHealthCheck()
         Haptic.success.play()
+        return true
     }
     /// Deletes a workout from history, and the copy Lifting saved to Apple Health for it.
-    func deleteSession(_ id: UUID) {
-        let copies = data.sessions.first { $0.id == id }?.health?.savedWorkoutIDs ?? []
-        if perform({ $0.deleteSession(id) }) { deleteHealthCopies(copies) }
+    @discardableResult func deleteSession(_ id: UUID) async -> Bool {
+        let saved = await saveAndPublish(.delete) { library -> [UUID]? in
+            guard let session = library.sessions.first(where: { $0.id == id }) else { return nil }
+            library.deleteSession(id)
+            return session.health?.savedWorkoutIDs ?? []
+        }
+        guard let copies = saved else { return false }
+        deleteHealthCopies(copies)
+        return true
     }
-    func discard() {
-        let ending = workoutPresented ? data.activeSession : nil
-        guard perform({ $0.activeSession = nil; $0.restDeadline = nil }) else { return }
+    @discardableResult func discard() async -> Bool {
+        guard let id = data.activeSession?.id else { return false }
+        let saved = await saveAndPublish(.discard) { library -> Session? in
+            guard let session = library.activeSession, session.id == id else { return nil }
+            library.activeSession = nil; library.restDeadline = nil
+            return session
+        }
+        guard let ending = saved else { return false }
         pendingText = [:]
-        closingSession = ending; undoStep = nil
+        closingSession = workoutPresented ? ending : nil; undoStep = nil
         workoutPresented = false; trainPath = NavigationPath(); trainRevision += 1
+        return true
     }
     /// The workout screen has gone, so the workout it was closing on can go too.
     func workoutDismissed() { closingSession = nil }
@@ -372,6 +459,18 @@ final class AppStore: ObservableObject {
     }
     func editSet(_ exerciseID: UUID, _ setID: UUID, _ change: (inout LoggedSet) -> Void) {
         editExercise(exerciseID) { e in if let i = e.sets.firstIndex(where: { $0.id == setID }) { change(&e.sets[i]) } }
+    }
+    /// Save the time and consume the running timer together. A repeated tap on Log time
+    /// must not start logging a second interval while the first is being checked.
+    func logTime(_ exerciseID: UUID) -> NumericEdit? {
+        var target: UUID?
+        guard perform({ data in
+            guard let index = data.activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+            target = data.activeSession!.exercises[index].takeTimer(at: Date())
+        }), let target else { return nil }
+        if let weight = weightBeforeLogging(exerciseID: exerciseID, setID: target) { return weight }
+        toggle(exerciseID, target)
+        return nil
     }
     /// Completes a set still to do once it has a rep count, or will take one when checked, as confirming reps on the keypad does.
     /// A skipped set stays skipped.
@@ -388,37 +487,21 @@ final class AppStore: ObservableObject {
         guard data.settings.fillsRepsOnCheck, set.isPending else { return nil }
         return set.filledReps(previous: previousSet(set, in: item))
     }
-    /// The set logged last, the rest that was running before it, and the count the check filled in, so undoing
-    /// an accidental check brings that rest back and leaves the set as it was.
-    private var lastCheck: (setID: UUID, deadline: Date?, startedAt: Date?, filled: Int?)?
     func toggle(_ exerciseID: UUID, _ setID: UUID) {
         let before = data.activeSession?.completedSets ?? 0
         let place = data.activeSession?.exercises.firstIndex { $0.id == exerciseID }
-        let previousDeadline = data.restDeadline, previousStart = restStartedAt
+        let previousDeadline = data.restDeadline, interruptedStart = data.activeSession?.interruptedRestStart
         let item = data.activeSession?.exercises.first { $0.id == exerciseID }
         let set = item?.sets.first { $0.id == setID }
         let previous = item.flatMap { item in set.flatMap { previousSet($0, in: item) } }
-        let undo = lastCheck?.setID == setID ? lastCheck : nil
         let now = Date()
-        perform { d in
-            try d.toggleSet(exerciseID: exerciseID, setID: setID, now: now, previous: previous)
-            guard let e = d.activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
-                  let s = d.activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }),
-                  d.activeSession!.exercises[e].sets[s].completedAt == nil, let undo else { return }
-            // Undoing the set just logged brings back the rest that was running before it, if it has time left,
-            // and takes back a count the check filled in.
-            if d.restDeadline == nil, let deadline = undo.deadline, deadline > now { d.restDeadline = deadline }
-            if let filled = undo.filled, d.activeSession!.exercises[e].sets[s].reps == filled { d.activeSession!.exercises[e].sets[s].reps = nil }
-        }
+        guard perform({ d in
+            try d.toggleSet(exerciseID: exerciseID, setID: setID, now: now, previous: previous, restStartedAt: restStartedAt)
+        }) else { return }
         let logged = (data.activeSession?.completedSets ?? 0) > before
-        if logged {
-            let filled = set?.reps == nil ? data.activeSession?.exercises.first { $0.id == exerciseID }?.sets.first { $0.id == setID }?.reps : nil
-            lastCheck = (setID, previousDeadline, previousStart, filled)
-            if data.restDeadline != previousDeadline { restStartedAt = data.restDeadline == nil ? nil : now }
-        } else if undo != nil {
-            lastCheck = nil
-            if data.restDeadline != previousDeadline { restStartedAt = data.restDeadline == nil ? nil : undo?.startedAt }
-        } else if data.restDeadline != previousDeadline { restStartedAt = nil }
+        if data.restDeadline != previousDeadline {
+            restStartedAt = data.restDeadline == nil ? nil : logged ? now : interruptedStart
+        }
         if logged {
             // A logged set ends the chance to take back the change before it.
             clearWorkoutUndo()
@@ -438,11 +521,15 @@ final class AppStore: ObservableObject {
         }
     }
     func adjustRest(_ seconds: Double) {
+        guard let deadline = data.restDeadline, seconds.isFinite, seconds != 0 else { return }
         let now = Date()
+        guard deadline > now || seconds > 0 else { return }
+        // A long drag can subtract several minutes. Stop at zero so Rest done
+        // still gets its full display time and another minus cannot restart it.
+        let end = max(now, max(now, deadline).addingTimeInterval(seconds))
+        guard perform({ $0.restDeadline = end }) else { return }
         // Adding time to a rest that has run out starts a new one, so the ring and Lock Screen bar measure it alone.
-        let expired = data.restDeadline.map { $0 <= now } ?? false
-        perform { d in if let deadline = d.restDeadline { d.restDeadline = max(now, deadline).addingTimeInterval(seconds) } }
-        if expired, data.restDeadline != nil { restStartedAt = now }
+        if deadline <= now { restStartedAt = now }
     }
     /// Ends the rest. Skipping one still running can be taken back, which brings it back with the time it had left.
     func skipRest() {
@@ -465,6 +552,16 @@ final class AppStore: ObservableObject {
     }
     @discardableResult func saveVariant(_ variant: Variant) -> Bool {
         var variant = variant
+        if data.exercise(variant.exerciseID)?.mode == .bodyweight, let saved = data.variant(variant.id) {
+            // An edit in Weight Settings or Set Details has the same boundary
+            // as an entry from the weight cell. Leave unrelated edits alone.
+            let original = Dictionary(saved.sets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for i in variant.sets.indices {
+                let plan = variant.sets[i]
+                guard let previous = original[plan.id], !plan.hasSameLoad(as: previous) else { continue }
+                variant.sets[i].bodyweightEntry = plan.load == .fixed || plan.load == .none ? true : nil
+            }
+        }
         variant.followFirstWorkingSet()
         return perform { d in
             if let i = d.variants.firstIndex(where: { $0.id == variant.id }) { d.variants[i] = variant }
@@ -503,7 +600,12 @@ final class AppStore: ObservableObject {
         workoutPresented = true
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func id(_ name: String) -> UUID? { items.first { $0.name == name }?.value.flatMap(UUID.init(uuidString:)) }
-        if url.path == "/weight", let exerciseID = id("exercise"), let setID = id("set") { weightRequest = SetAddress(exerciseID: exerciseID, setID: setID) }
+        // A Live Activity can still show Enter Weight after a correction or a skip.
+        // Only an outstanding request may close the sheet the lifter is using.
+        if url.path == "/weight", let exerciseID = id("exercise"), let setID = id("set") {
+            let address = SetAddress(exerciseID: exerciseID, setID: setID)
+            if address.needsWeight(in: data.activeSession) { weightRequest = address }
+        }
     }
     /// Brings the Lock Screen and Dynamic Island up to date with the workout, or clears them when there is none.
     func refreshLiveActivity() {
@@ -526,16 +628,22 @@ final class AppStore: ObservableObject {
     /// Asks about a running workout once nobody has touched it for the reminder delay: now, or when that time comes.
     func watchForForgottenWorkout() {
         forgottenCheck?.cancel()
-        guard let touched = data.activeSession?.lastTouched else { forgottenWorkoutPrompt = false; return }
+        guard let touched = data.activeSession?.lastTouched else {
+            if forgottenWorkoutPrompt { forgottenWorkoutPrompt = false }
+            return
+        }
         let wait = touched.addingTimeInterval(WorkoutReminder.idleDelay).timeIntervalSinceNow
-        forgottenWorkoutPrompt = wait <= 0
+        if forgottenWorkoutPrompt != (wait <= 0) { forgottenWorkoutPrompt = wait <= 0 }
         guard wait > 0 else { return }
         forgottenCheck = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
             if !Task.isCancelled { self?.watchForForgottenWorkout() }
         }
     }
-    func resumeForgotten() { perform { $0.resumeForgotten() }; workoutPresented = true }
+    func resumeForgotten() {
+        guard data.activeSession != nil, perform({ $0.resumeForgotten() }) else { return }
+        workoutPresented = true
+    }
     /// Asks for notification permission on the first workout. Rest alerts need it whether or not
     /// unfinished-workout reminders are on.
     func requestWorkoutAlerts() {
@@ -543,28 +651,45 @@ final class AppStore: ObservableObject {
         Task { if await notifications.requestPermission() { refreshWorkoutReminders(); restAlerts.schedule(data.restDeadline) } }
     }
     func pauseWorkout(_ paused: Bool) { perform { $0.setWorkoutPaused(paused) } }
-    func importBackup(_ incoming: TrainingData) {
+    @discardableResult func importBackup(_ incoming: TrainingData) async -> Bool {
+        guard pendingSave == nil else { return false }
+        commitPendingText()
+        pendingSave = .restore
+        let before = data
         // Apple Health access is granted per device, so a restore keeps this device's Health choices.
         var next = incoming
-        next.settings.health = data.settings.health
+        next.settings.health = before.settings.health
         // Restore was explicitly confirmed, including its deletion count.
         next.needsSyncRecovery = nil
         do {
-            var next = next
+            defer { pendingSave = nil }
             next.keepRestoredHealthValues()
-            _ = try next.validated()
-            // Preserve the complete pre-import state separately from rolling autosave recovery.
-            if !storageBlocked, let repository {
-                try FileManager.default.createDirectory(at: repository.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try LocalRepository.encode(data).write(to: repository.url.appendingPathExtension("before-import"), options: .atomic)
-            } else if storageBlocked, let repository, let raw = try? Data(contentsOf: repository.url) {
-                try raw.write(to: repository.url.appendingPathExtension("before-import"), options: .atomic)
+            if let saver {
+                let replacement = try await saver.prepare(next)
+                let previous = storageBlocked ? nil : try await saver.prepare(before)
+                // A change from the Lock Screen or another device was not
+                // part of the replacement the user confirmed.
+                guard data == before else { throw TrainingError.invalid("Your data changed. Choose the backup again.") }
+                try saver.restore(replacement, preserving: previous)
+            } else {
+                _ = try next.validated()
             }
-            try saver?.write(next)
-            data = next; storageBlocked = false; error = nil; workoutPresented = false; undoStep = nil; refreshWorkoutReminders(); watchForForgottenWorkout()
-            trainPath = NavigationPath(); restoreRevision += 1
+            closingSession = nil
+            weightRequest = nil
+            autoFocusedExerciseID = nil
+            restStartedAt = nil
+            data = next
+            storageBlocked = false
+            error = nil
+            workoutPresented = false
+            undoStep = nil
+            trainPath = NavigationPath()
+            restoreRevision += 1
+            refreshWorkoutReminders()
+            watchForForgottenWorkout()
             scheduleFolderSync()
-        } catch { self.error = "Import failed. \(error.localizedDescription)" }
+            return true
+        } catch { self.error = "Import failed. \(error.localizedDescription)"; return false }
     }
     func haptic() { Haptic.light.play() }
     func collapseCompleted(_ id: UUID) {
@@ -591,6 +716,12 @@ final class AppStore: ObservableObject {
 struct SetAddress: Equatable {
     let exerciseID: UUID
     let setID: UUID
+
+    fileprivate func needsWeight(in session: Session?) -> Bool {
+        guard let item = session?.exercises.first(where: { $0.id == exerciseID }),
+              let set = item.sets.first(where: { $0.id == setID }) else { return false }
+        return item.needsWeight(set)
+    }
 }
 
 /// A short confirmation of something that just happened.
@@ -631,7 +762,7 @@ final class RestAlerts: @unchecked Sendable {
                     guard current == self.generation, deadline.timeIntervalSinceNow > 0 else { return }
                     let content = UNMutableNotificationContent(); content.title = "Rest complete"; content.sound = .default
                     let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, deadline.timeIntervalSinceNow), repeats: false)
-                    center.add(UNNotificationRequest(identifier: "rest", content: content, trigger: trigger))
+                    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "rest", content: content, trigger: trigger))
                 }
             }
         }
@@ -678,8 +809,8 @@ func delta(_ value: Double) -> String {
     return rounded == 0 ? "same" : "\(rounded > 0 ? "+" : "−")\(grouped(abs(rounded)))"
 }
 func clockText(_ seconds: Double) -> String {
-    let value = max(0, Int(seconds.rounded(.up)))
-    return value >= 3600 ? String(format: "%d:%02d:%02d", value / 3600, (value % 3600) / 60, value % 60) : String(format: "%d:%02d", value / 60, value % 60)
+    guard let value = Int(exactly: max(0, seconds.rounded(.up))) else { return "–" }
+    return value >= 3600 ? String(format: "%lld:%02d:%02d", value / 3600, (value % 3600) / 60, value % 60) : String(format: "%d:%02d", value / 60, value % 60)
 }
 /// The sets counted in "sets × reps": working and failure sets, so drop and MYO follow-ups are not
 /// read as extra work sets. Falls back to every non-warm-up set, for example a MYO-only prescription.
@@ -709,48 +840,84 @@ func planSummary(_ variant: Variant, unit: WeightUnit, plates: PlateSet? = nil) 
     return parts.joined(separator: " · ")
 }
 
-/// A workout's headline amount: its volume, or its distance when nothing was lifted, as in a run.
+/// A workout's headline amount: volume, distance or, for a timed effort, time in the sets.
 /// The note is the warm-up volume when Settings asks for it: "6,240 lb", "+1,940 lb warm-up".
 struct WorkTotal {
-    let title: String
+    private enum Measure: String { case volume = "Volume", distance = "Distance", time = "Set time" }
+    private let measure: Measure
+    var title: String { measure.rawValue }
     let value: String
     var note: String? = nil
-    /// Nothing lifted and no distance covered, so lists leave the amount out.
-    let empty: Bool
+    /// The compact history row already shows duration, so avoid a second unlabeled time.
+    var listValue: String? { measure != .time && amount > 0 ? value : nil }
     /// The total in the unit it is shown in, for comparing two workouts.
     private let amount: Double
     private let unit: String
-    init(_ session: Session, settings: LiftingCore.Settings) {
-        let unit = settings.unit, volume = session.volume, warmup = session.warmupVolume
-        let meters = session.exercises.flatMap(\.sets).filter { $0.completedAt != nil }.compactMap(\.meters).reduce(0, +)
-        empty = volume <= 0 && meters <= 0
-        if volume <= 0, meters > 0 {
-            title = "Distance"; value = distanceText(meters); amount = DistanceDisplay.value(meters); self.unit = DistanceDisplay.unit.rawValue; return
+    /// The running workout has no saved weigh-in yet. Resolve it at the same moment
+    /// Finish will use, including for added and assisted loads.
+    init(running session: Session, data: TrainingData, at date: Date = Date()) {
+        var current = session
+        if session.exercises.contains(where: { $0.mode == .bodyweight }) {
+            current.bodyWeight = data.sessionBodyWeight(at: date)
         }
-        amount = unit.display(volume); self.unit = unit.rawValue
-        title = "Volume"; value = "\(grouped(unit.display(volume))) \(unit.rawValue)"
-        if settings.showsWarmupVolume == true, warmup > 0 { note = "+\(grouped(unit.display(warmup))) \(unit.rawValue) warm-up" }
+        self.init(current, settings: data.settings)
+    }
+
+    init(_ session: Session, settings: LiftingCore.Settings) {
+        let unit = settings.unit, volume = session.volume
+        if volume <= 0 {
+            var meters = 0.0, seconds = 0.0
+            for item in session.exercises {
+                for set in item.sets where set.completedAt != nil {
+                    meters += set.meters ?? 0
+                    seconds += set.seconds ?? 0
+                }
+            }
+            if meters > 0 {
+                measure = .distance; value = distanceText(meters)
+                amount = DistanceDisplay.value(meters); self.unit = DistanceDisplay.unit.rawValue
+                return
+            }
+            if seconds > 0 {
+                measure = .time; value = clockText(seconds)
+                amount = seconds; self.unit = ""
+                return
+            }
+        }
+        measure = .volume; amount = unit.display(volume); self.unit = unit.rawValue
+        value = "\(grouped(amount)) \(unit.rawValue)"
+        if settings.showsWarmupVolume == true {
+            let warmup = session.warmupVolume
+            if warmup > 0 { note = "+\(grouped(unit.display(warmup))) \(unit.rawValue) warm-up" }
+        }
     }
     /// The title with the warm-up note folded in, for a tile with one caption line.
     var caption: String { note.map { "\(title), \($0)" } ?? title }
-    /// How this total differs from an earlier workout's: "+640 lb", "−0.5 km", "same". Nil when one is a
-    /// volume and the other a distance.
+    /// Compare only like amounts, such as two distances or two times.
     func change(from earlier: WorkTotal) -> String? {
-        guard title == earlier.title else { return nil }
+        guard measure == earlier.measure, unit == earlier.unit else { return nil }
         let difference = amount - earlier.amount
-        if title == "Volume" { return difference.rounded() == 0 ? "same" : "\(delta(difference)) \(unit)" }
-        return abs(difference) < 0.005 ? "same" : "\(difference > 0 ? "+" : "−")\(number(abs(difference), decimals: 2)) \(unit)"
+        switch measure {
+        case .time: return timeDelta(difference)
+        case .volume: return difference.rounded() == 0 ? "same" : "\(delta(difference)) \(unit)"
+        case .distance: return abs(difference) < 0.005 ? "same" : "\(difference > 0 ? "+" : "−")\(number(abs(difference), decimals: 2)) \(unit)"
+        }
     }
 }
 
 /// "8–12" for display; stored targets use a plain hyphen.
 func displayTarget(_ target: String) -> String { target.replacingOccurrences(of: "-", with: "–") }
 
+/// Match the keypad's precision for fractional plates and converted weights.
+func weightNumber(_ value: Double) -> String {
+    number(value, decimals: NumericEntry.decimalPlaces(for: value))
+}
+
 /// A set's load as entered. Bodyweight sets show what was added or assisted: "BW", "+25", "−40".
 func loadText(_ kilograms: Double?, mode: ExerciseMode, unit: WeightUnit) -> String? {
-    guard mode == .bodyweight else { return kilograms.map { number(unit.display($0)) } }
+    guard mode == .bodyweight else { return kilograms.map { weightNumber(unit.display($0)) } }
     guard let kilograms, abs(kilograms) > 0.00001 else { return "BW" }
-    return (kilograms > 0 ? "+" : "−") + number(unit.display(abs(kilograms)))
+    return (kilograms > 0 ? "+" : "−") + weightNumber(unit.display(abs(kilograms)))
 }
 
 /// The working load line under an exercise: a weight or range, or the added load for bodyweight work.
@@ -773,6 +940,6 @@ func loadSummary(_ weights: [Double?], mode: ExerciseMode, unit: WeightUnit) -> 
 /// A range avoids implying that independent sets share an editable base weight.
 func weightSummary(_ weights: [Double], unit: WeightUnit) -> String {
     guard let low = weights.min(), let high = weights.max() else { return "–" }
-    let lower = number(unit.display(low))
-    return "\(lower)\(abs(high - low) < 0.00001 ? "" : "–" + number(unit.display(high))) \(unit.rawValue)"
+    let lower = weightNumber(unit.display(low))
+    return "\(lower)\(abs(high - low) < 0.00001 ? "" : "–" + weightNumber(unit.display(high))) \(unit.rawValue)"
 }

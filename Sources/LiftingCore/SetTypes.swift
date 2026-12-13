@@ -49,6 +49,7 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
         self.id = id; self.name = name; self.badge = badge; self.color = color; self.countsAs = countsAs
     }
     public static let baseKinds: [SetKind] = [.working, .warmup, .failure]
+    public static let repCounts = 1...10000
     public var hasRules: Bool { weight != nil }
     /// Lighter than the set before and straight after it: the engine's drop, which takes the rest off the set before.
     public var isDrop: Bool { weight == .lighter && noRestBefore == true }
@@ -59,9 +60,9 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
         func within(_ value: Double?, _ range: ClosedRange<Double>) -> Bool { value.map { $0.isFinite && range.contains($0) } ?? true }
         return !clean.isEmpty && clean.count <= 40 && (1...3).contains(mark.count) && Self.baseKinds.contains(countsAs)
             && (color.map { ColorTheme.parse($0) != nil } ?? true)
-            && within(percent, weight == .lighter ? 0...95 : 0...200) && (reps.map { (1...10000).contains($0) } ?? true)
+            && within(percent, weight == .lighter ? 0...95 : 0...200) && (reps.map(Self.repCounts.contains) ?? true)
             && within(rpe, 1...10) && (more.map { (0...20).contains($0) } ?? true)
-            && (moreReps.map { (1...10000).contains($0) } ?? true) && (restBetween.map { (0...3600).contains($0) } ?? true)
+            && (moreReps.map(Self.repCounts.contains) ?? true) && (restBetween.map { (0...3600).contains($0) } ?? true)
     }
 
     /// The built-in kind a set of this type is. Not counting makes a warm-up; lighter than the set before with no
@@ -87,8 +88,9 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
             // A following set with its own reps is a plain set at that count; otherwise it repeats the first.
             let ownTarget = following && moreReps != nil
             var plan = source
-            plan.id = UUID(); plan.weightOverride = nil
+            plan.id = UUID(); plan.clearWeightEntry()
             plan.kind = kind(following: following); plan.customTypeID = id
+            plan.reducesPrevious = weight == .lighter && counts ? true : nil
             if let target = ownTarget ? moreReps : reps { plan.reps = target; plan.repCeiling = nil }
             plan.amrap = toFailure == true && !ownTarget
             plan.rpe = ownTarget ? nil : rpe ?? (reps == nil ? source.rpe : nil)
@@ -106,11 +108,16 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
 
     /// Gives a set this type: its first set's kind, targets, and load rule. A set with a fixed load or no weight,
     /// such as a bodyweight lift's, keeps it. A type without rules changes only what the set counts as.
-    public func assign(to plan: inout SetPlan) {
-        guard hasRules, let first = plans(after: plan).first else { plan.changeType(to: countsAs, customTypeID: id); return }
+    public func assign(to plan: inout SetPlan, after previous: SetPlan? = nil) {
+        guard hasRules, let first = SetTechniques.continuingReductions(plans(after: plan), after: previous).first else {
+            plan.changeType(to: countsAs, customTypeID: id)
+            return
+        }
         plan.changeType(to: first.kind, customTypeID: id)
         plan.reps = first.reps; plan.repCeiling = first.repCeiling; plan.amrap = first.amrap; plan.rpe = first.rpe
-        if plan.load == .working || plan.load == .percent { plan.load = first.load; plan.percent = first.percent }
+        if plan.load == .working || plan.load == .percent {
+            plan.load = first.load; plan.percent = first.percent; plan.reducesPrevious = first.reducesPrevious
+        }
     }
 
     /// Rules for a type made before them, reading as it behaved: a warm-up at half the working weight for 5,
@@ -210,11 +217,14 @@ public extension TrainingData {
         var set = source ?? item.sets.last ?? LoggedSet(plan: SetPlan(), variant: variant)
         let fromTechnique = source == nil && [.drop, .myoActivation, .myoMini, .warmup].contains(set.plan.kind)
         set.id = UUID(); set.plan.id = UUID(); set.completedAt = nil; set.skipped = nil
+        set.weightIsEdited = false; set.plan.clearWeightEntry()
+        set.rpe = nil; set.repSource = nil; set.sourceFields = nil
         // Changing the type, not just the kind, so a copy of a Failure set leaves its AMRAP goal behind.
         set.plan.changeType(to: resolved, customTypeID: customTypeID)
         if fromTechnique {
             set.plan.load = item.mode == .strength ? .working : .none
-            set.weight = set.plan.resolvedWeight(working: item.workingLoad(fallback: variant.workingWeight), increment: item.roundingIncrement ?? variant.rounding, plates: plateSet(for: item.exerciseID))
+            let weight = set.plan.resolvedWeight(working: item.workingLoad(fallback: variant.workingWeight), increment: item.roundingIncrement ?? variant.rounding, plates: plateSet(for: item.exerciseID))
+            set.weight = set.plan.initialWeight(weight)
         }
         set.plan.restSeconds = nil
         set.reps = set.plan.initialReps
@@ -222,7 +232,7 @@ public extension TrainingData {
     }
 
     /// Adds a custom type's sets to a live exercise. A warm-up type goes after the other warm-ups, the rest at the
-    /// end. A type lighter than the set before works from the last logged set, as drops do, and one that starts
+    /// end. A lighter set follows the preceding load, as drops do, and one that starts
     /// with no rest takes the rest off the set before it.
     mutating func addCustomSets(_ type: CustomSetType, to exerciseID: UUID) throws {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }), let variant = variant(activeSession!.exercises[e].variantID) else {
@@ -233,14 +243,8 @@ public extension TrainingData {
         var plans = type.plans(after: last?.plan ?? variant.sets.first { $0.kind == .working } ?? SetPlan())
         plans = plans.map { plan in var copy = plan; copy.dropLoad(for: item.mode); return copy }
         let working = item.workingLoad(fallback: variant.workingWeight)
-        // Lighter works from the last set done, as drops do; a counted type from the last work set, as the built-in
-        // buttons copy it; a warm-up type from the working weight, as warm-ups do.
-        let base = type.weight == .lighter
-            ? item.sets.last(where: { $0.completedAt != nil && $0.plan.kind != .warmup })?.weight ?? item.sets.last(where: { $0.plan.kind != .warmup })?.weight ?? working
-            : type.counts ? last?.weight ?? working : working
-        var live = variant; live.workingWeight = base; live.rounding = item.roundingIncrement ?? variant.rounding
-        let plates = plateSet(for: item.exerciseID)
-        var added = plans.map { LoggedSet(plan: $0, variant: live, plates: plates) }
+        let base = type.counts ? last?.weight ?? working : working
+        var added = item.setsToAppend(plans, variant: variant, base: base, plates: plateSet(for: item.exerciseID))
         // On the working weight, a counted type repeats the last work set's weight as entered, added weight included.
         if type.weight == .working, type.counts, let last { for a in added.indices { added[a].weight = last.weight } }
         let position = plans.first?.kind == .warmup ? item.sets.lastIndex { $0.plan.kind == .warmup }.map { $0 + 1 } ?? 0 : item.sets.count
@@ -290,7 +294,8 @@ public extension Variant {
         let plans = type.plans(after: source).map { plan in var copy = plan; copy.dropLoad(for: mode); return copy }
         let position = plans.first?.kind == .warmup ? sets.lastIndex { $0.kind == .warmup }.map { $0 + 1 } ?? 0 : sets.count
         if type.noRestBefore == true, position > 0 { sets[position - 1].restSeconds = 0 }
-        sets.insert(contentsOf: plans, at: position)
+        let added = SetTechniques.continuingReductions(plans, after: sets.last)
+        sets.insert(contentsOf: added, at: position)
     }
 }
 

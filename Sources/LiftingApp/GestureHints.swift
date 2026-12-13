@@ -3,7 +3,7 @@ import LiftingCore
 
 /// A gesture with no control to show it is there. A hold is taught by one line at the top of a workout or day
 /// until the lifter uses the gesture or closes the line; then it never shows again. A swipe is taught once by
-/// motion instead: the row slides open and shut (`SwipeToDelete.lesson`). With Reduce Motion or VoiceOver on,
+/// motion instead, at the edges of the row (`SwipeToDelete.lesson`). With Reduce Motion or VoiceOver on,
 /// where that motion is not shown or not seen, a swipe has a line like the holds.
 enum GestureHint: String, CaseIterable {
     case swipe, sets, reps, weight, badge, quick, rest, note, setup, columns, bar

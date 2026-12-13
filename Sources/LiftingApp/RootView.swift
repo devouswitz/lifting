@@ -44,6 +44,8 @@ struct RootView: View {
             tabs
             #endif
         }
+        .disabled(store.pendingSave == .restore)
+        .overlay { if store.pendingSave == .restore { SwiftUI.ProgressView().controlSize(.large) } }
         .tint(resolved.action)
         .preferredColorScheme(store.data.settings.theme == "system" ? nil : store.data.settings.theme == "dark" ? .dark : .light)
         .modifier(WorkoutPresentation())
@@ -60,8 +62,8 @@ struct RootView: View {
     @ViewBuilder var tabs: some View {
         let view = TabView(selection: $selected) {
             tab(0, "Train", "dumbbell", id: [store.trainRevision, store.restoreRevision], path: $store.trainPath) { TrainView() }
-            tab(1, "History", "calendar") { HistoryView() }
-            tab(2, "Progress", "chart.xyaxis.line") { ProgressView() }
+            tab(1, "History", "calendar", id: [store.restoreRevision]) { HistoryView() }
+            tab(2, "Progress", "chart.xyaxis.line", id: [store.restoreRevision]) { ProgressView() }
             tab(3, "Settings", "gearshape") { SettingsView() }
         }
         if #available(iOS 26.1, *) {
@@ -110,7 +112,11 @@ struct NoticeBanner: ViewModifier {
             }
         }
         .overlay(alignment: .bottom) {
-            if enabled, undo { UndoPill(workout: false).padding(.bottom, tabBarClearance) }
+            ZStack {
+                if enabled, undo, let step = store.undoStep, !step.workout {
+                    UndoPill(step: step).padding(.bottom, tabBarClearance)
+                }
+            }.animation(.snappy, value: store.undoStep)
         }
         .animation(.snappy, value: store.notice)
         // A record's set has already been felt as it was logged.
@@ -133,14 +139,20 @@ struct ForgottenWorkoutPrompt: ViewModifier {
         let session = store.data.activeSession
         let since = session?.forgottenSince(at: now)
         let kept = spanText(session?.duration(at: since ?? now) ?? 0)
-        content.alert("\(session?.name ?? "Workout") is still running", isPresented: Binding(get: { store.forgottenWorkoutPrompt && enabled && since != nil }, set: { if !$0 { store.forgottenWorkoutPrompt = false } })) {
-            if (session?.completedSets ?? 0) > 0 { Button("Finish at \(kept)") { store.finish(forgotten: true) } }
+        let presented = Binding(get: { store.forgottenWorkoutPrompt && enabled && since != nil }, set: { showing in
+            // Keep Going already cleared the prompt before the alert finishes dismissing.
+            if !showing && store.forgottenWorkoutPrompt { store.forgottenWorkoutPrompt = false }
+        })
+        content.alert("\(session?.name ?? "Workout") is still running", isPresented: presented) {
+            if let since, (session?.includingTimedSets(at: since).completedSets ?? 0) > 0 {
+                Button("Finish at \(kept)") { Task { await store.finish(forgotten: true) } }
+            }
             Button("Keep Going", role: .cancel) { store.resumeForgotten() }
             Button("Discard Workout", role: .destructive) { confirmDiscard = true }
         } message: { Text("No activity for \(spanText(now.timeIntervalSince(since ?? now))).") }
         // Discarding asks first, as it does from the workout's menu; keeping the workout asks the question again.
         .alert("Discard this workout?", isPresented: $confirmDiscard) {
-            Button("Discard Workout", role: .destructive) { store.discard() }
+            Button("Discard Workout", role: .destructive) { Task { await store.discard() } }
             Button("Keep Workout", role: .cancel) { store.forgottenWorkoutPrompt = true }
         }
     }

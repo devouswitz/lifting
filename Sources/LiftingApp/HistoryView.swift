@@ -223,7 +223,7 @@ private struct HistoryWorkoutRow: View {
                 else {
                     let total = WorkTotal(session, settings: settings)
                     let exercises = session.exercises.filter { $0.sets.contains { $0.completedAt != nil } }.count
-                    Text([counted(exercises, "exercise"), counted(session.completedSets, "set"), clockText(session.duration()), total.empty ? nil : total.value, total.note, session.health?.activeKcal.map { "\(grouped($0)) kcal" }]
+                    Text([counted(exercises, "exercise"), counted(session.completedSets, "set"), clockText(session.duration()), total.listValue, total.note, session.health?.activeKcal.map { "\(grouped($0)) kcal" }]
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     let changes = session.planChanges, changed = changes.added.count + changes.swapped.count + changes.removed.count
@@ -264,11 +264,17 @@ struct SessionDetail: View {
             } else { EmptyState(symbol: "clock", text: "Workout unavailable.") }
         }
         .navigationTitle(session.map { store.data.title(for: $0) } ?? "Workout").inlineTitle()
-        .toolbar { if session != nil { Button(editing ? "Done" : "Edit") { withAnimation(.snappy(duration: 0.3)) { editing.toggle() } }.fontWeight(editing ? .semibold : .regular).accessibilityIdentifier("history.edit") } }
+        .keepActionsVisible()
+        .toolbar {
+            if session != nil {
+                Button(editing ? "Done" : "Edit") { withAnimation(.snappy(duration: 0.3)) { editing.toggle() } }
+                    .fontWeight(editing ? .semibold : .regular).tint(palette.textColor(.action)).accessibilityIdentifier("history.edit")
+            }
+        }
+        .disabled(store.pendingSave == .delete)
         .alert("Delete this workout?", isPresented: $deleting) {
             Button("Delete Workout", role: .destructive) {
-                store.deleteSession(sessionID)
-                dismiss()
+                Task { if await store.deleteSession(sessionID) { dismiss() } }
             }
             Button("Cancel", role: .cancel) {}
         }
@@ -426,6 +432,7 @@ struct SessionDetail: View {
                                 }
                             }), mode: exercise.mode, unit: unit, completedAt: session.endedAt ?? session.startedAt)
                         } label: { setRow(set, mode: exercise.mode, unit: unit) }
+                        .accessibilityIdentifier("history.set.\(set.id)")
                     }.onDelete { offsets in
                         // Deleting an exercise's last set takes the exercise out of the workout.
                         let ids = Set(offsets.map { exercise.sets[$0].id })

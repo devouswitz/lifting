@@ -8,7 +8,7 @@ public struct RoutineBundle: Sendable {
 }
 
 public enum RoutineCSV {
-    public static let headers = ["format", "record_type", "program_id", "program", "program_notes", "day_order", "day_id", "day", "day_notes", "exercise_order", "slot_id", "exercise_id", "exercise", "mode", "muscle", "equipment", "variant_id", "variant", "working_weight_kg", "rounding_kg", "rest_seconds", "exercise_notes", "progression", "increment_kg", "deload_after", "deload_percent", "group", "set_order", "set_id", "set_type", "load_rule", "fixed_weight_kg", "percent", "reps_min", "reps_max", "seconds", "meters", "rpe", "amrap", "set_rest_seconds", "group_rest_seconds", "transition_seconds", "secondary_muscles", "set_type_name", "set_type_badge", "set_type_color", "weight_override_kg", "warmup_rest_seconds", "fail_rest_seconds", "weight_unit"]
+    public static let headers = ["format", "record_type", "program_id", "program", "program_notes", "day_order", "day_id", "day", "day_notes", "exercise_order", "slot_id", "exercise_id", "exercise", "mode", "muscle", "equipment", "variant_id", "variant", "working_weight_kg", "rounding_kg", "rest_seconds", "exercise_notes", "progression", "increment_kg", "deload_after", "deload_percent", "group", "set_order", "set_id", "set_type", "load_rule", "fixed_weight_kg", "percent", "reps_min", "reps_max", "seconds", "meters", "rpe", "amrap", "set_rest_seconds", "group_rest_seconds", "transition_seconds", "secondary_muscles", "set_type_name", "set_type_badge", "set_type_color", "weight_override_kg", "warmup_rest_seconds", "fail_rest_seconds", "weight_unit", "reduces_previous", "bodyweight_entry"]
 
     public static func export(_ data: TrainingData, programID: UUID? = nil, dayID: UUID? = nil) throws -> Data {
         let owner = programID.flatMap(data.program)
@@ -42,6 +42,8 @@ public enum RoutineCSV {
                     set["set_type"] = plan.kind.rawValue; set["load_rule"] = plan.load.rawValue
                     if let type = data.setType(plan.customTypeID) { set["set_type_name"] = type.name; set["set_type_badge"] = type.badge; set["set_type_color"] = type.color ?? "" }
                     set["weight_override_kg"] = plan.weightOverride.map { String($0) } ?? ""
+                    if plan.reducesPrevious == true { set["reduces_previous"] = "true" }
+                    if let entered = plan.bodyweightEntry { set["bodyweight_entry"] = String(entered) }
                     set["fixed_weight_kg"] = String(plan.fixedWeight); set["percent"] = String(plan.percent)
                     set["reps_min"] = plan.reps.map { String($0) } ?? ""; set["reps_max"] = plan.repCeiling.map { String($0) } ?? ""
                     set["seconds"] = plan.seconds.map { String($0) } ?? ""; set["meters"] = plan.meters.map { String($0) } ?? ""
@@ -66,8 +68,9 @@ public enum RoutineCSV {
         func required(_ value: String, _ field: String, _ line: Int) throws {
             guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TrainingError.invalid("Missing \(field) on CSV row \(line).") }
         }
+        let columns = Dictionary(uniqueKeysWithValues: zip(header, header.indices))
         for (offset, fields) in table.dropFirst().enumerated() {
-            let r = CSVRow(values: Dictionary(uniqueKeysWithValues: zip(header, fields)), number: offset + 2)
+            let r = CSVRow(columns: columns, fields: fields, number: offset + 2)
             guard ["", "lifting-1"].contains(r.text("format")) else { throw TrainingError.invalid("Unsupported CSV format on row \(r.number).") }
             let record = r.choice("record_type", default: "set")
             guard ["program", "day", "exercise", "set"].contains(record) else { throw TrainingError.invalid("Invalid record_type on row \(r.number).") }
@@ -134,6 +137,8 @@ public enum RoutineCSV {
             guard let kind = SetKind(rawValue: r.choice("set_type", default: "working")), let load = LoadRule(rawValue: r.choice("load_rule", default: mode == .strength ? "working" : "none")) else { throw TrainingError.invalid("Invalid set_type or load_rule on row \(r.number).") }
             var plan = SetPlan(id: try r.uuid("set_id") ?? UUID(), kind: kind, load: load, fixedWeight: try r.double("fixed_weight_kg", default: 0, minimum: -10_000_000)!, percent: try r.double("percent", default: 50, maximum: 1000)!, reps: try r.int("reps_min"), repCeiling: try r.int("reps_max"), seconds: try r.double("seconds"), meters: try r.double("meters"), rpe: try r.double("rpe", maximum: 10), amrap: try r.bool("amrap"), restSeconds: try r.int("set_rest_seconds"))
             plan.weightOverride = try r.double("weight_override_kg", minimum: -10_000_000)
+            if try r.bool("reduces_previous") { plan.reducesPrevious = true }
+            if !r.text("bodyweight_entry").isEmpty { plan.bodyweightEntry = try r.bool("bodyweight_entry") }
             var typed = plan
             typed.customTypeID = data.csvSetType(name: r.text("set_type_name"), badge: r.text("set_type_badge"), color: r.text("set_type_color"), countsAs: kind)
             let position = try r.int("set_order", default: (setOrder[variantID]?.keys.max() ?? 0) + 1)!

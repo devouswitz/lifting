@@ -16,9 +16,10 @@ struct DraftEditor<Content: View>: View {
     var body: some View {
         NavigationStack {
             content()
+                .keepActionsVisible()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        if confirmation != nil || (!valid && changed) {
+                        if confirmation != nil || !valid {
                             Button("Cancel") {
                                 if confirmation != nil && changed { discarding = true } else { resolved = true; dismiss() }
                             }.keyboardShortcut(.cancelAction)
@@ -47,6 +48,7 @@ struct DraftEditor<Content: View>: View {
         }
     }
     private func finish() {
+        guard !resolved, valid else { return }
         guard confirmation != nil || changed else { resolved = true; dismiss(); return }
         if save() { resolved = true; dismiss() }
     }

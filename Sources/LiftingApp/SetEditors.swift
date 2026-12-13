@@ -79,16 +79,18 @@ struct PlanEditor: View {
     @Environment(\.palette) var palette
     @Binding var plan: SetPlan
     let unit: WeightUnit
+    let mode: ExerciseMode
     var suggestedWeight: Double? = nil
     var ownsDraft = true
     var loggedSet: Binding<LoggedSet>? = nil
     /// Converts the set to a drop or MYO set with the lifter's setup, as its number's list does.
     var convert: ((Technique) -> Void)? = nil
+    var preceding: SetPlan? = nil
     @State private var original: SetPlan?
     var body: some View {
         ThemedForm {
-            Section("Set") { SetTypePicker(plan: $plan, convert: convert) }
-            SetLoadFields(plan: $plan, unit: unit, suggestedWeight: suggestedWeight)
+            Section("Set") { SetTypePicker(plan: $plan, convert: convert, preceding: preceding) }
+            SetLoadFields(plan: $plan, unit: unit, mode: mode, suggestedWeight: suggestedWeight)
             Section("Targets") {
                 SetTargetFields(plan: $plan)
             }
@@ -128,6 +130,7 @@ struct SetTypePicker: View {
     @Environment(\.palette) private var palette
     @Binding var plan: SetPlan
     var convert: ((Technique) -> Void)? = nil
+    var preceding: SetPlan? = nil
     var body: some View {
         Picker("Type", selection: choice.animatedSet()) {
             Text("Working").tag(SetTypeChoice.kind(.working))
@@ -139,7 +142,7 @@ struct SetTypePicker: View {
         }.accessibilityIdentifier("plan.type")
     }
     private var choice: Binding<SetTypeChoice> {
-        let named = setTypeChoice($plan, types: palette.setTypes)
+        let named = setTypeChoice($plan, types: palette.setTypes, preceding: preceding)
         // A mini-set reads as MYO, as it does in the set number's list.
         return Binding(get: { named.wrappedValue == .kind(.myoMini) ? .kind(.myoActivation) : named.wrappedValue }, set: { value in
             if let convert, value == .kind(.drop) { convert(.drop) }
@@ -206,7 +209,7 @@ enum RepTargetMode: String, CaseIterable, Identifiable {
 
 func setPlanSummary(_ plan: SetPlan, unit: WeightUnit) -> String {
     var parts: [String] = []
-    switch plan.load { case .percent: parts.append("\(number(plan.percent))% of working set"); case .fixed: parts.append("\(number(unit.display(plan.fixedWeight))) \(unit.rawValue)"); case .working: parts.append("Working weight"); case .none: break }
+    switch plan.load { case .percent: parts.append("\(number(plan.percent))% of working set"); case .fixed: parts.append("\(weightNumber(unit.display(plan.fixedWeight))) \(unit.rawValue)"); case .working: parts.append("Working weight"); case .none: break }
     if let target = plan.repTarget { parts.append(plan.amrap && plan.reps == nil ? target : "\(displayTarget(target)) reps") }
     if let seconds = plan.seconds { parts.append(clockText(seconds)) }
     if let meters = plan.meters { parts.append(distanceText(meters)) }

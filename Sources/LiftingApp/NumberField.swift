@@ -1,4 +1,5 @@
 import SwiftUI
+import LiftingCore
 
 /// A numeric row owns its full tap target, while the native field keeps selection and paste.
 struct NumberRow: View {
@@ -14,8 +15,8 @@ struct NumberRow: View {
     init(_ title: String, value: Binding<Double?>, placeholder: String = "None", factor: Double = 1, integer: Bool = false, signed: Bool = false) {
         self.title = title; _value = value; self.placeholder = placeholder; self.factor = factor; self.integer = integer; self.signed = signed
     }
-    init(_ title: String, value: Binding<Double>, factor: Double = 1) {
-        self.init(title, value: Binding(get: { value.wrappedValue }, set: { if let valueToSave = $0 { value.wrappedValue = valueToSave } }), placeholder: "0", factor: factor)
+    init(_ title: String, value: Binding<Double>, factor: Double = 1, signed: Bool = false) {
+        self.init(title, value: Binding(get: { value.wrappedValue }, set: { if let valueToSave = $0 { value.wrappedValue = valueToSave } }), placeholder: "0", factor: factor, signed: signed)
     }
     init(_ title: String, value: Binding<Int>) {
         self.init(title, value: Binding(get: { Double(value.wrappedValue) }, set: { if let valueToSave = $0 { value.wrappedValue = Int(valueToSave) } }), placeholder: "0", integer: true)
@@ -47,7 +48,7 @@ struct NumberField: View {
             .onChange(of: text) { _, new in
                 if new == shown { return }
                 if new.isEmpty { value = nil }
-                else if let parsed = Double(new.replacingOccurrences(of: ",", with: ".")), parsed.isFinite,
+                else if let parsed = Double(NumericEntry.normalized(new)), parsed.isFinite,
                         signed || parsed >= 0, (parsed * factor).isFinite, !integer || parsed.rounded() == parsed {
                     value = parsed * factor
                 }
@@ -55,10 +56,8 @@ struct NumberField: View {
             .onChange(of: focused) { _, active in if !active { sync() } }
     }
     private func sync() { text = shown }
-    /// The value as the field shows it and takes it back. The minus is the keyboard's "-": Swedish, Norwegian and
-    /// Finnish number formats write "−", and Hebrew puts a direction mark before it, neither of which can be typed.
     private var shown: String {
-        value.map { number($0 / factor, decimals: 3).replacingOccurrences(of: "\u{2212}", with: "-").replacingOccurrences(of: "\u{200E}", with: "") } ?? ""
+        value.map { NumericEntry.editableText(number($0 / factor, decimals: 3)) } ?? ""
     }
 }
 
@@ -165,6 +164,7 @@ struct NativeNumberInput: NSViewRepresentable {
 
 /// Digits, one decimal separator unless whole numbers, and for a signed field one leading minus.
 private func validNumericText(_ text: String, integer: Bool, signed: Bool = false) -> Bool {
+    let text = NumericEntry.normalized(text)
     let digits = signed && text.hasPrefix("-") ? String(text.dropFirst()) : text
     return text.count <= 14 && digits.allSatisfy { "0123456789".contains($0) || (!integer && ".,".contains($0)) }
         && digits.filter { ".,".contains($0) }.count <= 1

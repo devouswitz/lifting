@@ -8,7 +8,7 @@ public struct BodyWeightEntry: Identifiable, Codable, Equatable, Sendable {
     public init(id: UUID = UUID(), date: Date, kilograms: Double) {
         self.id = id; self.date = date; self.kilograms = kilograms
     }
-    public var isValid: Bool { kilograms.isFinite && (1...1000).contains(kilograms) }
+    public var isValid: Bool { date.isTrainingDate && kilograms.isFinite && (1...1000).contains(kilograms) }
 }
 
 public extension TrainingData {
@@ -20,7 +20,7 @@ public extension TrainingData {
 
     /// The latest weigh-in on or before a date.
     func bodyWeight(at date: Date) -> Double? {
-        bodyWeights.filter { $0.date <= date }.max { $0.date < $1.date }?.kilograms
+        bodyWeights.lazy.filter { $0.date <= date }.max { $0.date < $1.date }?.kilograms
     }
 
     /// The body weight a workout ending at `date` is saved with: the weigh-in in effect then, or the first weigh-in

@@ -39,6 +39,17 @@ public struct ExternalCSVOptions: Sendable {
 }
 
 public enum ExternalHistoryCSV {
+    /// Show exactly the columns the decoder will use. A blank spreadsheet
+    /// header needs its rows to distinguish padding from an unnamed column.
+    public static func mappingHeaders(_ bytes: Data) throws -> [String] {
+        var names = try CSVCodec.header(bytes)
+        if names.contains(where: { $0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+            names = try CSVCodec.parse(bytes)[0]
+        }
+        try CSVCodec.requireDistinctColumns(names, titles: names)
+        return names
+    }
+
     public static func normalized(_ value: String) -> String { value.lowercased().filter { $0.isLetter || $0.isNumber } }
     public static func detect(_ headers: [String]) -> ExternalCSVOptions {
         let lookup = Dictionary(headers.map { (normalized($0), $0) }, uniquingKeysWith: { first, _ in first })
@@ -72,6 +83,8 @@ public enum ExternalHistoryCSV {
         try CSVCodec.requireDistinctColumns(headers, titles: headers)
         guard options.columns[.date] != nil, options.columns[.exercise] != nil else { throw TrainingError.invalid("Map the date and exercise columns before importing.") }
         var data = TrainingData(), occurrences: [String: Int] = [:], previousIDs: [UUID: [UUID]] = [:], previousVariants: [UUID: [UUID]] = [:], skipped = 0
+        // A title can be different for every workout, giving each lift thousands of tracks.
+        var exerciseIndices: [UUID: Int] = [:], variantIndices: [UUID: Int] = [:]
         // Worked out once rather than on every row: a long history has tens of thousands of rows.
         let catalog = ExerciseCatalog.exercises.map { (identity: ExerciseMatching.identity($0), exercise: $0) }
         let durationPattern = try NSRegularExpression(pattern: "([0-9]+(?:[.,][0-9]+)?)\\s*([hms])", options: .caseInsensitive)
@@ -131,22 +144,13 @@ public enum ExternalHistoryCSV {
             }
             return try numeric(field).map { $0 * (unit == "min" ? 60 : 1) }
         }
-        // A lift with no type in the file and no catalog entry takes one type from all its rows, so a set logged
-        // without a weight stays with the lift's other sets: an assisted (negative) load makes it bodyweight, then a
-        // load, or reps with a load, make it strength, reps alone bodyweight, and time or distance cardio.
-        var inferred: [String: (rank: Int, mode: ExerciseMode)] = [:]
+        var inferred: [String: ImportedMeasurements] = [:]
         for (offset, values) in table.dropFirst().enumerated() {
             row = offset + 2; raw = Dictionary(uniqueKeysWithValues: zip(headers, values))
             guard !text(.exercise).isEmpty, text(.mode).isEmpty else { continue }
             let weight = try numeric(.weight, minimum: -10_000_000), reps = try numeric(.reps), seconds = try duration(.seconds, unit: options.timeUnit), meters = try numeric(.distance)
-            let found: (rank: Int, mode: ExerciseMode)
-            if let weight, weight < 0 { found = (5, .bodyweight) }
-            else if (weight ?? 0) > 0 || (reps ?? 0) > 0 && weight != nil { found = (4, .strength) }
-            else if (reps ?? 0) > 0 { found = (3, .bodyweight) }
-            else if (seconds ?? 0) > 0 || (meters ?? 0) > 0 { found = (2, .cardio) }
-            else { found = weight != nil ? (1, .strength) : (0, .bodyweight) }
             let key = "\(text(.exercise))|\(text(.equipment))"
-            if found.rank > inferred[key]?.rank ?? -1 { inferred[key] = found }
+            inferred[key, default: .empty].include(weight: weight, reps: reps, seconds: seconds, meters: meters)
         }
         for (offset, values) in table.dropFirst().enumerated() {
             row = offset + 2; raw = Dictionary(uniqueKeysWithValues: zip(headers, values))
@@ -187,12 +191,22 @@ public enum ExternalHistoryCSV {
                 case "cardio", "distance", "distanceduration", "distanceandduration": mode = .cardio
                 default: throw TrainingError.invalid("Unknown exercise type on row \(row).")
                 }
-            } else if let known { mode = known.mode }
-            else { mode = inferred["\(name)|\(text(.equipment))"]?.mode ?? .bodyweight }
+            } else {
+                let measurements = inferred["\(name)|\(text(.equipment))"] ?? .empty
+                mode = measurements == .assisted ? .bodyweight : known?.mode ?? measurements.mode
+            }
             let exerciseID = stableID("\(namespace)|exercise|\(name)|\(text(.equipment))|\(mode.rawValue)")
-            if data.exercise(exerciseID) == nil { data.exercises.append(Exercise(id: exerciseID, name: name, muscle: text(.muscle).isEmpty ? "Other" : text(.muscle), equipment: text(.equipment), mode: mode)) }
+            let lift = exerciseIndices[exerciseID] ?? data.exercises.count
+            if lift == data.exercises.count {
+                exerciseIndices[exerciseID] = lift
+                data.exercises.append(Exercise(id: exerciseID, name: name, muscle: text(.muscle).isEmpty ? "Other" : text(.muscle), equipment: text(.equipment), mode: mode))
+            }
             let variantID = stableID("\(namespace)|variant|\(exerciseID)|\(workout)|\(fileProgram)")
-            if data.variant(variantID) == nil { data.variants.append(Variant(id: variantID, exerciseID: exerciseID, label: [program, workout].filter { !$0.isEmpty }.joined(separator: " · "))) }
+            let track = variantIndices[variantID] ?? data.variants.count
+            if track == data.variants.count {
+                variantIndices[variantID] = track
+                data.variants.append(Variant(id: variantID, exerciseID: exerciseID, label: [program, workout].filter { !$0.isEmpty }.joined(separator: " · ")))
+            }
             if sessionIndex[sessionID] == nil {
                 var session = Session(id: sessionID, name: workout, startedAt: started, endedAt: ended)
                 session.notes = text(.workoutNotes); session.programName = program.isEmpty ? nil : program
@@ -213,7 +227,7 @@ public enum ExternalHistoryCSV {
             let e: Int
             if let index = data.sessions[s].exercises.firstIndex(where: { $0.variantID == variantID && $0.group == (text(.group).isEmpty ? nil : text(.group)) }) { e = index }
             else {
-                var item = SessionExercise(variant: data.variant(variantID)!, exercise: data.exercise(exerciseID)!)
+                var item = SessionExercise(variant: data.variants[track], exercise: data.exercises[lift])
                 item.id = stableID("\(namespace)|item|\(sessionID)|\(variantID)|\(text(.group))")
                 item.group = text(.group).isEmpty ? nil : text(.group); item.notes = text(.notes); item.sets = []
                 data.sessions[s].exercises.append(item); e = data.sessions[s].exercises.count - 1
@@ -232,7 +246,7 @@ public enum ExternalHistoryCSV {
             }
             // A count past the top of its range was beaten, so the range no longer applies.
             let plan = SetPlan(kind: kind, load: weight == nil ? .none : .fixed, fixedWeight: weight ?? 0, reps: reps, repCeiling: ceiling.map(Int.init).flatMap { $0 >= (reps ?? 0) ? $0 : nil }, seconds: seconds, meters: meters, rpe: rpe)
-            var set = LoggedSet(plan: plan, variant: data.variant(variantID)!)
+            var set = LoggedSet(plan: plan, variant: data.variants[track])
             set.rpe = rpe
             // A range starts a set with no count; the reps column is the count done unless it holds the range's minimum.
             if !["repmin", "minreps"].contains(normalized(options.columns[.reps] ?? "")) { set.reps = reps }
@@ -242,12 +256,14 @@ public enum ExternalHistoryCSV {
             data.sessions[s].exercises[e].sets.append(set)
             if !text(.notes).isEmpty && !data.sessions[s].exercises[e].notes.contains(text(.notes)) { data.sessions[s].exercises[e].notes += "\n" + text(.notes) }
         }
-        let newestFirst = data.sessions.sorted(by: { $0.startedAt > $1.startedAt })
-        for v in data.variants.indices {
-            if let latest = newestFirst.lazy.flatMap(\.exercises).first(where: { $0.variantID == data.variants[v].id }) {
+        // Each track takes its latest workout once, even if the file was in ascending order.
+        for session in data.sessions.sorted(by: { $0.startedAt > $1.startedAt }) {
+            for latest in session.exercises {
+                guard let v = variantIndices.removeValue(forKey: latest.variantID) else { continue }
                 // An assisted lift's negative load stays on its sets; a working weight is never below zero.
                 data.variants[v].sets = latest.sets.map(\.plan); data.variants[v].workingWeight = max(0, latest.sets.last(where: { $0.plan.kind != .warmup })?.weight ?? 0)
             }
+            if variantIndices.isEmpty { break }
         }
         guard !data.sessions.isEmpty else { throw TrainingError.invalid("The file has no logged sets.") }
         if options.columns[.endedAt] == nil && options.columns[.workoutDuration] == nil { warnings.insert("Workout duration is unavailable in this export.") }

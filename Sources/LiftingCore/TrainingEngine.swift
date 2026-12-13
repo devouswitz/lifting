@@ -23,15 +23,20 @@ public extension TrainingData {
 
     /// Logs or unlogs a set. `previous` is last time's set in the same place, which a range or AMRAP set
     /// checked without a count takes its count from.
-    mutating func toggleSet(exerciseID: UUID, setID: UUID, now: Date = Date(), previous: LoggedSet? = nil) throws {
+    mutating func toggleSet(exerciseID: UUID, setID: UUID, now: Date = Date(), previous: LoggedSet? = nil, restStartedAt: Date? = nil) throws {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
               let s = activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { return }
         if activeSession!.exercises[e].sets[s].completedAt == nil {
             if activeSession?.pausedAt != nil { setWorkoutPaused(false, now: now) }
-            if settings.fillsRepsOnCheck, let count = activeSession!.exercises[e].sets[s].filledReps(previous: previous) {
-                activeSession!.exercises[e].sets[s].reps = count
+            if settings.fillsRepsOnCheck {
+                activeSession!.exercises[e].sets[s].fillRepsOnCheck(previous: previous)
             }
             try Self.validateLoggedSet(activeSession!.exercises[e].sets[s])
+            if let deadline = restDeadline, deadline > now, let owner = activeSession?.latestCompletion, owner.date < now {
+                activeSession!.interruptedRest = .init(owner: owner.id, interruptedBy: setID, deadline: deadline, startedAt: restStartedAt)
+            } else {
+                activeSession!.interruptedRest = nil
+            }
             activeSession!.exercises[e].sets[s].completedAt = now
             activeSession!.exercises[e].sets[s].skipped = nil
             activeSession!.exercises[e].keepExpanded = nil
@@ -42,11 +47,60 @@ public extension TrainingData {
             if settings.ordersExercisesAsLogged { orderAsLogged(exercise: e) }
         } else {
             // The rest belongs to the latest logged set; unchecking an earlier set leaves it running.
-            let latest = activeSession!.exercises.flatMap(\.sets).compactMap(\.completedAt).max()
-            if activeSession!.exercises[e].sets[s].completedAt == latest { restDeadline = nil }
+            // A batch can share one timestamp. Don't infer a check order from the order of rows.
+            let latest = activeSession?.latestCompletion?.date == activeSession!.exercises[e].sets[s].completedAt
+            let interrupted = activeSession?.interruptedRest
             activeSession!.exercises[e].sets[s].completedAt = nil
+            activeSession!.exercises[e].sets[s].undoFilledReps()
+            if latest {
+                restDeadline = nil
+                if let interrupted, interrupted.interruptedBy == setID, interrupted.deadline > now,
+                   interrupted.owner == activeSession?.latestCompletion?.id {
+                    restDeadline = interrupted.deadline
+                }
+            }
+            if latest || interrupted?.owner == setID { activeSession!.interruptedRest = nil }
             resumeMyoCluster(exercise: e, set: s)
         }
+    }
+
+    /// Correcting the count of a checked set does not check it again. A
+    /// corrected miss can end or restore its MYO cluster and change the rest
+    /// that started with this set. Preserve a skipped, expired or adjusted rest.
+    mutating func setLoggedReps(_ reps: Int?, exerciseID: UUID, setID: UUID, now: Date = Date()) throws {
+        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
+              let s = activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }) else {
+            throw TrainingError.invalid("Set unavailable.")
+        }
+        let previous = activeSession!.exercises[e].sets[s]
+        var corrected = previous
+        corrected.enterReps(reps)
+        if corrected.completedAt != nil { try Self.validateLoggedSet(corrected) }
+        else { try Self.validateSetValues(corrected) }
+        guard let completed = previous.completedAt, previous.missedTarget != corrected.missedTarget else {
+            activeSession!.exercises[e].sets[s] = corrected
+            return
+        }
+        let previousRest = restAfterSet(e, s)
+        // A superset may have a zero-second transition. Correcting a miss
+        // then restores only the part of the mini-set rest still remaining.
+        let automatic = restDeadline.map { $0 > now && abs($0.timeIntervalSince(completed) - Double(previousRest)) < 0.001 }
+            ?? (previousRest == 0)
+        let adjusting = automatic && settings.autoRest && activeSession?.pausedAt == nil && activeSession?.latestCompletion?.id == setID
+        activeSession!.exercises[e].sets[s] = corrected
+        if corrected.plan.kind == .myoMini {
+            if corrected.missedTarget { endMyoClusterIfMissed(exercise: e, set: s) }
+            else { resumeMyoCluster(exercise: e, set: s) }
+        }
+        if adjusting {
+            let deadline = completed.addingTimeInterval(Double(restAfterSet(e, s)))
+            restDeadline = deadline > now ? deadline : nil
+        }
+    }
+
+    private func restAfterSet(_ exercise: Int, _ set: Int) -> Int {
+        let item = activeSession!.exercises[exercise], logged = item.sets[set]
+        return linkedStep(after: item.id, setID: logged.id)?.rest ?? item.rest(after: logged, settings: settings)
     }
 
     /// Unchecking the mini-set whose miss ended a cluster puts back the mini-sets the miss removed,
@@ -78,37 +132,37 @@ public extension TrainingData {
         var sets = activeSession!.exercises[e].sets
         var end = s + 1
         while end < sets.count, sets[end].plan.kind == .myoMini, sets[end].completedAt == nil { end += 1 }
+        let removed = SessionExercise.EndedCluster(restSeconds: set.plan.restSeconds, following: Array(sets[(s + 1)..<end]))
         sets.removeSubrange((s + 1)..<end)
         sets[s].plan.restSeconds = nil
         activeSession!.exercises[e].sets = sets
-        activeSession!.exercises[e].removedMiniSets = (activeSession!.exercises[e].removedMiniSets ?? [:]).merging([set.id.uuidString: end - s - 1]) { $1 }
+        activeSession!.exercises[e].rememberCluster(removed, after: set.id)
     }
 
     mutating func finish(now: Date = Date()) throws {
-        guard var session = activeSession, session.completedSets > 0 else { throw TrainingError.invalid("Log a set before finishing, or discard this workout.") }
+        let end = max(now, activeSession?.startedAt ?? now)
+        guard var session = activeSession?.includingTimedSets(at: end), session.completedSets > 0 else {
+            throw TrainingError.invalid("Log a set before finishing, or discard this workout.")
+        }
         if let paused = session.pausedAt {
             session.pauses = (session.pauses ?? []) + [DateInterval(start: paused, end: max(paused, now))]
             session.pausedAt = nil
         }
-        session.endedAt = max(now, session.startedAt)
+        session.endedAt = end
+        session.interruptedRest = nil
         for index in session.exercises.indices {
             session.exercises[index].removedMiniSets = nil
-            // A timer still running or holding time is logged as Log time logs it, into the first set still to do,
-            // stopped at the finish. One that ran on past a set checked by hand timed that set, and logs nothing more.
-            let item = session.exercises[index]
-            let elapsed = item.timerElapsed + (item.timerStartedAt.map { max(0, session.endedAt!.timeIntervalSince($0)) } ?? 0)
-            let timedLogged = item.timerStartedAt.map { start in item.sets.contains { ($0.completedAt ?? .distantPast) >= start } } ?? false
-            if elapsed > 0, !timedLogged, let s = item.sets.firstIndex(where: \.isPending) {
-                session.exercises[index].sets[s].seconds = elapsed
-                session.exercises[index].sets[s].completedAt = session.endedAt
-            }
-            session.exercises[index].timerStartedAt = nil; session.exercises[index].timerElapsed = 0
+            session.exercises[index].endedClusters = nil
+            session.exercises[index].resetTimer()
             // A set still unchecked was not done: it is saved as skipped, so History shows one look for both.
             for s in session.exercises[index].sets.indices where session.exercises[index].sets[s].completedAt == nil { session.exercises[index].sets[s].skipped = true }
         }
         // One decision per plan. A plan done twice in a workout is judged on all of its sets together,
         // so the outcome does not depend on which copy comes first.
-        let eligible = session.exercises.filter(\.progressionEligible)
+        // History keeps the mode used in this session. If the library changed
+        // mid-workout, its new plan must not take the old kind of load.
+        let current = session.exercises.filter { exercise($0.exerciseID)?.mode == $0.mode }
+        let eligible = current.filter { $0.progressionEligible && $0.mode == .strength }
         var progressed = Set<UUID>()
         for variantID in eligible.map(\.variantID).reduce(into: [UUID](), { if !$0.contains($1) { $0.append($1) } }) {
             guard let v = variants.firstIndex(where: { $0.id == variantID }), variants[v].progression.mode != .manual else { continue }
@@ -134,14 +188,14 @@ public extension TrainingData {
                 // Double progression is successful within its rep range, but does not add weight yet.
                 // An AMRAP set fails only when a logged count falls short of its goal.
                 let failed = sets.contains { set in set.plan.amrap ? (set.reps ?? .max) < (set.plan.reps ?? 0) : (set.reps ?? 0) < (set.plan.reps ?? 1) }
-                if failed { variants[v].progression.failures += 1 }
+                if failed { variants[v].progression.failures = min(1000, variants[v].progression.failures + 1) }
                 else { variants[v].progression.failures = 0 }
                 let limit = variants[v].progression.deloadAfter
                 if limit > 0 && variants[v].progression.failures >= limit {
                     // A deload rounds as a percentage does, down to the plates on a bar, and never takes the load
                     // away: when one step is already the lightest it goes, the plan stays where it is.
                     var deloaded = roundDown(reference * (1 - variants[v].progression.deloadPercent / 100), to: variants[v].rounding)
-                    if deloaded > 0, let plates = plateSet(for: variants[v].exerciseID), plates.loading(deloaded) != nil { deloaded = plates.loadable(atMost: deloaded) }
+                    if let plates = plateSet(for: variants[v].exerciseID) { deloaded = plates.roundedPercentage(deloaded) }
                     variants[v].progressWeight(to: deloaded > 0 || reference <= 0 ? deloaded : reference, shiftingHeld: true)
                     variants[v].progression.failures = 0
                     progressed.insert(variantID)
@@ -153,7 +207,7 @@ public extension TrainingData {
         // that progressed or deloaded takes only its fixed loads, which are not judged. A plan done twice takes them
         // once, from the day's own copy, or from the first copy done when that one was not.
         var taken = Set<UUID>()
-        for item in session.exercises.filter({ $0.slotID != nil }) + session.exercises.filter({ $0.slotID == nil })
+        for item in current.filter({ $0.slotID != nil }) + current.filter({ $0.slotID == nil })
         where !taken.contains(item.variantID) && item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
             guard let v = variants.firstIndex(where: { $0.id == item.variantID }) else { continue }
             if progressed.contains(item.variantID) { variants[v].takeFixedLoadsLifted(in: item) } else { variants[v].takeWeightsLifted(in: item) }
@@ -197,17 +251,20 @@ public extension TrainingData {
                 let match = replacementSets[kind].flatMap { $0.indices.contains(position) ? $0[position] : nil }
                 var plan = logged.plan
                 plan.id = match?.plan.id ?? UUID()
-                plan.weightOverride = nil
+                plan.clearWeightEntry()
                 plan.seconds = logged.seconds; plan.meters = logged.meters
                 if plan.load == .fixed { plan.fixedWeight = 0 }
                 if let match, match.plan.load == plan.load || exercise.mode == .bodyweight {
                     plan.load = match.plan.load
                     plan.fixedWeight = match.plan.fixedWeight
                     plan.weightOverride = match.plan.weightOverride
+                    plan.bodyweightEntry = match.plan.bodyweightEntry
                 }
                 var replacementSet = LoggedSet(plan: plan, variant: replacement, plates: plates)
                 if let match, plan.load == .working { replacementSet.weight = match.weight }
+                if let match, exercise.mode == .bodyweight { replacementSet.weightIsEdited = match.weightIsEdited }
                 replacementSet.reps = logged.reps; replacementSet.rpe = logged.rpe
+                replacementSet.repSource = logged.repSource
                 replacementSet.skipped = logged.skipped
                 // A substitute with no working weight yet has an unknown load, not an empty bar.
                 if replacementSet.weight == 0 { replacementSet.weight = nil }
@@ -241,7 +298,7 @@ public extension TrainingData {
         replacement.substitutionSourceID = originID
         if exercise.mode == sourceMode {
             replacement.sets = source.sets.map { plan in
-                var copy = plan; copy.id = UUID(); copy.fixedWeight = 0; copy.weightOverride = nil
+                var copy = plan; copy.id = UUID(); copy.fixedWeight = 0; copy.clearWeightEntry()
                 if exercise.mode == .bodyweight { copy.load = .none }
                 return copy
             }
@@ -262,9 +319,12 @@ public extension TrainingData {
     /// The body weight ratio divides by the weigh-in in effect at the workout, or the first weigh-in for a workout
     /// logged before any; with no weigh-ins it has no points.
     func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date = .distantPast, repCap: Int = 12) -> [ProgressPoint] {
+        let mode = exercise(exerciseID)?.mode
         let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms
         return sessions.filter { $0.startedAt >= since }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
-            let items = session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }
+            let items = session.exercises.filter {
+                $0.exerciseID == exerciseID && (mode == nil || $0.mode == mode) && (variantID == nil || $0.variantID == variantID)
+            }
             let completed = items.flatMap { item in item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.map { (set: $0, load: item.load(of: $0, bodyWeight: session.bodyWeight)) } }
             let sets = completed.map(\.set)
             guard !sets.isEmpty else { return nil }
@@ -289,7 +349,8 @@ public extension TrainingData {
             case .pace:
                 let timed = sets.filter { ($0.seconds ?? 0) > 0 && ($0.meters ?? 0) > 0 }
                 let meters = timed.reduce(0) { $0 + ($1.meters ?? 0) }
-                values = meters > 0 ? [timed.reduce(0) { $0 + ($1.seconds ?? 0) } / meters * 1000] : []
+                let seconds = timed.reduce(0) { $0 + ($1.seconds ?? 0) }
+                values = CardioEffort.pace(seconds: seconds, meters: meters).map { [$0] } ?? []
             case .rpe: values = sets.compactMap(\.rpe)
             }
             guard !values.isEmpty else { return nil }
@@ -302,14 +363,18 @@ public extension TrainingData {
     /// The metrics `points` has a point for, found in one pass over the sets rather than by building each
     /// metric's points.
     func loggedMetrics(exerciseID: UUID, variantID: UUID? = nil) -> Set<Metric> {
+        let mode = exercise(exerciseID)?.mode
         let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms
         var found: Set<Metric> = []
         for session in sessions {
-            for item in session.exercises where item.exerciseID == exerciseID && (variantID == nil || item.variantID == variantID) {
+            for item in session.exercises where item.exerciseID == exerciseID && (mode == nil || item.mode == mode)
+                && (variantID == nil || item.variantID == variantID) {
                 for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup {
                     let load = item.load(of: set, bodyWeight: session.bodyWeight)
                     let fatigued = set.plan.kind == .drop || set.plan.kind == .myoMini
-                    if set.weight != nil { found.insert(.weight) }
+                    if set.weight != nil, set.reps.map({ $0 >= 1 }) ?? ((set.seconds ?? 0) > 0 || (set.meters ?? 0) > 0) {
+                        found.insert(.weight)
+                    }
                     if let reps = set.reps {
                         found.insert(.reps)
                         if load != nil { found.insert(.volume) }
@@ -319,9 +384,9 @@ public extension TrainingData {
                             if let body = session.bodyWeight ?? firstWeighIn, body > 0 { found.insert(.bodyWeightRatio) }
                         }
                     }
-                    if set.seconds != nil { found.insert(.duration) }
-                    if set.meters != nil { found.insert(.distance) }
-                    if (set.seconds ?? 0) > 0 && (set.meters ?? 0) > 0 { found.insert(.pace) }
+                    if (set.seconds ?? 0) > 0 { found.insert(.duration) }
+                    if (set.meters ?? 0) > 0 { found.insert(.distance) }
+                    if CardioEffort.pace(seconds: set.seconds ?? 0, meters: set.meters ?? 0) != nil { found.insert(.pace) }
                     if set.rpe != nil { found.insert(.rpe) }
                 }
             }
@@ -338,12 +403,25 @@ public extension TrainingData {
     /// Range checks for any stored set. A pending set may be empty: a day can plan a set whose values are
     /// filled in only when it is done, so emptiness is checked when a set is logged, not when it is stored.
     static func validateSetValues(_ set: LoggedSet) throws {
+        if set.completedAt?.isTrainingDate == false { throw TrainingError.invalid("Invalid set date.") }
         if let weight = set.weight, !weight.isFinite || abs(weight) > 10_000_000 { throw TrainingError.invalid("Enter a valid weight.") }
         for value in [set.seconds, set.meters].compactMap({ $0 }) {
             guard value.isFinite && value >= 0 && value <= 10_000_000 else { throw TrainingError.invalid("Enter a valid nonnegative value.") }
         }
         if let reps = set.reps, !(0...10000).contains(reps) { throw TrainingError.invalid("Reps must be between 0 and 10,000.") }
         if let rpe = set.rpe, !rpe.isFinite || !(0...10).contains(rpe) { throw TrainingError.invalid("RPE must be between 0 and 10.") }
+    }
+
+    /// The store already validated the previous snapshot. Editing a live set cannot invalidate
+    /// unchanged history when its exercise references and the active workout ID are unchanged too.
+    /// Loading, saving and syncing always validate the complete library.
+    func validateEdit(from previous: TrainingData) throws {
+        var candidate = self
+        if activeSession?.id == previous.activeSession?.id,
+           sessions == previous.sessions, variants == previous.variants, exercises == previous.exercises {
+            candidate.sessions = []
+        }
+        _ = try candidate.validated()
     }
 
     /// The rules every stored library meets, whether it comes from an edit, a load, an import, or a sync merge:
@@ -353,6 +431,7 @@ public extension TrainingData {
     /// that each made a valid edit can always merge; `settleConcurrentEdits` tidies what it can after a merge.
     func validated() throws -> TrainingData {
         guard schemaVersion == 1 else { throw TrainingError.invalid("This backup uses an unsupported version.") }
+        guard restDeadline?.isTrainingDate != false else { throw TrainingError.invalid("Invalid rest timer.") }
         func unique<T: Identifiable>(_ values: [T]) -> Bool where T.ID == UUID { Set(values.map(\.id)).count == values.count }
         guard unique(exercises), unique(variants), unique(routines), unique(sessions), sessions.count <= 100_000 else { throw TrainingError.invalid("The backup contains duplicate or excessive records.") }
         // Looked up once, so checking every workout stays linear in the size of the library.
@@ -385,11 +464,17 @@ public extension TrainingData {
         // a microsecond past the moment it was closed at, such as the finish of a workout finished while paused.
         let slack: TimeInterval = 0.001
         for session in sessions + [activeSession].compactMap({ $0 }) {
+            guard session.startedAt.isTrainingDate, session.endedAt?.isTrainingDate != false,
+                  session.interruptedRest?.deadline.isTrainingDate != false, session.interruptedRest?.startedAt?.isTrainingDate != false,
+                  session.pausedAt?.isTrainingDate != false, session.lastActivityAt?.isTrainingDate != false else {
+                throw TrainingError.invalid("Invalid workout date.")
+            }
             let pauses = session.pauses ?? []
             var previousEnd = session.startedAt
             guard pauses.count <= 1000 else { throw TrainingError.invalid("Too many workout pauses.") }
             for pause in pauses {
-                guard pause.start >= previousEnd.addingTimeInterval(-slack), pause.duration.isFinite, pause.duration >= 0,
+                guard pause.start.isTrainingDate, pause.end.isTrainingDate,
+                      pause.start >= previousEnd.addingTimeInterval(-slack), pause.duration.isFinite, pause.duration >= 0,
                       (session.endedAt ?? session.pausedAt).map({ pause.end <= $0.addingTimeInterval(slack) }) ?? true else {
                     throw TrainingError.invalid("Invalid workout pauses.")
                 }
@@ -402,6 +487,35 @@ public extension TrainingData {
                 throw TrainingError.invalid("Invalid session records.")
             }
             for item in session.exercises {
+                guard item.timerStartedAt?.isTrainingDate != false, item.timerOrigin?.isTrainingDate != false else {
+                    throw TrainingError.invalid("Invalid exercise timer.")
+                }
+                guard [item.warmupRestSeconds, item.failRestSeconds].allSatisfy({ $0.map { (0...86400).contains($0) } ?? true }) else {
+                    throw TrainingError.invalid("Invalid exercise rest time.")
+                }
+                // A miss stores a count to restore on uncheck. Never expand an unbounded count from a backup.
+                if let missing = item.removedMiniSets {
+                    var available = SessionExercise.maxRestoredMiniSets
+                    for count in missing.values {
+                        guard (0...available).contains(count) else { throw TrainingError.invalid("Invalid MYO cluster size.") }
+                        available -= count
+                    }
+                }
+                if let clusters = item.endedClusters {
+                    var ids = Set(item.sets.map(\.id))
+                    for (key, cluster) in clusters {
+                        guard item.removedMiniSets?[key] == cluster.following.count,
+                              cluster.restSeconds.map({ (0...86400).contains($0) }) ?? true else {
+                            throw TrainingError.invalid("Invalid MYO cluster.")
+                        }
+                        for set in cluster.following {
+                            guard ids.insert(set.id).inserted, set.completedAt == nil, set.plan.kind == .myoMini, set.plan.isValid else {
+                                throw TrainingError.invalid("Invalid MYO mini-set.")
+                            }
+                            try Self.validateSetValues(set)
+                        }
+                    }
+                }
                 guard group(item.group, rest: item.groupRestSeconds, transition: item.transitionSeconds), (item.muscle?.count ?? 0) <= 200, (item.secondaryMuscles ?? []).count <= 50, (item.secondaryMuscles ?? []).allSatisfy({ $0.count <= 200 }) else { throw TrainingError.invalid("Invalid workout muscle or group settings.") }
                 guard variantByID[item.variantID]?.exerciseID == item.exerciseID, exerciseIDs.contains(item.exerciseID), unique(item.sets), (0...86400).contains(item.restSeconds), number(item.timerElapsed), item.workingWeight.map({ number($0) }) ?? true, item.roundingIncrement.map({ number($0) }) ?? true, item.sets.allSatisfy({ $0.plan.isValid }) else { throw TrainingError.invalid("A session references a missing exercise or variant.") }
                 for set in item.sets { try set.completedAt == nil ? Self.validateSetValues(set) : Self.validateLoggedSet(set) }
@@ -414,20 +528,42 @@ public extension TrainingData {
 }
 
 extension SessionExercise {
-    /// Puts back the mini-sets the missed mini-set `setID` took out of its MYO cluster: copies of it, still to do,
-    /// right after it, with the activation's rest between them again and none after the last.
+    static let maxRestoredMiniSets = 1000
+
+    mutating func rememberCluster(_ cluster: EndedCluster, after id: UUID) {
+        if endedClusters == nil { endedClusters = [:] }
+        if removedMiniSets == nil { removedMiniSets = [:] }
+        endedClusters?[id.uuidString] = cluster
+        removedMiniSets?[id.uuidString] = cluster.following.count
+    }
+
+    mutating func forgetCluster(after id: UUID) {
+        endedClusters?[id.uuidString] = nil
+        if endedClusters?.isEmpty == true { endedClusters = nil }
+        removedMiniSets?[id.uuidString] = nil
+        if removedMiniSets?.isEmpty == true { removedMiniSets = nil }
+    }
+
+    /// A mistyped miss must not replace later entries with copies of the missed set.
     mutating func restoreMiniSets(removedBy setID: UUID) {
         let key = setID.uuidString
         guard let missing = removedMiniSets?[key] else { return }
-        removedMiniSets![key] = nil
-        if removedMiniSets!.isEmpty { removedMiniSets = nil }
-        guard missing > 0, let s = sets.firstIndex(where: { $0.id == setID }),
+        defer { forgetCluster(after: setID) }
+        guard let s = sets.firstIndex(where: { $0.id == setID && $0.plan.kind == .myoMini }) else { return }
+        if let cluster = endedClusters?[key] {
+            sets[s].plan.restSeconds = cluster.restSeconds
+            sets.insert(contentsOf: cluster.following, at: s + 1)
+            return
+        }
+        // Workouts started on an earlier build only recorded how many mini-sets to recreate.
+        guard (1...Self.maxRestoredMiniSets).contains(missing),
               let start = sets.prefix(s).lastIndex(where: { $0.plan.kind != .myoMini }), sets[start].plan.kind == .myoActivation else { return }
         let rest = sets[start].plan.restSeconds
         sets[s].plan.restSeconds = rest
         let added = (0..<missing).map { index -> LoggedSet in
             var set = sets[s]
             set.id = UUID(); set.plan.id = UUID(); set.completedAt = nil; set.skipped = nil; set.reps = set.plan.initialReps
+            set.rpe = nil; set.repSource = nil; set.weightIsEdited = false; set.sourceFields = nil
             set.plan.restSeconds = index == missing - 1 ? nil : rest
             return set
         }

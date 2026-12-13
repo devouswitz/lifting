@@ -118,7 +118,7 @@ struct WeekSummary: View {
                         let today = calendar.isDateInToday(day)
                         let cell = VStack(spacing: 6) {
                             Text(day, format: .dateTime.weekday(.narrow)).font(.caption.weight(mode == .volume && today ? .bold : .regular))
-                                .foregroundStyle(mode == .volume && today ? Color.primary : Color.secondary)
+                                .foregroundStyle(mode == .volume && today ? Color.primary : palette.detailText)
                             if mode == .volume {
                                 // A day's bar against the week's heaviest day; a trained day with no lifting keeps a stub.
                                 RoundedRectangle(cornerRadius: 4, style: .continuous).fill(session == nil ? palette.field : palette.completed)
@@ -282,6 +282,8 @@ struct StartDayButton: View {
 /// Grouped rows that open each day.
 struct DayList: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.palette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
     let days: [Routine]
     let program: TrainingProgram?
     /// Shows each day's action menu in place of the disclosure chevron.
@@ -295,7 +297,8 @@ struct DayList: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(day.name).font(.headline).foregroundStyle(.primary)
                                 Text(day.slots.isEmpty ? "No exercises" : day.slots.compactMap { store.data.variant($0.variantID).flatMap { store.data.exercise($0.exerciseID)?.name } }.joined(separator: ", "))
-                                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                                    .font(.subheadline).foregroundStyle(palette.detailText)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2).fixedSize(horizontal: false, vertical: true)
                             }.frame(maxWidth: .infinity, alignment: .leading)
                             if !showsMenu { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
                         }.padding(.vertical, 12).contentShape(Rectangle())
@@ -419,7 +422,12 @@ private struct SkipReveal<Content: View>: View {
                     .accessibilityLabel("Skip Workout").accessibilityIdentifier("train.skip")
                 }
             }
-            .modifier(HorizontalSwipe(changed: { _, translation in changed(translation) }, ended: ended))
+            .modifier(HorizontalSwipe(begins: { right in enabled && (!right || origin < 0) },
+                                      changed: { _, translation in changed(translation) }, ended: ended, cancelled: {
+                axis = nil
+                withAnimation(.snappy) { offset = origin }
+            }))
+            .onChange(of: enabled) { _, canSkip in if !canSkip { axis = nil; close() } }
     }
 
     /// The first direction decides, so scrolling Train never nudges the card sideways.

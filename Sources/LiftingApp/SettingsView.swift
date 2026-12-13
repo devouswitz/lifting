@@ -90,7 +90,7 @@ struct SettingsView: View {
                 } label: { TileLabel(title: "Rest After a Missed Target", symbol: "arrow.uturn.down", role: .failure) }
             } header: { Text("Workout") }
             Section {
-                Toggle(isOn: setting(\.completesSetOnReps)) { TileLabel(title: "Complete Set When Reps Are Entered", symbol: "checkmark.square.fill", role: .completed) }
+                Toggle(isOn: setting(\.completesSetOnReps)) { TileLabel(title: "Complete Set When Reps Are Entered", symbol: "checkmark.square.fill", role: .completed) }.accessibilityIdentifier("settings.completeOnReps")
                 Toggle(isOn: setting(\.fillsRepsOnCheck)) { TileLabel(title: "Fill Reps When a Set Is Checked", symbol: "number.square.fill", role: .completed) }.accessibilityIdentifier("settings.fillReps")
             }
             Section {
@@ -163,7 +163,7 @@ struct SettingsView: View {
                 Button { let snapshot = store.data; export(.commaSeparatedText, name: "Setform-sets") { LocalRepository.csv(snapshot) } } label: { TileLabel(title: "Export Logged Sets as CSV", symbol: "tablecells.fill", role: .completed) }
                     .disabled(preparingFile || store.storageBlocked)
                 Button { importingCSV = true } label: { TileLabel(title: "Import Workout Data", symbol: "square.and.arrow.down.fill", role: .action) }.accessibilityIdentifier("settings.importCSV")
-                Button { importing = true } label: { TileLabel(title: "Restore Backup", symbol: "clock.arrow.circlepath", role: .warmup) }.disabled(preparingFile).accessibilityIdentifier("settings.import")
+                Button { importing = true } label: { TileLabel(title: "Restore Backup", symbol: "clock.arrow.circlepath", role: .warmup) }.disabled(preparingFile || store.pendingSave != nil).accessibilityIdentifier("settings.import")
                 if store.storageBlocked { Text("Your local files were preserved. Restore a valid backup to recover.").foregroundStyle(.red) }
             } header: { Text("Data") } footer: {
                 if let date = store.data.settings.lastBackupAt { Text("Last exported \(date.formatted(date: .abbreviated, time: .omitted)).") }
@@ -189,7 +189,9 @@ struct SettingsView: View {
         }
         .alert("Replace all data with this backup?", isPresented: $confirmingImport) {
             Button("Replace All Data", role: .destructive) {
-                if let importPreview { store.importBackup(importPreview); if store.error == nil { store.announce("Backup restored") } }
+                if let importPreview {
+                    Task { if await store.importBackup(importPreview) { store.announce("Backup restored") } }
+                }
                 importPreview = nil
             }
             Button("Cancel", role: .cancel) { importPreview = nil }
@@ -315,16 +317,41 @@ struct PlateInventoryView: View {
     @State private var newSize = ""
     var unit: WeightUnit { store.data.settings.unit }
     var sizes: [Double] { unit == .lb ? store.data.settings.platesLB : store.data.settings.platesKG }
-    func save(_ values: [Double]) { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { if unit == .lb { $0.settings.platesLB = values } else { $0.settings.platesKG = values } } } }
+    private var proposedSize: Double? {
+        let input = NumericEntry.normalized(newSize.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard input.allSatisfy({ "0123456789.".contains($0) }), let size = Double(input),
+              (0.001...10_000_000).contains(size), abs(size * 1000 - (size * 1000).rounded()) < 0.000001,
+              !sizes.contains(where: { ($0 * 1000).rounded() == (size * 1000).rounded() }) else { return nil }
+        return size
+    }
+    @discardableResult private func save(_ values: [Double]) -> Bool {
+        withAnimation(.snappy(duration: 0.35)) {
+            store.perform { if unit == .lb { $0.settings.platesLB = values } else { $0.settings.platesKG = values } }
+        }
+    }
     var body: some View {
         ThemedForm {
             Section("\(unit.rawValue) per plate") {
-                ForEach(sizes.sorted(by: >), id: \.self) { value in HStack { Text(number(value)); Spacer(); Button(role: .destructive) { save(sizes.filter { $0 != value }) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).accessibilityLabel("Remove \(number(value)) plate") } }
-                HStack { TextField("Plate size", text: $newSize).labelsHidden()
-                    #if os(iOS)
-                    .keyboardType(.decimalPad)
-                    #endif
-                    Button("Add") { if let value = Double(newSize.replacingOccurrences(of: ",", with: ".")), value.isFinite, value > 0, !sizes.contains(value) { save(sizes + [value]); newSize = "" } }.disabled(Double(newSize.replacingOccurrences(of: ",", with: ".")) == nil) }
+                ForEach(Set(sizes).sorted(by: >), id: \.self) { value in
+                    HStack {
+                        Text(number(value, decimals: 3))
+                        Spacer()
+                        Button(role: .destructive) { save(sizes.filter { $0 != value }) } label: {
+                            Image(systemName: "minus.circle").frame(width: 44, height: 44).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel("Remove \(number(value, decimals: 3)) plate")
+                    }
+                }
+                HStack {
+                    TextField("Plate size", text: $newSize).labelsHidden()
+                        #if os(iOS)
+                        .keyboardType(.decimalPad)
+                        #endif
+                    Button {
+                        if let size = proposedSize, save(sizes + [size]) { newSize = "" }
+                    } label: {
+                        Text("Add").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.borderless).disabled(proposedSize == nil)
+                }
             }
         }.formStyle(.grouped).navigationTitle("Plate Sizes").inlineTitle()
     }
@@ -353,26 +380,34 @@ struct PlateCalculatorView: View {
     var unit: WeightUnit { exerciseUnit ?? store.data.settings.unit }
     private var bar: Double { store.data.settings.bar(in: unit) }
     /// The plates the keypad's plates line shows for the same weight, and what they leave out.
-    var result: (plates: [Double], remainder: Double) {
-        guard let loading = PlateSet(bar: bar, plates: store.data.settings.plates(in: unit), unit: unit).loading(unit.kilograms(target)) else { return ([], 0) }
-        return (loading.plates, loading.short)
+    var result: PlateSet.Loading? {
+        PlateSet(bar: bar, plates: store.data.settings.plates(in: unit), unit: unit).loading(unit.kilograms(target))
     }
     var body: some View {
         ThemedForm {
             Section {
                 NumberRow("Target (\(unit.rawValue))", value: $target)
-                LabeledContent("Bar", value: "\(number(unit.display(bar))) \(unit.rawValue)")
+                LabeledContent("Bar", value: "\(weightNumber(unit.display(bar))) \(unit.rawValue)")
             }
             Section("Per side") {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 5) {
-                        RoundedRectangle(cornerRadius: 3).fill(.secondary).frame(width: 34, height: 12)
-                        ForEach(Array(result.plates.enumerated()), id: \.offset) { _, plate in ZStack { RoundedRectangle(cornerRadius: 5).fill(palette.action.opacity(0.15)); Text(number(plate)).font(.caption.weight(.semibold)) }.frame(width: 40, height: 50 + min(90, plate * 1.5)) }
-                    }.frame(minHeight: 130)
+                if let result {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 5) {
+                            RoundedRectangle(cornerRadius: 3).fill(.secondary).frame(width: 34, height: 12)
+                            ForEach(Array(result.plates.enumerated()), id: \.offset) { _, plate in
+                                Text(number(plate, decimals: 3)).font(.caption.weight(.semibold))
+                                    .frame(minWidth: 40).frame(height: 50 + min(90, plate * 1.5))
+                                    .background(palette.action.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
+                            }
+                        }.frame(minHeight: 130)
+                    }
+                    Text(result.plates.isEmpty ? "Bar only" : result.plates.map { number($0, decimals: 3) }.joined(separator: " + "))
+                    if !result.exact { Text("Unloaded: \(number(result.short, decimals: 3)) \(unit.rawValue)").foregroundStyle(palette.warmup) }
+                } else if target < unit.display(bar) {
+                    Text("Target is below the bar weight.").foregroundStyle(palette.failure)
+                } else {
+                    Text("Too many plates to display.").foregroundStyle(palette.failure)
                 }
-                Text(result.plates.isEmpty ? "Bar only" : result.plates.map { number($0) }.joined(separator: " + "))
-                if target < unit.display(bar) { Text("Target is below the bar weight.").foregroundStyle(palette.failure) }
-                else if result.remainder > 0.01 { Text("Unloaded: \(number(result.remainder)) \(unit.rawValue)").foregroundStyle(palette.warmup) }
             }
         }.formStyle(.grouped).navigationTitle("Plate Calculator").inlineTitle()
         .onAppear { target = initialWeight ?? (unit == .kg ? 60 : 135) }

@@ -1,6 +1,58 @@
 import Foundation
 
+public extension SessionExercise {
+    var hasTimer: Bool { timerStartedAt != nil || timerElapsed > 0 }
+
+    func timerDuration(at now: Date) -> TimeInterval {
+        timerElapsed + (timerStartedAt.map { max(0, now.timeIntervalSince($0)) } ?? 0)
+    }
+
+    mutating func pauseTimer(at now: Date) {
+        guard let start = timerStartedAt else { return }
+        timerElapsed = timerDuration(at: now)
+        timerOrigin = timerElapsed > 0 ? (timerOrigin ?? start) : nil
+        timerStartedAt = nil
+    }
+
+    internal mutating func resetTimer() {
+        timerOrigin = nil
+        timerStartedAt = nil
+        timerElapsed = 0
+    }
+
+    /// Capture Log time once, including when its weight still needs to be entered.
+    mutating func takeTimer(at now: Date) -> UUID? {
+        guard hasTimer, let index = sets.firstIndex(where: \.isPending) else { return nil }
+        sets[index].seconds = timerDuration(at: now)
+        resetTimer()
+        return sets[index].id
+    }
+
+    /// Finish takes the time only if no manual check has already accounted for it.
+    /// The clock may have stopped and started again since that check.
+    func timedSet(at end: Date) -> LoggedSet? {
+        guard hasTimer, var set = sets.first(where: \.isPending) else { return nil }
+        if let start = timerOrigin ?? timerStartedAt,
+           sets.contains(where: { $0.completedAt.map { $0 >= start } == true }) { return nil }
+        let elapsed = timerDuration(at: end)
+        guard elapsed > 0 else { return nil }
+        set.seconds = elapsed
+        return set
+    }
+}
+
 public extension Session {
+    /// Preview the same sets that Finish will save, leaving the live timers alone until Save.
+    func includingTimedSets(at end: Date) -> Session {
+        var preview = self
+        for (i, item) in exercises.enumerated() {
+            guard var set = item.timedSet(at: end), let s = item.sets.firstIndex(where: { $0.id == set.id }) else { continue }
+            if !item.needsWeight(set) { set.completedAt = end; set.skipped = nil }
+            preview.exercises[i].sets[s] = set
+        }
+        return preview
+    }
+
     mutating func changeStart(to date: Date) {
         let offset = date.timeIntervalSince(startedAt)
         startedAt = date
@@ -10,6 +62,7 @@ public extension Session {
         pauses = pauses?.map { DateInterval(start: $0.start.addingTimeInterval(offset), duration: $0.duration) }
         for index in exercises.indices {
             exercises[index].timerStartedAt = exercises[index].timerStartedAt?.addingTimeInterval(offset)
+            exercises[index].timerOrigin = exercises[index].timerOrigin?.addingTimeInterval(offset)
             for set in exercises[index].sets.indices {
                 exercises[index].sets[set].completedAt = exercises[index].sets[set].completedAt?.addingTimeInterval(offset)
             }
@@ -50,12 +103,8 @@ public extension TrainingData {
         if paused, session.pausedAt == nil {
             session.pausedAt = now
             restDeadline = nil
-            for index in session.exercises.indices {
-                if let start = session.exercises[index].timerStartedAt {
-                    session.exercises[index].timerElapsed += max(0, now.timeIntervalSince(start))
-                    session.exercises[index].timerStartedAt = nil
-                }
-            }
+            session.interruptedRest = nil
+            for index in session.exercises.indices { session.exercises[index].pauseTimer(at: now) }
         } else if !paused, let start = session.pausedAt {
             session.pauses = (session.pauses ?? []) + [DateInterval(start: start, end: max(start, now))]
             session.pausedAt = nil

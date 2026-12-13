@@ -1,5 +1,14 @@
 import SwiftUI
 import Charts
+import LiftingCore
+
+/// Charts can interpolate through negative mark sizes when its axes change. Crossfade a
+/// new plot for a new scale, retaining the plot while scrubbing within that scale.
+enum ProgressChartID: Hashable {
+    case lift(range: ProgressRange, metric: Metric, exercise: UUID)
+    case cardio(days: Int, distance: Bool, exercise: UUID?)
+    case muscles(days: Int, volume: Bool, secondary: Bool, selection: String?)
+}
 
 /// Picks a date on a chart: tap a point or slide sideways to scrub, and tap the selection again to clear it.
 /// A vertical swipe that starts on the chart scrolls the page; Charts' own selection gestures held the touch
@@ -29,7 +38,7 @@ extension Binding {
     /// The same value, set inside an animation, so what reads it (a chart, a figure, the rows it shows) moves from the
     /// old value to the new one. `Binding.animation(_:)` does not reach through a `Binding(get:set:)`: its transaction
     /// is dropped, and an `@AppStorage` written in the closure changes at once.
-    func animatedSet(_ animation: Animation = .snappy(duration: 0.35)) -> Binding<Value> {
+    @MainActor func animatedSet(_ animation: Animation = .snappy(duration: 0.35)) -> Binding<Value> {
         Binding(get: { wrappedValue }, set: { value in withAnimation(animation) { wrappedValue = value } })
     }
 }

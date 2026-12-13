@@ -14,6 +14,11 @@ public struct SyncRecord: Codable, Equatable, Sendable {
 /// Each device writes only its own replica. Tombstones prevent old offline copies
 /// from resurrecting deleted records. Whole records resolve by logical revision.
 public struct DeviceSyncState: Codable, Equatable, Sendable {
+    private static let lastRevision = Int64.max - 2
+    private static let recordLimit = 500_000
+    private var supported: Bool {
+        version == 1 && (0...Self.lastRevision).contains(clock) && records.count <= Self.recordLimit
+    }
     public var version: Int = 1
     public var deviceID: UUID
     public var clock: Int64 = 0
@@ -76,7 +81,9 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         // A kind this build does not write has no payload here; comparing it would turn it into a deletion.
         let changed = Set(payloads.keys).union(records.keys.filter { Self.kinds.contains(Self.kind(of: $0)) }).filter { records[$0]?.payload != payloads[$0] }
         guard !changed.isEmpty else { captured = values; return }
-        guard clock < Int64.max - 1 else { throw TrainingError.invalid("Sync revision limit reached.") }
+        guard clock < Self.lastRevision else { throw TrainingError.invalid("Sync revision limit reached.") }
+        let count = changed.reduce(into: records.count) { if records[$1] == nil { $0 += 1 } }
+        guard count <= Self.recordLimit else { throw TrainingError.invalid("Too many sync records.") }
         clock += 1
         for key in changed {
             let revision = SyncRevision(counter: seeds.contains(key) ? 0 : clock, device: deviceID)
@@ -135,7 +142,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     public mutating func merge(_ incoming: [DeviceSyncState], into local: TrainingData) throws -> TrainingData {
         var next = self
         for remote in incoming {
-            guard remote.version == 1, remote.clock >= 0, remote.clock < Int64.max - 1, remote.records.count <= 500_000 else { throw TrainingError.invalid("Unsupported or oversized sync file.") }
+            guard remote.supported else { throw TrainingError.invalid("Unsupported or oversized sync file.") }
             next.clock = max(next.clock, remote.clock)
             for (key, record) in remote.records {
                 guard record.revision.counter >= 0, record.revision.counter <= remote.clock else { throw TrainingError.invalid("Invalid sync revision.") }
@@ -145,6 +152,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
                 } else { next.records[key] = record; next.captured[key] = nil }
             }
         }
+        guard next.supported else { throw TrainingError.invalid("Unsupported or oversized sync file.") }
         let decoder = Self.decoder(); var result = local
         func values<T: Decodable & Identifiable & Sendable>(_ kind: String, as type: T.Type) throws -> [T] where T.ID == UUID {
             try next.records.keys.sorted().filter { $0.hasPrefix(kind + "/") }.compactMap { key in
@@ -223,6 +231,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     }
     /// A replica larger than other devices read is refused here, before it is written.
     public func encoded(limit: Int = LocalRepository.sizeLimit) throws -> Data {
+        try validateRevisions()
         let bytes = try Self.encoder().encode(self)
         guard bytes.count <= limit else { throw TrainingError.invalid("Sync file is too large.") }
         return bytes
@@ -230,9 +239,13 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     public static func decode(_ bytes: Data, limit: Int = LocalRepository.sizeLimit) throws -> DeviceSyncState {
         guard bytes.count <= limit else { throw TrainingError.invalid("Sync file is too large.") }
         let state = try decoder().decode(Self.self, from: bytes)
-        guard state.version == 1, state.clock >= 0, state.clock < Int64.max - 1, state.records.count <= 500_000,
-              state.records.values.allSatisfy({ $0.revision.counter >= 0 && $0.revision.counter <= state.clock }) else { throw TrainingError.invalid("Unsupported or invalid sync file.") }
+        try state.validateRevisions()
         return state
+    }
+    private func validateRevisions() throws {
+        guard supported, records.values.allSatisfy({ (0...clock).contains($0.revision.counter) }) else {
+            throw TrainingError.invalid("Unsupported or invalid sync file.")
+        }
     }
 }
 

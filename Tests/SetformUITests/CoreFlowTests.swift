@@ -1,7 +1,8 @@
 import XCTest
+import UIKit
 
-/// Drives the built app through the flows a lifter depends on. Most tests use the showcase library, which
-/// saves nothing; the relaunch test uses its own data directory.
+/// Drives the built app through the flows a lifter depends on. Most tests use the in-memory
+/// showcase library. Tests that need to relaunch use their own data directories.
 final class CoreFlowTests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -10,10 +11,30 @@ final class CoreFlowTests: XCTestCase {
         app = XCUIApplication()
     }
 
+    override func tearDown() {
+        if let run = testRun, run.failureCount + run.unexpectedExceptionCount > 0, app.state == .runningForeground {
+            add(XCTAttachment(screenshot: app.screenshot()))
+        }
+        super.tearDown()
+    }
+
     private func launch(_ arguments: [String] = ["--showcase"], environment: [String: String] = [:]) {
+        // A Live Activity can already have started the app without the test's launch arguments.
+        if app.state != .notRunning { app.terminate() }
         app.launchArguments = arguments
         app.launchEnvironment = environment
         app.launch()
+        // A background launch between terminate and launch can still win on a fresh install.
+        // Verify the sample library before interacting with it. An import opens over Train.
+        if arguments.contains("--showcase"), environment["SETFORM_IMPORT_CSV"] == nil {
+            let program = app.buttons["train.program"].firstMatch
+            func isShowcase() -> Bool { program.waitForExistence(timeout: 10) && program.label.contains("Push Pull Legs") }
+            if !isShowcase() {
+                app.terminate()
+                app.launch()
+                XCTAssertTrue(isShowcase(), "Expected the showcase library on Train")
+            }
+        }
     }
 
     /// Elements whose label or identifier contains the text.
@@ -36,17 +57,29 @@ final class CoreFlowTests: XCTestCase {
         let target = first.isHittable ? first : matches(text).allElementsBoundByIndex.prefix(8).first { $0.isHittable } ?? first
         target.tap()
     }
-    /// Drags sideways from an element by a number of points: a swipe that stops, not a flick. It starts at the
-    /// element's middle, or `from` of the way across it, for a long swipe that would otherwise leave the screen.
     /// The undo pill, found by its identifier: a search of every element by label can time out while a sheet closes.
     private func expectUndo(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
         let pill = app.buttons["notice.undo"]
         XCTAssertTrue(pill.waitForExistence(timeout: 10), "Expected the undo pill", file: file, line: line)
         XCTAssertEqual(pill.label, "Undo, \(text)", file: file, line: line)
     }
+    /// Starts at `from` of the way across the element, to keep long swipes on screen.
     private func drag(_ element: XCUIElement, by distance: CGFloat, from: CGFloat = 0.5) {
         let start = element.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: distance, dy: 0)))
+    }
+
+    /// Move a lower row clear of the rest bar or bring the next part of a form onscreen.
+    /// A short drag keeps nearby rows visible for the next interaction.
+    private func moveRowsUp() {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -200)),
+                    withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+    private func moveRowsDown() {
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.43))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 184)),
+                    withVelocity: .slow, thenHoldForDuration: 0.2)
     }
     /// A set's control in the workout, by the end of its identifier ("complete", "restore", "weight"). A hint
     /// line's identifier can end the same way, so the match is to identifiers that start "workout.".
@@ -59,8 +92,49 @@ final class CoreFlowTests: XCTestCase {
         if collapsed { tap("workout.options"); tap("workout.collapseAll") }
     }
 
+    /// On iPad the floating tabs can sit outside the tab bar in the accessibility tree.
+    private func selectTab(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+        let tab = app.buttons[title].firstMatch
+        // Scrolling down a long form can leave only the selected tab visible.
+        if !tab.exists {
+            let current = app.tabBars.buttons.firstMatch
+            if current.exists, current.value as? String == "Collapsed" { current.tap() }
+        }
+        XCTAssertTrue(tab.waitForExistence(timeout: 15), "Expected tab \(title)", file: file, line: line)
+        tab.tap()
+    }
+
+    /// A form can expose the whole row as the switch, including the margin past the thumb.
+    private func tapSwitch(_ control: XCUIElement) {
+        let inset = min(44, control.frame.width / 2)
+        control.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -inset, dy: 0)).tap()
+    }
+
+    private func leaveSavedWorkout() {
+        // The cover display puts Back beside the tabs. The first toolbar button there is Edit.
+        let back = app.buttons["BackButton"].firstMatch
+        if back.exists { back.tap() }
+        else { app.navigationBars.buttons.element(boundBy: 0).tap() }
+        expect("train.start")
+    }
+
+    private func background(file: StaticString = #filePath, line: UInt = #line) {
+        XCUIDevice.shared.press(.home)
+        // Home can leave the app in front on the cover display. Switch apps in that case.
+        if !app.wait(for: .runningBackground, timeout: 2), app.state == .runningForeground {
+            XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
+        }
+        XCTAssertTrue(app.state == .runningBackgroundSuspended || app.wait(for: .runningBackground, timeout: 10),
+                      "Expected the app to enter the background", file: file, line: line)
+    }
+
+    private func backgroundAndTerminate(file: StaticString = #filePath, line: UInt = #line) {
+        background(file: file, line: line)
+        app.terminate()
+    }
+
     private func openMuscleSets() {
-        app.tabBars.buttons["Progress"].tap()
+        selectTab("Progress")
         app.segmentedControls.buttons["Muscles"].firstMatch.tap()
         app.segmentedControls.buttons["Sets"].firstMatch.tap()
     }
@@ -130,7 +204,7 @@ final class CoreFlowTests: XCTestCase {
 
     func testVolumeShowsEachAreasShareInTheRingAndTheRows() {
         launch()
-        app.tabBars.buttons["Progress"].tap()
+        selectTab("Progress")
         app.segmentedControls.buttons["Muscles"].firstMatch.tap()
         app.segmentedControls.buttons["Volume"].firstMatch.tap()
         let headline = element("muscles.headline")
@@ -158,7 +232,7 @@ final class CoreFlowTests: XCTestCase {
     private func openCardioDistance(track style: String) {
         app.terminate()
         launch(["--showcase", "-cardio.track", style])
-        app.tabBars.buttons["Progress"].tap()
+        selectTab("Progress")
         app.segmentedControls.buttons["Cardio"].firstMatch.tap()
         app.segmentedControls.buttons["Distance"].firstMatch.tap()
     }
@@ -234,9 +308,14 @@ final class CoreFlowTests: XCTestCase {
         expect("Collapse Seated dumbbell press")
         expectGone("Expand Overhead press")
 
-        // Log a set: the count moves and rest starts.
-        tap("Expand Bench press")
-        tap(".complete")
+        // After a swap the cover display can report the header behind the toolbar as hittable.
+        let bench = expect("Expand Bench press")
+        let titleBottom = expect("workout.finish").frame.maxY + 12
+        for _ in 0..<3 where !bench.isHittable || bench.frame.minY < titleBottom { moveRowsDown() }
+        XCTAssertGreaterThanOrEqual(bench.frame.minY, titleBottom)
+        bench.tap()
+        expect("Collapse Bench press")
+        setCell("complete").tap()
         expect("1 of 19")
         tap("rest.skip")
 
@@ -248,10 +327,9 @@ final class CoreFlowTests: XCTestCase {
         tap("workout.save")
         expect("history.compared")
         expect("Swapped Overhead press for Seated dumbbell press")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        expect("train.start")
+        leaveSavedWorkout()
 
-        app.tabBars.buttons["History"].tap()
+        selectTab("History")
         tap("Log")
         expect("1 change from the plan")
     }
@@ -274,12 +352,17 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertFalse(element("0 of 18").exists, "Expected a long swipe to leave a logged set in place")
         tap("Delete set")
         expect("0 of 18")
-        // Undo brings the set back still logged.
+        expectGone("rest.skip")
+        // Undo brings the set back still logged, with the rest it started.
         tap("notice.undo")
         expect("1 of 19")
+        expect("rest.skip")
 
         // Logging a set ends the chance to take back the change before it.
-        drag(expect("Complete working set 2"), by: -260)
+        let second = expect("Complete working set 2")
+        for _ in 0..<2 where !second.isHittable || second.frame.maxY > app.frame.maxY - 120 { moveRowsUp() }
+        XCTAssertTrue(second.isHittable)
+        drag(second, by: -260)
         expect("notice.undo")
         tap("Complete working set 2")
         expectGone("notice.undo")
@@ -306,17 +389,51 @@ final class CoreFlowTests: XCTestCase {
         expect("rest.skip")
     }
 
-    func testPullingTheTopBarDownMinimizesTheWorkout() {
+    // The simulator can report unknown at launch. Restoring that value leaves
+    // the interface in the last orientation the test selected.
+    @MainActor private var screenOrientation: UIDeviceOrientation {
+        let reported = XCUIDevice.shared.orientation
+        if reported.isLandscape || reported.isPortrait { return reported }
+        return app.frame.width > app.frame.height ? .landscapeLeft : .portrait
+    }
+
+    @MainActor func testPullingTheTopBarDownMinimizesTheWorkout() {
         launch()
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        let orientation = screenOrientation
+        defer { if tablet { XCUIDevice.shared.orientation = orientation } }
+        if tablet {
+            XCUIDevice.shared.orientation = orientation.isLandscape ? .portrait : .landscapeLeft
+            launch()
+        }
         startWorkout()
-        // Between the chevron and the menu, the bar pulls down; let go far enough, the workout minimizes.
-        let bar = app.navigationBars.firstMatch
-        let start = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
-        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 170)))
-        expect("workout.resume")
-        // The chevron is still there for a tap.
+        checkWorkoutPull()
         tap("workout.resume")
+        if tablet {
+            XCUIDevice.shared.orientation = orientation
+            checkWorkoutPull()
+            tap("workout.resume")
+        }
         tap("Minimize workout")
+        expect("workout.resume")
+    }
+
+    private func checkWorkoutPull() {
+        // A pull from the middle of the list should scroll, even in landscape.
+        expect("workout.finish")
+        moveRowsDown()
+        XCTAssertTrue(element("workout.finish").isHittable)
+        // On a cover display some bar items run down the side. Start beside Finish
+        // at title height, even when the navigation bar's frame includes the side rail.
+        let finish = expect("workout.finish")
+        let left = finish.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        let start = left.withOffset(CGVector(dx: (app.windows.firstMatch.frame.minX - finish.frame.minX) / 2, dy: 0))
+        // A short flick or a mainly sideways drag across the title stays in the workout.
+        for offset in [CGVector(dx: 0, dy: 22), CGVector(dx: 95, dy: 70)] {
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(offset), withVelocity: .fast, thenHoldForDuration: 0)
+            XCTAssertTrue(element("workout.finish").isHittable)
+        }
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 170)))
         expect("workout.resume")
     }
 
@@ -331,12 +448,764 @@ final class CoreFlowTests: XCTestCase {
         expect("rest.skip")
     }
 
+    func testTypingWeightKeepsTheKeysUnderTheFinger() {
+        launch()
+        startWorkout(collapsed: false)
+        setCell("weight").tap()
+        let number = expect("number.value")
+        let one = app.buttons["1"].firstMatch
+        let original = one.frame.midY
+        // First digit drops below the bar, then the plate breakdown returns.
+        one.tap()
+        XCTAssertEqual(number.value as? String, "1")
+        XCTAssertEqual(one.frame.midY, original, accuracy: 1)
+        app.buttons["5"].firstMatch.doubleTap()
+        expectValue(number, "155")
+        XCTAssertEqual(one.frame.midY, original, accuracy: 1)
+        app.buttons["Backspace"].firstMatch.tap()
+        XCTAssertEqual(number.value as? String, "15")
+        XCTAssertEqual(one.frame.midY, original, accuracy: 1)
+        app.buttons["Clear"].firstMatch.tap()
+        XCTAssertEqual(one.frame.midY, original, accuracy: 1)
+        for key in ["4", "9", "5", "Decimal point", "5"] { app.buttons[key].firstMatch.tap() }
+        let plates = expect("number.plates")
+        expectLabel(plates, holds: "5 × 45 per side")
+        expectLabel(plates, holds: "makes 495 lb")
+        XCTAssertEqual(one.frame.midY, original, accuracy: 1)
+        app.buttons["Clear"].firstMatch.tap()
+        one.tap()
+        app.buttons["5"].firstMatch.doubleTap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        XCTAssertTrue(setCell("weight").label.contains("155"))
+        expect("0 of 19")
+    }
+
+    func testClosingASwipeCannotCommitTheOppositeActionOrRemoveLoggedWork() {
+        launch()
+        startWorkout(collapsed: false)
+        let check = setCell("complete")
+        drag(check, by: -85)
+        let remove = expect("Delete set")
+        // An overshoot while closing the strip cannot skip a set.
+        let close = remove.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: -270, dy: 0))
+        close.press(forDuration: 0.1, thenDragTo: close.withOffset(CGVector(dx: 290, dy: 0)))
+        expectGone("Delete set")
+        expectGone("Duplicate set")
+        expect("0 of 19")
+        check.tap()
+        expect("1 of 19")
+        drag(expect("Collapse Bench press"), by: -245, from: 0.95)
+        expect("Remove Bench press")
+        expect("1 of 19")
+        XCTAssertFalse(element("Removed Bench press").exists)
+    }
+
+    private func assertTapSize(_ element: XCUIElement, minimumWidth: CGFloat = 44, file: StaticString = #filePath, line: UInt = #line) {
+        // On a 3x display XCTest can subtract fractional screen coordinates to get 43.99999999999994.
+        let frame = element.frame, roundoff: CGFloat = 1e-9
+        XCTAssertGreaterThanOrEqual(frame.width, minimumWidth - roundoff, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(frame.height, 44 - roundoff, file: file, line: line)
+    }
+
+    func testWarmupTypeAndPercentageHaveSeparateTouchTargets() {
+        launch()
+        startWorkout(collapsed: false)
+        let badge = expect("Warm-up, set W1, change set type")
+        let percent = app.buttons["50%"].firstMatch
+        XCTAssertTrue(percent.waitForExistence(timeout: 5))
+        for target in [badge, percent] {
+            assertTapSize(target)
+            XCTAssertFalse(target.frame.intersects(setCell("weight").frame))
+        }
+        XCTAssertFalse(percent.frame.intersects(badge.frame))
+        percent.tap()
+        expectValue(expect("number.value"), "50")
+        app.buttons["5"].firstMatch.doubleTap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(setCell("weight"), holds: "105")
+        expect("0 of 19")
+    }
+
+    func testWeightAndRepsTapsAndHoldsStaySeparate() {
+        launch()
+        startWorkout(collapsed: false)
+        let load = expect("Working sets, 195 lb")
+        XCTAssertGreaterThanOrEqual(load.frame.width, 40, "The working weight must not be clipped by the rest timers")
+        let weight = setCell("weight"), reps = setCell("reps")
+        for cell in [weight, reps] { assertTapSize(cell) }
+        XCTAssertFalse(weight.frame.intersects(reps.frame))
+        weight.press(forDuration: 0.8)
+        expect("load.rule")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        reps.press(forDuration: 0.8)
+        expect("reps.mode")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("0 of 19")
+        weight.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.18)).tap()
+        expect("number.value")
+        XCTAssertFalse(element("load.rule").exists)
+        app.buttons["Done"].firstMatch.tap()
+        reps.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.8)).tap()
+        expect("number.value")
+        XCTAssertFalse(element("reps.mode").exists)
+        app.buttons["1"].firstMatch.doubleTap()
+        expectValue(element("number.value"), "11")
+        app.buttons["Done"].firstMatch.tap()
+        expect("1 of 19")
+        XCTAssertTrue(reps.label.contains("11"))
+    }
+
+    func testWeightSettingsRetainsTheOpenDecimalAcrossRuleChanges() {
+        launch()
+        startWorkout(collapsed: false)
+        setCell("weight").press(forDuration: 0.8)
+        expect("load.rule")
+        let rules = app.segmentedControls.buttons
+        rules["Fixed"].firstMatch.tap()
+        let number = expect("number.value")
+        for key in ["1", "0", "5", "Decimal point"] { app.buttons[key].firstMatch.tap() }
+        expectValue(number, "105.")
+        rules["Percent"].firstMatch.tap()
+        app.buttons["7"].firstMatch.tap()
+        app.buttons["5"].firstMatch.tap()
+        expectValue(number, "75")
+        rules["Fixed"].firstMatch.tap()
+        expectValue(number, "105.")
+        app.buttons["6"].firstMatch.tap()
+        app.buttons["2"].firstMatch.tap()
+        app.buttons["5"].firstMatch.tap()
+        expectValue(number, "105.625")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(setCell("weight"), holds: "105.625")
+        expect("0 of 19")
+    }
+
+    func testSmallThumbMovementBetweenWeightAndRepsKeepsTheChosenField() {
+        launch()
+        startWorkout(collapsed: false)
+        func touchEdge(_ field: String, trailing: Bool) {
+            let cell = setCell(field)
+            let edge = cell.coordinate(withNormalizedOffset: CGVector(dx: trailing ? 1 : 0, dy: 0.5))
+            let start = edge.withOffset(CGVector(dx: trailing ? -6 : 6, dy: -3))
+            let end = edge.withOffset(CGVector(dx: trailing ? -2 : 2, dy: 2))
+            start.press(forDuration: 0.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        touchEdge("weight", trailing: true)
+        XCTAssertEqual(expect("number.value").label, "Weight (lb)")
+        app.buttons["1"].firstMatch.tap()
+        app.buttons["0"].firstMatch.doubleTap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("0 of 19")
+        touchEdge("reps", trailing: false)
+        XCTAssertEqual(expect("number.value").label, "Reps")
+        app.buttons["1"].firstMatch.doubleTap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("1 of 19")
+        expectLabel(setCell("weight"), holds: "100")
+        expectLabel(setCell("reps"), holds: "11")
+    }
+
+    @MainActor func testFastCorrectionsAndFractionalWeightsFollowTheSelectedSet() {
+        launch()
+        startWorkout(collapsed: false)
+        setCell("weight").tap()
+        let number = expect("number.value")
+        app.buttons["1"].firstMatch.tap()
+        app.buttons["5"].firstMatch.doubleTap()
+        app.buttons["Backspace"].firstMatch.doubleTap()
+        expectValue(number, "1")
+        app.buttons["5"].firstMatch.doubleTap()
+        app.buttons["Decimal point"].firstMatch.tap()
+        // On iPad, resizing the sheet in the middle of a fractional plate must preserve the open decimal.
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        let orientation = screenOrientation
+        if tablet { XCUIDevice.shared.orientation = orientation.isLandscape ? .portrait : .landscapeLeft }
+        defer { if tablet { XCUIDevice.shared.orientation = orientation } }
+        expectValue(number, "155.")
+        app.buttons["6"].firstMatch.tap()
+        app.buttons["2"].firstMatch.tap()
+        app.buttons["5"].firstMatch.tap()
+        expectValue(number, "155.625")
+        app.buttons["+5"].firstMatch.doubleTap()
+        expectValue(number, "165.625")
+        tap("Next Set")
+        expectValue(number, "145")
+        tap("Previous Set")
+        expectValue(number, "165.625")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(setCell("weight"), holds: "165.625")
+        XCTAssertGreaterThanOrEqual(setCell("weight").frame.width, 59.5, "The weight needs space for all three decimal places.")
+        expect("0 of 19")
+    }
+
+    func testKilogramsWithADecimalCommaKeepTheirFractionAndStep() {
+        launch(["--showcase", "-AppleLocale", "fr_FR"])
+        selectTab("Settings")
+        app.segmentedControls.buttons["kg"].firstMatch.tap()
+        selectTab("Train")
+        startWorkout(collapsed: false)
+        setCell("weight").tap()
+        let display = expect("number.value")
+        for key in ["4", "2", "Decimal comma", "1", "2", "5"] {
+            app.buttons[key].firstMatch.tap()
+        }
+        expectValue(display, "42,125")
+        app.buttons["+2,5"].firstMatch.tap()
+        expectValue(display, "44,625")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(setCell("weight"), holds: "44,625")
+        setCell("weight").tap()
+        expectValue(expect("number.value"), "44,625")
+    }
+
+    func testWorkoutAccessibilityAudit() throws {
+        launch()
+        func checkControls() throws {
+            try app.performAccessibilityAudit(for: [.hitRegion, .sufficientElementDescription, .trait])
+        }
+        try checkControls()
+        startWorkout(collapsed: false)
+        try checkControls()
+        for field in ["weight", "reps"] {
+            setCell(field).tap()
+            expect("number.value")
+            try checkControls()
+            app.buttons["Done"].firstMatch.tap()
+            expectGone("number.value")
+        }
+        expect("rest.skip")
+        try checkControls()
+    }
+
+    private func enterAssistedThenWeightedPullUps() {
+        launch()
+        app.swipeUp()
+        tap("train.day.")
+        startWorkout()
+        tap("Expand Pull-up")
+        setCell("weight").tap()
+        let display = expect("number.value")
+        let sign = app.buttons["Change sign"].firstMatch
+        sign.doubleTap()
+        expectValue(display, "not set")
+        sign.tap()
+        for key in ["1", "2", "Decimal point", "5"] { app.buttons[key].firstMatch.tap() }
+        expectValue(display, "-12.5")
+        tap("Next Set")
+        expectValue(display, "-12.5")
+        sign.tap()
+        expectValue(display, "12.5")
+        tap("Previous Set")
+        expectValue(display, "-12.5")
+        app.buttons["5"].firstMatch.tap()
+        expectValue(display, "-5")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("Working set 1, Added weight, −5")
+        expect("Working set 2, Added weight, +12.5")
+        expect("Working set 3, Added weight, +12.5")
+    }
+
+    func testSavedAssistanceDoesNotReplaceALaterAddedWeight() {
+        enterAssistedThenWeightedPullUps()
+        app.buttons["Options for Pull-up"].firstMatch.tap()
+        app.buttons["Save to Plan"].firstMatch.tap()
+        tap("workout.options")
+        tap("workout.cancel")
+        app.buttons["Discard Workout"].firstMatch.tap()
+        expect("train.start")
+        app.swipeUp()
+        tap("train.day.")
+        startWorkout()
+        tap("Expand Pull-up")
+        tap("Working set 1, Added weight, −5")
+        expect("number.value")
+        for key in ["1", "0"] { app.buttons[key].firstMatch.tap() }
+        expectValue(element("number.value"), "-10")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("Working set 1, Added weight, −10")
+        expect("Working set 2, Added weight, +12.5")
+        expect("Working set 3, Added weight, +12.5")
+    }
+
+    func testAssistanceAndAddedWeightFollowOnlyUntilTheNextEntry() {
+        enterAssistedThenWeightedPullUps()
+        // Today's 181.6 lb less 5 lb of assistance, for five reps. The live figure,
+        // Finish and the saved workout must agree.
+        tap("Working set 1, Reps")
+        expect("number.value")
+        app.buttons["5"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("883 lb")
+        tap("workout.finish")
+        expect("workout.save")
+        expect("883 lb")
+        tap("workout.save")
+        expect("history.edit")
+        expect("883 lb")
+    }
+
+    func testSetDetailsKeepsAssistanceNegative() {
+        launch()
+        app.swipeUp()
+        tap("train.day.")
+        startWorkout()
+        tap("Expand Pull-up")
+        tap("Working, set 1, change set type")
+        tap("Set Details")
+        tap("Based on")
+        tap("Fixed weight")
+        let field = app.textFields.matching(NSPredicate(format: "label CONTAINS 'Weight'")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        app.typeText("-12.5")
+        expectValue(field, "-12.5")
+        // On a cover display the editor's Done button can be on the side rail.
+        // A second Done belongs to the keyboard and only resigns focus.
+        app.buttons["Done"].firstMatch.tap()
+        if !field.waitForNonExistence(timeout: 2) { app.buttons["Done"].firstMatch.tap() }
+        expect("Working set 1, Added weight, −12.5")
+        tap("Working, set 1, change set type")
+        tap("Set Details")
+        tap("plan.type")
+        tap("Warm-up")
+        expect("W1")
+        tap("Added Weight")
+        let value = expect("number.value")
+        expectValue(value, "-12.5")
+        app.buttons["5"].firstMatch.tap()
+        expectValue(value, "-5")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        app.buttons["Done"].firstMatch.tap()
+        expect("Warm-up set W1, Added weight, −5")
+    }
+
+    func testRepsNextConfirmsOnceAndPreviousOnlySaves() {
+        launch()
+        startWorkout(collapsed: false)
+        setCell("reps").tap()
+        let number = expect("number.value")
+        XCTAssertFalse(app.buttons["Decimal point"].firstMatch.isEnabled)
+        app.buttons["1"].firstMatch.doubleTap()
+        expectValue(number, "11")
+        // A second contact during one confirmation must not also log the next set's suggested count.
+        app.buttons["Next Set"].firstMatch.doubleTap()
+        expectValue(number, "3")
+        app.buttons["7"].firstMatch.tap()
+        tap("Previous Set")
+        expectValue(number, "11")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("1 of 19")
+        expect("Undo warm-up set W1")
+        expect("Complete warm-up set W2")
+        expect("Warm-up set W2, Reps, 7")
+    }
+
+    func testClearingASuggestedCountDoesNotLogTheSetOrRefillIt() {
+        launch()
+        startWorkout(collapsed: false)
+        // Below last time's load, a range set suggests the last count.
+        tap("Working set 1, Weight")
+        app.buttons["5"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        let reps = expect("Working set 1, Reps")
+        expectLabel(reps, holds: "when checked")
+        reps.tap()
+        let display = expect("number.value")
+        app.buttons["Clear"].firstMatch.tap()
+        expectValue(display, "not set")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("0 of 19")
+        expectLabel(reps, holds: "when checked", false)
+        reps.tap()
+        expectValue(display, "not set")
+        app.buttons["7"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("1 of 19")
+        expect("Working set 1, Reps, 7")
+    }
+
+    func testUndoCheckKeepsAnExplicitCountEqualToTheSuggestion() throws {
+        let directory = temporaryRoot().path
+        let arguments = ["--showcase", "--data-directory", directory]
+        launch(arguments)
+        startWorkout(collapsed: false)
+        tap("Working set 1, Weight")
+        expect("number.value")
+        app.buttons["5"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        let reps = expect("Working set 1, Reps")
+        expectLabel(reps, holds: "when checked")
+        tap("Complete working set 1")
+        expect("Undo working set 1")
+        backgroundAndTerminate()
+        launch(arguments)
+        tap("workout.resume")
+        tap("Undo working set 1")
+        expect("0 of 19")
+        expectLabel(reps, holds: "when checked")
+        // Confirm the same suggestion again, then deliberately type the exact same number.
+        tap("Complete working set 1")
+        let undo = expect("Undo working set 1")
+        reps.tap()
+        let display = expect("number.value")
+        let count = try XCTUnwrap(display.value as? String)
+        XCTAssertNotNil(Int(count))
+        for digit in count { app.buttons[String(digit)].firstMatch.tap() }
+        expectValue(display, count)
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        undo.tap()
+        expect("0 of 19")
+        expect("Working set 1, Reps, \(count)")
+        expectLabel(reps, holds: "when checked", false)
+    }
+
+    func testConfirmingRepsAsksForAClearedWeightBeforeLogging() {
+        confirmRepsWithClearedWeight(swipe: false)
+    }
+
+    func testSwipingDownChangedRepsAsksForAClearedWeightBeforeLogging() {
+        confirmRepsWithClearedWeight(swipe: true)
+    }
+
+    private func confirmRepsWithClearedWeight(swipe: Bool) {
+        launch()
+        startWorkout(collapsed: false)
+        setCell("weight").tap()
+        expect("number.value")
+        app.buttons["Clear"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(setCell("weight"), holds: "not set")
+        setCell("reps").tap()
+        expect("number.value")
+        app.buttons["8"].firstMatch.tap()
+        if swipe {
+            let title = app.navigationBars["Reps"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            title.press(forDuration: 0.1, thenDragTo: title.withOffset(CGVector(dx: 0, dy: 410)), withVelocity: .fast, thenHoldForDuration: 0.1)
+            XCTAssertTrue(app.navigationBars["Reps"].waitForNonExistence(timeout: 5))
+        } else {
+            // A second tap through the transition must not dismiss the new weight prompt.
+            app.buttons["Done"].firstMatch.doubleTap()
+        }
+        expectValue(expect("number.value"), "not set")
+        XCTAssertTrue(app.buttons["Decimal point"].firstMatch.isEnabled)
+        XCTAssertFalse(app.buttons["Done"].firstMatch.isEnabled)
+        XCTAssertTrue(app.buttons["Cancel"].firstMatch.isEnabled)
+        app.buttons["9"].firstMatch.tap()
+        app.buttons["5"].firstMatch.tap()
+        expectValue(element("number.value"), "95")
+        XCTAssertTrue(app.buttons["Done"].firstMatch.isEnabled)
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(setCell("weight"), holds: "95")
+        expectLabel(setCell("reps"), holds: "8")
+        expect("Undo warm-up set W1")
+        expect("1 of 19")
+    }
+
+    func testInvalidRepRangeNeedsAValidTargetBeforeSaving() {
+        launch()
+        startWorkout(collapsed: false)
+        expect("Working set 1, Reps").press(forDuration: 0.8)
+        expect("reps.mode")
+        let done = app.buttons["Done"].firstMatch
+        app.buttons["1"].firstMatch.doubleTap()
+        XCTAssertFalse(done.isEnabled)
+        tap("Exact")
+        XCTAssertFalse(done.isEnabled)
+        app.buttons["7"].firstMatch.tap()
+        XCTAssertTrue(done.isEnabled)
+        done.tap()
+        expectGone("reps.mode")
+        expect("Working set 1, Reps, 7")
+        expect("Working set 2, Reps, 7")
+        expect("0 of 19")
+    }
+
+    func testManualRepSettingsKeepNextAndDoneFromCheckingSets() {
+        launch()
+        selectTab("Settings")
+        for name in ["settings.completeOnReps", "settings.fillReps"] {
+            let toggle = app.switches[name].firstMatch
+            for _ in 0..<6 where !toggle.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(toggle.isHittable)
+            tapSwitch(toggle)
+            expectValue(toggle, "0")
+        }
+        selectTab("Train")
+        startWorkout(collapsed: false)
+        tap("Working set 1, Weight")
+        expect("number.value")
+        app.buttons["5"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        tap("Working set 1, Reps")
+        let display = expect("number.value")
+        expectValue(display, "not set")
+        app.buttons["7"].firstMatch.tap()
+        tap("Next Set")
+        expectValue(display, "not set")
+        app.buttons["8"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("0 of 19")
+        expect("Working set 1, Reps, 7")
+        expect("Working set 2, Reps, 8")
+        tap("Complete working set 1")
+        expect("1 of 19")
+        expect("Working set 1, Reps, 7")
+    }
+
+    func testNextOnRepsFollowsTheSupersetToItsPartner() {
+        launch()
+        startWorkout()
+        expect("Expand Overhead press").swipeRight()
+        tap("Link Overhead press with Bench press")
+        expect("Linked with Bench press")
+        tap("Expand Bench press")
+        tap("Working set 1, Weight")
+        expect("number.value")
+        app.buttons["Clear"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        tap("Working set 1, Reps")
+        expect("number.value")
+        app.buttons["7"].firstMatch.tap()
+        tap("Next Set")
+        // Fill the missing load without leaving the superset or logging a second
+        // bench set. The next keypad should be for the partner's reps.
+        XCTAssertEqual(expect("number.value").label, "Weight (lb)")
+        for key in ["1", "9", "5"] { app.buttons[key].firstMatch.tap() }
+        tap("Next Set")
+        XCTAssertEqual(expect("number.value").label, "Reps")
+        app.buttons["9"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("2 of 19")
+        expect("Collapse Bench press")
+        expect("Working set 1, Weight, 195")
+        expect("Working set 1, Reps, 7")
+        tap("Expand Overhead press")
+        expect("Working set 1, Reps, 9")
+    }
+
+    func testNextOnRepsOpensTimeForACardioPartner() {
+        let directory = temporaryRoot().path
+        launch(["--data-directory", directory, "-AppleLocale", "en_US"])
+        app.swipeUp()
+        tap("train.day.")
+        startWorkout()
+        expect("Expand Run").swipeRight()
+        tap("Link Run with Romanian deadlift")
+        expect("Linked with Romanian deadlift")
+        tap("Expand Romanian deadlift")
+        tap("Working set 1, Reps")
+        let display = expect("number.value")
+        app.buttons["9"].firstMatch.tap()
+        tap("Next Set")
+        expectValue(display, "20:00")
+        XCTAssertEqual(display.label, "Time")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("1 of 9")
+        expect("Collapse Run")
+        app.terminate()
+    }
+
+    func testWeightKeypadDragAcrossKeysAndInvalidCancellationDoNotSave() {
+        launch()
+        startWorkout(collapsed: false)
+        let cell = setCell("weight")
+        let initial = cell.label
+        cell.tap()
+        let number = expect("number.value")
+        let one = app.buttons["1"].firstMatch
+        one.press(forDuration: 0.1, thenDragTo: app.buttons["2"].firstMatch)
+        XCTAssertEqual(number.value as? String, "95", "Sliding across keys must cancel the original press")
+        let center = one.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.press(forDuration: 0.1, thenDragTo: center.withOffset(CGVector(dx: 4, dy: 3)))
+        expectValue(number, "1")
+        // Finishing just inside the gap is a tap. Crossing it into another digit cancels.
+        let boundary = one.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+        let inside = boundary.withOffset(CGVector(dx: -4, dy: 0))
+        inside.press(forDuration: 0.1, thenDragTo: boundary.withOffset(CGVector(dx: 2, dy: 0)))
+        expectValue(number, "11")
+        inside.press(forDuration: 0.1, thenDragTo: boundary.withOffset(CGVector(dx: 14, dy: 0)))
+        expectValue(number, "11")
+        app.buttons["Clear"].firstMatch.tap()
+        let nine = app.buttons["9"].firstMatch
+        for _ in 0..<3 { nine.doubleTap() }
+        expectValue(number, "999999")
+        XCTAssertFalse(app.buttons["Done"].firstMatch.isEnabled)
+        XCTAssertFalse(app.buttons["Next Set"].firstMatch.isEnabled)
+        app.buttons["Cancel"].firstMatch.tap()
+        expectGone("number.value")
+        XCTAssertEqual(cell.label, initial)
+        expect("0 of 19")
+    }
+
+    func testSavedDayWeightOpensOnTheDisplayedPlateLoad() {
+        launch(["--showcase", "-AppleLocale", "fr_FR"])
+        app.swipeUp()
+        tap("train.day.")
+        let warmup = expect("Set W1, weight, 95")
+        warmup.tap()
+        let number = expect("number.value")
+        expectValue(number, "95")
+        app.buttons["9"].firstMatch.tap()
+        app.buttons["5"].firstMatch.tap()
+        app.buttons["Decimal comma"].firstMatch.tap()
+        app.buttons["2"].firstMatch.tap()
+        app.buttons["5"].firstMatch.tap()
+        expectValue(number, "95,25")
+        app.buttons["Done"].firstMatch.tap()
+        expect("Set W1, weight, 95,25")
+    }
+
+    private func reachBottomKeys() -> XCUIElement {
+        let zero = app.buttons["0"].firstMatch
+        if !zero.exists || !zero.isHittable || zero.frame.maxY > app.frame.maxY { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(zero.isHittable, "Reach the last keypad row")
+        XCTAssertGreaterThanOrEqual(zero.frame.intersection(app.frame).height, 44)
+        return zero
+    }
+
+    private func openLargestTextField(_ field: String, holding: Bool = false) -> XCUIElement {
+        launch(["--showcase", "-AppleLocale", "en_US", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        startWorkout(collapsed: false)
+        let cell = setCell(field)
+        for _ in 0..<7 where !cell.isHittable { app.swipeUp(velocity: .slow) }
+        if holding { cell.press(forDuration: 0.8) } else { cell.tap() }
+        return cell
+    }
+
+    func testLargestTextKeepsBothBoundsVisibleWhileEditingARepRange() {
+        let reps = openLargestTextField("reps", holding: true)
+        expect("reps.mode")
+        app.segmentedControls.buttons["Range"].firstMatch.tap()
+        tap("Maximum")
+        let zero = reachBottomKeys()
+        app.buttons["1"].firstMatch.tap()
+        zero.tap()
+        let minimum = expect("Minimum"), maximum = expect("Maximum")
+        XCTAssertTrue(minimum.isHittable && maximum.isHittable)
+        XCTAssertFalse(minimum.frame.intersects(maximum.frame))
+        let step = app.buttons["+1"].firstMatch
+        assertTapSize(step)
+        XCTAssertLessThanOrEqual(expect("Exact").frame.maxY, step.frame.minY)
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("reps.mode")
+        expectLabel(reps, holds: "target 5–10")
+        expect("Complete warm-up set W1")
+    }
+
+    func testLargestTextKeepsWeightVisibleWhileUsingTheBottomKeys() {
+        let weight = openLargestTextField("weight")
+        let display = expect("number.value")
+        expectValue(display, "95")
+        let zero = reachBottomKeys()
+        XCTAssertTrue(display.isHittable)
+        app.buttons["1"].firstMatch.tap()
+        zero.doubleTap()
+        app.buttons["Decimal point"].firstMatch.tap()
+        app.buttons["5"].firstMatch.tap()
+        expectValue(display, "100.5")
+        XCTAssertTrue(display.isHittable)
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(weight, holds: "100.5")
+        expect("Complete warm-up set W1")
+    }
+
+    func testLargestTextKeepsRepsVisibleWhileUsingTheBottomKeys() {
+        let reps = openLargestTextField("reps")
+        let display = expect("number.value")
+        expectValue(display, "5")
+        app.buttons["1"].firstMatch.tap()
+        let zero = reachBottomKeys()
+        zero.tap()
+        expectValue(display, "10")
+        XCTAssertTrue(display.isHittable, "Keep the count in view with the last keypad row")
+        app.buttons["Backspace"].firstMatch.tap()
+        expectValue(display, "1")
+        zero.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(reps, holds: "Warm-up set W1, Reps, 10")
+        expect("Undo warm-up set W1")
+        for _ in 0..<4 where !element("1 of 19").exists { app.swipeDown() }
+        expect("1 of 19")
+    }
+
+    func testLargerTextKeepsWeightAndRepsSeparate() {
+        launch(["--showcase", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        startWorkout(collapsed: false)
+        let weight = setCell("weight"), reps = setCell("reps")
+        for _ in 0..<5 where !weight.isHittable || !reps.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertFalse(weight.frame.intersects(reps.frame))
+        for (cell, initial) in [(weight, "95"), (reps, "5")] {
+            assertTapSize(cell, minimumWidth: 80)
+            cell.tap()
+            let number = expect("number.value")
+            expectValue(number, initial)
+            app.buttons["Done"].firstMatch.tap()
+            expectGone("number.value")
+        }
+        expect("1 of 19")
+    }
+
+    func testVerticalAndDiagonalDragsFromValuesScrollWithoutEditing() {
+        launch()
+        startWorkout(collapsed: false)
+        for (field, dx, dy) in [("weight", 28.0, -140.0), ("reps", -55.0, 125.0)] {
+            let cell = setCell(field)
+            let y = cell.frame.midY
+            let point = cell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: dx, dy: dy)),
+                        withVelocity: .slow, thenHoldForDuration: 0.2)
+            XCTAssertGreaterThan((cell.frame.midY - y) * (dy > 0 ? 1 : -1), 35)
+            XCTAssertFalse(element("number.value").exists)
+            XCTAssertFalse(element("Delete set").exists)
+            XCTAssertFalse(element("Duplicate set").exists)
+        }
+        expect("0 of 19")
+    }
+
     func testDraggingAcrossTheKeypadNumberStepsTheWeight() throws {
         launch()
         startWorkout(collapsed: false)
         tap(".weight")
         let number = expect("number.value")
         let before = try XCTUnwrap(Double(number.value as? String ?? ""))
+        drag(number, by: 20)
+        XCTAssertEqual(Double(number.value as? String ?? ""), before)
+        // A shorter, deliberate stroke counts once in either direction, even at different speeds.
+        let start = number.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 36, dy: 0)),
+                    withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertEqual(Double(number.value as? String ?? ""), before + 5)
+        drag(number, by: -36)
+        XCTAssertEqual(Double(number.value as? String ?? ""), before)
         // Three steps of travel to the right add three of the keypad's 5 lb steps; back to the left takes them off.
         drag(number, by: 80)
         XCTAssertEqual(Double(number.value as? String ?? ""), before + 15)
@@ -382,7 +1251,9 @@ final class CoreFlowTests: XCTestCase {
         drag(expect("change set type"), by: 270)
         expect("Skipped set W1")
         expect("0 of 18")
-        expectValue(header, "Expanded, 0 of 5 sets, 1 skipped")
+        // The workout and header counts update together. Another predicate wait can time
+        // out fetching the accessibility tree even when the very first read is correct.
+        XCTAssertEqual(header.value as? String, "Expanded, 0 of 5 sets, 1 skipped")
         XCTAssertTrue(setCell("restore").waitForExistence(timeout: 5), "Expected the skipped set to show its glyph")
         // Undo, from the pill, makes it a set to do again.
         tap("notice.undo")
@@ -399,7 +1270,7 @@ final class CoreFlowTests: XCTestCase {
         tap("Restore set")
         expect("Restored set W1")
         expect("0 of 19")
-        expectValue(header, "Expanded, 0 of 6 sets")
+        XCTAssertEqual(header.value as? String, "Expanded, 0 of 6 sets")
 
         // Skipped again, the glyph where the check was restores it with a tap.
         drag(expect("change set type"), by: 270)
@@ -415,7 +1286,39 @@ final class CoreFlowTests: XCTestCase {
         middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -180)))
         for _ in 0..<5 { tap("Complete w") }
         expect("5 of 18")
-        expectValue(expect("Expand Bench press"), "Collapsed, 5 of 5 sets, 1 skipped")
+        XCTAssertEqual(expect("Expand Bench press").value as? String, "Collapsed, 5 of 5 sets, 1 skipped")
+    }
+
+    func testClearingALoggedWeightNeedsACorrectionOrCancel() {
+        launch()
+        startWorkout(collapsed: false)
+        let weight = setCell("weight")
+        weight.tap()
+        expect("number.value")
+        app.buttons["1"].firstMatch.tap()
+        app.buttons["5"].firstMatch.doubleTap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        setCell("complete").tap()
+        expect("1 of 19")
+        weight.tap()
+        expectValue(expect("number.value"), "155")
+        app.buttons["Clear"].firstMatch.tap()
+        XCTAssertFalse(app.buttons["Done"].firstMatch.isEnabled)
+        XCTAssertFalse(app.buttons["Next Set"].firstMatch.isEnabled)
+        app.buttons["Cancel"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(weight, holds: "155")
+        weight.tap()
+        expect("number.value")
+        app.buttons["Clear"].firstMatch.tap()
+        app.buttons["1"].firstMatch.tap()
+        app.buttons["6"].firstMatch.tap()
+        app.buttons["5"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(weight, holds: "165")
+        expect("1 of 19")
     }
 
     func testCheckingASetWithNoWeightAsksForTheWeightFirst() {
@@ -432,11 +1335,106 @@ final class CoreFlowTests: XCTestCase {
         tap(".complete")
         expect("number.value")
         XCTAssertFalse(element("1 of 19").exists, "Expected nothing logged before a weight")
+        XCTAssertFalse(app.buttons["Done"].firstMatch.isEnabled)
+        app.buttons["Cancel"].firstMatch.tap()
+        expectGone("number.value")
+        expect("0 of 19")
+        tap(".complete")
+        expect("number.value")
         // Confirming a weight logs the set.
         app.buttons["5"].firstMatch.tap()
         app.buttons["0"].firstMatch.tap()
         app.buttons["Done"].firstMatch.tap()
         expect("1 of 19")
+    }
+
+    func testCorrectingLoggedMiniSetRepsRestoresAndEndsTheSameCluster() {
+        launch()
+        startWorkout()
+        tap("Expand Overhead press")
+        // The rest bar also says Done once a mini-set rest runs out.
+        let done = app.buttons["number.done"].firstMatch
+        setCell("weight").tap()
+        expect("number.value")
+        for key in ["1", "2", "5"] { app.buttons[key].firstMatch.tap() }
+        done.tap()
+        expectGone("number.value")
+        // The sample library assigns Back-off to the second button.
+        let add = setCell("quickAdd.2")
+        for _ in 0..<4 where !add.isHittable { moveRowsUp() }
+        add.press(forDuration: 1)
+        app.buttons["MYO"].firstMatch.tap()
+        expectLabel(add, holds: "MYO")
+        add.tap()
+        expect("0 of 24")
+        func enter(_ reps: String) {
+            let first = expect("MYO mini-set M1, Reps")
+            for _ in 0..<4 where !first.isHittable { moveRowsUp() }
+            first.tap()
+            expect("number.value")
+            app.buttons[reps].firstMatch.tap()
+            done.tap()
+            expectGone("number.value")
+            expect("MYO mini-set M1, Reps, \(reps)")
+        }
+        enter("2")
+        expect("1 of 21")
+        tap("MYO mini-set M1, Weight")
+        expect("number.value")
+        for key in ["9", "5"] { app.buttons[key].firstMatch.tap() }
+        done.tap()
+        expectGone("number.value")
+        enter("5")
+        expect("1 of 24")
+        expect("MYO mini-set M4, Reps, 5")
+        expect("MYO mini-set M4, Weight, 95")
+        enter("3")
+        expect("1 of 21")
+        expectGone("MYO mini-set M2, Reps")
+    }
+
+    func testRepeatedDropAddsFollowTheEnteredWeightWhenTheDayIsReopened() {
+        launch()
+        startWorkout()
+        tap("Expand Overhead press")
+        let firstWeight = setCell("weight")
+        firstWeight.tap()
+        expect("number.value")
+        for digit in ["1", "2", "5"] { app.buttons[digit].firstMatch.tap() }
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        let add = setCell("quickAdd.1")
+        for count in [20, 21] {
+            for _ in 0..<4 where !add.isHittable { moveRowsUp() }
+            add.tap()
+            expect("0 of \(count)")
+        }
+        func checkDrops(_ first: Int, _ second: Int) {
+            expect("Working set 3, Weight, 125")
+            expect("Drop set D1, Weight, \(first)")
+            expect("Drop set D2, Weight, \(second)")
+        }
+        checkDrops(100, 80)
+        let firstDrop = element("Drop set D1, Weight, 100")
+        for _ in 0..<4 where !firstDrop.isHittable { moveRowsUp() }
+        firstDrop.tap()
+        expect("number.value")
+        for digit in ["7", "5"] { app.buttons[digit].firstMatch.tap() }
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        checkDrops(75, 60)
+        let options = app.buttons["Options for Overhead press"].firstMatch
+        for _ in 0..<4 where !options.isHittable { moveRowsDown() }
+        XCTAssertTrue(options.isHittable)
+        options.tap()
+        app.buttons["Save to Plan"].firstMatch.tap()
+        tap("workout.options")
+        tap("workout.cancel")
+        app.buttons["Discard Workout"].firstMatch.tap()
+        expect("train.start")
+        startWorkout()
+        tap("Expand Overhead press")
+        checkDrops(75, 60)
     }
 
     func testSaveToPlanKeepsATodayOnlySwapInTheDay() {
@@ -518,7 +1516,9 @@ final class CoreFlowTests: XCTestCase {
         field.tap()
         app.typeText("Seat 4")
         let done = app.buttons["Done"].firstMatch
-        if done.waitForExistence(timeout: 3) { done.tap() } else { app.typeText("\n") }
+        XCTAssertTrue(done.waitForExistence(timeout: 3))
+        done.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         expectValue(field, "Seat 4")
         // Holding it pins it: a new line under the pinned note, which stays, and today's note is empty again.
         field.press(forDuration: 1.2)
@@ -542,7 +1542,9 @@ final class CoreFlowTests: XCTestCase {
         field.tap()
         app.typeText("Seat 4")
         let done = app.buttons["Done"].firstMatch
-        if done.waitForExistence(timeout: 3) { done.tap() } else { app.typeText("\n") }
+        XCTAssertTrue(done.waitForExistence(timeout: 3))
+        done.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         expectValue(field, "Seat 4")
         field.press(forDuration: 1.2)
         expectLabel(pinned, holds: "Seat 4")
@@ -587,6 +1589,28 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertTrue(heading.staticTexts["RPE"].waitForExistence(timeout: 5), "Expected Bench press's RPE column back")
     }
 
+    func testChangingBarRefreshesTheUntouchedWeightButKeepsTypedDigits() {
+        launch()
+        selectTab("Settings")
+        app.segmentedControls.buttons["kg"].firstMatch.tap()
+        selectTab("Train")
+        startWorkout(collapsed: false)
+        setCell("weight").tap()
+        let display = expect("number.value"), plates = expect("number.plates")
+        expectValue(display, "42.5")
+        plates.press(forDuration: 1.2)
+        app.buttons["7 kg"].tap()
+        expectValue(display, "42")
+        app.buttons["5"].firstMatch.tap()
+        expectLabel(plates, holds: "7 kg bar")
+        plates.press(forDuration: 1.2)
+        app.buttons["Settings Bar, 20 kg"].tap()
+        expectValue(display, "5")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(setCell("weight"), holds: "Weight, 5")
+    }
+
     func testHoldingThePlatesChoosesALiftsBar() {
         launch()
         startWorkout(collapsed: false)
@@ -609,6 +1633,9 @@ final class CoreFlowTests: XCTestCase {
         openMuscleSets()
         let row = element("muscles.muscle.Biceps")
         for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        let headline = element("muscles.headline")
+        if !headline.label.contains("Biceps") { row.tap() }
+        expectLabel(headline, holds: "Biceps")
         // A swipe right shows Rename inside Move.
         drag(row, by: 110, from: 0.2)
         tap("Rename Biceps")
@@ -618,10 +1645,13 @@ final class CoreFlowTests: XCTestCase {
         // iOS lists an alert's buttons twice in its accessibility tree.
         app.alerts.buttons["Rename"].firstMatch.tap()
         expect("muscles.muscle.Biceps Brachii")
+        expectLabel(headline, holds: "Biceps Brachii")
         expectUndo("Renamed Biceps to Biceps Brachii")
         tap("notice.undo")
         expectGone("Biceps Brachii")
-        expect("muscles.muscle.Biceps")
+        expectLabel(headline, holds: "Biceps")
+        expect("muscles.muscle.Biceps").tap()
+        XCTAssertFalse(headline.label.contains("Biceps"))
     }
 
     func testHoldingAnExerciseInThePickerEditsIt() {
@@ -636,7 +1666,7 @@ final class CoreFlowTests: XCTestCase {
         let editor = app.navigationBars["Edit Exercise"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         // An existing exercise's editor keeps its edits and closes with Done.
-        editor.buttons["Done"].tap()
+        app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
         tap("Seated dumbbell press")
         expect("Collapse Seated dumbbell press")
@@ -673,7 +1703,7 @@ final class CoreFlowTests: XCTestCase {
 
     func testSettingsChoosesTheAppIcon() {
         launch()
-        app.tabBars.buttons["Settings"].tap()
+        selectTab("Settings")
         tap("settings.appIcon")
         let standard = expect("appIcon.DeepBlue"), navy = expect("appIcon.Navy")
         let selected = { (icon: XCUIElement, holds: Bool) in
@@ -770,15 +1800,15 @@ final class CoreFlowTests: XCTestCase {
 
         // Settings has the switch for the card, and switching it back on shows what it showed before.
         let toggle = app.switches["settings.thisWeek"]
-        app.tabBars.buttons["Settings"].tap()
+        selectTab("Settings")
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        app.tabBars.buttons["Train"].tap()
+        tapSwitch(toggle)
+        selectTab("Train")
         expect("train.start")
         expectGone("train.summary")
-        app.tabBars.buttons["Settings"].tap()
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        app.tabBars.buttons["Train"].tap()
+        selectTab("Settings")
+        tapSwitch(toggle)
+        selectTab("Train")
         expect("This week, showing Volume")
     }
 
@@ -799,9 +1829,146 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [waiting], timeout: 5), .completed, "Expected a value \(differs ? "other than " : "")\"\(value)\"", file: file, line: line)
     }
 
+    private func temporaryRoot() -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("setform-uitest-" + UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return root
+    }
+
+    #if targetEnvironment(simulator)
+    // The simulator can share a disposable folder with the UI test runner.
+    private func temporaryLibrary() throws -> URL {
+        let folder = temporaryRoot().appendingPathComponent("Library", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    private func expectFailedWrite(in folder: URL, _ action: () -> Void) throws {
+        let files = FileManager.default
+        let moved = folder.deletingLastPathComponent().appendingPathComponent("Offline", isDirectory: true)
+        try files.moveItem(at: folder, to: moved)
+        try Data([0]).write(to: folder)
+        action()
+        let alert = app.alerts["Could not complete action"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        XCTAssertTrue(alert.buttons["OK"].isEnabled)
+        alert.buttons["OK"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        try files.removeItem(at: folder)
+        try files.moveItem(at: moved, to: folder)
+    }
+
+    func testFailedSaveStaysOnFinishAndRetryWritesOneWorkout() throws {
+        let folder = try temporaryLibrary()
+        let file = folder.appendingPathComponent("training.json")
+        func readWorkouts() throws -> [[String: Any]] {
+            let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            return try XCTUnwrap(saved["sessions"] as? [[String: Any]])
+        }
+        launch(["--showcase", "--data-directory", folder.path, "-AppleLocale", "en_US"])
+        startWorkout(collapsed: false)
+        setCell("reps").tap()
+        expect("number.value")
+        app.buttons["1"].firstMatch.doubleTap()
+        app.buttons["Done"].firstMatch.tap()
+        expect("1 of 19")
+        tap("workout.finish")
+        expect("workout.save")
+        let before = try readWorkouts().count
+        try expectFailedWrite(in: folder) { tap("workout.save") }
+        XCTAssertFalse(element("history.edit").exists)
+        expect("workout.save")
+        app.buttons["workout.save"].firstMatch.doubleTap()
+        expect("history.edit")
+        let saved = try readWorkouts()
+        XCTAssertEqual(saved.count, before + 1)
+        let items = try XCTUnwrap(saved.last?["exercises"] as? [[String: Any]])
+        let sets = try items.flatMap { try XCTUnwrap($0["sets"] as? [[String: Any]]) }.filter { $0["completedAt"] != nil }
+        XCTAssertEqual(sets.count, 1)
+        XCTAssertEqual(sets.first?["reps"] as? Int, 11)
+        app.terminate()
+    }
+
+    func testFailedProgramImportKeepsThePreviewAndCanRetry() throws {
+        let folder = try temporaryLibrary()
+        let arguments = ["--showcase", "--data-directory", folder.path]
+        let csv = "program,day,exercise\nImported Block,Day A,Bench press"
+        launch(arguments, environment: ["SETFORM_IMPORT_CSV": csv])
+        expect("csv.addAndLoad")
+        try expectFailedWrite(in: folder) { tap("csv.addAndLoad") }
+        tap("csv.addAndLoad")
+        expect("Programs, Imported Block, 1 day")
+        launch(["--data-directory", folder.path])
+        expect("Programs, Imported Block, 1 day")
+        app.terminate()
+    }
+
+    func testFailedDeleteKeepsTheWorkoutAndCanRetry() throws {
+        let folder = try temporaryLibrary()
+        launch(["--showcase", "--data-directory", folder.path])
+        selectTab("History")
+        tap("Log")
+        let workout = expect("history.workout.").identifier
+        tap(workout)
+        tap("history.edit")
+        let delete = app.buttons["Delete Workout"].firstMatch
+        for _ in 0..<12 where !delete.isHittable { app.swipeUp(velocity: .fast) }
+        func confirmDelete() {
+            delete.tap()
+            let alert = app.alerts["Delete this workout?"]
+            XCTAssertTrue(alert.waitForExistence(timeout: 5))
+            alert.buttons["Delete Workout"].tap()
+        }
+        try expectFailedWrite(in: folder) { confirmDelete() }
+        XCTAssertTrue(delete.isHittable)
+        confirmDelete()
+        expectGone("history.edit")
+        expect("history.workout.")
+        XCTAssertFalse(element(workout).exists)
+        app.terminate()
+    }
+    #endif
+
+    func testHistoryWeightAndRepCorrectionsSurviveRelaunch() {
+        let directory = temporaryRoot().path
+        let arguments = ["--data-directory", directory, "-AppleLocale", "en_US"]
+        launch(arguments)
+        startWorkout(collapsed: false)
+        tap("Complete warm-up set W1")
+        tap("rest.skip")
+        tap("workout.finish")
+        tap("workout.save")
+        tap("history.edit")
+        let first = expect("history.set.")
+        let identifier = first.identifier
+        first.tap()
+        let weight = app.textFields["Weight (lb)"].firstMatch
+        XCTAssertTrue(weight.waitForExistence(timeout: 5))
+        // Editing from the row label must focus the field and replace its original value.
+        app.staticTexts["Weight (lb)"].firstMatch.tap()
+        app.typeText("55.625")
+        expectValue(weight, "55.625")
+        app.staticTexts["Reps"].firstMatch.tap()
+        app.typeText("11")
+        expectValue(app.textFields["Reps"].firstMatch, "11")
+        expectValue(weight, "55.625")
+        // Leave while the last field still has focus. Saving cannot depend on navigating back first.
+        backgroundAndTerminate()
+        launch(arguments)
+        selectTab("History")
+        tap("Log")
+        tap("history.workout.")
+        tap("history.edit")
+        expectLabel(expect(identifier), holds: "55.625")
+        tap(identifier)
+        expectValue(weight, "55.625")
+        expectValue(app.textFields["Reps"].firstMatch, "11")
+        app.terminate()
+    }
+
     func testDeleteWorkoutIsInEditAndNotOnTheReadScreen() {
         launch()
-        app.tabBars.buttons["History"].tap()
+        selectTab("History")
         tap("Log")
         tap("history.workout.")
         expect("history.edit")
@@ -817,7 +1984,7 @@ final class CoreFlowTests: XCTestCase {
 
     func testHistoryCalendarSwipesBetweenMonthsAndTheTitleReturns() throws {
         launch()
-        app.tabBars.buttons["History"].tap()
+        selectTab("History")
         // The view is kept between launches, so an earlier run may have left the log showing.
         app.buttons["Calendar"].firstMatch.tap()
         let month = expect("history.month")
@@ -876,7 +2043,7 @@ final class CoreFlowTests: XCTestCase {
         tap("train.day.")
         // The day opens on its first exercise: a warm-up, then four working sets. Each set is named by its badge.
         let warmup = expect("Warm-up, set W1, change set type")
-        warmup.press(forDuration: 0.8, thenDragTo: expect("Working, set 2, change set type"))
+        reorder(warmup, to: expect("Working, set 2, change set type"))
         // The warm-up is no longer first, and a working set is.
         XCTAssertLessThan(expect("Working, set 1, change set type").frame.minY, expect("Warm-up, set W1, change set type").frame.minY)
     }
@@ -887,10 +2054,19 @@ final class CoreFlowTests: XCTestCase {
         // Log the first working set so it can be told from the others, then drag its number onto the third.
         tap("Complete working set 1")
         expect("Undo working set 1")
-        expect("Working, set 1, change set type").press(forDuration: 0.8, thenDragTo: expect("Working, set 3, change set type"))
+        reorder(expect("Working, set 1, change set type"), to: expect("Working, set 3, change set type"))
         // The logged set is now the third working set, and the first is one still to do.
         expect("Undo working set 3")
         expect("Complete working set 1")
+    }
+
+    private func reorder(_ source: XCUIElement, to target: XCUIElement) {
+        // On a small phone XCTest can scroll the source away while finding the destination.
+        if !target.isHittable || target.frame.maxY > app.frame.height - 80 {
+            moveRowsUp()
+        }
+        XCTAssertTrue(source.isHittable && target.isHittable)
+        source.press(forDuration: 0.8, thenDragTo: target)
     }
 
     func testGestureHintsRetireWhenTheGestureIsUsedOrClosed() {
@@ -916,13 +2092,76 @@ final class CoreFlowTests: XCTestCase {
         expect("hint.badge")
     }
 
+    /// Lock and wake. A simulator without a lock button exposes the same Live Activity in Notification Center.
+    private func showLockScreen() {
+        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+        XCUIDevice.shared.press(.home)
+        #if targetEnvironment(simulator)
+        if app.state == .runningForeground {
+            let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0))
+            top.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.85)))
+        }
+        #endif
+    }
+
+    private func allowTestActivity(on board: XCUIApplication) {
+        #if targetEnvironment(simulator)
+        if board.staticTexts["Allow Live Activities from Setform?"].exists {
+            board.buttons["Allow"].firstMatch.tap()
+        } else if board.staticTexts["Do you want to continue to allow Live Activities from Setform?"].exists {
+            board.buttons["Always Allow"].firstMatch.tap()
+        }
+        #endif
+    }
+
+    func testLockScreenEnterWeightLogsOnceAndAStaleLinkKeepsTheCorrectionOpen() throws {
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        launch()
+        startWorkout(collapsed: false)
+        let weight = setCell("weight")
+        let parts = weight.identifier.split(separator: ".")
+        XCTAssertEqual(parts.count, 4)
+        let url = try XCTUnwrap(URL(string: "setform://workout/weight?exercise=\(parts[1])&set=\(parts[2])"))
+        weight.tap()
+        expect("number.value")
+        app.buttons["Clear"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(weight, holds: "not set")
+        tap("Minimize workout")
+        expect("workout.resume")
+        showLockScreen()
+        let prompt = board.descendants(matching: .any).matching(NSPredicate(format: "label == 'Enter Weight'")).firstMatch
+        XCTAssertTrue(prompt.waitForExistence(timeout: 20))
+        allowTestActivity(on: board)
+        prompt.tap()
+        expectValue(expect("number.value"), "not set")
+        XCTAssertFalse(app.buttons["Done"].firstMatch.isEnabled)
+        app.buttons["1"].firstMatch.tap()
+        app.buttons["5"].firstMatch.doubleTap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("1 of 19")
+        expectLabel(weight, holds: "155")
+
+        // A delayed copy of the link must not close the next keypad.
+        setCell("reps").tap()
+        let number = expect("number.value")
+        app.buttons["1"].firstMatch.doubleTap()
+        expectValue(number, "11")
+        XCUIDevice.shared.system.open(url)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        app.buttons["Backspace"].firstMatch.tap()
+        app.buttons["2"].firstMatch.tap()
+        expectValue(number, "12")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(setCell("reps"), holds: "12")
+        expect("1 of 19")
+    }
+
     func testRestShowsOnTheLockScreenAndClearsWhenTheWorkoutEnds() {
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        /// Locks the phone and wakes it, leaving the Lock Screen showing.
-        func showLockScreen() {
-            XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
-            XCUIDevice.shared.press(.home)
-        }
         launch()
         startWorkout()
         tap("Expand Bench press")
@@ -960,18 +2199,17 @@ final class CoreFlowTests: XCTestCase {
         tap("Expand Bench press")
         tap(".complete")
         expect("rest.skip")
-        XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
-        XCUIDevice.shared.press(.home)
+        // SpringBoard can take the entire one-minute warm-up rest to go idle.
+        // Keep the same set and extend its rest before testing the Lock Screen actions.
+        let rest = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Rest, ")).firstMatch
+        XCTAssertTrue(rest.waitForExistence(timeout: 5))
+        drag(rest, by: 120)
+        showLockScreen()
 
         // The Lock Screen redraws at the system's pace, slowly on a busy Mac, so these waits are long.
         // During the rest: − and + by the rest step, and Skip.
         XCTAssertTrue(button("Add ").waitForExistence(timeout: 20), "Expected the rest buttons on the Lock Screen")
-        #if targetEnvironment(simulator)
-        // A clean test simulator asks about this app on the first Live Activity.
-        if board.staticTexts["Allow Live Activities from Setform?"].exists {
-            board.buttons["Allow"].firstMatch.tap()
-        }
-        #endif
+        allowTestActivity(on: board)
         XCTAssertTrue(button("Subtract ").exists)
         button("Add ").tap()
         button("Skip rest").tap()
@@ -991,7 +2229,7 @@ final class CoreFlowTests: XCTestCase {
 
     func testProgressComparesSeveralLiftsAndRemembersIt() {
         func openExercises() {
-            app.tabBars.buttons["Progress"].tap()
+            selectTab("Progress")
             app.buttons["Exercises"].firstMatch.tap()
         }
         let lifts = app.buttons["progress.lifts"]
@@ -1033,7 +2271,7 @@ final class CoreFlowTests: XCTestCase {
 
     func testProgressHasOneRangeMenuAndTheLatestFigureCyclesTheMeasure() throws {
         launch()
-        app.tabBars.buttons["Progress"].tap()
+        selectTab("Progress")
         app.buttons["Exercises"].firstMatch.tap()
         // Compare is kept between launches, so an earlier run may have left it on.
         let lifts = app.buttons["progress.lifts"]
@@ -1066,7 +2304,7 @@ final class CoreFlowTests: XCTestCase {
 
     func testTheBodyWeightFigureOpensTodaysWeighIn() {
         launch()
-        app.tabBars.buttons["Progress"].tap()
+        selectTab("Progress")
         app.buttons["Body"].firstMatch.tap()
         // The showcase has a weigh-in today, so the weight opens that one rather than a new one.
         XCTAssertFalse(element("bodyweight.log").exists, "Log Body Weight shows only before the first weigh-in")
@@ -1074,32 +2312,58 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Delete Weigh-in"].waitForExistence(timeout: 5), "Expected today's weigh-in open for editing")
     }
 
-    func testASetTypeBuiltFromItsRulesAddsItsSetsInOneTap() {
+    private func openNewSetType() {
         launch()
-        app.tabBars.buttons["Settings"].tap()
+        selectTab("Settings")
         tap("settings.settypes")
         tap("settypes.new")
-        // A cluster from scratch: 15 reps to failure, then 4 more of 5 reps.
         let name = app.textFields["Back-off"]
         name.tap(); name.typeText("Cluster")
-        let reps = app.textFields["As planned"]
+    }
+
+    func testCustomSetRepFieldKeepsTheFullCountForValidation() {
+        openNewSetType()
+        let reps = app.textFields["Reps"].firstMatch, save = app.buttons["editor.save"].firstMatch
+        func enter(_ digits: String, valid: Bool) {
+            reps.tap()
+            reps.typeText(digits)
+            expectValue(reps, digits)
+            // The cover display replaces the sheet toolbar with the keyboard's Done button.
+            app.toolbars.buttons["Done"].firstMatch.tap()
+            expectValue(reps, digits)
+            XCTAssertTrue(save.waitForExistence(timeout: 5))
+            XCTAssertEqual(save.isEnabled, valid)
+        }
+        enter("0", valid: false)
+        enter("10000", valid: true)
+        enter("100001", valid: false)
+        enter("10000", valid: true)
+    }
+
+    func testASetTypeBuiltFromItsRulesAddsItsSetsInOneTap() {
+        openNewSetType()
+        // A cluster from scratch: 15 reps to failure, then 4 more of 5 reps.
+        let reps = app.textFields["Reps"].firstMatch
         reps.tap(); reps.typeText("15")
+        app.toolbars.buttons["Done"].firstMatch.tap()
         let failure = app.switches["settype.failure"]
-        failure.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        tapSwitch(failure)
         let more = app.steppers["settype.more"].buttons.element(boundBy: 1)
         for _ in 0..<4 { more.tap() }
-        let each = app.textFields["Same as the first"]
+        let each = app.textFields["Reps each"].firstMatch
         each.tap(); each.typeText("5")
+        expectValue(each, "5")
+        app.toolbars.buttons["Done"].firstMatch.tap()
         tap("editor.save")
         expect("Cluster")
 
         // Set Types no longer assigns the quick-add buttons; a button is changed by holding it.
         XCTAssertFalse(element("First button").exists)
-        app.tabBars.buttons["Train"].tap()
+        selectTab("Train")
         startWorkout()
         tap("Expand Bench press")
         // The Mac running these can be slow; the card's buttons appear once it has opened.
-        let quickAdd = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH %@", ".addDrop")).firstMatch
+        let quickAdd = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH %@", ".quickAdd.1")).firstMatch
         XCTAssertTrue(quickAdd.waitForExistence(timeout: 15))
         quickAdd.press(forDuration: 1)
         // Its menu lists the set types to change it to. Working is not one: Add Set adds a working set.
@@ -1150,17 +2414,17 @@ final class CoreFlowTests: XCTestCase {
     }
 
     func testProgramsBuiltTwiceFromImportedHistoryKeepTheirOwnDays() {
-        let directory = NSTemporaryDirectory() + "setform-uitest-" + UUID().uuidString
+        let directory = temporaryRoot().path
         func importLog(_ rows: [String]) {
             let csv = (["Date,Workout Name,Exercise Name,Weight,Reps"] + rows).joined(separator: "\n")
             launch(["--data-directory", directory], environment: ["SETFORM_IMPORT_CSV": csv])
             tap("csv.previewExternal")
-            // The switch can miss a tap made while the sheet is still settling; the button's title shows whether it took.
-            let build = expect("Build program from latest workouts")
-            for _ in 0..<3 where !element("Add History and Program").waitForExistence(timeout: 2) {
-                build.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            }
-            expect("Add History and Program")
+            // One tap should enable the program and leave the confirmation
+            // in reach even when the workout preview spans several screens.
+            let build = expect("csv.buildProgram")
+            XCTAssertTrue(build.isHittable)
+            tapSwitch(build)
+            XCTAssertTrue(expect("Add History and Program").isHittable)
             tap("csv.addHistory")
             expect("Programs, Imported program")
         }
@@ -1174,7 +2438,8 @@ final class CoreFlowTests: XCTestCase {
         }
         importLog(["2026-10-18,Push,Bench Press (Barbell),40,8"])
         // A later export holds the old workout and a new one; its program gets its own days.
-        importLog(["2026-10-18,Push,Bench Press (Barbell),40,8", "2026-10-25,Push,Bench Press (Barbell),45,8"])
+        let earlier = (10...29).map { "2026-09-\($0),Push,Bench Press (Barbell),35,8" }
+        importLog(earlier + ["2026-10-18,Push,Bench Press (Barbell),40,8", "2026-10-25,Push,Bench Press (Barbell),45,8"])
         // A new library is in the region's unit, and the weights it imports are too, so only the number is checked.
         let newer = benchWeight(in: "Imported program (2)")
         XCTAssertTrue(newer.hasPrefix("Working sets, 45 "), newer)
@@ -1183,11 +2448,128 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertTrue(older.hasPrefix("Working sets, 40 "), older)
     }
 
+    private func startWithNewLift() {
+        tap("train.empty")
+        tap("Add Exercise")
+        tap("exercise.search")
+        app.typeText("Rack squat")
+        tap("Create \"Rack squat\"")
+        expect("editor.save").doubleTap()
+        tap("exercise.addSelected")
+        expect("Collapse Rack squat")
+        expect("0 of 3")
+    }
+
+    func testFirstEmptyWorkoutLogsANewLiftFromRepsAndKeepsItsWeight() {
+        let directory = temporaryRoot().path
+        let arguments = ["--data-directory", directory, "-AppleLocale", "en_US"]
+        launch(arguments)
+        startWithNewLift()
+        // No plan or history supplies a weight. Confirming the count must wait for it.
+        tap("Working set 1, Reps")
+        expect("number.value")
+        app.buttons["1"].firstMatch.doubleTap()
+        app.buttons["Done"].firstMatch.tap()
+        expectValue(expect("number.value"), "not set")
+        app.buttons["2"].firstMatch.doubleTap()
+        app.buttons["5"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("1 of 3")
+        backgroundAndTerminate()
+        launch(arguments)
+        tap("workout.resume")
+        expect("Undo working set 1")
+        expect("Working set 1, Reps, 11")
+        expect("Working set 1, Weight, 225")
+        expect("Working set 2, Weight, 225")
+        expect("Complete working set 2")
+        expect("1 of 3")
+        app.terminate()
+    }
+
+    func testFinishPreviewsAndSavesTheOnlyTimedRun() throws {
+        let directory = temporaryRoot().path
+        launch(["--data-directory", directory, "-AppleLocale", "en_US"])
+        app.swipeUp()
+        tap("train.day.")
+        startWorkout()
+        tap("Expand Run")
+        tap(".timerStart")
+        expect(".timerLog")
+        tap("workout.finish")
+        expect("Set time")
+        XCTAssertTrue(expect("workout.save").isEnabled)
+        app.buttons["Cancel"].firstMatch.tap()
+        expect("0 of 9")
+        // The preview did not stop the timer. Pause it, then save the held time.
+        expect(".timerLog")
+        tap(".timerStart")
+        tap("workout.finish")
+        tap("workout.save")
+        let set = try onlySavedSet(in: directory)
+        // The recorded time, not the 20-minute target.
+        let seconds = try XCTUnwrap(set["seconds"] as? Double)
+        XCTAssertGreaterThan(seconds, 0)
+        XCTAssertLessThan(seconds, 1200)
+    }
+
+    func testFinishCanFillTheMissingWeightOfATimedLift() throws {
+        let directory = temporaryRoot().path
+        launch(["--data-directory", directory, "-AppleLocale", "en_US"])
+        startWithNewLift()
+        tap("Working, set 1, change set type")
+        tap("Set Details")
+        let time = app.buttons["plan.seconds"].firstMatch
+        for _ in 0..<3 where !time.exists || !time.isHittable { moveRowsUp() }
+        tap("plan.seconds")
+        expect("number.value")
+        app.buttons["3"].firstMatch.tap()
+        app.buttons["0"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        app.buttons["Done"].firstMatch.tap()
+        tap(".timerStart")
+        expect(".timerLog")
+        tap("workout.finish")
+        XCTAssertFalse(expect("workout.save").isEnabled)
+        tap("finish.weight.")
+        expect("number.value")
+        app.buttons["5"].firstMatch.doubleTap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        // Check and correct the load right here, without leaving Finish.
+        tap("finish.weight.")
+        expectValue(expect("number.value"), "55")
+        app.buttons["5"].firstMatch.doubleTap()
+        app.buttons["Decimal point"].firstMatch.tap()
+        app.buttons["5"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        XCTAssertTrue(expect("workout.save").isEnabled)
+        tap("workout.save")
+        let set = try onlySavedSet(in: directory)
+        XCTAssertGreaterThan(try XCTUnwrap(set["seconds"] as? Double), 0)
+        XCTAssertEqual(try XCTUnwrap(set["weight"] as? Double), 55.5 * 0.45359237, accuracy: 0.001)
+    }
+
+    private func onlySavedSet(in directory: String) throws -> [String: Any] {
+        expect("history.edit")
+        backgroundAndTerminate()
+        let url = URL(fileURLWithPath: directory).appendingPathComponent("training.json")
+        let library = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let workouts = try XCTUnwrap(library["sessions"] as? [[String: Any]])
+        XCTAssertEqual(workouts.count, 1)
+        let items = try XCTUnwrap(workouts.first?["exercises"] as? [[String: Any]])
+        let sets = try items.flatMap { try XCTUnwrap($0["sets"] as? [[String: Any]]) }.filter { $0["completedAt"] != nil }
+        XCTAssertEqual(sets.count, 1)
+        return try XCTUnwrap(sets.first)
+    }
+
     func testLoggedSetSurvivesTheAppBeingKilled() {
-        let directory = NSTemporaryDirectory() + "setform-uitest-" + UUID().uuidString
+        let directory = temporaryRoot().path
         launch(["--data-directory", directory])
         startWorkout(collapsed: false)
-        // The first warm-up slides sideways to demonstrate swipes on a fresh install.
         tap("Complete working set 1")
         expect("1 of 11")
         // Killed with no chance to tidy up: the set must already be on disk.
@@ -1196,6 +2578,68 @@ final class CoreFlowTests: XCTestCase {
         tap("workout.resume")
         expect("1 of 11")
         expect("Undo working set 1")
+        app.terminate()
+    }
+
+    func testSwitchingAppsMidEntryKeepsTheOpenDecimalAndNextRepDigit() {
+        launch(["--showcase", "-AppleLocale", "en_US"])
+        startWorkout(collapsed: false)
+        setCell("weight").tap()
+        let display = expect("number.value")
+        app.buttons["1"].firstMatch.tap()
+        app.buttons["5"].firstMatch.doubleTap()
+        app.buttons["Decimal point"].firstMatch.tap()
+        expectValue(display, "155.")
+        background()
+        app.activate()
+        expectValue(display, "155.")
+        for key in ["6", "2", "5"] { app.buttons[key].firstMatch.tap() }
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(setCell("weight"), holds: "155.625")
+        setCell("reps").tap()
+        expect("number.value")
+        app.buttons["1"].firstMatch.tap()
+        expectValue(display, "1")
+        background()
+        app.activate()
+        expectValue(display, "1")
+        app.buttons["2"].firstMatch.tap()
+        expectValue(display, "12")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("1 of 19")
+        expectLabel(setCell("weight"), holds: "155.625")
+        expectLabel(setCell("reps"), holds: "12")
+    }
+
+    func testCorrectedWeightAndRepsSurviveBackgroundAndRelaunch() {
+        let directory = temporaryRoot().path
+        let arguments = ["--data-directory", directory, "-AppleLocale", "en_US"]
+        launch(arguments)
+        startWorkout(collapsed: false)
+        tap("Complete working set 1")
+        expect("1 of 11")
+        tap("Working set 1, Weight")
+        expect("number.value")
+        app.buttons["1"].firstMatch.doubleTap()
+        app.buttons["5"].firstMatch.tap()
+        app.buttons["Decimal point"].firstMatch.tap()
+        app.buttons["5"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        tap("Working set 1, Reps")
+        expect("number.value")
+        app.buttons["1"].firstMatch.doubleTap()
+        app.buttons["Done"].firstMatch.tap()
+        backgroundAndTerminate()
+        launch(arguments)
+        tap("workout.resume")
+        expect("1 of 11")
+        expect("Undo working set 1")
+        expect("Working set 1, Weight, 115.5")
+        expect("Working set 1, Reps, 11")
+        app.terminate()
     }
 
     /// Moves the saved workout in a data directory back in time, as if the phone had been put down that long ago.
@@ -1216,15 +2660,13 @@ final class CoreFlowTests: XCTestCase {
     }
 
     func testWorkoutLeftRunningAsksAndLeavesTheIdleHoursOut() throws {
-        let directory = NSTemporaryDirectory() + "setform-uitest-" + UUID().uuidString
+        let directory = temporaryRoot().path
         func leaveRunning() throws {
             startWorkout(collapsed: false)
             tap(".complete")
             expect("1 of ")
             // Leaving the app finishes its save before the file is changed underneath it.
-            XCUIDevice.shared.press(.home)
-            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
-            app.terminate()
+            backgroundAndTerminate()
             try age(workoutIn: directory, by: 6 * 3600)
             launch(["--data-directory", directory])
             expect("is still running")
@@ -1243,12 +2685,11 @@ final class CoreFlowTests: XCTestCase {
         app.typeText(" - Modified")
         tap("workout.save")
         expect("Upper - Modified")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        expect("train.start")
-        app.tabBars.buttons["History"].tap()
+        leaveSavedWorkout()
+        selectTab("History")
         tap("Log")
         expect("Upper - Modified")
-        app.tabBars.buttons["Train"].tap()
+        selectTab("Train")
 
         // Finishing from the question saves the workout without opening it.
         try leaveRunning()

@@ -27,17 +27,26 @@ struct CSVExportModifier: ViewModifier {
     }
 }
 
-private struct CSVPreview: Identifiable {
+struct CSVPreview: Identifiable, Sendable {
     var id = UUID()
     var routines: RoutineBundle?
     var history: HistoryBundle?
-    var external: Data?
+    var external: (bytes: Data, headers: [String])?
+    init(url: URL) throws {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 25_000_000 else {
+            throw TrainingError.invalid("CSV files must be under 25 MB.")
+        }
+        try self.init(bytes: Data(contentsOf: url), json: url.pathExtension.lowercased() == "json")
+    }
+
     /// Reads a day or program CSV, a logged-set CSV, or another app's export (CSV or JSON).
     init(bytes: Data, json: Bool = false) throws {
         switch try CSVImport.read(json ? try ExternalHistoryJSON.csv(bytes) : bytes) {
         case .routines(let bundle): routines = bundle
         case .history(let bundle): history = bundle
-        case .external(let bytes): external = bytes
+        case .external(let bytes): external = (bytes, try ExternalHistoryCSV.mappingHeaders(bytes))
         }
     }
 }
@@ -56,29 +65,30 @@ struct CSVImportModifier: ViewModifier {
         .fileImporter(isPresented: $isPresented, allowedContentTypes: [.commaSeparatedText, .plainText, .json], allowsMultipleSelection: false) { result in
             do {
                 guard let url = try result.get().first else { return }
-                let access = url.startAccessingSecurityScopedResource()
-                defer { if access { url.stopAccessingSecurityScopedResource() } }
-                guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 25_000_000 else { throw TrainingError.invalid("CSV files must be under 25 MB.") }
-                read(try Data(contentsOf: url), json: url.pathExtension.lowercased() == "json")
+                read { try CSVPreview(url: url) }
             } catch { store.error = "Import failed. \(error.localizedDescription)" }
         }
         .task {
             guard opensLaunchFile, let text = ProcessInfo.processInfo.environment["SETFORM_IMPORT_CSV"] else { return }
-            read(Data(text.utf8))
+            read { try CSVPreview(bytes: Data(text.utf8)) }
         }
         .sheet(item: $preview) { item in
             Group {
-                if let bytes = item.external { ExternalImportSetup(bytes: bytes) }
+                if let file = item.external {
+                    ExternalImportSetup(bytes: file.bytes, headers: file.headers, unit: store.data.settings.unit)
+                }
                 else { CSVImportPreview(routines: item.routines, history: item.history) }
             }.environmentObject(store).sheetSize()
         }
         }
     }
-    /// Years of history take seconds to read, so the file is read off the main thread.
-    private func read(_ bytes: Data, json: Bool = false) {
+    /// File providers may need to download the export. Keep both the file
+    /// access and decoding off the main thread.
+    private func read(_ load: @escaping @Sendable () throws -> CSVPreview) {
+        guard !reading else { return }
         reading = true
         Task {
-            do { preview = try await Task.detached(priority: .userInitiated) { try CSVPreview(bytes: bytes, json: json) }.value }
+            do { preview = try await Task.detached(priority: .userInitiated, operation: load).value }
             catch { store.error = "Import failed. \(error.localizedDescription)" }
             reading = false
         }
@@ -102,6 +112,12 @@ struct CSVImportPreview: View {
                         LabeledContent("Days", value: "\(bundle.dayCount)")
                         LabeledContent("Sets", value: "\(bundle.setCount)")
                     }
+                    Section {
+                        Button(bundle.content.programs.isEmpty ? "Add to Saved Days" : "Add to Programs") { add(bundle, load: false) }.accessibilityIdentifier("csv.add")
+                        if !bundle.content.programs.isEmpty {
+                            Button("Add and Make Current Program") { add(bundle, load: true) }.accessibilityIdentifier("csv.addAndLoad")
+                        }
+                    }
                     ForEach(bundle.content.programs) { program in
                         Section(program.name) {
                             ForEach(program.dayIDs, id: \.self) { id in if let day = bundle.content.routine(id) { dayPreview(day, in: bundle.content) } }
@@ -110,12 +126,6 @@ struct CSVImportPreview: View {
                     if !bundle.content.dayTemplates.isEmpty {
                         Section("Saved Days") { ForEach(bundle.content.dayTemplates) { day in dayPreview(day, in: bundle.content) } }
                     }
-                    Section {
-                        Button(bundle.content.programs.isEmpty ? "Add to Saved Days" : "Add to Programs") { add(bundle, load: false) }.accessibilityIdentifier("csv.add")
-                        if !bundle.content.programs.isEmpty {
-                            Button("Add and Make Current Program") { add(bundle, load: true) }.accessibilityIdentifier("csv.addAndLoad")
-                        }
-                    }
                 }
                 if let bundle = history {
                     let count = store.data.newSessions(in: bundle).count
@@ -123,6 +133,16 @@ struct CSVImportPreview: View {
                         LabeledContent("Workouts to add", value: "\(count)")
                         if count != bundle.content.sessions.count { LabeledContent("Already imported", value: "\(bundle.content.sessions.count - count)") }
                         ForEach(bundle.warnings, id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
+                    }
+                    // Keep the controls together, above a potentially years-long preview.
+                    Section {
+                        Toggle("Build program from latest workouts", isOn: $createProgram)
+                            .accessibilityIdentifier("csv.buildProgram")
+                        if createProgram { TextField("Program name", text: $programName) }
+                        Button(createProgram ? "Add History and Program" : "Add to History") {
+                            add(bundle, program: createProgram ? programName : nil)
+                        }.disabled(count == 0 || createProgram && programName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityIdentifier("csv.addHistory")
                     }
                     Section {
                         ForEach(bundle.content.sessions) { session in
@@ -137,21 +157,14 @@ struct CSVImportPreview: View {
                             } label: { LabeledContent(bundle.content.title(for: session), value: session.startedAt.formatted(date: .abbreviated, time: .shortened)) }
                         }
                     }
-                    Section {
-                        Toggle("Build program from latest workouts", isOn: $createProgram)
-                        if createProgram { TextField("Program name", text: $programName) }
-                    }
-                    Button(createProgram ? "Add History and Program" : "Add to History") {
-                        var added = 0
-                        if store.perform({ data in
-                            added = try data.importHistory(bundle)
-                            if createProgram { try data.createProgramFromHistory(bundle, name: programName) }
-                        }) { dismiss(); store.announce("Added \(counted(added, "workout"))\(createProgram ? " and \(programName)" : "")") }
-                    }.disabled(count == 0 || createProgram && programName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier("csv.addHistory")
                 }
             }.formStyle(.grouped).navigationTitle("Import CSV").inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { if let onBack { Button("Back", action: onBack) } else { Button("Cancel") { dismiss() } } } }
         }
+        .disabled(store.pendingSave != nil)
+        .interactiveDismissDisabled(store.pendingSave == .importCSV)
+        .overlay { if store.pendingSave == .importCSV { SwiftUI.ProgressView().controlSize(.large) } }
+        .storeErrorAlert()
     }
     func dayPreview(_ day: Routine, in data: TrainingData) -> some View {
         DisclosureGroup {
@@ -163,11 +176,30 @@ struct CSVImportPreview: View {
             }
         } label: { HStack { Text(day.name); Spacer(); Text(counted(day.slots.count, "exercise")).foregroundStyle(.secondary) } }
     }
-    func add(_ bundle: RoutineBundle, load: Bool) {
-        guard store.perform({ _ = try $0.importRoutines(bundle, loadFirst: load) }) else { return }
-        dismiss()
-        let programs = bundle.content.programs
-        let what = programs.count == 1 ? programs[0].name : programs.isEmpty ? counted(bundle.dayCount, "saved day") : counted(programs.count, "program")
-        store.announce("Added \(what)")
+    private func add(_ bundle: RoutineBundle, load: Bool) {
+        save { data in
+            let ids = try data.importRoutines(bundle, loadFirst: load)
+            if ids.count == 1, let name = data.program(ids[0])?.name { return name }
+            return ids.isEmpty ? counted(bundle.dayCount, "saved day") : counted(ids.count, "program")
+        }
+    }
+    private func add(_ bundle: HistoryBundle, program: String?) {
+        save { data in
+            let added = try data.importHistory(bundle)
+            guard added > 0 else { return nil }
+            var what = counted(added, "workout")
+            if let program {
+                try data.createProgramFromHistory(bundle, name: program)
+                if let name = data.activeProgram?.name { what += " and \(name)" }
+            }
+            return what
+        }
+    }
+    private func save(_ change: @escaping @Sendable (inout TrainingData) throws -> String?) {
+        Task {
+            guard let added = await store.saveAndPublish(.importCSV, change) else { return }
+            dismiss()
+            store.announce("Added \(added)")
+        }
     }
 }

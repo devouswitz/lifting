@@ -2,6 +2,31 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Prelaunch workout and touch checks (December 12, 2026)
+
+Local changes on `claude/gestures` after `6ccbb30`. The shipping minimum stays iOS 18. No archive was uploaded.
+
+**Launch blocker.** The [Privacy Policy](https://devouswitz.github.io/lifting-log/privacy.html) linked from Settings and the planned [Support](https://devouswitz.github.io/lifting-log/support.html), [Home](https://devouswitz.github.io/lifting-log/) and [Health Data](https://devouswitz.github.io/lifting-log/health-data.html) pages all returned HTTP 404. The drafts still need the developer name, support email, effective date and year. Verify the published pages before submission.
+
+- Across simulator runs and targeted rechecks on iOS 27.0 and 27.1, all 93 UI scenarios passed on each of the iPhone SE (3rd generation), iPhone 17e, iPad mini (A17 Pro) and iPhone Duo cover display. Rechecks covered Undo after renaming a muscle, an exercise header behind the toolbar, and separate Done actions for the keypad and an expired rest.
+- On the iPhone 17e, 92 of 93 UI tests passed together. SpringBoard took the rest of the warm-up minute to become idle, so the Lock Screen test missed the Add button. With a longer rest in the test, Add, Skip and Complete Set passed three consecutive times. The workout default is unchanged.
+- Checked rapid repeated digits and corrections, plate and bar changes, decimal commas, assisted loads, reps before weight, range bounds, automatic and manual checks, swipes, drags and holds. Rotating an iPad with a trailing decimal kept the partial weight. Large text tests reached the bottom keys while the value stayed visible.
+- Verified the workout pull gesture against the toolbar after rotation. The iPad portrait pull target had been 32 points low. The corrected target stays aligned with Finish and leaves both buttons reachable when the window controls shift the chevron. A list pull and short or diagonal title drags kept the workout open.
+- Checked undo and relaunch with manually cleared, typed and suggested counts, interrupted rests, timed intervals, missed MYO sets, and edits to logged weights. The finish sheet and history agreed on the only timed set and the corrected load.
+- All 408 core tests passed on the iOS simulator, with SwiftPM and via `./scripts/check.sh`. They also passed in 12 time zones, under Address Sanitizer and under Thread Sanitizer. SwiftPM passed 17 app tests for entry, records, timers, backups, restores and save failures. A separate run exercised 1,480 sets, including 373 prompts for missing weights and duplicate confirmations.
+- Checked 20,160 sequences of built-in and custom reductions, plus 53,760 sequences of corrections. Repeated adds, editing the plan, saving it and reopening it agreed for both units, with and without barbell plate rounding.
+- Forced failed writes at Finish, Discard and Delete. The original workout stayed open or in history and a retry succeeded. Tested 26 saves with 425 concurrent corrections and 52 competing Finish or Discard requests. Each workout was stored once with the latest corrections.
+- Tested 29,736 signed and fractional loads across 1,062 installed locale formats. This caught direction marks on both sides of the minus sign. Displayed digits and signs now round-trip through the keypad and native field parser. Compared 360 live, reviewed and saved totals across both units.
+- `./scripts/check.sh --stress 100000 668500` passed 100,000 disposable workouts with 100 mixed steps each. All 736,370 logged sets kept their IDs, weights, reps, RPE, duration and distance through backup, local sync and CSV round trips. Replay an individual case with `./scripts/check.sh --stress 1 <seed>`.
+- All 21 build 42 library fixtures reopened in both versions with byte-identical backups. A 2,400-workout library with 31,791 sets passed validation and reload. Three local replicas converged across 1,200 independent workouts.
+- In Files on the iPhone SE simulator, cancelling a restore left no replacement copy. Confirming it kept the previous library and reopened all 2,400 workouts. A malformed file left the original bytes unchanged. A separate import kept both assisted and added weights on relaunch and disabled re-import of the same workout.
+- Exported and imported the 2,375 workouts with logged sets in the large library. All 31,316 logged sets kept the same id, weight, reps, RPE, time and distance after reopening. Re-import found no new workouts.
+- Checked 34,560 imported plan weights in both units on cables and barbells. Warm-ups and drops keep their exact logged weight when converting to a percentage would round it away. Changing the exercise type or pinned note kept earlier workouts intact.
+- Imported 48,000 sets from nested JSON with repeated workout titles, then with unique titles. Both preserved the signed loads and rep counts, used the latest workout per track and added no duplicates on re-import. Oversized fields, sparse columns and excessive expansion stopped during conversion.
+- Checked 24 corrected workouts across three local stores sharing a folder, including restarts and a folder rename. A separate regression test switches folders mid-workout and checks the latest weight in the new backup and unchanged bytes in the old one.
+- Built the macOS release, the unsigned arm64 iOS release and the unsigned device test targets. Checked the app, framework and Live Activity identifiers, versions and minimum OS, both privacy manifests, Health descriptions, alternate icons and App Intent metadata. Distribution signing remains unverified.
+- Simulator accessibility checks cover hit regions, control descriptions and traits. Verify touch feel, haptics, VoiceOver, display contrast, Health, Watch, Live Activities and real folder sync on hardware. No iOS 18 through 26 runtime was installed.
+
 ## Release audit and fixes, build 42 for Spencer only (December 11, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`. Spencer called this the full release branch and asked for stress tests of bugs, code quality and features, the App Store paperwork, and a build for him alone.

@@ -670,6 +670,7 @@ private struct LiftChart: View {
         // The height is fixed, so past the largest standard text size the axis labels would run into each other.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: Self.height)
+        .id(ProgressChartID.lift(range: range, metric: series.metric, exercise: lift.id))
         .accessibilityLabel("\(lift.name), \(series.metric.title) by date")
     }
 
@@ -738,9 +739,10 @@ struct LiftSeries {
     func points(since: Date) -> [ProgressPoint] { points.filter { $0.date >= since } }
 }
 
-/// A measure's figure: estimates whole, weights to a tenth, volume grouped by thousands, reps whole.
+/// A measure's figure: estimates whole, weights as on the keypad, volume grouped by thousands, reps whole.
 private func measureFigure(_ value: Double, metric: Metric) -> String {
     switch metric {
+    case .weight: return weightNumber(value)
     case .estimatedMax: return number(value, decimals: 0)
     case .bodyWeightRatio: return number(value, decimals: 2)
     case .volume: return grouped(value)
@@ -959,7 +961,7 @@ struct ExerciseProgress: View {
         let rows: [(title: String, value: String, detail: String, sessionID: UUID)] = [
             bests.estimatedMax.map { ("Est. 1RM", measureText(unit.display($0.value), metric: .estimatedMax, unit: unit), setDetail($0, lift), $0.sessionID) },
             ratio.map { ("Body weight ratio", measureText($0.value, metric: .bodyWeightRatio, unit: unit), ratioDetail($0), $0.id) },
-            bests.weight.map { (lift.mode == .bodyweight ? "Added weight" : "Top weight", "\(number(unit.display($0.value))) \(unit.rawValue)", setDetail($0, lift), $0.sessionID) },
+            bests.weight.map { (lift.mode == .bodyweight ? "Added weight" : "Top weight", "\(weightNumber(unit.display($0.value))) \(unit.rawValue)", setDetail($0, lift), $0.sessionID) },
             bests.volume.map { ("Volume", "\(grouped(unit.display($0.value))) \(unit.rawValue)", "\($0.setCount) set\($0.setCount == 1 ? "" : "s") · \(shortDate($0.date))", $0.sessionID) },
             bests.reps.map { ("Most reps", "\(Int($0.value))", setDetail($0, lift), $0.sessionID) },
         ].compactMap { $0 }
@@ -1012,7 +1014,7 @@ struct ExerciseProgress: View {
             SectionTitle(title: "Rep records")
             VStack(spacing: 0) {
                 ForEach(records, id: \.reps) { record in
-                    recordRow(record.reps == 1 ? "1 rep" : "\(record.reps) reps", value: "\(number(unit.display(record.weight))) \(unit.rawValue)",
+                    recordRow(record.reps == 1 ? "1 rep" : "\(record.reps) reps", value: "\(weightNumber(unit.display(record.weight))) \(unit.rawValue)",
                               detail: shortDate(record.date), sessionID: record.sessionID)
                     if record.reps != records.last?.reps { Divider() }
                 }
@@ -1399,7 +1401,7 @@ private struct ProgressLineChart: View {
                         let origin = geometry[frame].origin
                         ZStack(alignment: .topLeading) {
                             ForEach(lineEnds(proxy), id: \.id) { end in
-                                Text(number(end.value, decimals: metric == .estimatedMax ? 0 : metric == .bodyWeightRatio ? 2 : 1)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize().contentTransition(.numericText())
+                                Text(metric == .weight ? weightNumber(end.value) : number(end.value, decimals: metric == .estimatedMax ? 0 : metric == .bodyWeightRatio ? 2 : 1)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize().contentTransition(.numericText())
                                     .offset(x: origin.x + end.x + 7, y: origin.y + end.y - 7)
                             }
                         }
@@ -1513,7 +1515,7 @@ private struct ProgressStatistics: View {
     /// Pace reads as m:ss, a faster change shown with a minus sign.
     private func format(_ value: Double, signed: Bool = false) -> String {
         guard metric == .pace else {
-            let decimals = metric == .distance ? 2 : 1
+            let decimals = metric == .weight ? NumericEntry.decimalPlaces(for: value) : metric == .distance ? 2 : 1
             return signed && value > 0 ? "+\(number(value, decimals: decimals))" : number(value, decimals: decimals)
         }
         let text = clockText(abs(value))
@@ -1602,10 +1604,11 @@ private struct ProgressStatistics: View {
         data.sessions = data.sessions(inProgram: programID)
         self.data = data
         var observed: [UUID: SessionExercise] = [:]
+        let modes = Dictionary(data.exercises.map { ($0.id, $0.mode) }, uniquingKeysWith: { first, _ in first })
         var sessions: [UUID: [Session]] = [:]
         for session in data.sessions {
             for id in Set(session.exercises.map(\.exerciseID)) { sessions[id, default: []].append(session) }
-            for item in session.exercises where item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
+            for item in session.exercises where modes[item.exerciseID] == item.mode && item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
                 observed[item.variantID] = item
             }
         }
@@ -1775,8 +1778,12 @@ private struct ProgressStatistics: View {
     func liftRecords(_ exerciseID: UUID) -> [LiftRecord] {
         if let cached = liftRecordCache[exerciseID] { return cached }
         let own = data(for: exerciseID)
-        let mode = own.exercise(exerciseID)?.mode ?? own.sessions.lazy.flatMap(\.exercises).first { $0.exerciseID == exerciseID }?.mode ?? .strength
-        let records = mode == .cardio ? [] : TrainingData.liftRecords(own.liftSessions(exerciseID: exerciseID), exerciseID: exerciseID, mode: mode)
+        // History still shows a record earned before the exercise changed
+        // type. Judge bar weights and bodyweight loads separately.
+        let modes = Set(own.sessions.lazy.flatMap(\.exercises).filter { $0.exerciseID == exerciseID && $0.mode != .cardio }.map(\.mode))
+        let records = modes.flatMap { mode in
+            TrainingData.liftRecords(own.liftSessions(exerciseID: exerciseID, mode: mode), exerciseID: exerciseID, mode: mode)
+        }.sorted { $0.date < $1.date }
         liftRecordCache[exerciseID] = records
         return records
     }
@@ -1851,7 +1858,8 @@ private func progressUnit(_ metric: Metric, weightUnit: WeightUnit) -> String {
 }
 
 private func progressValue(_ value: Double, metric: Metric, unit: WeightUnit) -> String {
-    metric == .pace ? "\(clockText(value)) /\(DistanceDisplay.unit.rawValue)"
+    if metric == .weight { return "\(weightNumber(value)) \(unit.rawValue)" }
+    return metric == .pace ? "\(clockText(value)) /\(DistanceDisplay.unit.rawValue)"
         : metric == .bodyWeightRatio ? "\(number(value, decimals: 2))×" : "\(number(value)) \(progressUnit(metric, weightUnit: unit))"
 }
 

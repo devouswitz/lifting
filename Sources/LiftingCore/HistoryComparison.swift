@@ -118,7 +118,7 @@ public extension Session {
         guard let source = last({ $0.plan.kind == .working }) ?? last({ $0.plan.kind != .warmup }) ?? sets.indices.last else { return nil }
         var set = sets[source]
         set.id = UUID(); set.plan.id = UUID(); set.sourceFields = nil
-        set.completedAt = nil; set.skipped = true; set.rpe = nil
+        set.completedAt = nil; set.skipped = true; set.rpe = nil; set.repSource = nil
         set.reps = set.plan.initialReps; set.seconds = set.plan.seconds; set.meters = set.plan.meters
         exercises[index].sets.insert(set, at: source + 1)
         return set.id

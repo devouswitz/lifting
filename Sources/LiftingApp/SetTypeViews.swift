@@ -40,10 +40,10 @@ enum QuickAdd: Hashable {
     }
     func color(_ palette: Palette) -> Color {
         switch self {
-        case .drop, .myo: return palette.technique
-        case .working: return palette.action
-        case .warmup: return palette.warmup
-        case .failure: return palette.failure
+        case .drop, .myo: return palette.textColor(.technique)
+        case .working: return palette.textColor(.action)
+        case .warmup: return palette.textColor(.warmup)
+        case .failure: return palette.textColor(.failure)
         case .custom(let id): return palette.color(for: SetPlan(customTypeID: id))
         }
     }
@@ -154,13 +154,8 @@ struct SetTypeEditor: View {
                             LabeledContent(lighter ? "Lighter by" : "Percent", value: "\(number(type.percent ?? (lighter ? 20 : 50)))%")
                         }.accessibilityIdentifier("settype.percent")
                     }
-                    LabeledContent("Reps") {
-                        TextField("As planned", text: count($type.reps))
-                            #if os(iOS)
-                            .keyboardType(.numberPad)
-                            #endif
-                            .multilineTextAlignment(.trailing)
-                    }.accessibilityIdentifier("settype.reps")
+                    NumberRow("Reps", value: count($type.reps), placeholder: "As planned", integer: true)
+                        .accessibilityIdentifier("settype.reps")
                     Toggle("To failure", isOn: toFailure).accessibilityIdentifier("settype.failure")
                     Picker("RPE", selection: $type.rpe) {
                         Text("None").tag(Double?.none)
@@ -172,19 +167,18 @@ struct SetTypeEditor: View {
                     Toggle("No rest before it", isOn: Binding(get: { type.noRestBefore == true }, set: { type.noRestBefore = $0 ? true : nil })).accessibilityIdentifier("settype.noRest")
                     // The rows under it come in or leave as the count passes zero; other steps change at once.
                     Stepper(value: Binding(get: { type.more ?? 0 }, set: { value in
-                        withAnimation(((type.more ?? 0) > 0) != (value > 0) ? .snappy(duration: 0.35) : nil) { type.more = value > 0 ? value : nil }
+                        withAnimation(((type.more ?? 0) > 0) != (value > 0) ? .snappy(duration: 0.35) : nil) {
+                            type.more = value > 0 ? value : nil
+                            // An invalid count must not block Save after its field disappears.
+                            if value == 0, let count = type.moreReps, !CustomSetType.repCounts.contains(count) { type.moreReps = nil }
+                        }
                     }), in: 0...20) {
                         LabeledContent("More sets after it", value: (type.more ?? 0) > 0 ? "\(type.more ?? 0)" : "None")
                     }.accessibilityIdentifier("settype.more")
                     if (type.more ?? 0) > 0 {
-                        LabeledContent("Reps each") {
-                            TextField("Same as the first", text: count($type.moreReps))
-                                #if os(iOS)
-                                .keyboardType(.numberPad)
-                                #endif
-                                .multilineTextAlignment(.trailing)
-                        }
-                        DurationRow("Rest between", seconds: $type.restBetween, placeholder: type.isDrop ? "None" : "Usual", presets: [0, 10, 15, 20, 30, 60])
+                        NumberRow("Reps each", value: count($type.moreReps), placeholder: "Same as the first", integer: true)
+                        DurationRow("Rest between", seconds: $type.restBetween, placeholder: type.isDrop ? "None" : "Usual",
+                                    presets: [0, 10, 15, 20, 30, 60], maximum: 3600)
                     }
                 } header: { Text("In a row") }
                 if !isNew {
@@ -220,11 +214,10 @@ struct SetTypeEditor: View {
             if type.counts { type.countsAs = on ? .failure : .working }
         })
     }
-    /// A whole number typed into a field; empty is none.
-    private func count(_ value: Binding<Int?>) -> Binding<String> {
-        Binding(get: { value.wrappedValue.map(String.init) ?? "" }, set: { text in
-            let digits = String(text.filter(\.isNumber).prefix(4))
-            value.wrappedValue = Int(digits).flatMap { $0 > 0 ? $0 : nil }
+    /// Keep the full entry for validation. Filtering individual characters can turn "1.5" into 15.
+    private func count(_ value: Binding<Int?>) -> Binding<Double?> {
+        Binding(get: { value.wrappedValue.map(Double.init) }, set: { input in
+            value.wrappedValue = input.flatMap(Int.init(exactly:))
         })
     }
 }

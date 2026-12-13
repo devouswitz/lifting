@@ -36,6 +36,7 @@ struct MuscleAnalyticsView: View {
     @State private var liftToOpen: UUID?
     /// The muscle whose area is being changed, from a swipe on its row.
     @State private var moving: MovingMuscle?
+    @State private var destination: MovingMuscle?
     /// The muscle being renamed, from the same swipe, and the name typed for it.
     @State private var renaming: String?
     @State private var newName = ""
@@ -67,12 +68,24 @@ struct MuscleAnalyticsView: View {
         }
         .onChange(of: since) { _, _ in selectedDate = nil }
         .onChange(of: savedSelection) { _, saved in if saved != chosen { chosen = saved } }
-        .sheet(item: $moving) { muscle in
-            MuscleMoveSheet(muscle: muscle, color: areaColor) { area in move(muscle.name, to: area) }
+        .sheet(item: $moving, onDismiss: {
+            // Start the row animation and present Undo outside the sheet's dismissal
+            // transaction. On a compact tab bar that transaction can hide the overlay.
+            guard let moveTo = destination else { return }
+            destination = nil
+            move(moveTo.name, to: moveTo.area)
+        }) { muscle in
+            MuscleMoveSheet(muscle: muscle, color: areaColor) { area in
+                destination = MovingMuscle(name: muscle.name, area: area)
+            }
         }
         .alert("Rename \(renaming ?? "")", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName).accessibilityIdentifier("muscles.rename.field")
-            Button("Rename") { if let muscle = renaming { rename(muscle, to: newName) } }.accessibilityIdentifier("muscles.rename.save")
+            Button("Rename") {
+                guard let muscle = renaming else { return }
+                // Let the alert start closing before publishing the row and its undo together.
+                Task { @MainActor [newName] in rename(muscle, to: newName) }
+            }.accessibilityIdentifier("muscles.rename.save")
             Button("Cancel", role: .cancel) {}
         }
         .sheet(item: $lifts, onDismiss: {
@@ -362,6 +375,7 @@ struct MuscleAnalyticsView: View {
         // The height is fixed, so past the largest standard text size the axis labels would run into each other.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: 200)
+        .id(ProgressChartID.muscles(days: days, volume: volume, secondary: secondary, selection: board.selection?.saved))
         .accessibilityLabel("\(volume ? "Volume" : "Sets") a week by \(monthly ? "month" : "week")\(board.selection.map { ", \($0.name)" } ?? "")")
         .accessibilityIdentifier("muscles.chart")
     }
@@ -398,22 +412,32 @@ struct MuscleAnalyticsView: View {
     private func move(_ muscle: String, to area: String) {
         let before = placement.area(of: muscle)
         guard area != before else { return }
-        withAnimation(.smooth(duration: 0.35)) { _ = store.perform { $0.moveMuscle(muscle, to: area) } }
-        Haptic.light.play()
-        store.offerUndo("Moved \(muscle) to \(area)", workout: false) { [store] in store.perform { $0.moveMuscle(muscle, to: before) } }
+        // Publish the change and its undo together as the sheet closes.
+        withAnimation(.smooth(duration: 0.35)) {
+            guard store.perform({ $0.moveMuscle(muscle, to: area) }) else { return }
+            store.offerUndo("Moved \(muscle) to \(area)", workout: false) { [weak store] in
+                store?.perform { $0.moveMuscle(muscle, to: before) }
+            }
+            Haptic.light.play()
+        }
     }
 
     /// Gives a muscle another name on every exercise that names it; a name already in use merges the two. The undo pill
     /// puts back the exercises, areas, and targets as they were.
     private func rename(_ muscle: String, to name: String) {
-        var result: MuscleRename?
-        withAnimation(.smooth(duration: 0.35)) { _ = store.perform { result = $0.renameMuscle(muscle, to: name) } }
-        guard let result else { return }
-        // A chart narrowed to the muscle stays on it under its new name.
-        if chosen == MuscleSelection.muscle(result.old).saved { chosen = MuscleSelection.muscle(result.new).saved; savedSelection = chosen }
-        Haptic.light.play()
-        store.offerUndo(result.merged ? "Merged \(result.old) into \(result.new)" : "Renamed \(result.old) to \(result.new)", workout: false) { [store] in
-            store.perform { $0.undoRename(result) }
+        withAnimation(.smooth(duration: 0.35)) {
+            var result: MuscleRename?
+            guard store.perform({ result = $0.renameMuscle(muscle, to: name) }), let result else { return }
+            // A chart narrowed to the muscle stays on it under its new name.
+            let old = MuscleSelection.muscle(result.old).saved, new = MuscleSelection.muscle(result.new).saved
+            let selected = chosen == old
+            if selected { chosen = new; savedSelection = new }
+            let selection = $savedSelection
+            store.offerUndo(result.merged ? "Merged \(result.old) into \(result.new)" : "Renamed \(result.old) to \(result.new)", workout: false) { [weak store] in
+                guard store?.perform({ $0.undoRename(result) }) == true else { return }
+                if selected, selection.wrappedValue == new { selection.wrappedValue = old }
+            }
+            Haptic.light.play()
         }
     }
 
@@ -675,7 +699,7 @@ extension AppStore {
     }
 }
 
-/// A muscle being put in another area, and the area it is in now.
+/// A muscle and its current or selected area.
 private struct MovingMuscle: Identifiable {
     let name: String
     let area: String
@@ -694,8 +718,8 @@ private struct MuscleMoveSheet: View {
                 Section {
                     ForEach(MuscleGroups.placements, id: \.self) { area in
                         Button {
-                            dismiss()
                             move(area)
+                            dismiss()
                         } label: {
                             HStack(spacing: 10) {
                                 Circle().fill(color(area)).frame(width: 10, height: 10)

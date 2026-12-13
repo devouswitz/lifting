@@ -48,6 +48,37 @@ private struct PressRecognizer: UIGestureRecognizerRepresentable {
 }
 #endif
 
+/// Reserve the same column for the heading and all sets, including rows without a percentage.
+func setBadgeWidth(hasPercentage: Bool) -> CGFloat { hasPercentage ? 44 + 4 + 44 : 44 }
+
+/// Keep both targets 44 points tall. Show them side by side when the table has room.
+struct SetBadgeControls<Badge: View>: View {
+    @Environment(\.palette) private var palette
+    let plan: SetPlan
+    let editPercent: () -> Void
+    let loadSettings: () -> Void
+    @ViewBuilder var badge: () -> Badge
+
+    var body: some View {
+        if plan.load == .percent {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) { badge(); percentage }
+                VStack(spacing: 0) { badge(); percentage }
+            }
+        } else { badge() }
+    }
+
+    private var percentage: some View {
+        Button(action: editPercent) {
+            Text("\(number(plan.percent))%").font(.caption).lineLimit(1).minimumScaleFactor(0.6)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).foregroundStyle(palette.textColor(.action))
+        .longPress("Weight settings", teaches: .weight, perform: loadSettings)
+    }
+}
+
 /// The set badge. Tap to change the set's type, hold for Set Details. Drop and MYO convert the set
 /// into a working drop or MYO activation set, with the lifter's Drop and MYO setup.
 /// Given a reordering, in a workout or a day, holding and dragging the badge moves the set; a hold without moving
@@ -55,6 +86,7 @@ private struct PressRecognizer: UIGestureRecognizerRepresentable {
 struct SetTypeButton<Label: View>: View {
     @EnvironmentObject private var store: AppStore
     let plan: SetPlan
+    let preceding: SetPlan?
     let change: (SetPlan) -> Void
     let convert: (Technique) -> Void
     let details: () -> Void
@@ -75,7 +107,13 @@ struct SetTypeButton<Label: View>: View {
                 Button(marked("Drop")) { convert(.drop) }
                 Button(marked("MYO")) { convert(.myo) }
                 Button(marked("Failure")) { select(.failure) }
-                ForEach(store.data.customSetTypes) { type in Button(marked(type.name)) { var edited = plan; type.assign(to: &edited); change(edited) } }
+                ForEach(store.data.customSetTypes) { type in
+                    Button(marked(type.name)) {
+                        var edited = plan
+                        type.assign(to: &edited, after: preceding)
+                        change(edited)
+                    }
+                }
                 Button("Set Details", action: details)
                 if let duplicate { Button("Duplicate Set", action: duplicate) }
                 if let delete { Button("Delete Set", role: .destructive, action: delete) }
@@ -85,8 +123,7 @@ struct SetTypeButton<Label: View>: View {
             .accessibilityValue(plan.load == .percent ? "\(number(plan.percent))% of working weight" : "")
     }
     @ViewBuilder private var badge: some View {
-        // A percentage label shares the badge's cell, so the badge gives up half its height.
-        let face = label().frame(minWidth: 44, minHeight: plan.load == .percent ? 26 : 44).contentShape(Rectangle())
+        let face = label().dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44).contentShape(Rectangle())
         if let reorder, reorder.enabled {
             // The tap and the hold-to-drag sit on the same view; a Button's own gesture would outrank the drag.
             face.onTapGesture { choosing = true }

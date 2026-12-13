@@ -10,6 +10,7 @@ struct LiveSetRow: View {
     let exerciseID: UUID
     let setID: UUID
     let index: Int
+    let columns: SetTableColumns
     /// Holding the set's number and dragging moves the set among its group, warm-ups or work.
     var reorder: (reordering: Reordering, canMoveUp: Bool, canMoveDown: Bool)? = nil
     let present: (ExerciseSheet) -> Void
@@ -21,13 +22,12 @@ struct LiveSetRow: View {
     }
     var body: some View {
         if let set, let item {
-            let columns = SetTableColumns(item: item, settings: store.data.settings, typeSize: typeSize)
             let unit = store.data.unit(for: item.exerciseID)
             let previous = self.previous
             // Right: Skip at the outer edge and Duplicate inside, each named on the strip; a long swipe skips outright.
             // A skipped set offers Restore in Skip's place, and a logged set Duplicate alone. Left: Delete. A logged
             // set is never deleted by a long swipe alone: the swipe stops at Delete and waits for a tap.
-            // An exercise's first set shows its swipes once, by sliding open and shut, after the exercise's name has.
+            // An exercise's first set hints its swipes once, after the exercise's name has.
             let teaches = index == 0 && !reduceMotion && !voiceOver && store.teachesSwipe(.sets)
             let copying = SwipeAction(title: "Duplicate set", symbol: "plus.square.on.square", label: "Duplicate", run: duplicate)
             let skipping = set.isSkipped ? SwipeAction(title: "Restore set", symbol: "arrow.uturn.backward", label: "Restore", neutral: true, run: restore)
@@ -35,30 +35,31 @@ struct LiveSetRow: View {
             SwipeToDelete(used: { store.learn(.sets) }, leading: [skipping, copying].compactMap { $0 }, leadingCommits: true,
                           fullSwipe: set.completedAt == nil, lesson: teaches ? { store.learn(.sets) } : nil, action: removeSet) {
             VStack(alignment: .leading, spacing: 3) {
-                if typeSize.isAccessibilitySize {
-                    // At accessibility sizes, two lines: the badge with last time's set, then the values and a larger check.
+                if columns.wraps(at: typeSize) {
+                    // Extra measurements and large text get their own labeled targets. A mixed
+                    // time/weight row must not squeeze five values beside the previous set and check.
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 10) {
                             badge(set, item: item)
-                            if let previous { copyPrevious(previous, item: item, unit: unit, inline: false) }
+                            if !typeSize.isAccessibilitySize, let previous { copyPrevious(previous, item: item, unit: unit, inline: false) }
                             Spacer(minLength: 0)
+                            check(set, item: item, large: typeSize.isAccessibilitySize)
                         }
-                        HStack(spacing: 6) {
+                        if typeSize.isAccessibilitySize, let previous {
+                            copyPrevious(previous, item: item, unit: unit, inline: false)
+                        }
+                        let count = columns.gridWidth(at: typeSize)
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: count), spacing: 6) {
                             values(set, item: item, columns: columns, unit: unit, labeled: true)
-                            check(set, item: item, large: true)
                         }
                     }
                 } else {
-                    let stacked = item.mode == .cardio && (set.weight != nil || set.reps != nil)
-                    let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
-                    layout {
-                        badge(set, item: item).frame(width: 44)
-                        HStack(spacing: 6) {
-                            if let previous { copyPrevious(previous, item: item, unit: unit, inline: !stacked) }
-                            else if !stacked { Text("–").foregroundStyle(.tertiary).frame(width: 64, height: 44) }
-                            values(set, item: item, columns: columns, unit: unit, labeled: stacked)
-                            check(set, item: item, large: false)
-                        }
+                    HStack(spacing: 6) {
+                        badge(set, item: item).frame(minWidth: 44, maxWidth: columns.badgeWidth)
+                        if let previous { copyPrevious(previous, item: item, unit: unit, inline: true) }
+                        else { Text("–").foregroundStyle(.tertiary).frame(minWidth: 44, maxWidth: 64, minHeight: 44) }
+                        values(set, item: item, columns: columns, unit: unit, labeled: false)
+                        check(set, item: item, large: false)
                     }
                 }
                 // A set's own rest, or none before a drop, which follows straight on.
@@ -68,10 +69,11 @@ struct LiveSetRow: View {
                         Label(rest == 0 ? "No rest" : "\(clockText(Double(rest))) rest", systemImage: "timer")
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6).contentShape(Rectangle()).padding(.vertical, -6)
                     }
-                    .buttonStyle(.plain).font(.caption2).foregroundStyle(palette.rest).padding(.leading, 40).padding(.bottom, 2).zIndex(-1)
+                    .buttonStyle(.plain).font(.caption2).foregroundStyle(palette.textColor(.rest)).padding(.leading, 40).padding(.bottom, 2).zIndex(-1)
                 }
             }.padding(.horizontal, 2)
             .background(set.completedAt != nil ? palette.wash(.completed) : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .accessibilityElement(children: .contain)
             }
             .accessibilityAction(named: "Set Details") { store.learn(.badge); present(.details(setID)) }
             .accessibilityAction(named: "Fill All Sets from Previous") { store.fillFromPrevious(exerciseID) }
@@ -80,10 +82,10 @@ struct LiveSetRow: View {
             .accessibilityAction(named: "Rest After Set") { open(.rest) }
         }
     }
-    /// The set's badge, which changes its type, with its percentage under it when its load is one.
+    /// A set's type and, for a percentage load, its percentage.
     private func badge(_ set: LoggedSet, item: SessionExercise) -> some View {
-        VStack(spacing: 0) {
-            SetTypeButton(plan: set.plan, change: { plan in
+        SetBadgeControls(plan: set.plan, editPercent: { open(.percent) }, loadSettings: { present(.load(setID)) }) {
+            SetTypeButton(plan: set.plan, preceding: item.sets.prefix(index).last?.plan, change: { plan in
                 store.perform { try $0.replaceSetPlan(exerciseID: exerciseID, setID: setID, plan: plan) }
             }, convert: { technique in
                 withAnimation(.snappy) { _ = store.perform { try $0.convertSessionSet(exerciseID: exerciseID, setID: setID, to: technique) } }
@@ -94,12 +96,6 @@ struct LiveSetRow: View {
             .modifier(ReorderActions(canMoveUp: reorder?.canMoveUp ?? false, canMoveDown: reorder?.canMoveDown ?? false) { offset in
                 store.perform { $0.moveSessionSet(exerciseID: exerciseID, setID: setID, offset: offset) }
             })
-            if set.plan.load == .percent {
-                // The whole cell under the badge takes the tap and the hold, not only the text.
-                Button { open(.percent) } label: { Text("\(number(set.plan.percent))%").frame(minWidth: 44, minHeight: 20).contentShape(Rectangle()) }
-                    .font(.caption)
-                    .longPress("Weight settings", teaches: .weight) { present(.load(setID)) }
-            }
         }
     }
     /// Last time's set: in its column, or written out where there is room. Tapping it fills a set still to do;
@@ -110,19 +106,22 @@ struct LiveSetRow: View {
         let logged = set?.isPending != true
         if inline {
             // The column header names the unit, so the column leaves it out.
-            let text = Text(setText(previous, mode: item.mode, unit: unit, rpe: false, unitLabel: false)).font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(width: 64, height: 44)
-            if logged { text.accessibilityLabel("Previous: \(summary)") }
-            else { Button { copy() } label: { text }.buttonStyle(.plain).accessibilityLabel("Copy previous: \(summary)") }
+            let text = Text(setText(previous, mode: item.mode, unit: unit, rpe: false, unitLabel: false)).font(.footnote).monospacedDigit().foregroundStyle(palette.detailText).lineLimit(1).minimumScaleFactor(0.7).frame(minWidth: 44, maxWidth: 64, minHeight: 44)
+            if logged { text.contentShape(Rectangle()).accessibilityLabel("Previous: \(summary)") }
+            else { Button { copy() } label: { text.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Copy previous: \(summary)") }
         } else if logged {
-            Text("Previous: \(summary)").font(.footnote).foregroundStyle(.secondary)
+            Text("Previous: \(summary)").font(.footnote).foregroundStyle(palette.detailText)
         } else {
-            Button("Copy previous: \(summary)") { copy() }.font(.footnote).buttonStyle(.plain)
+            Button { copy() } label: {
+                Text("Copy previous: \(summary)").frame(minHeight: 44).contentShape(Rectangle())
+            }.font(.footnote).buttonStyle(.plain)
         }
     }
     /// The set's value cells: weight, reps, time, distance, and RPE, as the exercise uses them.
     @ViewBuilder private func values(_ set: LoggedSet, item: SessionExercise, columns: SetTableColumns, unit: WeightUnit, labeled: Bool) -> some View {
         if columns.weight {
             cell(title: item.mode == .bodyweight ? "+\(unit.rawValue.uppercased())" : unit.rawValue.uppercased(), value: loadText(set.weight, mode: item.mode, unit: unit), field: .weight, labeled: labeled)
+                .frame(minWidth: labeled ? nil : SetTableColumns.minimumWeightWidth)
                 .longPress("Weight settings", teaches: .weight) { present(.load(setID)) }
         }
         if columns.reps {
@@ -157,7 +156,7 @@ struct LiveSetRow: View {
             else { withAnimation(.snappy(duration: 0.25)) { store.toggle(exerciseID, setID) } }
         } label: {
             Image(systemName: skipped ? "forward.fill" : "checkmark").font(.system(size: large ? 24 : 14, weight: .bold)).symbolEffect(.bounce, value: done)
-                .foregroundStyle(done ? palette.on(.completed) : skipped ? Color.secondary : Color.secondary.opacity(0.5))
+                .foregroundStyle(done ? palette.on(.completed) : palette.detailText)
                 .frame(width: large ? 56 : 32, height: large ? 56 : 32)
                 .background(done ? palette.completed : palette.field, in: RoundedRectangle(cornerRadius: large ? 12 : 8, style: .continuous))
                 // A record so far, starred as History will star it: filled for weight or estimated 1RM, outlined for reps.
@@ -169,14 +168,19 @@ struct LiveSetRow: View {
                     }
                 }
                 .frame(width: large ? 60 : 44, height: large ? 60 : 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel("\(skipped ? "Restore" : done ? "Undo" : "Complete") \(palette.title(set.plan).lowercased()) set \(setLabel(item))")
+        }.buttonStyle(.plain).accessibilityLabel("\(skipped ? "Restore" : done ? "Undo" : "Complete") \(spokenType(set.plan).lowercased()) \(setLabel(item))")
             .accessibilityValue(skipped ? "Skipped" : record == nil ? "" : record == .reps ? "Reps record" : "Record")
             .accessibilityIdentifier("workout.\(exerciseID).\(setID).\(skipped ? "restore" : "complete")")
+    }
+    private func spokenType(_ plan: SetPlan) -> String {
+        let title = palette.title(plan)
+        let last = title.lowercased().split(whereSeparator: { $0 == " " || $0 == "-" }).last
+        return last == "set" ? title : "\(title) set"
     }
     func cell(title: String, value: String?, field: SetField, labeled: Bool = false, placeholder: String? = nil, caption: String? = nil, spokenPlaceholder: String? = nil) -> some View {
         let set = self.set
         // Named as the badge and the checkmark name it: "Working set 1", not its place among the warm-ups.
-        let name = set.flatMap { set in item.map { "\(palette.title(set.plan)) set \(setLabel($0))" } } ?? "Set \(index + 1)"
+        let name = set.flatMap { set in item.map { "\(spokenType(set.plan)) \(setLabel($0))" } } ?? "Set \(index + 1)"
         let spoken = spokenPlaceholder ?? placeholder.map { "target \($0)" }
         let skipped = set?.isSkipped == true
         return SetValueCell(title: title, value: value ?? placeholder ?? "–", labeled: labeled, filled: set?.isPending == true,
@@ -216,15 +220,25 @@ extension AppStore {
         let liftID = item.exerciseID, barLift = field == .weight && data.plateSet(for: liftID) != nil
         let confirms = field == .reps && data.settings.completesSetOnReps
         let linked = confirms && data.activeSession?.linkTitle(for: exerciseID) != nil
-        return field.edit(value: value, context: "\(item.name), set \(setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes))", unit: unit, mode: item.mode,
+        let hasNext = linked || adjacentSetID(id, in: item, offset: 1, field: field) != nil
+        let next: (() -> NumericEdit?)? = hasNext ? {
+            self.nextLiveEdit(after: id, in: exerciseID, field: field, linked: linked)
+        } : nil
+        var edit = field.edit(value: value, context: "\(item.name), set \(setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes))", unit: unit, mode: item.mode,
             previous: adjacentSetID(id, in: item, offset: -1, field: field).map { other in { self.liveEdit(exerciseID: exerciseID, setID: other, field: field) } },
-            next: linked || adjacentSetID(id, in: item, offset: 1, field: field) != nil ? { self.nextLiveEdit(after: id, in: exerciseID, field: field, linked: linked) } : nil,
-            // Confirming a rep count logs the set.
-            confirm: confirms ? { self.completeIfLogged(exerciseID, id) } : nil,
-            // Read when drawn, so a bar chosen on the keypad shows at once.
-            plates: barLift ? { [weak self] value in self.flatMap { $0.liftPlateLine(value, liftID: liftID) } } : nil,
-            bar: barLift ? BarChoice(unit: unit, own: { [weak self] in self?.data.exercise(liftID)?.bar }, settingsBar: data.settings.bar(in: unit)) { [weak self] kilograms in
+            next: next,
+            confirm: confirms ? {
+                guard var prompt = self.completeIfLogged(exerciseID, id) else { return nil }
+                // Filling a missing weight is part of confirming these reps. In a
+                // circuit, Next still follows the workout to the partner's field.
+                if linked { prompt.next = next }
+                return prompt
+            } : nil,
+            bar: barLift ? BarChoice(unit: unit, own: { [weak self] in self?.data.exercise(liftID)?.bar },
+                                     settingsBar: data.settings.bar(in: unit),
+                                     plates: { [weak self] in self?.liftPlateLine($0, liftID: liftID) }) { [weak self] kilograms in
                 self?.perform { $0.setExerciseBar(kilograms, exerciseID: liftID) }
+                return self?.data.activeSession?.exercises.first { $0.id == exerciseID }?.sets.first { $0.id == id }?.weight.map(unit.display)
             } : nil,
             // Grey on the keypad: the target RPE, or the count a range or AMRAP set will be logged with.
             base: field == .rpe ? set.plan.rpe : field == .reps ? fillCount(set, in: item).map(Double.init) : nil
@@ -232,6 +246,7 @@ extension AppStore {
             self.perform { data in
                 switch field {
                 case .weight: try data.setLoggedWeight(newValue.map(unit.kilograms), exerciseID: exerciseID, setID: id)
+                case .reps: try data.setLoggedReps(newValue.map(Int.init), exerciseID: exerciseID, setID: id)
                 case .percent:
                     guard var plan = data.activeSession?.exercises.first(where: { $0.id == exerciseID })?.sets.first(where: { $0.id == id })?.plan else { throw TrainingError.invalid("Set unavailable.") }
                     plan.percent = newValue ?? 0
@@ -240,22 +255,26 @@ extension AppStore {
                     guard let e = data.activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
                           let s = data.activeSession?.exercises[e].sets.firstIndex(where: { $0.id == id }) else { throw TrainingError.invalid("Set unavailable.") }
                     switch field {
-                    case .reps: data.activeSession!.exercises[e].sets[s].reps = newValue.map(Int.init)
                     case .time: data.activeSession!.exercises[e].sets[s].seconds = newValue
                     case .distance: data.activeSession!.exercises[e].sets[s].meters = newValue.map(DistanceDisplay.meters)
                     case .rpe: data.activeSession!.exercises[e].sets[s].rpe = newValue
                     case .rest: data.activeSession!.exercises[e].sets[s].plan.restSeconds = newValue.map(Int.init)
-                    case .weight, .percent: break
+                    case .weight, .percent, .reps: break
                     }
                 }
             }
         }
+        edit.requiresValue = field == .weight && set.completedAt != nil && item.requiresWeight(set)
+        return edit
     }
     /// The weight keypad for a pending set of a weighted lift that has no weight, which its check would otherwise log
     /// without one. Confirming a weight logs the set as the check would have. Nil when the set can be logged as it is.
     func weightBeforeLogging(exerciseID: UUID, setID: UUID) -> NumericEdit? {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let set = item.sets.first(where: { $0.id == setID }),
               item.needsWeight(set), var edit = liveEdit(exerciseID: exerciseID, setID: setID, field: .weight) else { return nil }
+        // A second tap on Done can arrive just after Reps switched to Weight.
+        // Keep the prompt open until a load is present or the lifter cancels.
+        edit.requiresValue = true
         edit.confirm = { [weak self] in
             guard let self, let item = self.data.activeSession?.exercises.first(where: { $0.id == exerciseID }),
                   let set = item.sets.first(where: { $0.id == setID }), set.isPending, !item.needsWeight(set) else { return nil }
@@ -269,7 +288,10 @@ extension AppStore {
         if linked, let session = data.activeSession,
            session.exercises.first(where: { $0.id == exerciseID })?.sets.first(where: { $0.id == id })?.completedAt != nil,
            let next = session.nextSet, next.set.id != id {
-            return liveEdit(exerciseID: next.exercise.id, setID: next.set.id, field: field)
+            // A circuit can move from a lift to a timed or distance-only exercise.
+            // Offer a field the partner actually shows, so a run never acquires invented reps.
+            let columns = SetTableColumns(item: next.exercise)
+            return liveEdit(exerciseID: next.exercise.id, setID: next.set.id, field: columns.fieldAfterReps)
         }
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }) else { return nil }
         return adjacentSetID(id, in: item, offset: 1, field: field).flatMap { liveEdit(exerciseID: exerciseID, setID: $0, field: field) }
@@ -289,15 +311,22 @@ extension AppStore {
     func liftPlateLine(_ value: Double, liftID: UUID) -> String? {
         guard let plates = data.plateSet(for: liftID), let line = plateLine(value, plates: plates) else { return nil }
         guard let own = data.exercise(liftID)?.bar else { return line }
-        return "\(line), \(number(plates.unit.display(own), decimals: 2)) \(plates.unit.rawValue) bar"
+        return "\(line), \(weightNumber(plates.unit.display(own))) \(plates.unit.rawValue) bar"
     }
 }
 
 func plateLine(_ value: Double, plates: PlateSet) -> String? {
     guard let loading = plates.loading(plates.unit.kilograms(value)) else { return nil }
-    let side = loading.plates.isEmpty ? "Bar only" : loading.plates.map { number($0, decimals: 2) }.joined(separator: " + ") + " per side"
+    // Keep heavy loads and their rounding visible in the same two lines as a single plate.
+    let groups = Dictionary(grouping: loading.plates, by: { $0 }).sorted { $0.key > $1.key }
+    let sizes = groups.map { size, copies in
+        let label = number(size, decimals: 3)
+        return copies.count == 1 ? label : "\(copies.count) × \(label)"
+    }
+    let side = sizes.isEmpty ? "Bar only" : sizes.joined(separator: " + ") + " per side"
     if loading.exact { return side }
-    return "\(side) makes \(number(value - loading.short, decimals: 2)) \(plates.unit.rawValue), not \(number(value, decimals: 2))"
+    let made = weightNumber(value - loading.short), target = weightNumber(value)
+    return made == target ? side : "\(side) makes \(made) \(plates.unit.rawValue), not \(target)"
 }
 
 /// A value in a set row. Workouts and saved days share each field's keypad.
@@ -319,7 +348,7 @@ enum SetField: String {
 
     /// `unit` is the app's (Settings), read through `TrainingData.unit(for:)`.
     func edit(value: Double?, context: String, unit: WeightUnit, mode: ExerciseMode, previous: (() -> NumericEdit?)?, next: (() -> NumericEdit?)?,
-              confirm: (() -> NumericEdit?)? = nil, plates: ((Double) -> String?)? = nil, bar: BarChoice? = nil, base: Double? = nil,
+              confirm: (() -> NumericEdit?)? = nil, bar: BarChoice? = nil, base: Double? = nil,
               save: @escaping (Double?) -> Bool) -> NumericEdit {
         let title: String, step: Double, maximum: Double
         var format = NumericEdit.Format.number
@@ -335,9 +364,18 @@ enum SetField: String {
         case .rest: title = "Rest After Set"; step = 15; maximum = 86400; format = .duration
         case .percent: title = "Percent of Working Set"; step = 5; maximum = 1000
         }
-        return NumericEdit(title: title, context: context, plates: plates, bar: bar, value: value, base: base, step: step, maximum: maximum, integer: self == .reps, format: format,
+        return NumericEdit(title: title, context: context, bar: bar, value: value, base: base, canClearSuggestion: self == .reps,
+                           step: step, maximum: maximum, integer: self == .reps, format: format,
                            presets: self == .rest ? restPresets : [], previous: previous, next: next, confirm: confirm, onSave: save)
     }
+}
+
+/// Include an unsaved type change when numbering the set in its editor.
+func draftSetBadge(_ draft: SetPlan, in plans: [SetPlan], types: [CustomSetType]) -> String? {
+    guard let index = plans.firstIndex(where: { $0.id == draft.id }) else { return nil }
+    var preview = plans
+    preview[index] = draft
+    return setBadge(preview, index: index, types: types)
 }
 
 /// Short set label used in workout and prescription tables: W1, 1, D1, A, M1, F.
@@ -374,6 +412,10 @@ func loggedSetSummary(_ set: LoggedSet, mode: ExerciseMode = .strength, unit: We
 }
 
 struct SetTableColumns {
+    /// Keep fractional weights such as 155.625 readable without shifting
+    /// the other targets when the lifter types or checks a set.
+    static let minimumWeightWidth: CGFloat = 60
+    let badgeWidth: CGFloat
     let weight: Bool
     let reps: Bool
     let time: Bool
@@ -381,8 +423,23 @@ struct SetTableColumns {
     /// With `rpeWhenUsed`, RPE shows only on an exercise with a planned or logged RPE, or with no other column.
     let rpe: Bool
     var hasMeasurements: Bool { weight || reps || time || distance }
+    var fieldAfterReps: SetField {
+        if reps { return .reps }
+        if time { return .time }
+        if distance { return .distance }
+        if weight { return .weight }
+        return .rpe
+    }
+    private var measurementCount: Int { [weight, reps, time, distance].filter { $0 }.count }
+    func wraps(at size: DynamicTypeSize) -> Bool { size >= .xxLarge || measurementCount > 2 }
+    func gridWidth(at size: DynamicTypeSize) -> Int {
+        let fields = measurementCount + (rpe ? 1 : 0)
+        if size >= .accessibility3 || fields == 1 { return 1 }
+        return size.isAccessibilitySize || fields == 2 || fields == 4 ? 2 : 3
+    }
     init(item: SessionExercise, rpeWhenUsed: Bool = false) {
         let sets = item.sets
+        badgeWidth = setBadgeWidth(hasPercentage: sets.contains { $0.plan.load == .percent })
         weight = item.mode == .bodyweight || sets.contains { $0.weight != nil || $0.plan.load != .none }
         reps = sets.contains { $0.reps != nil || $0.plan.reps != nil || $0.plan.amrap }
         time = item.mode == .cardio || sets.contains { $0.seconds != nil }
