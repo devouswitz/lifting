@@ -138,8 +138,8 @@ struct WorkoutView: View {
                 store.weightRequest = nil
             }
             .sheet(item: $finishing) { finishSheet(at: $0.date) }
-            .alert("Discard this workout?", isPresented: $cancelling) {
-                Button("Discard Workout", role: .destructive) { Task { await store.discard() } }
+            .alert("Cancel this workout?", isPresented: $cancelling) {
+                Button("Cancel Workout", role: .destructive) { Task { await store.discard() } }
                 Button("Keep Workout", role: .cancel) {}
             }
             .sheet(isPresented: $sessionNotes) {
@@ -239,7 +239,7 @@ struct WorkoutView: View {
                 Button("Expand All", systemImage: "chevron.down") { withAnimation(.snappy) { _ = store.perform { $0.setAllExercisesExpanded(true) } } }.accessibilityIdentifier("workout.expandAll")
             }
             Divider()
-            DestructiveMenuButton(title: "Discard Workout", systemImage: "trash") { cancelling = true }.accessibilityIdentifier("workout.cancel")
+            DestructiveMenuButton(title: "Cancel Workout", systemImage: "trash") { cancelling = true }.accessibilityIdentifier("workout.cancel")
         } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Workout options").accessibilityIdentifier("workout.options")
     }
     private var finishButton: some View {
@@ -290,15 +290,15 @@ struct WorkoutView: View {
                         }.buttonStyle(AccentButtonStyle()).disabled(session.completedSets == 0).accessibilityIdentifier("workout.save")
                             .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                     }
-                    Section { Button("Discard Workout", role: .destructive) { discard = true }.frame(maxWidth: .infinity) }
+                    Section { Button("Cancel Workout", role: .destructive) { discard = true }.frame(maxWidth: .infinity) }
                 }
             }.formStyle(.grouped).navigationTitle("Finish Workout").inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { finishing = nil } }
             }
             .sheet(item: $finishWeight) { NumberEditor(edit: $0).environmentObject(store) }
-            .alert("Discard this workout?", isPresented: $discard) {
-                Button("Discard Workout", role: .destructive) {
+            .alert("Cancel this workout?", isPresented: $discard) {
+                Button("Cancel Workout", role: .destructive) {
                     Task { if await store.discard() { finishing = nil } }
                 }
                 Button("Keep Workout", role: .cancel) {}

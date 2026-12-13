@@ -722,7 +722,7 @@ final class CoreFlowTests: XCTestCase {
         app.buttons["Save to Plan"].firstMatch.tap()
         tap("workout.options")
         tap("workout.cancel")
-        app.buttons["Discard Workout"].firstMatch.tap()
+        app.buttons["Cancel Workout"].firstMatch.tap()
         expect("train.start")
         app.swipeUp()
         tap("train.day.")
@@ -1430,7 +1430,7 @@ final class CoreFlowTests: XCTestCase {
         app.buttons["Save to Plan"].firstMatch.tap()
         tap("workout.options")
         tap("workout.cancel")
-        app.buttons["Discard Workout"].firstMatch.tap()
+        app.buttons["Cancel Workout"].firstMatch.tap()
         expect("train.start")
         startWorkout()
         tap("Expand Overhead press")
@@ -1453,7 +1453,7 @@ final class CoreFlowTests: XCTestCase {
         // Without the workout, the Push day on Train lists the exercise swapped in.
         tap("workout.options")
         tap("workout.cancel")
-        app.buttons["Discard Workout"].firstMatch.tap()
+        app.buttons["Cancel Workout"].firstMatch.tap()
         expect("train.start")
         expect("Seated dumbbell press")
     }

@@ -148,11 +148,11 @@ struct ForgottenWorkoutPrompt: ViewModifier {
                 Button("Finish at \(kept)") { Task { await store.finish(forgotten: true) } }
             }
             Button("Keep Going", role: .cancel) { store.resumeForgotten() }
-            Button("Discard Workout", role: .destructive) { confirmDiscard = true }
+            Button("Cancel Workout", role: .destructive) { confirmDiscard = true }
         } message: { Text("No activity for \(spanText(now.timeIntervalSince(since ?? now))).") }
-        // Discarding asks first, as it does from the workout's menu; keeping the workout asks the question again.
-        .alert("Discard this workout?", isPresented: $confirmDiscard) {
-            Button("Discard Workout", role: .destructive) { Task { await store.discard() } }
+        // Cancelling asks first, as it does from the workout's menu; keeping the workout asks the question again.
+        .alert("Cancel this workout?", isPresented: $confirmDiscard) {
+            Button("Cancel Workout", role: .destructive) { Task { await store.discard() } }
             Button("Keep Workout", role: .cancel) { store.forgottenWorkoutPrompt = true }
         }
     }
