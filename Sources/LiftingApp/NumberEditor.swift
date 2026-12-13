@@ -623,15 +623,18 @@ private struct NumericKeys: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(["1", "2", "3", "4", "5", "6", "7", "8", "9", duration ? "00" : ".", "0", "⌫"], id: \.self) { key in
                     // Whole numbers have no decimal key; its place stays empty so the other keys keep theirs.
-                    let blank = key == "." && !entry.allowsDecimal
+                    if key == "." && !entry.allowsDecimal {
+                        Color.clear.frame(maxWidth: .infinity, minHeight: 52).accessibilityHidden(true)
+                    } else {
                     Button { key == "⌫" ? entry.press(.backspace) : entry.press(.digit(key)) } label: {
                         // The decimal key types a period and shows the region's separator.
                         Group { if key == "⌫" { Image(systemName: "delete.left") } else { Text(key == "." ? decimalSeparator : key) } }
                             .font(.title2.weight(.medium)).frame(maxWidth: .infinity, minHeight: 52)
                             .background(palette.field, in: RoundedRectangle(cornerRadius: 12))
                             .contentShape(Rectangle())
-                    }.buttonStyle(KeypadButtonStyle()).disabled(blank).opacity(blank ? 0 : 1).allowsHitTesting(!blank).accessibilityHidden(blank)
+                    }.buttonStyle(KeypadButtonStyle())
                         .accessibilityLabel(key == "⌫" ? "Backspace" : key == "." ? (decimalSeparator == "," ? "Decimal comma" : "Decimal point") : key)
+                    }
                 }
             }
             if !entry.isValid { Text(duration ? "Enter up to \(clockText(entry.maximum))." : "Enter a value up to \(number(entry.maximum)).").font(.footnote).foregroundStyle(palette.failure) }
