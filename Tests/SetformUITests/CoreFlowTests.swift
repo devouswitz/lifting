@@ -2302,6 +2302,47 @@ final class CoreFlowTests: XCTestCase {
         app.buttons["Exercises"].firstMatch.tap()
     }
 
+    func testHoldingALiftOnProgressSetsItsGoalAndAHoldOnTheChartRemovesIt() throws {
+        launch()
+        selectTab("Progress")
+        app.buttons["Exercises"].firstMatch.tap()
+        // Compare is kept between launches, so an earlier run may have left it on.
+        let lifts = app.buttons["progress.lifts"]
+        if lifts.waitForExistence(timeout: 3) { lifts.tap(); app.buttons["One Lift at a Time"].tap() }
+
+        // The card's lift is also in the list; its hold offers Set Goal beside Show Details and Hide from Progress.
+        let menu = app.buttons["progress.lift"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        let name = try XCTUnwrap(menu.value as? String)
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name + ",")).firstMatch
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        row.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Show Details"].waitForExistence(timeout: 5), "Expected the lift's menu")
+        XCTAssertTrue(app.buttons["Hide from Progress"].exists)
+        app.buttons["Set Goal"].tap()
+
+        // The goal is typed on the keypad, far above any best in the sample library.
+        tap("goal.value")
+        expect("number.value")
+        for key in ["9", "9", "9"] { app.buttons[key].firstMatch.tap() }
+        app.buttons["number.done"].firstMatch.tap()
+        expectGone("number.value")
+        expect("999")
+        tap("goal.done")
+
+        // The card reads the goal and what is left to it.
+        let goal = element("progress.goal")
+        for _ in 0..<6 where !menu.isHittable { app.swipeDown() }
+        XCTAssertTrue(goal.waitForExistence(timeout: 5), "Expected the goal on the lift's card")
+        XCTAssertTrue(goal.label.contains("999") && goal.label.contains("to go"), "Expected the goal and what is left, read \"\(goal.label)\"")
+
+        // A hold on the chart opens the same goal, and Remove Goal takes it away.
+        element("progress.chart").press(forDuration: 1.2)
+        tap("goal.remove")
+        tap("goal.done")
+        expectGone("progress.goal")
+    }
+
     func testTheBodyWeightFigureOpensTodaysWeighIn() {
         launch()
         selectTab("Progress")
