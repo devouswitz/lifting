@@ -180,7 +180,8 @@ struct CardioProgressView: View {
         let latest = row.latest
         let measured = [latest.meters > 0 ? distanceText(latest.meters) : nil, latest.seconds > 0 ? clockText(latest.seconds) : nil].compactMap { $0 }
         let date = latest.date.formatted(.dateTime.month(.abbreviated).day())
-        let totals = [counted(row.efforts.count, "session"), row.meters > 0 ? distanceText(row.meters) : nil, row.seconds > 0 ? hours(row.seconds) : nil].compactMap { $0 }
+        // Each total wraps whole, so "8 h 42 min" never breaks across lines.
+        let totals = [counted(row.efforts.count, "session"), row.meters > 0 ? distanceText(row.meters) : nil, row.seconds > 0 ? hours(row.seconds) : nil].compactMap { $0?.replacingOccurrences(of: " ", with: "\u{00A0}") }
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 7) {
