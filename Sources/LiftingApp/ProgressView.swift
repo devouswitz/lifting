@@ -175,7 +175,7 @@ extension ProgressView {
         guard let top = (main.isEmpty ? session.sets : main).max(by: { outlifts(($1.weight ?? 0, $1.reps), ($0.weight ?? 0, $0.reps)) }) else {
             return shortDate(session.date)
         }
-        let set = loadText(top.weight, mode: lift.mode, unit: unit).map { "\($0) × \(top.reps)" } ?? counted(top.reps, "rep")
+        let set = loadText(top.weight, mode: lift.mode, unit: unit).map { "\($0) × \(repsText(top.reps))" } ?? "\(repsText(top.reps)) \(top.reps == 1 ? "rep" : "reps")"
         return "\(set) · \(shortDate(session.date))"
     }
 
@@ -785,20 +785,20 @@ struct LiftSeries {
     func points(since: Date) -> [ProgressPoint] { points.filter { $0.date >= since } }
 }
 
-/// A measure's figure: estimates whole, weights as on the keypad, volume grouped by thousands, reps whole.
+/// A measure's figure: estimates whole, weights as on the keypad, volume grouped by thousands, reps as logged.
 private func measureFigure(_ value: Double, metric: Metric) -> String {
     switch metric {
     case .weight: return weightNumber(value)
     case .estimatedMax: return number(value, decimals: 0)
     case .bodyWeightRatio: return number(value, decimals: 2)
     case .volume: return grouped(value)
-    case .topReps: return String(Int(value.rounded()))
+    case .topReps: return repsText(value)
     default: return number(value)
     }
 }
 
 private func measureUnit(_ value: Double, metric: Metric, unit: WeightUnit) -> String {
-    metric == .topReps ? (Int(value.rounded()) == 1 ? "rep" : "reps") : metric == .bodyWeightRatio ? "× body weight" : unit.rawValue
+    metric == .topReps ? (value == 1 ? "rep" : "reps") : metric == .bodyWeightRatio ? "× body weight" : unit.rawValue
 }
 
 /// "234 lb", "12,400 lb", "12 reps", "1.42×".
@@ -1126,7 +1126,7 @@ struct ExerciseProgress: View {
             ratio.map { ("Body weight ratio", measureText($0.value, metric: .bodyWeightRatio, unit: unit), ratioDetail($0), $0.id) },
             bests.weight.map { (lift.mode == .bodyweight ? "Added weight" : "Top weight", "\(weightNumber(unit.display($0.value))) \(unit.rawValue)", setDetail($0, lift), $0.sessionID) },
             bests.volume.map { ("Volume", "\(grouped(unit.display($0.value))) \(unit.rawValue)", "\($0.setCount) set\($0.setCount == 1 ? "" : "s") · \(shortDate($0.date))", $0.sessionID) },
-            bests.reps.map { ("Most reps", "\(Int($0.value))", setDetail($0, lift), $0.sessionID) },
+            bests.reps.map { ("Most reps", repsText($0.value), setDetail($0, lift), $0.sessionID) },
         ].compactMap { $0 }
         if !rows.isEmpty {
             SectionTitle(title: "Records")
@@ -2022,7 +2022,7 @@ private func progressUnit(_ metric: Metric, weightUnit: WeightUnit) -> String {
 private func progressValue(_ value: Double, metric: Metric, unit: WeightUnit) -> String {
     if metric == .weight { return "\(weightNumber(value)) \(unit.rawValue)" }
     return metric == .pace ? "\(clockText(value)) /\(DistanceDisplay.unit.rawValue)"
-        : metric == .bodyWeightRatio ? "\(number(value, decimals: 2))×" : "\(number(value)) \(progressUnit(metric, weightUnit: unit))"
+        : metric == .bodyWeightRatio ? "\(number(value, decimals: 2))×" : "\(metric == .reps || metric == .topReps ? repsText(value) : number(value)) \(progressUnit(metric, weightUnit: unit))"
 }
 
 /// A core point value in the units shown: weights in the weight unit, distance in the distance unit,
@@ -2052,7 +2052,7 @@ func loggedExerciseSummary(_ exercise: SessionExercise, unit: WeightUnit) -> Str
     var groups: [[LoggedSet]] = []
     for set in sets {
         if let last = groups.last?.last,
-           last.weight == set.weight, last.reps == set.reps, last.seconds == set.seconds,
+           last.weight == set.weight, last.repCount == set.repCount, last.seconds == set.seconds,
            last.meters == set.meters, last.rpe == set.rpe, last.plan.kind == set.plan.kind,
            (set.reps != nil || last.plan.repTarget == set.plan.repTarget) {
             groups[groups.count - 1].append(set)
@@ -2061,7 +2061,7 @@ func loggedExerciseSummary(_ exercise: SessionExercise, unit: WeightUnit) -> Str
     return groups.map { group in
         guard let set = group.first else { return "" }
         var parts: [String] = []
-        if let reps = set.reps { parts.append("\(group.count) × \(reps)") }
+        if let reps = set.repCount { parts.append("\(group.count) × \(repsText(reps))") }
         else if let target = untypedTarget(set.plan) { parts.append("\(group.count) × \(target)") }
         else if group.count > 1 || (set.seconds == nil && set.meters == nil && set.weight == nil) { parts.append(counted(group.count, "set")) }
         if let weight = set.weight, let load = loadText(weight, mode: exercise.mode, unit: unit), load != "BW" { parts.append("\(load) \(unit.rawValue)") }

@@ -552,7 +552,7 @@ private enum HistorySetColumn: CaseIterable, Identifiable, Hashable {
     func value(_ set: LoggedSet, mode: ExerciseMode, unit: WeightUnit) -> String? {
         switch self {
         case .weight: return set.weight == nil && mode == .bodyweight ? nil : loadText(set.weight, mode: mode, unit: unit)
-        case .reps: return set.reps.map(String.init) ?? untypedTarget(set.plan)
+        case .reps: return set.repCount.map(repsText) ?? untypedTarget(set.plan)
         case .time: return set.seconds.map(clockText)
         case .distance: return set.meters.map { number(DistanceDisplay.value($0), decimals: 2) }
         case .rpe: return set.rpe.map { number($0) }
@@ -581,7 +581,7 @@ struct LoggedSetEditor: View {
                 NumberRow(mode == .bodyweight ? "Added Weight (+\(unit.rawValue))" : "Weight (\(unit.rawValue))", value: $set.weight, factor: unit.kilograms(1), signed: mode == .bodyweight)
             }
             if !cardio || set.reps != nil {
-                NumberRow("Reps", value: Binding(get: { set.reps.map(Double.init) }, set: { set.reps = $0.map(Int.init) }), integer: true)
+                NumberRow("Reps", value: Binding(get: { set.repCount }, set: { set.repCount = $0 }))
             }
             if cardio || set.seconds != nil { DurationRow(title: "Time", seconds: $set.seconds) }
             if cardio || set.meters != nil {

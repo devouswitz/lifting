@@ -6,8 +6,17 @@ import LiftingCore
 // MARK: Sets
 
 /// One set: "195 lb × 8". Bodyweight sets as entered: "BW × 12", "+25 lb × 8".
-func setText(weight: Double?, reps: Int, mode: ExerciseMode, unit: WeightUnit) -> String {
-    "\(recordWeightText(weight, mode: mode, unit: unit)) × \(reps)"
+func setText(weight: Double?, reps: Double, mode: ExerciseMode, unit: WeightUnit) -> String {
+    "\(recordWeightText(weight, mode: mode, unit: unit)) × \(repsText(reps))"
+}
+
+/// A logged count: "8", "8.5".
+func repsText(_ count: Double) -> String { number(count, decimals: 2) }
+
+/// A change in a reps total: "+12", "−0.5", or "same".
+func repsDelta(_ value: Double) -> String {
+    let change = (value * 100).rounded() / 100
+    return change.rounded() == change ? delta(change) : "\(change > 0 ? "+" : "−")\(repsText(abs(change)))"
 }
 
 /// A set's weight with its unit: "190 lb", "BW", "+25 lb".
@@ -24,7 +33,7 @@ func recordWeightText(_ weight: Double?, mode: ExerciseMode, unit: WeightUnit) -
 func recordBeatenText(_ record: RecordSet, unit: WeightUnit) -> String {
     switch record.kind {
     case .weight: return "up from \(recordWeightText(record.previous, mode: record.mode, unit: unit))"
-    case .reps: return "up from \(loadText(record.weight, mode: record.mode, unit: unit) ?? "BW") × \(Int(record.previous))"
+    case .reps: return "up from \(loadText(record.weight, mode: record.mode, unit: unit) ?? "BW") × \(repsText(record.previous))"
     case .estimatedMax: return "est. 1RM \(estimateText(record.value, unit: unit)), up from \(number(unit.display(record.previous), decimals: 0))"
     }
 }
@@ -37,7 +46,7 @@ func estimateText(_ kilograms: Double, unit: WeightUnit) -> String { "\(number(u
 func setText(_ set: LoggedSet, mode: ExerciseMode, unit: WeightUnit, rpe: Bool = true, unitLabel: Bool = true) -> String {
     let load = loadText(set.weight, mode: mode, unit: unit).map { !unitLabel || (mode == .bodyweight && $0 == "BW") ? $0 : "\($0) \(unit.rawValue)" }
     // A count, else for a set still to do the range it aims for; a set done without a count shows a dash.
-    let count = set.reps.map(String.init) ?? (set.completedAt == nil ? untypedTarget(set.plan) : set.plan.repTarget.map { _ in "–" })
+    let count = set.repCount.map(repsText) ?? (set.completedAt == nil ? untypedTarget(set.plan) : set.plan.repTarget.map { _ in "–" })
     var parts: [String] = []
     if let count { parts.append(load.map { "\($0) × \(count)" } ?? (count == "–" ? count : "\(count) reps")) } else if let load { parts.append(load) }
     if let seconds = set.seconds { parts.append(clockText(seconds)) }
@@ -58,7 +67,7 @@ func setsText(_ sets: [LoggedSet], mode: ExerciseMode, unit: WeightUnit, rpe: Bo
     for set in sets {
         let load = loadText(set.weight, mode: mode, unit: unit)
         var count: String
-        if let reps = set.reps { count = String(reps) }
+        if let reps = set.repCount { count = repsText(reps) }
         else if set.seconds != nil || set.meters != nil { count = [set.seconds.map(clockText), set.meters.map(distanceText)].compactMap { $0 }.joined(separator: " · ") }
         else { count = "–" }
         let notes = [kindNote(set.plan.kind), rpe ? set.rpe.map { "RPE \(number($0))" } : nil].compactMap { $0 }

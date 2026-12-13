@@ -63,7 +63,7 @@ struct HistoryCalendar: View {
                         }
                         GridRow {
                             statistic("Sets", value: "\(stats.sets)", delta: delta(Double(stats.sets - previousStats.sets)))
-                            statistic("Reps", value: "\(stats.reps)", delta: delta(Double(stats.reps - previousStats.reps)))
+                            statistic("Reps", value: repsText(stats.reps), delta: repsDelta(stats.reps - previousStats.reps))
                         }
                         GridRow {
                             statistic("Duration", value: clockText(stats.duration), delta: timeDelta(stats.duration - previousStats.duration))
