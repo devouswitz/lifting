@@ -3598,7 +3598,8 @@ final class TrainingTests: XCTestCase {
     }
 
     func testEveryCatalogExerciseHasAKnownSpecificMuscle() {
-        let muscles = Set(ExerciseCategory.muscle.defaults).subtracting(["Legs", "Arms", "Other"])
+        // Back and Shoulders are areas the catalog names by their parts, as it does Legs and Arms.
+        let muscles = Set(ExerciseCategory.muscle.defaults).subtracting(["Legs", "Arms", "Back", "Shoulders", "Other"])
         let equipment = Set(ExerciseCategory.equipment.defaults)
         let catalog = ExerciseCatalog.exercises
         XCTAssertEqual(catalog.filter { !muscles.contains($0.muscle) }.map(\.name), [])
@@ -3607,6 +3608,30 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(catalog.filter { $0.equipment.isEmpty ? $0.mode != .cardio : !equipment.contains($0.equipment) }.map(\.name), [])
         XCTAssertEqual(catalog.filter { ($0.mode == .cardio) != ($0.muscle == "Cardio") }.map(\.name), [])
         XCTAssertEqual(catalog.filter { $0.mode != .cardio && EquipmentFamily.equipment($0).isEmpty }.map(\.name), [])
+    }
+
+    func testTheBackAndShoulderSplitKeepsEachLiftsWorkInItsAreas() throws {
+        let earlier = ExerciseCatalog.beforeSplit.sorted { $0.key < $1.key }
+        XCTAssertEqual(earlier.count, 74)
+        XCTAssertEqual(earlier.filter { ExerciseCatalog.exercise(named: $0.key)?.name != $0.key }.map(\.key), [])
+        let pairs = earlier.compactMap { name, old in ExerciseCatalog.exercise(named: name).map { (name, old, $0) } }
+        // Each named Back or Shoulders and has changed; the catalog test above has no lift naming either now.
+        XCTAssertEqual(pairs.filter { _, old, _ in !([old.muscle] + old.secondary).contains { $0 == "Back" || $0 == "Shoulders" } }.map(\.0), [])
+        XCTAssertEqual(pairs.filter { _, old, now in now.muscle == old.muscle && (now.secondaryMuscles ?? []) == old.secondary }.map(\.0), [])
+        // The work stays in the areas it was in: the primary muscle's, and its secondary muscles' or the primary's.
+        XCTAssertEqual(pairs.filter { _, old, now in MuscleGroups.area(of: now.muscle) != MuscleGroups.area(of: old.muscle) }.map(\.0), [])
+        XCTAssertEqual(pairs.filter { _, old, now in
+            let before = Set(old.secondary.map(MuscleGroups.area(of:)) + [MuscleGroups.area(of: old.muscle)])
+            return !Set((now.secondaryMuscles ?? []).map(MuscleGroups.area(of:))).isSubset(of: before)
+        }.map(\.0), [])
+        // Rows train the upper back with the lats, pulldowns the reverse; raises and flys one head of the delts.
+        let rows = ExerciseCatalog.exercise(named: "Seated cable row"), raise = ExerciseCatalog.exercise(named: "dumbbell LATERAL raise")
+        XCTAssertEqual(rows?.muscle, "Upper Back"); XCTAssertEqual(rows?.secondaryMuscles, ["Lats", "Biceps"])
+        XCTAssertEqual(raise?.muscle, "Side Delts"); XCTAssertNil(raise?.secondaryMuscles)
+        XCTAssertEqual(ExerciseCatalog.exercise(named: "Face pull")?.muscle, "Rear Delts")
+        XCTAssertEqual(ExerciseCatalog.exercise(named: "Barbell shrug")?.muscle, "Traps")
+        XCTAssertEqual(ExerciseCatalog.exercise(named: "Back extension")?.muscle, "Lower Back")
+        XCTAssertEqual(ExerciseCatalog.exercise(named: "Overhead press")?.secondaryMuscles, ["Triceps"])
     }
 
     func testCatalogExercisesJoinALibraryOnceAndTwoInstallsShareThem() throws {
@@ -5270,6 +5295,26 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(MuscleGroups.clean("Quads"), "Quadriceps")
         XCTAssertEqual(MuscleGroups.clean("rear delts"), "Rear Delts")
         XCTAssertEqual(MuscleGroups.clean(""), "Other")
+        // Back and Shoulders open into their parts as Legs and Arms do; each part counts in its area and is offered
+        // when an exercise's muscles are picked.
+        let parts = MuscleGroups.parents.flatMap { area, parts in parts.map { (area, $0) } }
+        XCTAssertEqual(parts.filter { MuscleGroups.area(of: $0.1) != $0.0 || MuscleGroups.clean($0.1) != $0.1 }.map(\.1), [])
+        XCTAssertEqual(parts.filter { !ExerciseCategory.muscle.defaults.contains($0.1) }.map(\.1), [])
+        XCTAssertEqual(MuscleGroups.parents["Back"], ["Lats", "Upper Back", "Traps", "Lower Back"])
+        XCTAssertEqual(MuscleGroups.parents["Shoulders"], ["Front Delts", "Side Delts", "Rear Delts"])
+        // A part named in the singular or by another common name is the same muscle.
+        for (typed, muscle) in [("rear delt", "Rear Delts"), ("Rear deltoid", "Rear Delts"), ("posterior delts", "Rear Delts"),
+                                ("side delt", "Side Delts"), ("Lateral delts", "Side Delts"), ("front delt", "Front Delts"),
+                                ("anterior deltoid", "Front Delts"), ("Lat", "Lats"), ("lats", "Lats"), ("Latissimus dorsi", "Lats"),
+                                ("upper back", "Upper Back"), ("lower  back", "Lower Back"), ("trap", "Traps")] {
+            XCTAssertEqual(MuscleGroups.clean(typed), muscle)
+        }
+        // The parts that rows, raises, and flys train take the default target; those presses, hinges, and shrugs
+        // already work hard do not.
+        XCTAssertEqual(["Lats", "Upper Back", "Side Delts", "Rear Delts", "Traps", "Lower Back", "Front Delts"].filter(MuscleGroups.targeted.contains),
+                       ["Lats", "Upper Back", "Side Delts", "Rear Delts"])
+        XCTAssertEqual(Settings().muscleTarget(for: "Rear Delts"), .standard)
+        XCTAssertNil(Settings().muscleTarget(for: "Front Delts"))
     }
 
     func testStarterMusclesAreRefinedOnceAndOnlyWhereUntouched() {
@@ -5291,6 +5336,118 @@ final class TrainingTests: XCTestCase {
         let once = data
         data.refineStarterMuscles()
         XCTAssertEqual(data, once)
+    }
+
+    func testBackAndShouldersSplitOnceWhereTheCatalogLeftThem() throws {
+        // A library as Build 44 kept it: catalog lifts on the muscles that build gave them, two of them added from
+        // the catalog, one by the lifter under a catalog name, one edited by hand, and one of the lifter's own.
+        var data = TrainingData.starter()
+        func build44(_ exercise: inout Exercise) {
+            guard let earlier = ExerciseCatalog.beforeSplit[exercise.name] else { return }
+            exercise.muscle = earlier.muscle; exercise.secondaryMuscles = earlier.secondary.isEmpty ? nil : earlier.secondary
+        }
+        data.addCatalogExercises([ExerciseCatalog.id(named: "Dumbbell reverse fly"), ExerciseCatalog.id(named: "Back extension")])
+        data.exercises.append(Exercise(name: "machine row", muscle: "Back", equipment: "Machine"))
+        for index in data.exercises.indices { build44(&data.exercises[index]) }
+        data.exercises[data.exercises.count - 1].secondaryMuscles = ["Biceps"]
+        let cableRow = try XCTUnwrap(data.exercises.firstIndex { $0.name == "Seated cable row" })
+        data.exercises[cableRow].secondaryMuscles = ["Biceps", "Rear Delts"]
+        let meadows = Exercise(name: "Meadows row", muscle: "Back")
+        data.exercises.append(meadows)
+        data.settings.muscleRevision = 1
+        // Its own targets on Shoulders and Back, one saved under a spelling now read as another, and a moved muscle.
+        data.settings.muscleTargets = ["shoulders": MuscleTarget(low: 8, high: 12), "back": MuscleTarget(low: 12, high: 18),
+                                       "rear delt": MuscleTarget(low: 6, high: 10)]
+        data.settings.muscleAreas = ["lat": "Other"]
+        // A workout of a row, logged under Back.
+        let barbellRow = try XCTUnwrap(data.exercises.first { $0.name == "Barbell row" })
+        let plan = try XCTUnwrap(data.variants.first { $0.exerciseID == barbellRow.id })
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var logged = SessionExercise(variant: plan, exercise: barbellRow)
+        logged.sets = [LoggedSet(plan: SetPlan(reps: 8, repCeiling: nil), variant: plan)]
+        logged.sets[0].completedAt = start; logged.sets[0].reps = 8
+        data.sessions = [Session(name: "Upper", startedAt: start, endedAt: start, exercises: [logged])]
+        XCTAssertEqual(data.sessions[0].exercises[0].muscle, "Back")
+        XCTAssertNoThrow(try data.validated())
+
+        // Saved and read back as Build 44 wrote it, the library still decodes, then takes the split on load.
+        var build44Library = try LocalRepository.decode(LocalRepository.encode(data))
+        XCTAssertEqual(build44Library, data)
+        XCTAssertNil(build44Library.settings.areaTargets)
+        let sessions = data.sessions
+        data.refineMuscles()
+        build44Library.refineMuscles()
+        XCTAssertEqual(build44Library, data)
+        XCTAssertEqual(data.settings.muscleRevision, 2)
+
+        // Catalog-made lifts take the catalog's parts, by id or by name, and match a fresh library's.
+        let fresh = TrainingData.starter()
+        XCTAssertEqual(data.exercises.filter { exercise in
+            guard exercise.id != meadows.id, exercise.name != "Seated cable row" else { return false }
+            let catalog = ExerciseCatalog.exercise(named: exercise.name)
+            return exercise.muscle != catalog?.muscle || exercise.secondaryMuscles != catalog?.secondaryMuscles
+        }.map(\.name), [])
+        XCTAssertEqual(data.exercises.filter { fresh.exercise($0.id) != nil && $0.name != "Seated cable row" },
+                       fresh.exercises.filter { $0.name != "Seated cable row" })
+        XCTAssertEqual(data.exercises.last { $0.name == "machine row" }?.muscle, "Upper Back")
+        XCTAssertEqual(data.exercises.first { $0.name == "Dumbbell reverse fly" }?.muscle, "Rear Delts")
+        XCTAssertEqual(data.exercises.first { $0.name == "Back extension" }?.muscle, "Lower Back")
+        // The lifter's edits and own lifts stay.
+        XCTAssertEqual(data.exercises[cableRow].muscle, "Back")
+        XCTAssertEqual(data.exercises[cableRow].secondaryMuscles, ["Biceps", "Rear Delts"])
+        XCTAssertEqual(data.exercise(meadows.id), meadows)
+        // Logged workouts are left as they were and count toward the row's muscles now.
+        XCTAssertEqual(data.sessions, sessions)
+        XCTAssertEqual(data.muscleSummary().first { $0.name == "Upper Back" }?.directSets, 1)
+        XCTAssertNil(data.muscleSummary().first { $0.name == "Back" })
+
+        // Nothing names Shoulders now, so its target is the Shoulders area's. Back is still named, so it keeps its own.
+        XCTAssertFalse(data.musclesInUse().contains("Shoulders"))
+        XCTAssertEqual(data.settings.areaTarget(for: "Shoulders"), MuscleTarget(low: 8, high: 12))
+        XCTAssertFalse(data.settings.hasOwnMuscleTarget("Shoulders"))
+        XCTAssertEqual(data.settings.muscleTarget(for: "Back"), MuscleTarget(low: 12, high: 18))
+        XCTAssertNil(data.settings.areaTarget(for: "Back"))
+        // A target and a move saved under Rear Delt and Lat follow those muscles' one spelling.
+        XCTAssertEqual(data.settings.muscleTarget(for: "Rear Delts"), MuscleTarget(low: 6, high: 10))
+        XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Lats"), "Other")
+        XCTAssertEqual(data.settings.muscleTargets.map { Set($0.keys) }, ["back", "rear delts"])
+        XCTAssertNoThrow(try data.validated())
+
+        // Once is enough: again, it changes nothing, and a hand edit back to the old muscles stays.
+        let once = data
+        data.refineMuscles(); data.splitBackAndShoulders()
+        XCTAssertEqual(data, once)
+        var handEdited = data
+        let facePull = try XCTUnwrap(handEdited.exercises.firstIndex { $0.name == "Face pull" })
+        handEdited.exercises[facePull].muscle = "Shoulders"; handEdited.exercises[facePull].secondaryMuscles = ["Back"]
+        let edited = handEdited
+        handEdited.refineMuscles()
+        XCTAssertEqual(handEdited, edited)
+        // Two devices that split the same library hold the same exercises, so syncing them changes nothing.
+        var left = DeviceSyncState(), right = DeviceSyncState()
+        try left.capture(data); try right.capture(build44Library)
+        XCTAssertEqual(try right.merge([left], into: build44Library).exercises, data.exercises)
+
+        // A workout whose exercise is gone still names Shoulders, so a target on it stays the muscle's.
+        var kept = TrainingData()
+        var press = SessionExercise(variant: Variant(exerciseID: UUID(), label: "Day"), exercise: Exercise(name: "Old press", muscle: "Shoulders"))
+        press.sets = logged.sets
+        kept.sessions = [Session(name: "Day", startedAt: start, endedAt: start, exercises: [press])]
+        kept.exercises = [Exercise(id: ExerciseCatalog.id(named: "Face pull"), name: "Face pull", muscle: "Shoulders", equipment: "Cable")]
+        kept.exercises[0].secondaryMuscles = ["Back"]
+        kept.settings.setMuscleTarget(MuscleTarget(low: 9, high: 9), for: "Shoulders")
+        kept.splitBackAndShoulders()
+        XCTAssertEqual(kept.exercises[0].muscle, "Rear Delts")
+        XCTAssertEqual(kept.settings.muscleTarget(for: "Shoulders"), MuscleTarget(low: 9, high: 9))
+        XCTAssertNil(kept.settings.areaTargets)
+
+        // A library older still, its starter lifts on the muscles first shipped, goes straight to the split.
+        var oldest = TrainingData.starter()
+        for (index, entry) in StarterExercises.list.enumerated() { oldest.exercises[index].muscle = entry.1; oldest.exercises[index].secondaryMuscles = nil }
+        oldest.settings.muscleRevision = nil
+        oldest.refineMuscles()
+        XCTAssertEqual(oldest.exercises, fresh.exercises)
+        XCTAssertEqual(oldest.settings.muscleRevision, 2)
     }
 
     /// Muscle totals as they were counted before credits: snapshot muscle, else the exercise's.
