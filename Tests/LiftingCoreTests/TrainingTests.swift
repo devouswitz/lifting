@@ -855,6 +855,11 @@ final class TrainingTests: XCTestCase {
         XCTAssertNil(plan.outOfGroup)
         var free = SetPlan(kind: .myoMini); free.setOutOfGroup(true)
         XCTAssertNil(free.outOfGroup)
+        // Converted to a drop, an out set goes back in; converted to a MYO activation, it stays out.
+        try data.convertSessionSet(exerciseID: a.id, setID: a.sets[1].id, to: .myo)
+        XCTAssertTrue(data.activeSession!.exercises[0].sets[1].plan.isOutOfGroup)
+        try data.convertSessionSet(exerciseID: a.id, setID: a.sets[1].id, to: .drop)
+        XCTAssertNil(data.activeSession!.exercises[0].sets[1].plan.outOfGroup)
         // An exercise that is not linked has no rounds to leave.
         (data, day) = oneDayLibrary([Exercise(name: "Solo")], [Variant(exerciseID: UUID(), label: "Day")])
         data.variants[0].exerciseID = data.exercises[0].id
