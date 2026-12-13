@@ -710,6 +710,8 @@ struct WorkoutExerciseCard: View {
                         withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.settings.rpeOnlyWhenUsed = onlyWhenUsed ? nil : true } }
                     }
                 }
+                // It takes 28 points, close to its rows; its 44-point targets reach 8 past that, to its neighbors' edges.
+                .padding(.vertical, -8)
             }
             if !warmups.isEmpty {
                 SetGroupLabel(title: "Warm-up", color: palette.warmup) { sheet = .warmups }
