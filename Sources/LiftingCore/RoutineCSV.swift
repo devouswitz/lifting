@@ -8,7 +8,7 @@ public struct RoutineBundle: Sendable {
 }
 
 public enum RoutineCSV {
-    public static let headers = ["format", "record_type", "program_id", "program", "program_notes", "day_order", "day_id", "day", "day_notes", "exercise_order", "slot_id", "exercise_id", "exercise", "mode", "muscle", "equipment", "variant_id", "variant", "working_weight_kg", "rounding_kg", "rest_seconds", "exercise_notes", "progression", "increment_kg", "deload_after", "deload_percent", "group", "set_order", "set_id", "set_type", "load_rule", "fixed_weight_kg", "percent", "reps_min", "reps_max", "seconds", "meters", "rpe", "amrap", "set_rest_seconds", "group_rest_seconds", "transition_seconds", "secondary_muscles", "set_type_name", "set_type_badge", "set_type_color", "weight_override_kg", "warmup_rest_seconds", "fail_rest_seconds", "weight_unit", "reduces_previous", "bodyweight_entry"]
+    public static let headers = ["format", "record_type", "program_id", "program", "program_notes", "day_order", "day_id", "day", "day_notes", "exercise_order", "slot_id", "exercise_id", "exercise", "mode", "muscle", "equipment", "variant_id", "variant", "working_weight_kg", "rounding_kg", "rest_seconds", "exercise_notes", "progression", "increment_kg", "deload_after", "deload_percent", "group", "set_order", "set_id", "set_type", "load_rule", "fixed_weight_kg", "percent", "reps_min", "reps_max", "seconds", "meters", "rpe", "amrap", "set_rest_seconds", "group_rest_seconds", "transition_seconds", "secondary_muscles", "set_type_name", "set_type_badge", "set_type_color", "weight_override_kg", "warmup_rest_seconds", "fail_rest_seconds", "weight_unit", "reduces_previous", "bodyweight_entry", "out_of_group"]
 
     public static func export(_ data: TrainingData, programID: UUID? = nil, dayID: UUID? = nil) throws -> Data {
         let owner = programID.flatMap(data.program)
@@ -44,6 +44,7 @@ public enum RoutineCSV {
                     set["weight_override_kg"] = plan.weightOverride.map { String($0) } ?? ""
                     if plan.reducesPrevious == true { set["reduces_previous"] = "true" }
                     if let entered = plan.bodyweightEntry { set["bodyweight_entry"] = String(entered) }
+                    if plan.outOfGroup == true { set["out_of_group"] = "true" }
                     set["fixed_weight_kg"] = String(plan.fixedWeight); set["percent"] = String(plan.percent)
                     set["reps_min"] = plan.reps.map { String($0) } ?? ""; set["reps_max"] = plan.repCeiling.map { String($0) } ?? ""
                     set["seconds"] = plan.seconds.map { String($0) } ?? ""; set["meters"] = plan.meters.map { String($0) } ?? ""
@@ -139,6 +140,7 @@ public enum RoutineCSV {
             plan.weightOverride = try r.double("weight_override_kg", minimum: -10_000_000)
             if try r.bool("reduces_previous") { plan.reducesPrevious = true }
             if !r.text("bodyweight_entry").isEmpty { plan.bodyweightEntry = try r.bool("bodyweight_entry") }
+            if try r.bool("out_of_group") { plan.outOfGroup = true }
             var typed = plan
             typed.customTypeID = data.csvSetType(name: r.text("set_type_name"), badge: r.text("set_type_badge"), color: r.text("set_type_color"), countsAs: kind)
             let position = try r.int("set_order", default: (setOrder[variantID]?.keys.max() ?? 0) + 1)!

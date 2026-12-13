@@ -132,15 +132,82 @@ public extension TrainingData {
             target = current; chained = true
             if current.sets[index].plan.kind == .drop { rest = current.setRest(after: logged) ?? 0 }
         } else {
+            // The members after this one, round to this one last.
             let order = Array(members.indices.dropFirst(index + 1)) + Array(members.indices.prefix(index + 1))
-            if let next = order.first(where: { i in members[i].sets.contains(where: \.isPending) }) {
-                target = members[next]
-                rest = next <= index ? (current.groupRestSeconds ?? current.restSeconds) : (current.transitionSeconds ?? 0)
-            } else { rest = current.groupRestSeconds ?? current.restSeconds }
+            // Straight sets waiting in an exercise's order before its next round, done between rounds.
+            let waiting = order.first { members[$0].nextIsOutOfGroup && members[$0].hasRoundsLeft }
+            if current.sets.firstIndex(where: { $0.id == setID }).map(current.isOutOfGroup) == true {
+                // A set out of the rounds rests as the exercise does and starts no transition. Its exercise's
+                // straight sets run on; then any other exercise's waiting ones, then the rounds where they left off.
+                if current.nextIsOutOfGroup { target = current }
+                else if let waiting { target = members[waiting] }
+                else { target = Self.resumedRound(members) }
+            } else if let next = order.first(where: { members[$0].hasRoundsLeft }) {
+                if next > index {
+                    target = members[next]; rest = current.transitionSeconds ?? 0
+                } else {
+                    // The round is over: straight sets waiting for the next round come first.
+                    target = members[waiting ?? next]; rest = current.groupRestSeconds ?? current.restSeconds
+                }
+            } else {
+                // Only straight sets are left: each exercise's in turn, after the round's rest.
+                target = members.first { $0.sets.contains(where: \.isPending) }
+                rest = current.groupRestSeconds ?? current.restSeconds
+            }
         }
         // As unlinked: a set's own rest, warm-up rest, and the step into a drop or mini-set are kept after a miss.
         // A rest that gave way to a skipped chain is not the set's own (`setRest`).
         if current.setRest(after: logged) == nil, logged.plan.kind != .warmup, !chained, let fail = current.failRest(after: logged, settings: settings) { rest = max(rest, fail) }
         return (target?.id, rest)
     }
+
+    /// After straight sets, the rounds carry on from the last set done in them, with the next exercise round from it
+    /// that has a round left, or from the first exercise when no round has been done. With no rounds left, the first
+    /// exercise with straight sets still to do.
+    private static func resumedRound(_ members: [SessionExercise]) -> SessionExercise? {
+        var last: (member: Int, date: Date)?
+        for (m, member) in members.enumerated() {
+            for (s, set) in member.sets.enumerated() where set.plan.kind != .warmup && !member.isOutOfGroup(at: s) {
+                // Sets logged together go by the order of the group.
+                if let date = set.completedAt, date >= last?.date ?? .distantPast { last = (m, date) }
+            }
+        }
+        let start = last.map { $0.member + 1 } ?? 0
+        let order = Array(members.indices.dropFirst(start)) + Array(members.indices.prefix(start))
+        if let next = order.first(where: { members[$0].hasRoundsLeft }) { return members[next] }
+        return members.first { $0.sets.contains(where: \.isPending) }
+    }
+
+    /// Takes a set of a superset or circuit out of the rounds, to be done on its own with its exercise's rest, or puts
+    /// it back in. Warm-ups, drops and MYO mini-sets keep their own rules and cannot leave.
+    mutating func setSessionSetOutOfGroup(_ out: Bool, exerciseID: UUID, setID: UUID) throws {
+        guard let session = activeSession, session.linkTitle(for: exerciseID) != nil,
+              let e = session.exercises.firstIndex(where: { $0.id == exerciseID }),
+              let s = session.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { throw TrainingError.invalid("Set unavailable.") }
+        guard session.exercises[e].sets[s].plan.canLeaveGroup else {
+            throw TrainingError.invalid("Warm-ups, drops and MYO mini-sets stay in their superset or circuit.")
+        }
+        activeSession!.exercises[e].sets[s].plan.setOutOfGroup(out)
+    }
+}
+
+public extension SessionExercise {
+    /// Whether the set at `index` is done on its own in a superset or circuit: one taken out of the rounds
+    /// (`SetPlan.outOfGroup`), or a drop or MYO mini-set after one.
+    func isOutOfGroup(at index: Int) -> Bool {
+        guard sets.indices.contains(index) else { return false }
+        var head = index
+        while head > 0, [.drop, .myoMini].contains(sets[head].plan.kind) { head -= 1 }
+        return sets[head].plan.isOutOfGroup
+    }
+}
+
+extension SessionExercise {
+    /// The set done next, as `Session.nextSet` takes it: the first still to do after the last one logged, else the
+    /// first still to do.
+    var nextPendingIndex: Int? { pendingIndexAfterLastLog ?? sets.firstIndex(where: \.isPending) }
+    /// The next set to do is out of the rounds.
+    var nextIsOutOfGroup: Bool { nextPendingIndex.map(isOutOfGroup) ?? false }
+    /// A set still to do in the rounds. Without sets out, any set still to do.
+    var hasRoundsLeft: Bool { sets.indices.contains { sets[$0].isPending && !isOutOfGroup(at: $0) } }
 }

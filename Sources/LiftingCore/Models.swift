@@ -103,6 +103,17 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
     /// override. Either can follow the preceding set. Nil uses the original
     /// plan rules for files written before separate entries were recorded.
     public var bodyweightEntry: Bool?
+    /// Done on its own in a superset or circuit: a straight set with the exercise's rest, which the rounds pass over.
+    /// Nil is in the rounds. An exercise that is not linked ignores it. Optional so earlier saves and backups decode.
+    public var outOfGroup: Bool?
+
+    /// A set that can leave its superset or circuit. Warm-ups keep their own rules, and drops and MYO mini-sets go
+    /// with the set before them.
+    public var canLeaveGroup: Bool { ![.warmup, .drop, .myoMini].contains(kind) }
+    /// Taken out of its superset or circuit (`outOfGroup`).
+    public var isOutOfGroup: Bool { outOfGroup == true && canLeaveGroup }
+    /// Takes the set out of its superset or circuit, or puts it back in the rounds.
+    public mutating func setOutOfGroup(_ out: Bool) { outOfGroup = out && canLeaveGroup ? true : nil }
 
     public mutating func clearWeightEntry() {
         weightOverride = nil
@@ -153,7 +164,8 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         if reps != nil { amrap = true }
     }
     /// Changes the set's type. Moving between warm-up and work trades a working load for a percentage and back,
-    /// and drops the set's own rest, which was chosen for the other kind, so the kind's rest applies.
+    /// and drops the set's own rest, which was chosen for the other kind, so the kind's rest applies. A set that
+    /// becomes a warm-up, drop or MYO mini-set goes back in its superset or circuit.
     public mutating func changeType(to newKind: SetKind, customTypeID: UUID? = nil) {
         if (newKind == .warmup) != (kind == .warmup) {
             restSeconds = nil
@@ -164,6 +176,7 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         else if kind == .failure && newKind != .failure && amrap { amrap = false }
         if self.customTypeID != customTypeID { reducesPrevious = nil }
         kind = newKind; self.customTypeID = customTypeID
+        if !canLeaveGroup { outOfGroup = nil }
     }
     /// The set's load from a working weight. A percentage rounds down to the increment, and for a lift loaded on a
     /// bar, down again to a weight the lifter's plates make (`PlateSet.loadable`). A percentage under the bar keeps

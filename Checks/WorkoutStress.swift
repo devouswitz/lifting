@@ -124,7 +124,10 @@ enum WorkoutStress {
                         try data.convertSessionSet(exerciseID: item.id, setID: set.id, to: random.pick(2) == 0 ? .drop : .myo)
                     }
                 case 18:
-                    if session.exercises.count > 1 {
+                    // Half the time a linked set leaves its superset or circuit, or joins it again.
+                    if index.isMultiple(of: 2), session.linkTitle(for: item.id) != nil, set.plan.canLeaveGroup {
+                        try data.setSessionSetOutOfGroup(!set.plan.isOutOfGroup, exerciseID: item.id, setID: set.id)
+                    } else if session.exercises.count > 1 {
                         let peer = session.exercises[(e + 1) % session.exercises.count]
                         try data.linkSessionExercises([item.id, peer.id], rest: 60, transition: 10)
                     }

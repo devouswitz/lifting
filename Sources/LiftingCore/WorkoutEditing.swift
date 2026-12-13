@@ -202,6 +202,7 @@ public extension TrainingData {
         if current.skipped == became.skipped { set.skipped = was.skipped }
         // Duplicating the last mini-set can change the rest on its source.
         if current.plan.restSeconds == became.plan.restSeconds { set.plan.restSeconds = was.plan.restSeconds }
+        if current.plan.outOfGroup == became.plan.outOfGroup { set.plan.outOfGroup = was.plan.outOfGroup }
         return set
     }
 
