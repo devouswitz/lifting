@@ -49,11 +49,14 @@ private struct PressRecognizer: UIGestureRecognizerRepresentable {
 #endif
 
 /// Reserve the same column for the heading and all sets, including rows without a percentage.
-func setBadgeWidth(hasPercentage: Bool) -> CGFloat { hasPercentage ? 44 + 4 + 44 : 44 }
+/// The set column's width: a percentage sits beside the badge where the table is roomy, under it otherwise.
+func setBadgeWidth(hasPercentage: Bool, roomy: Bool) -> CGFloat { hasPercentage && roomy ? 44 + 4 + 44 : 44 }
 
-/// Keep both targets 44 points tall. Show them side by side when the table has room.
+/// Keep both targets 44 points tall. Show them side by side when the table has room; stacked, they sit close,
+/// each target reaching past its row and the percentage's taking the overlap.
 struct SetBadgeControls<Badge: View>: View {
     @Environment(\.palette) private var palette
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let plan: SetPlan
     let editPercent: () -> Void
     let loadSettings: () -> Void
@@ -61,11 +64,17 @@ struct SetBadgeControls<Badge: View>: View {
 
     var body: some View {
         if plan.load == .percent {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 4) { badge(); percentage }
-                VStack(spacing: 0) { badge(); percentage }
-            }
+            if sizeClass == .regular {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) { badge(); percentage }
+                    stacked
+                }
+            } else { stacked }
         } else { badge() }
+    }
+
+    private var stacked: some View {
+        VStack(spacing: 0) { badge().frame(height: 30); percentage.frame(height: 30) }
     }
 
     private var percentage: some View {

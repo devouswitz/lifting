@@ -480,6 +480,7 @@ struct WorkoutExerciseCard: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) private var palette
     @Environment(\.dynamicTypeSize) var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @ScaledMetric(relativeTo: .footnote) private var statusSize: CGFloat = 13
     @ScaledMetric(relativeTo: .title2) private var doneSize: CGFloat = 22
     let exerciseID: UUID
@@ -669,7 +670,7 @@ struct WorkoutExerciseCard: View {
     }
     /// One column header for the exercise, then warm-ups and working sets under small group labels.
     func setTable(_ item: SessionExercise) -> some View {
-        let columns = SetTableColumns(item: item, settings: store.data.settings, typeSize: typeSize)
+        let columns = SetTableColumns(item: item, settings: store.data.settings, typeSize: typeSize, roomy: sizeClass == .regular)
         let warmups = Array(item.sets.enumerated()).filter { $0.element.plan.kind == .warmup }
         let work = Array(item.sets.enumerated()).filter { $0.element.plan.kind != .warmup }
         let unit = store.data.unit(for: item.exerciseID).rawValue
@@ -677,7 +678,7 @@ struct WorkoutExerciseCard: View {
         return VStack(alignment: .leading, spacing: 8) {
             if !typeSize.isAccessibilitySize {
                 HStack(spacing: 6) {
-                    setHeading("Set", maxWidth: columns.badgeWidth)
+                    setHeading("Set", minWidth: columns.badgeWidth, maxWidth: columns.badgeWidth)
                     // Tapping the heading fills every set still to do from last time.
                     let fills = item.sets.contains { $0.isPending && store.previousSet($0, in: item) != nil }
                     Button { store.fillFromPrevious(exerciseID) } label: {

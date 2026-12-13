@@ -55,7 +55,7 @@ struct LiveSetRow: View {
                     }
                 } else {
                     HStack(spacing: 6) {
-                        badge(set, item: item).frame(minWidth: 44, maxWidth: columns.badgeWidth)
+                        badge(set, item: item).frame(width: columns.badgeWidth)
                         if let previous { copyPrevious(previous, item: item, unit: unit, inline: true) }
                         else { Text("–").foregroundStyle(.tertiary).frame(minWidth: 44, maxWidth: 64, minHeight: 44) }
                         values(set, item: item, columns: columns, unit: unit, labeled: false)
@@ -437,9 +437,9 @@ struct SetTableColumns {
         if size >= .accessibility3 || fields == 1 { return 1 }
         return size.isAccessibilitySize || fields == 2 || fields == 4 ? 2 : 3
     }
-    init(item: SessionExercise, rpeWhenUsed: Bool = false) {
+    init(item: SessionExercise, rpeWhenUsed: Bool = false, roomy: Bool = false) {
         let sets = item.sets
-        badgeWidth = setBadgeWidth(hasPercentage: sets.contains { $0.plan.load == .percent })
+        badgeWidth = setBadgeWidth(hasPercentage: sets.contains { $0.plan.load == .percent }, roomy: roomy)
         weight = item.mode == .bodyweight || sets.contains { $0.weight != nil || $0.plan.load != .none }
         reps = sets.contains { $0.reps != nil || $0.plan.reps != nil || $0.plan.amrap }
         time = item.mode == .cardio || sets.contains { $0.seconds != nil }
@@ -447,7 +447,7 @@ struct SetTableColumns {
         rpe = !rpeWhenUsed || sets.contains { $0.rpe != nil || $0.plan.rpe != nil } || !(weight || reps || time || distance)
     }
     /// The workout's columns for an exercise. At accessibility text sizes each value is labeled, so RPE always shows.
-    init(item: SessionExercise, settings: LiftingCore.Settings, typeSize: DynamicTypeSize) {
-        self.init(item: item, rpeWhenUsed: settings.rpeOnlyWhenUsed == true && !typeSize.isAccessibilitySize)
+    init(item: SessionExercise, settings: LiftingCore.Settings, typeSize: DynamicTypeSize, roomy: Bool) {
+        self.init(item: item, rpeWhenUsed: settings.rpeOnlyWhenUsed == true && !typeSize.isAccessibilitySize, roomy: roomy)
     }
 }
