@@ -916,7 +916,9 @@ private struct LiftGoalSheet: View {
         case .bodyWeightRatio: step = 0.05; maximum = 100
         default: step = unit == .kg ? 2.5 : 5; maximum = 10_000
         }
-        return NumericEdit(title: "Goal", context: exercise?.name, value: current, step: step, maximum: maximum,
+        // The step keys start from the best so far, on the step.
+        let best = goalBest(ProgressHistory.current(store.data).series(id, metric: measure)).map { ($0 / step).rounded() * step }
+        return NumericEdit(title: "Goal", context: exercise?.name, value: current, base: best, step: step, maximum: maximum,
                            integer: measure == .topReps, format: signed ? .signed : .number) { value in
             let goal = value.map { LiftGoal(metric: measure, shown: $0, unit: unit) }
             guard goal != nil || store.data.exercise(id)?.goal?.metric == measure else { return true }

@@ -2310,9 +2310,13 @@ final class CoreFlowTests: XCTestCase {
         let lifts = app.buttons["progress.lifts"]
         if lifts.waitForExistence(timeout: 3) { lifts.tap(); app.buttons["One Lift at a Time"].tap() }
 
-        // The card's lift is also in the list; its hold offers Set Goal beside Show Details and Hide from Progress.
+        // The goal below is a load, so the card is moved off a remembered volume, reps, or ratio measure.
         let menu = app.buttons["progress.lift"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        let measure = app.buttons["progress.measure"]
+        for _ in 0..<6 where !["Estimated 1RM", "Top weight"].contains(measure.value as? String ?? "") { tap("progress.latest") }
+
+        // The card's lift is also in the list; its hold offers Set Goal beside Show Details and Hide from Progress.
         let name = try XCTUnwrap(menu.value as? String)
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name + ",")).firstMatch
         for _ in 0..<6 where !row.isHittable { app.swipeUp() }

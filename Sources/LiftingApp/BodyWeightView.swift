@@ -178,8 +178,10 @@ private struct BodyWeightGoalSheet: View {
             ThemedForm {
                 Section {
                     GoalValueRow(value: goal.map { "\(number(unit.display($0.kilograms))) \(unit.rawValue)" }) {
-                        let store = self.store
-                        return NumericEdit(title: "Goal", value: goal.map { unit.display($0.kilograms) }, step: unit == .kg ? 0.5 : 1, maximum: unit.display(1000)) { value in
+                        let store = self.store, step = unit == .kg ? 0.5 : 1
+                        // The step keys start from the 7-day average, on the step.
+                        let average = store.data.currentBodyWeight.map { (unit.display($0) / step).rounded() * step }
+                        return NumericEdit(title: "Goal", value: goal.map { unit.display($0.kilograms) }, base: average, step: step, maximum: unit.display(1000)) { value in
                             withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.setBodyWeightGoal(value.map(unit.kilograms)) } }
                         }
                     }
