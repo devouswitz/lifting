@@ -536,11 +536,11 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertFalse(element("Removed Bench press").exists)
     }
 
-    private func assertTapSize(_ element: XCUIElement, minimumWidth: CGFloat = 44, file: StaticString = #filePath, line: UInt = #line) {
+    private func assertTapSize(_ element: XCUIElement, minimumWidth: CGFloat = 44, minimumHeight: CGFloat = 44, file: StaticString = #filePath, line: UInt = #line) {
         // On a 3x display XCTest can subtract fractional screen coordinates to get 43.99999999999994.
         let frame = element.frame, roundoff: CGFloat = 1e-9
         XCTAssertGreaterThanOrEqual(frame.width, minimumWidth - roundoff, file: file, line: line)
-        XCTAssertGreaterThanOrEqual(frame.height, 44 - roundoff, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(frame.height, minimumHeight - roundoff, file: file, line: line)
     }
 
     func testWarmupTypeAndPercentageHaveSeparateTouchTargets() {
@@ -549,8 +549,9 @@ final class CoreFlowTests: XCTestCase {
         let badge = expect("Warm-up, set W1, change set type")
         let percent = app.buttons["50%"].firstMatch
         XCTAssertTrue(percent.waitForExistence(timeout: 5))
+        // Stacked on a phone, the two share a row a little taller than a working set's: 44 wide, 28 or more tall.
         for target in [badge, percent] {
-            assertTapSize(target)
+            assertTapSize(target, minimumHeight: 28)
             XCTAssertFalse(target.frame.intersects(setCell("weight").frame))
         }
         XCTAssertFalse(percent.frame.intersects(badge.frame))

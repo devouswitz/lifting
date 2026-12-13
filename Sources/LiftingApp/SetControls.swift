@@ -52,8 +52,9 @@ private struct PressRecognizer: UIGestureRecognizerRepresentable {
 /// The set column's width: a percentage sits beside the badge where the table is roomy, under it otherwise.
 func setBadgeWidth(hasPercentage: Bool, roomy: Bool) -> CGFloat { hasPercentage && roomy ? 44 + 4 + 44 : 44 }
 
-/// Keep both targets 44 points tall. Show them side by side when the table has room; stacked, the badge sits at the
-/// foot of its target and the percentage at the head of its own, so the two read together and neither target shrinks.
+/// Side by side when the table has room, each in a 44-point target. Stacked, the two share a row only a little taller
+/// than a working set's: the badge sits at the foot of the upper 30 points and the percentage 5 points under it, at
+/// the head of the lower 28. Both keep the column's 44 points of width, and neither target covers the other.
 struct SetBadgeControls<Badge: View>: View {
     @Environment(\.palette) private var palette
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -66,7 +67,7 @@ struct SetBadgeControls<Badge: View>: View {
         if plan.load == .percent {
             if sizeClass == .regular {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 4) { badge(); percentage(.center) }
+                    HStack(spacing: 4) { badge(); percentage(.center, height: 44) }
                     stacked
                 }
             } else { stacked }
@@ -74,14 +75,18 @@ struct SetBadgeControls<Badge: View>: View {
     }
 
     private var stacked: some View {
-        VStack(spacing: 0) { badge().environment(\.setBadgeFace, .bottom); percentage(.top) }
+        VStack(spacing: 0) {
+            badge().environment(\.setBadgeFace, SetBadgeFace(alignment: .bottom, height: 30))
+            percentage(.top, height: 28)
+        }
     }
 
-    private func percentage(_ alignment: Alignment) -> some View {
+    private func percentage(_ alignment: Alignment, height: CGFloat) -> some View {
         Button(action: editPercent) {
             Text("\(number(plan.percent))%").font(.caption).lineLimit(1).minimumScaleFactor(0.6)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .frame(width: 44, height: 44, alignment: alignment).contentShape(Rectangle())
+                .padding(.top, alignment == .top ? 5 : 0)
+                .frame(width: 44, height: height, alignment: alignment).contentShape(Rectangle())
         }
         .buttonStyle(.plain).foregroundStyle(palette.action)
         .longPress("Weight settings", teaches: .weight, perform: loadSettings)
@@ -94,7 +99,7 @@ struct SetBadgeControls<Badge: View>: View {
 /// still opens Set Details.
 struct SetTypeButton<Label: View>: View {
     @EnvironmentObject private var store: AppStore
-    @Environment(\.setBadgeFace) private var faceAlignment
+    @Environment(\.setBadgeFace) private var target
     let plan: SetPlan
     let preceding: SetPlan?
     let change: (SetPlan) -> Void
@@ -146,7 +151,7 @@ struct SetTypeButton<Label: View>: View {
         return [percent, out].compactMap { $0 }.joined(separator: ", ")
     }
     @ViewBuilder private var badge: some View {
-        let face = label().dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44, alignment: faceAlignment).contentShape(Rectangle())
+        let face = label().dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: target.height, alignment: target.alignment).contentShape(Rectangle())
         if let reorder, reorder.enabled {
             // The tap and the hold-to-drag sit on the same view; a Button's own gesture would outrank the drag.
             face.onTapGesture { choosing = true }
@@ -266,10 +271,12 @@ struct EquipmentMenu: View {
     }
 }
 
-/// Where a set badge sits in its 44-point target: at the foot when its percentage is stacked under it.
-private struct SetBadgeFaceKey: EnvironmentKey { static let defaultValue: Alignment = .center }
+/// A set badge's target and where the badge sits in it: 44 points with the badge centered, or the upper 30 with the
+/// badge at its foot when its percentage is stacked under it.
+struct SetBadgeFace { var alignment: Alignment = .center; var height: CGFloat = 44 }
+private struct SetBadgeFaceKey: EnvironmentKey { static let defaultValue = SetBadgeFace() }
 extension EnvironmentValues {
-    var setBadgeFace: Alignment {
+    var setBadgeFace: SetBadgeFace {
         get { self[SetBadgeFaceKey.self] }
         set { self[SetBadgeFaceKey.self] = newValue }
     }
