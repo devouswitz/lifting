@@ -11,12 +11,15 @@ struct BodyWeightView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let since: Date
     @State private var editing: BodyWeightEntry?
+    /// The goal sheet, from a hold on the weight or the chart.
+    @State private var settingGoal = false
     var body: some View {
         let unit = store.data.settings.unit
         let history = BodyWeightHistory.current(store.data.bodyWeights)
         let entries = history.entries.filter { $0.date >= since }
         let trend = history.trend.filter { $0.date >= since }
         let color = progressColor(0, scheme: scheme)
+        let goal = store.data.settings.bodyWeightGoal
         VStack(alignment: .leading, spacing: 14) {
             if let latest = history.entries.last {
                 VStack(alignment: .leading, spacing: 2) {
@@ -38,10 +41,12 @@ struct BodyWeightView: View {
                         .accessibilityLabel(today == nil ? "Log Body Weight" : "Edit Today's Weigh-in")
                         .accessibilityValue("\(number(unit.display(latest.kilograms))) \(unit.rawValue)")
                         .accessibilityIdentifier("bodyweight.latest")
+                        .longPress(goalAction) { settingGoal = true }
                         if !typeSize.isAccessibilitySize { Spacer() }
                         Text(latest.date, format: .dateTime.month(.abbreviated).day().year()).font(.subheadline).foregroundStyle(.secondary)
                     }
                     if let summary = trendSummary(trend, unit: unit) { Text(summary).font(.subheadline).foregroundStyle(.secondary).contentTransition(.numericText()) }
+                    if let goal { goalLine(goal, current: history.trend.last?.average, unit: unit) }
                 }
             }
             if entries.isEmpty {
@@ -50,7 +55,10 @@ struct BodyWeightView: View {
             } else {
                 let days = xDomain(entries)
                 let span = days.upperBound.timeIntervalSince(days.lowerBound)
+                let shownGoal = goal.map { unit.display($0.kilograms) }
+                let values = yDomain(entries, trend: trend, goal: shownGoal, unit: unit)
                 Chart {
+                    if let shownGoal { goalRule(shownGoal, label: number(shownGoal), color: palette.best, in: values) }
                     ForEach(entries) { entry in
                         // A lone weigh-in has no average line over it, so it is drawn solid.
                         PointMark(x: .value("Date", entry.date), y: .value("Weigh-in", unit.display(entry.kilograms)))
@@ -62,7 +70,7 @@ struct BodyWeightView: View {
                     }
                 }
                 .chartXScale(domain: days)
-                .chartYScale(domain: yDomain(entries, trend: trend, unit: unit))
+                .chartYScale(domain: values)
                 .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { AxisGridLine().foregroundStyle(.primary.opacity(0.1)); AxisValueLabel() } }
                 .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisGridLine().foregroundStyle(.primary.opacity(0.06)); AxisValueLabel(format: axisDateFormat(span: span)) } }
                 .chartYAxisLabel(unit.rawValue, position: .topLeading)
@@ -70,6 +78,7 @@ struct BodyWeightView: View {
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(height: 200)
                 .accessibilityLabel("Body weight: weigh-ins and 7-day average").accessibilityIdentifier("bodyweight.chart")
+                .longPress(goalAction) { settingGoal = true }
                 if entries.count > 1 {
                     HStack(spacing: 16) {
                         HStack(spacing: 6) { Circle().fill(color.opacity(0.45)).frame(width: 7, height: 7); Text("Weigh-in") }
@@ -98,6 +107,23 @@ struct BodyWeightView: View {
             }
         }
         .sheet(item: $editing) { BodyWeightEditor(entry: $0).environmentObject(store) }
+        .sheet(isPresented: $settingGoal) { BodyWeightGoalSheet().environmentObject(store) }
+    }
+
+    private var goalAction: String { store.data.settings.bodyWeightGoal == nil ? "Set Goal" : "Edit Goal" }
+
+    /// "Goal 180 lb · 3.2 lb to go" from the 7-day average, or "reached" once it is at the goal or past it.
+    private func goalLine(_ goal: BodyWeightGoal, current: Double?, unit: WeightUnit) -> some View {
+        let lead = Text("Goal \(number(unit.display(goal.kilograms))) \(unit.rawValue)").foregroundStyle(palette.best)
+        let text: Text
+        switch current.map(goal.progress) {
+        // What rounds to nothing as shown reads as reached, as the average above rounds.
+        case .remaining(let left)? where number(unit.display(left)) != "0":
+            text = Text("\(lead)\(Text(" · \(number(unit.display(left))) \(unit.rawValue) to go").foregroundStyle(Color.secondary))")
+        case .some: text = Text("\(lead)\(Text(" · reached").foregroundStyle(palette.completed))")
+        case nil: text = lead
+        }
+        return text.font(.subheadline).contentTransition(.numericText()).accessibilityIdentifier("body.goal")
     }
 
     /// The weigh-ins' dates; a lone weigh-in is drawn inside the range (or the two weeks before it) rather than alone.
@@ -108,9 +134,10 @@ struct BodyWeightView: View {
         return start...max(Date.now, first.addingTimeInterval(86_400))
     }
 
-    /// The weights shown with room above and below, at least a pound or kilogram either side.
-    private func yDomain(_ entries: [BodyWeightEntry], trend: [BodyWeightTrend], unit: WeightUnit) -> ClosedRange<Double> {
-        let values = entries.map { unit.display($0.kilograms) } + trend.map { unit.display($0.average) }
+    /// The weights shown, and the goal so its line shows, with room above and below, at least a pound or kilogram
+    /// either side.
+    private func yDomain(_ entries: [BodyWeightEntry], trend: [BodyWeightTrend], goal: Double?, unit: WeightUnit) -> ClosedRange<Double> {
+        let values = entries.map { unit.display($0.kilograms) } + trend.map { unit.display($0.average) } + [goal].compactMap { $0 }
         let low = values.min() ?? 0, high = values.max() ?? 0
         let room = max(1, (high - low) * 0.1)
         return (low - room)...(high + room)
@@ -138,6 +165,38 @@ struct BodyWeightView: View {
         let result = (entries: source.sorted { $0.date < $1.date }, trend: data.bodyWeightTrend())
         cache = (source, result.entries, result.trend)
         return result
+    }
+}
+
+/// The body weight goal on the keypad, in the lifter's unit, and Remove Goal.
+private struct BodyWeightGoalSheet: View {
+    @EnvironmentObject private var store: AppStore
+    var body: some View {
+        let unit = store.data.settings.unit
+        let goal = store.data.settings.bodyWeightGoal
+        NavigationStack {
+            ThemedForm {
+                Section {
+                    GoalValueRow(value: goal.map { "\(number(unit.display($0.kilograms))) \(unit.rawValue)" }) {
+                        let store = self.store
+                        return NumericEdit(title: "Goal", value: goal.map { unit.display($0.kilograms) }, step: unit == .kg ? 0.5 : 1, maximum: unit.display(1000)) { value in
+                            withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.setBodyWeightGoal(value.map(unit.kilograms)) } }
+                        }
+                    }
+                }
+                if goal != nil {
+                    Section {
+                        Button("Remove Goal", role: .destructive) {
+                            withAnimation(.snappy(duration: 0.35)) { _ = store.perform { try $0.setBodyWeightGoal(nil) } }
+                        }
+                        .accessibilityIdentifier("goal.remove")
+                    }
+                }
+            }
+            .formStyle(.grouped).navigationTitle("Body Weight").inlineTitle()
+            .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton().accessibilityIdentifier("goal.done") } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

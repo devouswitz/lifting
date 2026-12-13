@@ -8,6 +8,8 @@ struct ProgressView: View {
     @State private var search = ""
     @FocusState private var searching: Bool
     @State private var detailLiftID: UUID?
+    /// The lift held in the list for its goal.
+    @State private var goalRequest: GoalRequest?
     // Every choice here is kept on the device until it is changed.
     /// The range of Muscles, Cardio, and Body Weight.
     @AppStorage("progress.range") private var range = ProgressRange.all
@@ -59,6 +61,7 @@ struct ProgressView: View {
         .background(palette.background)
         .navigationTitle("Progress")
         .navigationDestination(item: $detailLiftID) { ExerciseProgress(exerciseID: $0, programID: selectedProgramID) }
+        .sheet(item: $goalRequest) { LiftGoalSheet(request: $0).environmentObject(store) }
         .onChange(of: selectedProgramID) { _, _ in search = "" }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -119,6 +122,9 @@ extension ProgressView {
                     .buttonStyle(.plain)
                     .contextMenu {
                         Button("Show Details", systemImage: "chart.xyaxis.line") { detailLiftID = lift.id }
+                        Button(lift.goal == nil ? "Set Goal" : "Edit Goal", systemImage: "target") {
+                            goalRequest = GoalRequest(id: lift.id, measure: lift.goal?.metric ?? measure(for: lift, in: history))
+                        }
                         Button("Hide from Progress", systemImage: "eye.slash") { withAnimation(.snappy(duration: 0.35)) { store.setHiddenFromProgress(lift.id, true) } }
                     }
                 if lift.id != shown.last?.id { Divider() }
@@ -421,6 +427,8 @@ private struct LiftCard: View {
     var allTime: LiftSeries? = nil
     /// On the lift's own screen the title is the lift, so the card has no lift menu and no Details.
     var standalone = false
+    /// The goal sheet, from a hold on the figure or the chart.
+    @State private var goalRequest: GoalRequest?
 
     var body: some View {
         let series = history.series(lift.id, variantID: variantID, metric: measure)
@@ -428,17 +436,19 @@ private struct LiftCard: View {
         VStack(alignment: .leading, spacing: 16) {
             if standalone {
                 figureRow(series)
-                summary(series, points: points).font(.subheadline).contentTransition(.numericText()).padding(.top, -12)
+                figures(series, points: points).padding(.top, -12)
             } else {
                 liftMenu(lines: nil)
                 VStack(alignment: .leading, spacing: 4) {
                     // The measure's name sits beside the figure it names; tapping the figure moves to the next measure.
                     figureRow(series)
-                    summary(series, points: points).font(.subheadline).contentTransition(.numericText())
+                    figures(series, points: points)
                 }
             }
             // One chart for every lift, plan, measure, and range, so Charts moves its marks from one to the next.
-            LiftChart(lift: lift, series: series, points: points, range: range, unit: unit, sessions: history.data(for: lift.id).sessions)
+            LiftChart(lift: lift, series: series, points: points, range: range, unit: unit, sessions: history.data(for: lift.id).sessions,
+                      goal: lift.goal.flatMap { $0.metric == measure ? $0.shown(in: unit) : nil })
+                .longPress(goalAction, perform: requestGoal)
             HStack(spacing: 8) {
                 RangeMenu(range: $range)
                 Spacer(minLength: 8)
@@ -446,6 +456,38 @@ private struct LiftCard: View {
             }
         }
         .card(padding: 16)
+        .sheet(item: $goalRequest) { LiftGoalSheet(request: $0).environmentObject(store) }
+    }
+
+    private var goalAction: String { lift.goal == nil ? "Set Goal" : "Edit Goal" }
+    /// Opens the goal sheet on the goal's measure, or on the card's when there is none.
+    private func requestGoal() { goalRequest = GoalRequest(id: lift.id, measure: lift.goal?.metric ?? measure) }
+
+    /// The change over the range, and under it the lift's goal.
+    private func figures(_ series: LiftSeries, points: [ProgressPoint]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            summary(series, points: points).contentTransition(.numericText())
+            if let goal = lift.goal, let metric = goal.metric { goalLine(goal, metric: metric) }
+        }
+        .font(.subheadline)
+    }
+
+    /// "Goal 315 lb · 20 lb to go" from the best across all programs, or "reached" once it is met. A goal on another
+    /// measure than the card's starts with that measure's name.
+    private func goalLine(_ goal: LiftGoal, metric: Metric) -> some View {
+        let target = goal.shown(in: unit)
+        let name = metric == measure ? "Goal" : "\(metric == .estimatedMax ? "Est. 1RM" : metric.title) goal"
+        let lead = Text("\(name) \(measureText(target, metric: metric, unit: unit))").foregroundStyle(palette.best)
+        let best = goalBest(ProgressHistory.current(store.data).series(lift.id, metric: metric))
+        let text: Text
+        switch best.map({ GoalProgress(goal: target, best: $0, lowerIsBetter: metric.lowerIsBetter) }) {
+        // What rounds to nothing as shown reads as reached, as the figures above round.
+        case .remaining(let left)? where measureFigure(left, metric: metric) != "0":
+            text = Text("\(lead)\(Text(" · \(measureText(left, metric: metric, unit: unit)) to go").foregroundStyle(Color.secondary))")
+        case .some: text = Text("\(lead)\(Text(" · reached").foregroundStyle(palette.completed))")
+        case nil: text = lead
+        }
+        return text.contentTransition(.numericText()).accessibilityIdentifier("progress.goal")
     }
 
     private func liftMenu(lines: Int?) -> some View {
@@ -471,7 +513,7 @@ private struct LiftCard: View {
     private func figureRow(_ series: LiftSeries) -> some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
         return layout {
-            latest(series)
+            latest(series).longPress(goalAction, perform: requestGoal)
             if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
             measureMenu
         }
@@ -577,6 +619,8 @@ private struct LiftChart: View {
     let unit: WeightUnit
     /// The lift's sessions in scope, for a selected session's sets.
     let sessions: [Session]
+    /// The lift's goal in this measure, as shown.
+    var goal: Double? = nil
     @State private var selectedDate: Date?
     private static let height: CGFloat = 200
 
@@ -600,7 +644,8 @@ private struct LiftChart: View {
         return start.addingTimeInterval(-padding)...end.addingTimeInterval(padding)
     }
     private var valueDomain: ClosedRange<Double> {
-        let values = points.map(\.value)
+        // The goal is in range too, so its line shows however far off it is.
+        let values = points.map(\.value) + [goal].compactMap { $0 }
         let low = values.min() ?? 0, high = values.max() ?? 1
         // At least a pound, kilogram, or rep of room either side; a body weight ratio moves in hundredths.
         let padding = max((high - low) * 0.2, max(abs(high) * 0.05, series.metric == .bodyWeightRatio ? 0.05 : 1))
@@ -629,6 +674,7 @@ private struct LiftChart: View {
         let domain = valueDomain
         let selection = selected
         return Chart {
+            if let goal { goalRule(goal, label: measureFigure(goal, metric: series.metric), color: palette.best, in: domain) }
             ForEach(regular) { point in
                 area(point, base: domain.lowerBound)
                 line(point)
@@ -671,6 +717,7 @@ private struct LiftChart: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: Self.height)
         .accessibilityLabel("\(lift.name), \(series.metric.title) by date")
+        .accessibilityIdentifier("progress.chart")
     }
 
     private func area(_ point: ProgressPoint, base: Double) -> some ChartContent {
@@ -782,6 +829,121 @@ private func rangePhrase(_ range: ProgressRange, from first: Date?) -> String {
 private func shortDate(_ date: Date) -> String {
     Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
         ? date.formatted(.dateTime.month(.abbreviated).day()) : date.formatted(.dateTime.month(.abbreviated).day().year())
+}
+
+// MARK: Goals
+
+/// A lift whose goal is being set, and the measure its sheet opens on: the goal's, or the chart's.
+struct GoalRequest: Identifiable {
+    let id: UUID
+    let measure: Metric
+}
+
+/// The best so far toward a goal: of the regular sessions, or of every session when all were light.
+private func goalBest(_ series: LiftSeries) -> Double? {
+    let regular = series.points.filter { !series.light.contains($0.id) }
+    let values = (regular.isEmpty ? series.points : regular).map(\.value)
+    return series.metric.lowerIsBetter ? values.min() : values.max()
+}
+
+/// A goal across a chart: a dashed line with its figure above the trailing end, or below it near the top.
+func goalRule(_ value: Double, label: String, color: Color, in domain: ClosedRange<Double>) -> some ChartContent {
+    let high = value > domain.lowerBound + (domain.upperBound - domain.lowerBound) * 0.85
+    return RuleMark(y: .value("Goal", value))
+        .foregroundStyle(color.opacity(0.85))
+        .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+        .annotation(position: high ? .bottom : .top, alignment: .trailing, spacing: 3) {
+            Text(label).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(color)
+        }
+        .accessibilityLabel("Goal").accessibilityValue(label)
+}
+
+/// A lift's one goal: its measure, its value on the keypad in the lifter's unit, and Remove Goal.
+private struct LiftGoalSheet: View {
+    @EnvironmentObject private var store: AppStore
+    let request: GoalRequest
+    @State private var measure: Metric
+    init(request: GoalRequest) {
+        self.request = request
+        _measure = State(initialValue: request.measure)
+    }
+
+    private var exercise: Exercise? { store.data.exercise(request.id) }
+    private var unit: WeightUnit { store.data.unit(for: request.id) }
+    /// The measures the lift's card offers, with the goal's and the one the sheet opened on.
+    private var measures: [Metric] {
+        guard let exercise else { return [measure] }
+        var offered = ProgressHistory.current(store.data).measures(for: exercise)
+        for kept in [exercise.goal?.metric, request.measure].compactMap({ $0 }) where !offered.contains(kept) { offered.append(kept) }
+        return offered
+    }
+
+    var body: some View {
+        let goal = exercise?.goal
+        let shown = goal.flatMap { $0.metric == measure ? $0.shown(in: unit) : nil }
+        NavigationStack {
+            ThemedForm {
+                Section {
+                    Picker("Measure", selection: $measure) { ForEach(measures) { Text($0.title).tag($0) } }
+                        .accessibilityIdentifier("goal.measure")
+                    GoalValueRow(value: shown.map { measureText($0, metric: measure, unit: unit) }, edit: edit)
+                }
+                if goal != nil {
+                    Section {
+                        Button("Remove Goal", role: .destructive) {
+                            withAnimation(.snappy(duration: 0.35)) { _ = store.perform { try $0.setGoal(nil, exerciseID: request.id) } }
+                        }
+                        .accessibilityIdentifier("goal.remove")
+                    }
+                }
+            }
+            .formStyle(.grouped).navigationTitle(exercise?.name ?? "Goal").inlineTitle()
+            .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton().accessibilityIdentifier("goal.done") } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    /// The goal in the chosen measure. Clearing it takes the goal away only when the goal is in that measure.
+    private func edit() -> NumericEdit {
+        let store = self.store, measure = self.measure, unit = self.unit, id = request.id
+        let current = exercise?.goal.flatMap { $0.metric == measure ? $0.shown(in: unit) : nil }
+        // Assistance on a bodyweight lift is a negative load.
+        let signed = measure == .weight && exercise?.mode == .bodyweight
+        let step: Double, maximum: Double
+        switch measure {
+        case .volume: step = unit == .kg ? 250 : 500; maximum = 1_000_000
+        case .topReps: step = 1; maximum = 10_000
+        case .bodyWeightRatio: step = 0.05; maximum = 100
+        default: step = unit == .kg ? 2.5 : 5; maximum = 10_000
+        }
+        return NumericEdit(title: "Goal", context: exercise?.name, value: current, step: step, maximum: maximum,
+                           integer: measure == .topReps, format: signed ? .signed : .number) { value in
+            let goal = value.map { LiftGoal(metric: measure, shown: $0, unit: unit) }
+            guard goal != nil || store.data.exercise(id)?.goal?.metric == measure else { return true }
+            return withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.setGoal(goal, exerciseID: id) } }
+        }
+    }
+}
+
+/// A goal's value in a form row; a tap opens the keypad.
+struct GoalValueRow: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.palette) private var palette
+    /// "315 lb"; nil is none.
+    let value: String?
+    let edit: () -> NumericEdit
+    @State private var editing: NumericEdit?
+    var body: some View {
+        Button { editing = edit() } label: {
+            LabeledContent("Goal") {
+                Text(value ?? "None").monospacedDigit().foregroundStyle(value == nil ? Color.secondary : palette.best).contentTransition(.numericText())
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("goal.value")
+        .sheet(item: $editing) { NumberEditor(edit: $0).environmentObject(store) }
+    }
 }
 
 struct ExerciseProgress: View {
