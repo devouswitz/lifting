@@ -92,8 +92,8 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
     public var restSeconds: Int?
     /// A user-named set type. `kind` still decides how the set counts.
     public var customTypeID: UUID?
-    /// A custom "lighter" set can count as ordinary work while reducing the
-    /// preceding load. Older plans have only the built-in drop kind to go by.
+    /// A custom "lighter" set can count as ordinary work while joining a drop
+    /// chain (`isReduction`). Older plans have only the built-in drop kind to go by.
     var reducesPrevious: Bool?
     /// An explicit working-set entry. Nil inherits the preceding working-set entry.
     public var weightOverride: Double?
@@ -371,20 +371,19 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
         // A set whose weight was cleared has no load to take a percentage of.
         return lead.weight ?? 0
     }
-    /// Only use the plan's base if there is no preceding working set. A blank one means the
-    /// load is unknown, including after a bar change or a percentage edit.
+    /// A percentage, a drop's included, is of the nearest working set before it. Only use the plan's base if
+    /// there is no preceding working set. A blank one means the load is unknown, including after a bar change
+    /// or a percentage edit.
     func loadBase(for plan: SetPlan, at index: Int, fallback: Double) -> Double {
         if plan.kind == .warmup { return workingLoad(fallback: fallback) }
         if plan.isReduction {
-            // Use the actual load lifted or entered within this run of work.
-            // A working set after a back-off starts a fresh run.
+            // A drop passes over a percentage or fixed back-off to the working sets before it, and takes
+            // the load actually lifted or entered in that run of working sets.
             var nearest: Double?
             for set in sets.prefix(index).reversed() where set.plan.kind != .warmup && !set.isSkipped {
                 if let nearest, set.plan.load != .working { return nearest }
-                guard set.plan.suppliesReductionWeight else { continue }
-                if set.plan.load != .working || set.completedAt != nil || set.weightIsEdited == true {
-                    return set.weight ?? 0
-                }
+                guard set.plan.load == .working else { continue }
+                if set.completedAt != nil || set.weightIsEdited == true { return set.weight ?? 0 }
                 if nearest == nil { nearest = set.weight ?? 0 }
             }
             return nearest ?? fallback

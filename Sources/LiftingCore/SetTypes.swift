@@ -78,8 +78,8 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
     }
 
     /// The sets one tap adds, after the set they copy their targets from (`source`): the first set, then any
-    /// that follow. Loads are rules; a percentage is of the working weight, or for `lighter` of the set before
-    /// (the caller's base), compounding down the chain.
+    /// that follow. Loads are rules: a percentage is of the working weight, and `lighter` compounds down the
+    /// chain, 80% then 64% of it, as drops do.
     public func plans(after source: SetPlan) -> [SetPlan] {
         let count = 1 + max(0, min(more ?? 0, 20))
         let cut = max(0, min(percent ?? 20, 95)) / 100
@@ -232,7 +232,7 @@ public extension TrainingData {
     }
 
     /// Adds a custom type's sets to a live exercise. A warm-up type goes after the other warm-ups, the rest at the
-    /// end. A lighter set follows the preceding load, as drops do, and one that starts
+    /// end. A lighter set is a percentage of the working set, as drops are, and one that starts
     /// with no rest takes the rest off the set before it.
     mutating func addCustomSets(_ type: CustomSetType, to exerciseID: UUID) throws {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }), let variant = variant(activeSession!.exercises[e].variantID) else {

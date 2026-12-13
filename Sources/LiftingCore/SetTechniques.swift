@@ -1,8 +1,8 @@
 import Foundation
 
 public enum SetTechniques {
-    /// Each drop stores its percentage of the load at the start of the chain. Appending another
-    /// group of drops continues that series, just like adding them in one tap.
+    /// Each drop stores its percentage of the working set. Appending another group of drops
+    /// continues that series, just like adding them in one tap.
     static func continuingReductions(_ plans: [SetPlan], after previous: SetPlan?) -> [SetPlan] {
         guard let previous, previous.isReduction else { return plans }
         return plans.map { plan in

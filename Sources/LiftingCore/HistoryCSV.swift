@@ -236,18 +236,17 @@ public enum HistoryCSV {
 
 private extension Variant {
     /// Keep the logged load if a percentage would round to a different weight with this
-    /// library's units, increment or plates. A drop follows the set before the chain.
+    /// library's units, increment or plates. A drop is a percentage of the working weight.
     mutating func takeImportedSets(_ item: SessionExercise, plates: PlateSet?) {
         let first = item.sets.first { $0.plan.kind != .warmup && $0.weight != nil }?.weight
         let work = item.sets.first { [.working, .failure, .myoActivation].contains($0.plan.kind) }?.weight
         workingWeight = item.mode == .bodyweight ? 0 : max(0, work ?? first ?? 0)
-        var dropBase = workingWeight
         sets = item.sets.map { logged in
             var plan = logged.plan
             plan.id = UUID()
             if let weight = logged.weight, plan.load == .fixed, workingWeight > 0 {
                 if plan.kind == .warmup || plan.kind == .drop {
-                    let base = plan.kind == .warmup ? first ?? workingWeight : dropBase
+                    let base = plan.kind == .warmup ? first ?? workingWeight : workingWeight
                     if weight > 0, base > 0 {
                         var relative = plan
                         relative.load = .percent
@@ -257,7 +256,6 @@ private extension Variant {
                     }
                 } else if abs(weight - workingWeight) < 0.000001 { plan.load = .working }
             }
-            if plan.suppliesReductionWeight, let weight = logged.weight { dropBase = weight }
             return plan
         }
         for s in sets.indices.dropLast() where sets[s + 1].kind == .drop { sets[s].restSeconds = 0 }
