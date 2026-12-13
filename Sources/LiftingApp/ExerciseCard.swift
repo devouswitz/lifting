@@ -267,7 +267,7 @@ struct SetGroupLabel: View {
     var body: some View {
         let label = Text(title).font(.footnote.weight(.semibold)).foregroundStyle(color).padding(.leading, 2).padding(.vertical, 2)
         if let hold {
-            label.frame(minHeight: 44).contentShape(Rectangle()).longPress("Warm-ups", perform: hold).padding(.vertical, -6)
+            label.padding(.vertical, 11).contentShape(Rectangle()).longPress("Warm-ups", perform: hold).padding(.vertical, -11)
         } else { label }
     }
 }
