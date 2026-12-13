@@ -181,6 +181,19 @@ public extension Settings {
     }
     /// True when the muscle has a target of its own, a none included.
     func hasOwnMuscleTarget(_ muscle: String) -> Bool { muscleTargets?[ExerciseCategory.key(muscle)] != nil }
+    /// An area's weekly target, nil when the lifter has set none. It is the area's own, apart from any muscle's of the
+    /// same name, so the Chest area and the Chest muscle each keep theirs.
+    func areaTarget(for area: String) -> MuscleTarget? { areaTargets?[area].flatMap { $0.isNone ? nil : $0 } }
+    /// Gives an area its own weekly target, or none.
+    mutating func setAreaTarget(_ target: MuscleTarget?, for area: String) {
+        guard MuscleGroups.placements.contains(area) else { return }
+        var targets = areaTargets ?? [:]
+        targets[area] = target.flatMap { $0.isNone ? nil : $0 }
+        areaTargets = targets.isEmpty ? nil : targets
+    }
+    var areaTargetsAreValid: Bool {
+        (areaTargets ?? [:]).allSatisfy { MuscleGroups.placements.contains($0.key) && $0.value.isValid }
+    }
     /// Secondary muscles get half a set. On unless turned off.
     var countsSecondaryMuscles: Bool { get { countsSecondary ?? true } set { countsSecondary = newValue ? nil : false } }
     var muscleTargetsAreValid: Bool {

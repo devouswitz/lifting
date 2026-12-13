@@ -4936,6 +4936,72 @@ final class TrainingTests: XCTestCase {
         XCTAssertTrue(settings.muscleTargetsAreValid)
     }
 
+    func testAnAreaTakesItsOwnTargetApartFromTheMuscleOfItsName() throws {
+        var settings = Settings()
+        // An area has no target until one is set, and no default to fall back to.
+        XCTAssertNil(settings.areaTarget(for: "Legs"))
+        settings.setAreaTarget(MuscleTarget(low: 30, high: 40), for: "Legs")
+        XCTAssertEqual(settings.areaTarget(for: "Legs"), MuscleTarget(low: 30, high: 40))
+        settings.setAreaTarget(.noTarget, for: "Legs")
+        XCTAssertNil(settings.areaTarget(for: "Legs"))
+        XCTAssertNil(settings.areaTargets)
+        // The Chest area and the Chest muscle each keep their own.
+        settings.setAreaTarget(MuscleTarget(low: 12, high: 16), for: "Chest")
+        XCTAssertEqual(settings.muscleTarget(for: "Chest"), .standard)
+        settings.setMuscleTarget(MuscleTarget(low: 8, high: 10), for: "Chest")
+        XCTAssertEqual(settings.areaTarget(for: "Chest"), MuscleTarget(low: 12, high: 16))
+        settings.setMuscleTarget(nil, for: "Chest")
+        XCTAssertNil(settings.muscleTarget(for: "Chest"))
+        XCTAssertEqual(settings.areaTarget(for: "Chest"), MuscleTarget(low: 12, high: 16))
+        settings.setAreaTarget(nil, for: "Chest")
+        XCTAssertNil(settings.areaTargets)
+        XCTAssertTrue(settings.hasOwnMuscleTarget("Chest"))
+        // Only the Muscles screen's areas, Other included, take one.
+        settings.setAreaTarget(MuscleTarget(low: 4, high: 8), for: "Neck")
+        XCTAssertNil(settings.areaTargets)
+        settings.setAreaTarget(MuscleTarget(low: 4, high: 8), for: "Other")
+        XCTAssertEqual(settings.areaTarget(for: "Other"), MuscleTarget(low: 4, high: 8))
+        XCTAssertTrue(settings.areaTargetsAreValid)
+
+        // A target out of order or range, or on a name that is no area, fails validation as a muscle's does.
+        var data = TrainingData.starter()
+        data.settings.areaTargets = ["Back": MuscleTarget(low: 20, high: 10)]
+        XCTAssertThrowsError(try data.validated())
+        data.settings.areaTargets = ["Back": MuscleTarget(low: 10, high: 120)]
+        XCTAssertThrowsError(try data.validated())
+        data.settings.areaTargets = ["Neck": MuscleTarget(low: 4, high: 8)]
+        XCTAssertThrowsError(try data.validated())
+        data.settings.areaTargets = ["Arms": MuscleTarget(low: 12, high: 18)]
+        XCTAssertNoThrow(try data.validated())
+        // Settings saved by Builds 42 to 44 have no area targets and read with none; a saved one reads back.
+        let plain = String(decoding: try LocalRepository.encode(TrainingData.starter()), as: UTF8.self)
+        XCTAssertFalse(plain.contains("areaTargets"))
+        XCTAssertNil(try LocalRepository.decode(Data(plain.utf8)).settings.areaTargets)
+        XCTAssertEqual(try LocalRepository.decode(LocalRepository.encode(data)).settings.areaTarget(for: "Arms"), MuscleTarget(low: 12, high: 18))
+
+        // An area's name is fixed: renaming, merging, or moving a muscle in it leaves its target as set.
+        var library = TrainingData()
+        let curl = Exercise(name: "Curl", muscle: "Biceps"), pushdown = Exercise(name: "Pushdown", muscle: "Triceps")
+        library.exercises = [curl, pushdown]
+        library.settings.setAreaTarget(MuscleTarget(low: 14, high: 20), for: "Arms")
+        let arms = library.settings.areaTargets
+        let rename = try XCTUnwrap(library.renameMuscle("Biceps", to: "Biceps brachii"))
+        let merge = try XCTUnwrap(library.renameMuscle("Triceps", to: "Biceps Brachii"))
+        XCTAssertTrue(merge.merged)
+        library.moveMuscle("Biceps Brachii", to: "Other")
+        XCTAssertEqual(library.settings.areaTargets, arms)
+        library.moveMuscle("Biceps Brachii", to: "Arms")
+        library.undoRename(merge); library.undoRename(rename)
+        XCTAssertEqual(library.exercise(curl.id)?.muscle, "Biceps")
+        XCTAssertEqual(library.settings.areaTargets, arms)
+        // A muscle given the area's own name keeps a target apart from it.
+        let named = try XCTUnwrap(library.renameMuscle("Triceps", to: "Arms"))
+        library.settings.setMuscleTarget(MuscleTarget(low: 6, high: 9), for: "Arms")
+        XCTAssertEqual(library.settings.areaTarget(for: "Arms"), MuscleTarget(low: 14, high: 20))
+        library.undoRename(named)
+        XCTAssertEqual(library.settings.areaTargets, arms)
+    }
+
     func testALoggedExerciseCountsTowardItsCurrentMuscles() {
         var data = TrainingData.starter()
         let squat = data.exercises.first { $0.name == "Squat" }!

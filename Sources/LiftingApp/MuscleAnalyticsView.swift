@@ -107,9 +107,10 @@ struct MuscleAnalyticsView: View {
         let rows = history.credits.lifts(in: selection, since: first.start, until: last.end, measure: measure, areas: placement).map { lift in
             MuscleLifts.Lift(id: lift.exerciseID, name: liftName(lift.exerciseID), figure: amount(shown(lift.amount.value(measure)) / weeks, rate: rate))
         }
-        var muscle: String?
-        if case .muscle(let name) = selection { muscle = name }
-        lifts = MuscleLifts(id: selection.saved, title: selection.name, muscle: muscle,
+        // An area that is one muscle of its own name sets that muscle's target, so the row has one target, not two.
+        var owner = selection
+        if case .area(let name) = selection, board.alone.contains(name) { owner = .muscle(name) }
+        lifts = MuscleLifts(id: selection.saved, title: selection.name, target: owner,
                             period: board.picked.map { periodCaption(board.periods, index: $0) } ?? "Average", lifts: rows)
     }
 
@@ -149,6 +150,12 @@ struct MuscleAnalyticsView: View {
         let areaOf: [String: String]
         /// Weekly set targets by muscle, when they are switched on and the unit is sets.
         let targets: [String: MuscleTarget]
+        /// Areas that are one muscle of their own name: no row under them, and that muscle's target is theirs.
+        let alone: Set<String>
+        /// Weekly set targets by area, as `targets` are kept: an area's own, or the muscle's for one in `alone`.
+        let areaTargets: [String: MuscleTarget]
+        /// The amount the longest area bar stands for. An area adds up its muscles, so its bars have a scale of their own.
+        let areaScale: Double
         func holds(_ selection: MuscleSelection?, _ muscle: String) -> Bool {
             switch selection {
             case nil: return true
@@ -199,13 +206,29 @@ struct MuscleAnalyticsView: View {
         }
         var current: [String: Double] = [:]
         for row in muscles { current[row.name] = picked.map { shown(periods[$0].weekly(measure, muscle: row.name)) } ?? row.value }
-        var targets: [String: MuscleTarget] = [:]
-        if showsTargets, !volume { for name in names { targets[name] = store.data.settings.muscleTarget(for: name) } }
+        let alone = Set(Dictionary(grouping: names) { areaOf[$0] ?? "Other" }.filter { $0.value == [$0.key] }.keys)
+        var targets: [String: MuscleTarget] = [:], areaTargets: [String: MuscleTarget] = [:]
+        if showsTargets, !volume {
+            let settings = store.data.settings
+            for name in names { targets[name] = settings.muscleTarget(for: name) }
+            for area in areas { areaTargets[area.name] = alone.contains(area.name) ? targets[area.name] : settings.areaTarget(for: area.name) }
+        }
         // Averages fill the list's width. With a period picked the scale is the largest any period reaches, so the
         // bars keep one scale from week to week. A target band is drawn to the same scale, so it has to fit.
         let scale = max(picked == nil ? muscles.map(\.value).max() ?? 0 : peak, targets.values.map(\.high).max() ?? 0)
+        // Area bars show only once an area has a target, and are scaled the same way among the areas.
+        var areaScale = picked == nil ? areas.map(\.value).max() ?? 0 : 0
+        if !areaTargets.isEmpty, picked != nil {
+            for period in periods {
+                var sums: [String: Double] = [:]
+                for (name, amount) in period.muscles { sums[areaOf[name] ?? "Other", default: 0] += amount.value(measure) }
+                areaScale = max(areaScale, shown((sums.values.max() ?? 0) / period.weeks))
+            }
+        }
+        areaScale = max(areaScale, areaTargets.values.map(\.high).max() ?? 0)
         return Board(periods: periods, picked: picked, selection: selection, muscles: muscles, areas: areas, current: current,
-                     scale: max(scale, 0.0001), parts: parts, segments: segments, charted: peak > 0, areaOf: areaOf, targets: targets)
+                     scale: max(scale, 0.0001), parts: parts, segments: segments, charted: peak > 0, areaOf: areaOf, targets: targets,
+                     alone: alone, areaTargets: areaTargets, areaScale: max(areaScale, 0.0001))
     }
 
     /// The most a week first; a muscle at zero sorts by its earlier figure.
@@ -346,9 +369,13 @@ struct MuscleAnalyticsView: View {
         let periods = board.periods
         let span = (periods.last?.start ?? .now).timeIntervalSince(periods.first?.start ?? .now)
         let colors = board.parts.map(areaColor)
-        // One muscle's target is a band behind its bars. An area has no target of its own.
+        // The chosen muscle's or area's target is a band behind its bars.
         var band: MuscleTarget?
-        if case .muscle(let name)? = board.selection { band = board.targets[name] }
+        switch board.selection {
+        case .muscle(let name)?: band = board.targets[name]
+        case .area(let name)?: band = board.areaTargets[name]
+        case nil: break
+        }
         let bandColor = board.selection.map { areaColor($0.area(in: placement)) }
         return Chart {
             if let band, let color = bandColor {
@@ -441,15 +468,15 @@ struct MuscleAnalyticsView: View {
     }
 
     /// Each area as a row with its color, and under it, indented, the muscles that make it up, each with a bar
-    /// drawn to the list's one scale. A tap on a row shows it alone in the chart, a hold lists the lifts behind it,
-    /// and the chevron folds an area's muscles away. An area that is one muscle of the same name has no row under it. Each row carries its
-    /// share of the total.
+    /// drawn to the list's one scale. A tap on a row shows it alone in the chart, a hold lists the lifts behind it
+    /// and sets its weekly target, and the chevron folds an area's muscles away. An area that is one muscle of the
+    /// same name has no row under it and stands for that muscle. Each row carries its share of the total.
     private func areaTree(_ board: Board) -> some View {
         let total = board.value(nil)
         return VStack(spacing: 0) {
             ForEach(board.areas) { area in
                 let members = board.muscles.filter { board.areaOf[$0.name] == area.name }
-                let opens = members.count > 1 || members.first.map { $0.name != area.name } == true
+                let opens = !board.alone.contains(area.name)
                 let open = opens && !folded.contains(area.name)
                 let tint = areaColor(area.name)
                 areaRow(area, board: board, total: total, color: tint, opens: opens, open: open,
@@ -482,29 +509,36 @@ struct MuscleAnalyticsView: View {
     private func areaRow(_ area: Row, board: Board, total: Double, color: Color, opens: Bool, open: Bool, chosen: Bool) -> some View {
         let value = board.value(.area(area.name)), share = share(value, of: total)
         let detail = detail(value, previous: area.previous, board: board)
+        let target = board.areaTargets[area.name]
         return HStack(spacing: 4) {
             Button { choose(.area(area.name), chosen: chosen) } label: {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 8) {
-                            Circle().fill(color).frame(width: 10, height: 10)
-                            Text(area.name).font(.title3.weight(.semibold))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Circle().fill(color).frame(width: 10, height: 10)
+                                Text(area.name).font(.title3.weight(.semibold))
+                            }
+                            Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit().padding(.leading, 18)
                         }
-                        Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit().padding(.leading, 18)
+                        Spacer()
+                        if let share { Text(share).font(.title3.weight(.semibold)).monospacedDigit() }
                     }
-                    Spacer()
-                    if let share { Text(share).font(.title3.weight(.semibold)).monospacedDigit() }
+                    // Every area takes a bar once one has a target, so the rows line up.
+                    if !board.areaTargets.isEmpty {
+                        bar(value, target: target, scale: board.areaScale, color: color, banded: true).padding(.leading, 18)
+                    }
                 }
                 .padding(.vertical, 10).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(area.name)
-            .accessibilityValue([share.map { $0.replacingOccurrences(of: "%", with: " percent") }, detail].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityValue([share.map { $0.replacingOccurrences(of: "%", with: " percent") }, detail, target.map(spokenTarget)].compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint(chosen ? "Shows every muscle in the chart" : "Shows only \(area.name) in the chart")
             .accessibilityAddTraits(chosen ? .isSelected : [])
             .accessibilityIdentifier("muscles.area.\(area.name)")
-            .longPress("Show Lifts") { showLifts(.area(area.name), board: board) }
+            .longPress("Show Lifts and Target") { showLifts(.area(area.name), board: board) }
             if opens {
                 Button { toggleFold(area.name) } label: {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
@@ -525,6 +559,27 @@ struct MuscleAnalyticsView: View {
         .background(chosen ? color.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
+    /// A row's figure as a bar in its area's color drawn to `scale`, over its target as a faint band. `banded` gives the
+    /// bar the band's height whether or not this row has one.
+    private func bar(_ value: Double, target: MuscleTarget?, scale: Double, color: Color, banded: Bool) -> some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            ZStack(alignment: .leading) {
+                if let target {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous).fill(color.opacity(bandStrength))
+                        .frame(width: max(2, width * (target.high - target.low) / scale))
+                        .offset(x: width * target.low / scale)
+                }
+                Capsule().fill(color.opacity(0.85)).frame(width: value > 0 ? max(4, width * min(1, value / scale)) : 0, height: 6)
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .frame(height: banded ? 14 : 6)
+    }
+
+    /// "target 10 to 20 sets a week", as VoiceOver reads a row's target.
+    private func spokenTarget(_ target: MuscleTarget) -> String { "target \(number(target.low)) to \(number(target.high)) sets a week" }
+
     /// A muscle under its area: name and figure, over a bar in the area's color drawn to the list's scale. A swipe
     /// right offers Move, which puts the muscle in another area, at the outer edge, so a long swipe opens it outright,
     /// and Rename inside it.
@@ -542,8 +597,7 @@ struct MuscleAnalyticsView: View {
         let detail = detail(value, previous: row.previous, board: board)
         let chosen = board.selection == .muscle(row.name)
         let target = board.targets[row.name]
-        let spoken = [share.map { $0.replacingOccurrences(of: "%", with: " percent") }, detail,
-                      target.map { "target \(number($0.low)) to \(number($0.high)) sets a week" }].compactMap { $0 }.joined(separator: ", ")
+        let spoken = [share.map { $0.replacingOccurrences(of: "%", with: " percent") }, detail, target.map(spokenTarget)].compactMap { $0 }.joined(separator: ", ")
         return Button { choose(.muscle(row.name), chosen: chosen) } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -554,20 +608,8 @@ struct MuscleAnalyticsView: View {
                     Spacer(minLength: 8)
                     if let share { Text(share).font(.subheadline).monospacedDigit().foregroundStyle(.secondary) }
                 }
-                GeometryReader { geometry in
-                    let width = geometry.size.width
-                    ZStack(alignment: .leading) {
-                        if let target {
-                            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(color.opacity(bandStrength))
-                                .frame(width: max(2, width * (target.high - target.low) / board.scale))
-                                .offset(x: width * target.low / board.scale)
-                        }
-                        Capsule().fill(color.opacity(0.85)).frame(width: value > 0 ? max(4, width * min(1, value / board.scale)) : 0, height: 6)
-                    }
-                    .frame(maxHeight: .infinity)
-                }
                 // Every row takes the band's height once targets show, so rows with and without one line up.
-                .frame(height: board.targets.isEmpty ? 6 : 14)
+                bar(value, target: target, scale: board.scale, color: color, banded: !board.targets.isEmpty)
             }
             .padding(.vertical, 6).padding(.leading, rowInset).padding(.trailing, rowInset + chevronWidth + 4)
             .contentShape(Rectangle())
@@ -589,16 +631,16 @@ private struct MuscleLifts: Identifiable {
     struct Lift: Identifiable { let id: UUID; let name: String; let figure: String }
     let id: String
     let title: String
-    /// The muscle held, whose weekly target the sheet sets; nil for an area.
-    let muscle: String?
+    /// The muscle or area whose weekly set target the sheet sets.
+    let target: MuscleSelection
     /// "Average", or the picked week or month.
     let period: String
     /// The most first.
     let lifts: [Lift]
 }
 
-/// A held muscle's weekly set target, then each lift with its sets or volume, the most first. A tap on a lift opens
-/// its own Progress screen.
+/// A held muscle's or area's weekly set target, then each lift with its sets or volume, the most first. A tap on a
+/// lift opens its own Progress screen.
 private struct MuscleLiftsSheet: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -609,7 +651,7 @@ private struct MuscleLiftsSheet: View {
     var body: some View {
         NavigationStack {
             ThemedForm {
-                if let muscle = list.muscle { targetSection(muscle) }
+                targetSection(list.target)
                 Section(list.period) {
                     if list.lifts.isEmpty { Text("No lifts logged.").foregroundStyle(.secondary) }
                     ForEach(list.lifts) { lift in
@@ -633,18 +675,23 @@ private struct MuscleLiftsSheet: View {
         .presentationDetents([.medium, .large])
     }
 
-    /// Low and High in sets a week. Both empty, or No Target, leaves the muscle without one.
-    private func targetSection(_ muscle: String) -> some View {
+    /// Low and High in sets a week. Both empty, or No Target, leaves the muscle or area without one. Only a main
+    /// muscle has a default to go back to.
+    private func targetSection(_ owner: MuscleSelection) -> some View {
         let settings = store.data.settings
-        let target = settings.muscleTarget(for: muscle)
+        var target: MuscleTarget?, muscle: String?
+        switch owner {
+        case .muscle(let name): target = settings.muscleTarget(for: name); muscle = name
+        case .area(let name): target = settings.areaTarget(for: name)
+        }
         let standard = settings.defaultMuscleTarget
-        let takesDefault = MuscleGroups.targeted.contains(muscle) && !standard.isNone
+        let offersDefault = muscle.map { MuscleGroups.targeted.contains($0) && !standard.isNone && settings.hasOwnMuscleTarget($0) && target != standard } ?? false
         return Section("Weekly Set Target") {
-            TargetRows(target: target, identifier: "muscles.target") { set($0, for: muscle) }
+            TargetRows(target: target, identifier: "muscles.target") { set($0, for: owner) }
             if target != nil {
-                Button("No Target") { set(nil, for: muscle) }.accessibilityIdentifier("muscles.target.none")
+                Button("No Target") { set(nil, for: owner) }.accessibilityIdentifier("muscles.target.none")
             }
-            if takesDefault && settings.hasOwnMuscleTarget(muscle) && target != standard {
+            if let muscle, offersDefault {
                 Button("Use Default, \(number(standard.low)) to \(number(standard.high))") {
                     withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.settings.useDefaultMuscleTarget(for: muscle) } }
                 }.accessibilityIdentifier("muscles.target.default")
@@ -652,9 +699,15 @@ private struct MuscleLiftsSheet: View {
         }
     }
 
-    private func set(_ target: MuscleTarget?, for muscle: String) {
+    private func set(_ target: MuscleTarget?, for owner: MuscleSelection) {
         withAnimation(.snappy(duration: 0.35)) {
-            guard store.perform({ $0.settings.setMuscleTarget(target, for: muscle) }), target != nil else { return }
+            let saved = store.perform { data in
+                switch owner {
+                case .muscle(let name): data.settings.setMuscleTarget(target, for: name)
+                case .area(let name): data.settings.setAreaTarget(target, for: name)
+                }
+            }
+            guard saved, target != nil else { return }
             showsTargets = true
         }
     }

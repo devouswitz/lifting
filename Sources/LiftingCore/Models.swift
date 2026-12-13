@@ -560,6 +560,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var muscleTargets: [String: MuscleTarget]?
     /// The targeted muscles' target. Nil is 10 to 20 sets a week.
     public var muscleTargetDefault: MuscleTarget?
+    /// Weekly set targets by area on the Muscles screen, keyed by the area's name (`MuscleGroups.placements`). An area
+    /// has no default: it has a target only when the lifter sets one.
+    public var areaTargets: [String: MuscleTarget]?
     /// Muscles the lifter moved to another area on the Muscles screen, keyed by `ExerciseCategory.key`: the area's
     /// name. A muscle not here is in the area its name gives (`MuscleGroups.area(of:)`).
     public var muscleAreas: [String: String]?
