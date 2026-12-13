@@ -2150,6 +2150,25 @@ final class CoreFlowTests: XCTestCase {
         expect("hint.badge")
     }
 
+    func testAProgressHintRetiresWhenItsHoldIsUsed() {
+        launch()
+        openMuscleSets()
+        // Muscles teaches its hold in one line above its card; its swipe is taught by motion, so it has no line.
+        expect("hint.target")
+        XCTAssertFalse(element("hint.muscleSwipe").exists)
+        // Holding a muscle opens its lifts and target, which retires the line.
+        let row = element("muscles.muscle.Biceps")
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        row.press(forDuration: 1.2)
+        tap("muscles.lifts.done")
+        // Back at the top, where the line was, there is none.
+        let muscles = app.segmentedControls.buttons["Muscles"].firstMatch
+        for _ in 0..<6 where !muscles.isHittable { app.swipeDown() }
+        expect("muscles.headline")
+        expectGone("hint.target")
+        XCTAssertFalse(element("hint.muscleSwipe").exists)
+    }
+
     /// Lock and wake. A simulator without a lock button exposes the same Live Activity in Notification Center.
     private func showLockScreen() {
         XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))

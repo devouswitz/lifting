@@ -149,7 +149,7 @@ struct SetTypeButton<Label: View>: View {
         if let reorder, reorder.enabled {
             // The tap and the hold-to-drag sit on the same view; a Button's own gesture would outrank the drag.
             face.onTapGesture { choosing = true }
-                .reorderHandle(reorder.id, reorder.reordering, hold: { store.learn(.badge); details() })
+                .reorderHandle(reorder.id, reorder.reordering, teaches: .badge, hold: { store.learn(.badge); details() })
                 .accessibilityAddTraits(.isButton).accessibilityAction { choosing = true }
                 .accessibilityAction(named: "Set details") { store.learn(.badge); details() }
         } else {

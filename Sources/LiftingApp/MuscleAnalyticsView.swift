@@ -10,6 +10,8 @@ struct MuscleAnalyticsView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
     @Environment(\.colorScheme) var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     let programID: UUID?
     let since: Date
     /// The range in days; 0 is all of history.
@@ -40,6 +42,9 @@ struct MuscleAnalyticsView: View {
     /// The muscle being renamed, from the same swipe, and the name typed for it.
     @State private var renaming: String?
     @State private var newName = ""
+    /// Whether the first muscle row is on screen: under the ring and the chart it often starts below the fold, and its
+    /// swipe is shown only where it can be seen.
+    @State private var firstOnScreen = false
 
     private var unit: WeightUnit { store.data.settings.unit }
     private var history: ProgressHistory { ProgressHistory.current(store.data, programID: programID) }
@@ -53,6 +58,7 @@ struct MuscleAnalyticsView: View {
 
     var body: some View {
         let board = board()
+        let first = board.muscles.isEmpty ? nil : firstMuscle(board)
         VStack(alignment: .leading, spacing: 16) {
             Picker("Measure", selection: $volume.animation(.smooth(duration: 0.3))) { Text("Sets").tag(false); Text("Volume").tag(true) }
                 .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("muscles.measure")
@@ -63,9 +69,11 @@ struct MuscleAnalyticsView: View {
             } else {
                 headline(board)
                 if board.charted { chart(board) }
-                areaTree(board)
+                areaTree(board, first: first)
             }
         }
+        // The hold is on every row; the swipe only on a muscle row, so not while every area is folded.
+        .preference(key: GestureHintsKey.self, value: board.muscles.isEmpty ? [] : first == nil ? [.target] : [.target, .muscleSwipe])
         .onChange(of: since) { _, _ in selectedDate = nil }
         .onChange(of: savedSelection) { _, saved in if saved != chosen { chosen = saved } }
         .sheet(item: $moving, onDismiss: {
@@ -471,7 +479,7 @@ struct MuscleAnalyticsView: View {
     /// drawn to the list's one scale. A tap on a row shows it alone in the chart, a hold lists the lifts behind it
     /// and sets its weekly target, and the chevron folds an area's muscles away. An area that is one muscle of the
     /// same name has no row under it and stands for that muscle. Each row carries its share of the total.
-    private func areaTree(_ board: Board) -> some View {
+    private func areaTree(_ board: Board, first: String?) -> some View {
         let total = board.value(nil)
         return VStack(spacing: 0) {
             ForEach(board.areas) { area in
@@ -483,7 +491,7 @@ struct MuscleAnalyticsView: View {
                         chosen: board.selection == .area(area.name) || (!opens && board.selection == .muscle(area.name)))
                 if open {
                     VStack(spacing: 0) {
-                        ForEach(members) { member in muscleRow(member, board: board, total: total, color: tint) }
+                        ForEach(members) { member in muscleRow(member, board: board, total: total, color: tint, first: member.name == first) }
                     }
                     .padding(.leading, 17).padding(.bottom, 8)
                     .transition(.opacity.combined(with: .move(edge: .top)))
@@ -496,6 +504,12 @@ struct MuscleAnalyticsView: View {
         .padding(.horizontal, -rowInset)
         // A container, so each row keeps its own identifier.
         .accessibilityElement(children: .contain).accessibilityIdentifier("muscles.areas")
+    }
+
+    /// The first muscle row on screen, which shows its swipe once.
+    private func firstMuscle(_ board: Board) -> String? {
+        board.areas.lazy.filter { !board.alone.contains($0.name) && !folded.contains($0.name) }
+            .compactMap { area in board.muscles.first { board.areaOf[$0.name] == area.name }?.name }.first
     }
 
     private var rowInset: CGFloat { 8 }
@@ -536,7 +550,7 @@ struct MuscleAnalyticsView: View {
             .accessibilityHint(chosen ? "Shows every muscle in the chart" : "Shows only \(area.name) in the chart")
             .accessibilityAddTraits(chosen ? .isSelected : [])
             .accessibilityIdentifier("muscles.area.\(area.name)")
-            .longPress("Show Lifts and Target") { showLifts(.area(area.name), board: board) }
+            .longPress("Show Lifts and Target", teaches: .target) { showLifts(.area(area.name), board: board) }
             if opens {
                 Button { toggleFold(area.name) } label: {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
@@ -580,14 +594,17 @@ struct MuscleAnalyticsView: View {
 
     /// A muscle under its area: name and figure, over a bar in the area's color drawn to the list's scale. A swipe
     /// right offers Move, which puts the muscle in another area, at the outer edge, so a long swipe opens it outright,
-    /// and Rename inside it.
-    private func muscleRow(_ row: Row, board: Board, total: Double, color: Color) -> some View {
+    /// and Rename inside it. The first muscle on screen shows that swipe once.
+    private func muscleRow(_ row: Row, board: Board, total: Double, color: Color, first: Bool) -> some View {
         let move = SwipeAction(title: "Move \(row.name)", symbol: "folder", label: "Move") {
             moving = MovingMuscle(name: row.name, area: placement.area(of: row.name))
         }
         let rename = SwipeAction(title: "Rename \(row.name)", symbol: "pencil", label: "Rename") { newName = row.name; renaming = row.name }
-        return SwipeToDelete(leading: [move, rename], leadingCommits: true) { muscleButton(row, board: board, total: total, color: color) }
+        let teaches = first && firstOnScreen && !reduceMotion && !voiceOver && store.teachesSwipe(.muscleSwipe)
+        return SwipeToDelete(used: { store.learn(.muscleSwipe) }, leading: [move, rename], leadingCommits: true,
+                             lesson: teaches ? { store.learn(.muscleSwipe) } : nil) { muscleButton(row, board: board, total: total, color: color) }
             .matchedGeometryEffect(id: row.name, in: rows)
+            .modifier(OnScreen { shown in if first { firstOnScreen = shown } })
     }
 
     private func muscleButton(_ row: Row, board: Board, total: Double, color: Color) -> some View {
@@ -620,7 +637,7 @@ struct MuscleAnalyticsView: View {
         .accessibilityHint(chosen ? "Shows every muscle in the chart" : "Shows only \(row.name) in the chart")
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("muscles.muscle.\(row.name)")
-        .longPress("Show Lifts and Target") { showLifts(.muscle(row.name), board: board) }
+        .longPress("Show Lifts and Target", teaches: .target) { showLifts(.muscle(row.name), board: board) }
     }
 }
 
@@ -753,6 +770,18 @@ extension AppStore {
     func clearExerciseUnits() {
         guard !storageBlocked, data.exercises.contains(where: { $0.unit != nil }) else { return }
         perform { $0.clearExerciseUnits() }
+    }
+}
+
+/// Reports whether a row is on screen in its scroll view.
+private struct OnScreen: ViewModifier {
+    let changed: (Bool) -> Void
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.onScrollVisibilityChange(threshold: 0.9, changed)
+        #else
+        content.onAppear { changed(true) }
+        #endif
     }
 }
 

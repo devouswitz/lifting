@@ -59,9 +59,9 @@ extension View {
     func reorderRow(_ id: UUID, _ reordering: Reordering) -> some View { modifier(ReorderRow(id: id, reordering: reordering)) }
 
     /// Hold, then drag, to move the row. Only a hold starts it, so taps and scrolling pass through.
-    /// A hold released without moving runs `hold` instead, when one is given.
-    func reorderHandle(_ id: UUID, _ reordering: Reordering, enabled: Bool = true, hold: (() -> Void)? = nil) -> some View {
-        modifier(ReorderHandle(id: id, reordering: reordering, enabled: enabled, hold: hold))
+    /// A hold released without moving runs `hold` instead, when one is given. Letting go retires `hint`.
+    func reorderHandle(_ id: UUID, _ reordering: Reordering, enabled: Bool = true, teaches hint: GestureHint? = nil, hold: (() -> Void)? = nil) -> some View {
+        modifier(ReorderHandle(id: id, reordering: reordering, enabled: enabled, hint: hint, hold: hold))
     }
 }
 
@@ -104,9 +104,12 @@ private struct ReorderRow: ViewModifier {
 }
 
 private struct ReorderHandle: ViewModifier {
+    /// Read only for `hint`, which is given only where the app's store is.
+    @EnvironmentObject private var store: AppStore
     let id: UUID
     let reordering: Reordering
     let enabled: Bool
+    let hint: GestureHint?
     let hold: (() -> Void)?
     /// True while the hold-and-drag is in progress; resets on its own if the system cancels the gesture.
     @GestureState private var active = false
@@ -149,13 +152,15 @@ private struct ReorderHandle: ViewModifier {
 
     private func move(_ location: CGPoint, _ offset: CGFloat) { reordering.lifted = LiftedRow(id: id, offset: offset, location: location) }
 
-    /// A hold released without moving runs `hold`; otherwise the row lands where the finger lifts.
+    /// A hold released without moving runs `hold`; otherwise the row lands where the finger lifts. The hint is
+    /// retired as the row is let go, so its line never changes above a row being dragged.
     private func release(_ location: CGPoint, _ offset: CGFloat, cancelled: Bool) {
         let target = cancelled ? nil : reordering.target(for: LiftedRow(id: id, offset: offset, location: location))
         withAnimation(.snappy) {
             reordering.lifted = nil
             if let target, hold == nil || abs(offset) >= holdSlop { reordering.place(id, target.id, target.after) }
         }
+        if !cancelled, let hint { store.learn(hint) }
         if !cancelled, let hold, abs(offset) < holdSlop { hold() }
     }
 }

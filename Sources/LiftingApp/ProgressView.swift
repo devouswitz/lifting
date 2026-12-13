@@ -10,6 +10,8 @@ struct ProgressView: View {
     @State private var detailLiftID: UUID?
     /// The lift held in the list for its goal.
     @State private var goalRequest: GoalRequest?
+    /// What Muscles or Body has on screen to hold or swipe, for the hint line above its card.
+    @State private var viewHints: [GestureHint] = []
     // Every choice here is kept on the device until it is changed.
     /// The range of Muscles, Cardio, and Body Weight.
     @AppStorage("progress.range") private var range = ProgressRange.all
@@ -44,6 +46,8 @@ struct ProgressView: View {
                     if view == .exercises {
                         exercises(scroller)
                     } else {
+                        // A hint left from the view shown before is not this view's.
+                        GestureHintRow(hints: view.hints.filter(viewHints.contains), lifts: true)
                         VStack(alignment: .leading, spacing: 14) {
                             RangeMenu(range: $range)
                             switch view {
@@ -53,6 +57,7 @@ struct ProgressView: View {
                             }
                         }
                         .card()
+                        .onPreferenceChange(GestureHintsKey.self) { viewHints = $0 }
                     }
                 }
                 .padding(16).padding(.bottom, tabBarRoom).readableWidth()
@@ -63,6 +68,8 @@ struct ProgressView: View {
         .navigationDestination(item: $detailLiftID) { ExerciseProgress(exerciseID: $0, programID: selectedProgramID) }
         .sheet(item: $goalRequest) { LiftGoalSheet(request: $0).environmentObject(store) }
         .onChange(of: selectedProgramID) { _, _ in search = "" }
+        // Exercises has no card to report hints, so Muscles or Body starts from none when it comes back.
+        .onChange(of: view) { _, shown in if shown == .exercises { viewHints = [] } }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -89,6 +96,8 @@ extension ProgressView {
         let history = ProgressHistory.current(store.data, programID: selectedProgramID, includeHidden: false)
         let lifts = history.recentLifts
         let hidden = ProgressHistory.current(store.data, programID: selectedProgramID).exercises.filter { $0.hiddenFromProgress == true }
+        // The goal holds are on one lift's card and its list; compared lifts have no figure to hold.
+        if !comparing, !lifts.isEmpty { GestureHintRow(hints: view.hints, lifts: true) }
         if let lift = lifts.first(where: { $0.id.uuidString == savedLiftID }) ?? lifts.first {
             Group {
                 if comparing {
@@ -120,12 +129,17 @@ extension ProgressView {
             ForEach(shown) { lift in
                 Button { show(lift, scroller) } label: { liftRow(lift, history: history) }
                     .buttonStyle(.plain)
+                    // Any choice here shows the hold was found, and Set Goal with it.
                     .contextMenu {
-                        Button("Show Details", systemImage: "chart.xyaxis.line") { detailLiftID = lift.id }
+                        Button("Show Details", systemImage: "chart.xyaxis.line") { store.learn(.goal); detailLiftID = lift.id }
                         Button(lift.goal == nil ? "Set Goal" : "Edit Goal", systemImage: "target") {
+                            store.learn(.goal)
                             goalRequest = GoalRequest(id: lift.id, measure: lift.goal?.metric ?? measure(for: lift, in: history))
                         }
-                        Button("Hide from Progress", systemImage: "eye.slash") { withAnimation(.snappy(duration: 0.35)) { store.setHiddenFromProgress(lift.id, true) } }
+                        Button("Hide from Progress", systemImage: "eye.slash") {
+                            store.learn(.goal)
+                            withAnimation(.snappy(duration: 0.35)) { store.setHiddenFromProgress(lift.id, true) }
+                        }
                     }
                 if lift.id != shown.last?.id { Divider() }
             }
@@ -448,7 +462,7 @@ private struct LiftCard: View {
             // One chart for every lift, plan, measure, and range, so Charts moves its marks from one to the next.
             LiftChart(lift: lift, series: series, points: points, range: range, unit: unit, sessions: history.data(for: lift.id).sessions,
                       goal: lift.goal.flatMap { $0.metric == measure ? $0.shown(in: unit) : nil })
-                .longPress(goalAction, perform: requestGoal)
+                .longPress(goalAction, teaches: .goal, perform: requestGoal)
             HStack(spacing: 8) {
                 RangeMenu(range: $range)
                 Spacer(minLength: 8)
@@ -513,7 +527,7 @@ private struct LiftCard: View {
     private func figureRow(_ series: LiftSeries) -> some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
         return layout {
-            latest(series).longPress(goalAction, perform: requestGoal)
+            latest(series).longPress(goalAction, teaches: .goal, perform: requestGoal)
             if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
             measureMenu
         }
@@ -1341,6 +1355,15 @@ private enum ProgressMode: String, CaseIterable, Identifiable {
     var id: Self { self }
     /// Body Weight reads Body; the stored value keeps its name, so a kept choice survives.
     var title: String { self == .body ? "Body" : rawValue }
+    /// The gestures taught in the line above the view, in the order they are taught. Cardio has none.
+    var hints: [GestureHint] {
+        switch self {
+        case .exercises: return [.goal]
+        case .muscles: return [.target, .muscleSwipe]
+        case .cardio: return []
+        case .body: return [.bodyGoal]
+        }
+    }
 }
 
 /// The range of a Progress chart, the same control on every card: the range showing, opening 1M, 3M, 1Y, and All.
