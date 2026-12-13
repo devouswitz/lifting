@@ -528,7 +528,7 @@ struct WorkoutExerciseCard: View {
                 else if completed { Image(systemName: "checkmark.circle.fill").font(.system(size: min(doneSize, 30))).foregroundStyle(palette.completed).transition(.scale.combined(with: .opacity)) }
                 else { Text("\(done) of \(total)").font(.system(size: min(statusSize, 20), weight: .medium).monospacedDigit()).foregroundStyle(.secondary).contentTransition(.numericText()) }
             } menu: { menuItems(item) } content: {
-                ExerciseInfoRow(exerciseID: item.exerciseID, swap: { id in store.perform { try $0.substitute(sessionExerciseID: exerciseID, with: id, future: false) } }, swapDisabled: logged,
+                ExerciseInfoRow(exerciseID: item.exerciseID, swap: { id in store.substitute(exerciseID, with: id, future: false) }, swapDisabled: logged,
                                 load: workingLoadSummary(item.sets.map(\.plan), weights: item.sets.map(\.weight), mode: item.mode, unit: store.data.unit(for: item.exerciseID)), rest: item.restSeconds,
                                 warmupRest: item.sets.contains { $0.plan.kind == .warmup } ? item.warmupRestSeconds ?? store.data.settings.warmupRestDefault : nil,
                                 editRest: { sheet = .keypad(.rest(item.restSeconds, context: item.name) { seconds in editItem { $0.restSeconds = seconds } }) },
@@ -640,7 +640,7 @@ struct WorkoutExerciseCard: View {
             // The exercise being replaced and the others already in the workout are left out.
             ExercisePicker(title: "Swap Exercise", similarMuscle: store.data.exercise(item.exerciseID)?.muscle,
                            excluded: Set(store.data.activeSession?.exercises.map(\.exerciseID) ?? []), substitution: true, onSubstitute: { exercise, future in
-                store.perform { try $0.substitute(sessionExerciseID: exerciseID, with: exercise.id, future: future) }
+                store.substitute(exerciseID, with: exercise.id, future: future)
             }).sheetSize()
         case .technique(let technique):
             TechniqueEditor(technique: technique, exerciseID: item.exerciseID, live: true) { plans, replace, future in
