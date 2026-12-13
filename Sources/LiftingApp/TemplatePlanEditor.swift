@@ -29,8 +29,8 @@ struct TemplatePlanEditor: View {
         DraftEditor(valid: plan.isValid, changed: variant.sets.first { $0.id == plan.id } != plan, save: {
             guard variant.sets.contains(where: { $0.id == plan.id }) else { return false }
             var edited = store.data.variant(variant.id) ?? variant
-            guard let currentIndex = edited.sets.firstIndex(where: { $0.id == plan.id }) else { return false }
-            edited.sets[currentIndex] = plan
+            guard edited.sets.contains(where: { $0.id == plan.id }) else { return false }
+            edited.replaceSet(plan)
             return save(edited)
         }) {
             let exercise = store.data.exercise(variant.exerciseID)

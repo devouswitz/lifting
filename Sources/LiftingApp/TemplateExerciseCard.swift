@@ -167,8 +167,9 @@ struct TemplateExerciseCard: View {
 
     @discardableResult private func update(_ id: UUID, _ change: (inout SetPlan) -> Void) -> Bool {
         var edited = variant
-        guard let index = edited.sets.firstIndex(where: { $0.id == id }) else { return false }
-        change(&edited.sets[index])
+        guard var plan = edited.sets.first(where: { $0.id == id }) else { return false }
+        change(&plan)
+        edited.replaceSet(plan)
         return store.saveVariant(edited)
     }
     private func open(_ id: UUID, _ field: SetField) {

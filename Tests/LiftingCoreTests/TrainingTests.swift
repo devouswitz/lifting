@@ -4474,6 +4474,72 @@ final class TrainingTests: XCTestCase {
         XCTAssertFalse(plan.amrap); XCTAssertEqual(plan.repTarget, "8-12")
     }
 
+    func testADropChangedToAnotherTypeTakesThatTypesLoad() throws {
+        // A swap mid-exercise brings only the drop that was left. Made a working set, it has no percentage of a set
+        // before it; its weight is unknown until typed, and a typed weight stays through other edits.
+        var swap = TrainingData.starter()
+        try swap.start(routineID: swap.routines[0].id)
+        let bench = swap.activeSession!.exercises[0]
+        try swap.applyTechnique(to: bench.id, plans: swap.techniqueDefaults(for: bench.exerciseID).plans(.drop), isDrop: true, replaceRemaining: false, saveFuture: false)
+        for set in swap.activeSession!.exercises[0].sets where set.plan.kind != .drop { try swap.toggleSet(exerciseID: bench.id, setID: set.id) }
+        try swap.substitute(sessionExerciseID: bench.id, with: swap.exercises.first { $0.name == "Incline dumbbell press" }!.id, future: false)
+        let swapped = swap.activeSession!.exercises[1]
+        XCTAssertEqual(swapped.sets.map(\.plan.kind), [.drop])
+        var plan = swapped.sets[0].plan
+        plan.changeType(to: .working)
+        try swap.replaceSetPlan(exerciseID: swapped.id, setID: swapped.sets[0].id, plan: plan)
+        XCTAssertEqual(swap.activeSession!.exercises[1].sets[0].plan.load, .working)
+        XCTAssertNil(swap.activeSession!.exercises[1].sets[0].weight)
+        try swap.setLoggedWeight(12, exerciseID: swapped.id, setID: swapped.sets[0].id)
+        plan = swap.activeSession!.exercises[1].sets[0].plan; plan.reps = 8
+        try swap.replaceSetPlan(exerciseID: swapped.id, setID: swapped.sets[0].id, plan: plan)
+        XCTAssertEqual(swap.activeSession!.exercises[1].sets[0].weight, 12)
+
+        // In its own exercise, a drop made a working set takes the working weight, and the set before it gets its rest back.
+        let lift = Exercise(name: "Cable lateral raise", equipment: "Cable")
+        let day = Variant(exerciseID: lift.id, label: "Day", workingWeight: 50, rounding: 2.5, sets: [
+            SetPlan(reps: 10, repCeiling: nil), SetPlan(reps: 10, repCeiling: nil, restSeconds: 0),
+            SetPlan(kind: .drop, load: .percent, percent: 80, reps: 10, repCeiling: nil)
+        ])
+        var (data, routine) = oneDayLibrary([lift], [day])
+        try data.start(routineID: routine.id)
+        let item = data.activeSession!.exercises[0]
+        XCTAssertEqual(item.sets.map(\.weight), [50, 50, 40])
+        plan = item.sets[2].plan; plan.changeType(to: .working)
+        try data.replaceSetPlan(exerciseID: item.id, setID: item.sets[2].id, plan: plan)
+        var sets = data.activeSession!.exercises[0].sets
+        XCTAssertEqual(sets[2].plan.load, .working); XCTAssertEqual(sets[2].weight, 50)
+        XCTAssertNil(sets[1].plan.restSeconds); XCTAssertNil(data.activeSession!.exercises[0].setRest(after: sets[1]))
+        // Back to a drop, it is 80% of the set before again, which leads straight into it.
+        try data.convertSessionSet(exerciseID: item.id, setID: item.sets[2].id, to: .drop)
+        sets = data.activeSession!.exercises[0].sets
+        XCTAssertEqual(sets[2].plan.load, .percent); XCTAssertEqual(sets[2].plan.percent, 80); XCTAssertEqual(sets[2].weight, 40)
+        XCTAssertEqual(data.activeSession!.exercises[0].setRest(after: sets[1]), 0)
+        // A weight typed for the drop stays with it as a working set.
+        try data.setLoggedWeight(35, exerciseID: item.id, setID: item.sets[2].id)
+        plan = data.activeSession!.exercises[0].sets[2].plan; plan.changeType(to: .working)
+        try data.replaceSetPlan(exerciseID: item.id, setID: item.sets[2].id, plan: plan)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[2].plan.load, .working)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[2].weight, 35)
+
+        // The day's own sets, from the badge or Set Details.
+        var saved = day
+        var edited = saved.sets[2]; edited.changeType(to: .working); saved.replaceSet(edited)
+        XCTAssertEqual(saved.sets[2].load, .working); XCTAssertEqual(saved.resolvedWeights[2], 50); XCTAssertNil(saved.sets[1].restSeconds)
+        saved.convertSet(saved.sets[2].id, to: .drop, defaults: TechniqueDefaults())
+        XCTAssertEqual(saved.sets[2].load, .percent); XCTAssertEqual(saved.resolvedWeights[2], 40); XCTAssertEqual(saved.sets[1].restSeconds, 0)
+        edited = saved.sets[2]; edited.changeType(to: .failure)
+        XCTAssertEqual(edited.load, .working); XCTAssertEqual(edited.repTarget, "10+")
+        edited = saved.sets[2]; CustomSetType(name: "Top", badge: "T").assign(to: &edited)
+        XCTAssertEqual(edited.load, .working)
+        // As a warm-up it keeps its percentage, which a warm-up takes of the working weight.
+        edited = saved.sets[2]; edited.changeType(to: .warmup)
+        XCTAssertEqual(edited.load, .percent); XCTAssertEqual(edited.percent, 80)
+        // MYO sets work from the working load and keep it.
+        saved.convertSet(saved.sets[2].id, to: .myo, defaults: TechniqueDefaults())
+        for index in 2..<saved.sets.count { edited = saved.sets[index]; edited.changeType(to: .working); XCTAssertEqual(edited.load, .working) }
+    }
+
     func testLiveWarmupGoesAfterWarmupsAheadOfWork() throws {
         var data = TrainingData.starter()
         try data.start(routineID: data.routines[0].id)

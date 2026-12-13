@@ -120,8 +120,14 @@ public extension TrainingData {
         if previous.plan.kind == .myoMini && plan.kind != .myoMini {
             activeSession!.exercises[e].forgetCluster(after: setID)
         }
+        // A drop that becomes another type gives the set before it back the rest it gave up to lead into the drop.
+        if previous.plan.kind == .drop, plan.kind != .drop, s > 0, item.sets[s - 1].plan.restSeconds == 0 {
+            activeSession!.exercises[e].sets[s - 1].plan.restSeconds = nil
+        }
+        // A weight typed for a drop stays with the set when it becomes a set at the working load.
+        let keepsEntry = keepEnteredWeight || (previous.plan.isReduction && !plan.isReduction && plan.load == .working)
         if previous.completedAt == nil {
-            if !previous.plan.hasSameLoad(as: plan), !(keepEnteredWeight && previous.weightIsEdited == true) {
+            if !previous.plan.hasSameLoad(as: plan), !(keepsEntry && previous.weightIsEdited == true) {
                 let increment = item.roundingIncrement ?? variant.rounding, plates = plateSet(for: item.exerciseID)
                 let weight = item.plannedWeight(for: plan, at: s, fallback: variant.workingWeight, increment: increment, plates: plates)
                 let entered = (plan.load == .working && plan.weightOverride != nil)
