@@ -23,6 +23,7 @@ struct HistoryView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     if mode == .calendar {
+                        GestureHintRow(hints: [.month], lifts: true)
                         HistoryCalendar(month: $month, selectedDay: $selectedDay, index: index, unit: store.data.settings.unit)
                         if let selectedDay, let sessions = index.sessions(on: selectedDay) { daySessions(selectedDay, sessions, index: index) }
                     } else {

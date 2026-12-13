@@ -1,14 +1,16 @@
 import SwiftUI
 import LiftingCore
 
-/// A gesture with no control to show it is there. A hold is taught by one line at the top of a workout, a day, or a
-/// Progress view until the lifter uses the gesture or closes the line; then it never shows again. A swipe is taught
-/// once by motion instead, at the edges of the row (`SwipeToDelete.lesson`). With Reduce Motion or VoiceOver on,
-/// where that motion is not shown or not seen, a swipe has a line like the holds.
+/// A gesture with no control to show it is there. A hold is taught by one line at the top of a workout, a day, a
+/// Progress view, or History's calendar until the lifter uses the gesture or closes the line; then it never shows
+/// again. A swipe is taught once by motion instead, at the edges of the row (`SwipeToDelete.lesson`). With Reduce
+/// Motion or VoiceOver on, where that motion is not shown or not seen, a swipe has a line like the holds.
 enum GestureHint: String, CaseIterable {
     case swipe, sets, reps, weight, badge, move, quick, rest, note, setup, columns, bar
     /// Progress: a lift's goal on Exercises, the goal weight on Body, and on Muscles a target and the swipe on a muscle.
     case goal, bodyGoal, target, muscleSwipe
+    /// History's calendar, which changes month only by a swipe.
+    case month
     /// A workout's sets can also be skipped; a day's cannot. Cardio has no working weight beside Rest, only the space.
     func text(workout: Bool, lifts: Bool) -> String {
         switch self {
@@ -28,10 +30,12 @@ enum GestureHint: String, CaseIterable {
         case .bodyGoal: return "Hold the latest weight or the chart to set a goal weight."
         case .target: return "Hold an area or a muscle for its lifts and its weekly set target."
         case .muscleSwipe: return "Swipe a muscle right to move it to another area or rename it."
+        case .month: return "Swipe the calendar to change the month, and tap its title to return to this one."
         }
     }
+    /// A swipe shown by motion on its row. The calendar has no row edge to show its swipe at, so it keeps its line.
     var isSwipe: Bool { self == .swipe || self == .sets || self == .muscleSwipe }
-    var symbol: String { isSwipe ? "hand.draw" : "hand.tap" }
+    var symbol: String { isSwipe || self == .month ? "hand.draw" : "hand.tap" }
     /// The gestures a workout has, in the order they are taught. Cardio has no weights, reps, or quick-add buttons,
     /// only a lift loaded on a bar (`bar`) has the plates line, and an exercise moves only when there is another.
     static func workout(lifts: Bool, bar: Bool, moves: Bool) -> [GestureHint] {

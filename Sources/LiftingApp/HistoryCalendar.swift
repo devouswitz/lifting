@@ -232,10 +232,12 @@ private struct MonthPager: View {
             if let next { month = next; selectedDay = nil }
             drag = 0
         }
+        if next != nil { store.learn(.month) }
     }
 
     private func move(_ amount: Int) {
         guard let next = calendar.date(byAdding: .month, value: amount, to: monthStart) else { return }
+        store.learn(.month)
         show(next)
     }
     /// The side the month comes in from is set a turn before the month, so the one leaving goes the right way.
