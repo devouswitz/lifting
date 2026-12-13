@@ -319,12 +319,9 @@ public extension TrainingData {
     /// The body weight ratio divides by the weigh-in in effect at the workout, or the first weigh-in for a workout
     /// logged before any; with no weigh-ins it has no points.
     func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date = .distantPast, repCap: Int = 12) -> [ProgressPoint] {
-        let mode = exercise(exerciseID)?.mode
         let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms
         return sessions.filter { $0.startedAt >= since }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
-            let items = session.exercises.filter {
-                $0.exerciseID == exerciseID && (mode == nil || $0.mode == mode) && (variantID == nil || $0.variantID == variantID)
-            }
+            let items = session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }
             let completed = items.flatMap { item in item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.map { (set: $0, load: item.load(of: $0, bodyWeight: session.bodyWeight)) } }
             let sets = completed.map(\.set)
             guard !sets.isEmpty else { return nil }
@@ -363,12 +360,10 @@ public extension TrainingData {
     /// The metrics `points` has a point for, found in one pass over the sets rather than by building each
     /// metric's points.
     func loggedMetrics(exerciseID: UUID, variantID: UUID? = nil) -> Set<Metric> {
-        let mode = exercise(exerciseID)?.mode
         let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms
         var found: Set<Metric> = []
         for session in sessions {
-            for item in session.exercises where item.exerciseID == exerciseID && (mode == nil || item.mode == mode)
-                && (variantID == nil || item.variantID == variantID) {
+            for item in session.exercises where item.exerciseID == exerciseID && (variantID == nil || item.variantID == variantID) {
                 for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup {
                     let load = item.load(of: set, bodyWeight: session.bodyWeight)
                     let fatigued = set.plan.kind == .drop || set.plan.kind == .myoMini

@@ -1603,11 +1603,10 @@ private struct ProgressStatistics: View {
         data.sessions = data.sessions(inProgram: programID)
         self.data = data
         var observed: [UUID: SessionExercise] = [:]
-        let modes = Dictionary(data.exercises.map { ($0.id, $0.mode) }, uniquingKeysWith: { first, _ in first })
         var sessions: [UUID: [Session]] = [:]
         for session in data.sessions {
             for id in Set(session.exercises.map(\.exerciseID)) { sessions[id, default: []].append(session) }
-            for item in session.exercises where modes[item.exerciseID] == item.mode && item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
+            for item in session.exercises where item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
                 observed[item.variantID] = item
             }
         }

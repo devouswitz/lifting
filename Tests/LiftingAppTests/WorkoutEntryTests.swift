@@ -341,7 +341,7 @@ final class WorkoutEntryTests: XCTestCase {
     }
     #endif
 
-    @MainActor func testRecordsAndChartsKeepBarWeightsSeparateFromAddedWeight() async throws {
+    @MainActor func testRecordsJudgeBarWeightsApartFromAddedWeightAndProgressKeepsBoth() async throws {
         let store = AppStore(arguments: ["--demo"])
         var lift = Exercise(name: "Dip", mode: .strength)
         let plan = Variant(exerciseID: lift.id, label: "Day", sets: [SetPlan(reps: 8, repCeiling: nil)])
@@ -376,10 +376,12 @@ final class WorkoutEntryTests: XCTestCase {
             XCTAssertEqual(records.map(\.value), [110, 10])
             XCTAssertEqual(records.map(\.previous), [100, 5])
             XCTAssertEqual(data.sessions.flatMap { data.records(in: $0) }.map(\.value), [110, 10])
-            let expected: [Double] = mode == .strength ? [100, 110] : mode == .bodyweight ? [5, 10] : []
-            XCTAssertEqual(history.liftBests(lift.id).weight?.value, expected.last)
-            XCTAssertEqual(data.points(exerciseID: lift.id, metric: .weight).map(\.value), expected)
-            XCTAssertEqual(data.loggedMetrics(exerciseID: lift.id).contains(.weight), !expected.isEmpty)
+            // Progress keeps the workouts logged before the type changed.
+            XCTAssertEqual(history.lifts.map(\.id), mode == .cardio ? [] : [lift.id])
+            XCTAssertEqual(history.liftSessions(lift.id).count, 4)
+            XCTAssertEqual(history.liftBests(lift.id).weight?.value, mode == .cardio ? nil : 110)
+            XCTAssertEqual(data.points(exerciseID: lift.id, metric: .weight).map(\.value), [100, 110, 5, 10])
+            XCTAssertTrue(data.loggedMetrics(exerciseID: lift.id).contains(.weight))
         }
     }
 

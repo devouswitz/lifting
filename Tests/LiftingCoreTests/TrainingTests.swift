@@ -4515,6 +4515,23 @@ final class TrainingTests: XCTestCase {
         check(bench, benchID)
     }
 
+    func testAChangedExerciseTypeKeepsEarlierWorkoutsOnItsChart() throws {
+        // Two workouts as Strength, then the exercise becomes Bodyweight and two more are logged with added weight.
+        var (data, id) = liftHistory([[(100, 8, .working)], [(110, 8, .working)], [(5, 8, .working)], [(10, 8, .working)]])
+        let index = try XCTUnwrap(data.exercises.firstIndex { $0.id == id })
+        data.exercises[index].mode = .bodyweight
+        for s in 2...3 { data.sessions[s].exercises[0].mode = .bodyweight }
+        XCTAssertEqual(data.points(exerciseID: id, metric: .weight).map(\.value), [100, 110, 5, 10])
+        XCTAssertTrue(data.loggedMetrics(exerciseID: id).contains(.weight))
+        XCTAssertEqual(data.liftSessions(exerciseID: id).count, 4)
+        // Records still judge bar weights and added weights apart.
+        for (mode, weight) in [(ExerciseMode.strength, 110.0), (.bodyweight, 10)] {
+            let sessions = data.liftSessions(exerciseID: id, mode: mode)
+            XCTAssertEqual(sessions.count, 2)
+            XCTAssertEqual(TrainingData.liftRecords(sessions, exerciseID: id, mode: mode).filter { $0.kind == .weight }.map(\.value), [weight])
+        }
+    }
+
     func testLightDaysOnEstimatesTellADeloadFromAHigherRepDay() {
         let (deload, id) = liftHistory([[(100, 5, .working)], [(100, 5, .working)], [(60, 5, .working)]])
         let points = TrainingData.liftPoints(deload.liftSessions(exerciseID: id), basis: .estimatedMax)

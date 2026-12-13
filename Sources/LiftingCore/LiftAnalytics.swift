@@ -110,11 +110,10 @@ public struct LiftBests: Equatable, Sendable {
 
 public extension TrainingData {
     /// A lift's workouts, oldest first. Skipped workouts and workouts with no completed non-warm-up set of the
-    /// lift are left out. Progress uses the current mode. A saved workout can
-    /// ask for the mode it was logged with after the exercise type changes.
+    /// lift are left out. Every type the lift was logged as counts unless `mode` names one, as records do, judging
+    /// bar weights and bodyweight loads apart after the exercise's type changes.
     func liftSessions(exerciseID: UUID, variantID: UUID? = nil, mode: ExerciseMode? = nil) -> [LiftSession] {
-        let mode = mode ?? exercise(exerciseID)?.mode
-        return sessions.filter { $0.skipped != true }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
+        sessions.filter { $0.skipped != true }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
             var lift = LiftSession(id: session.id, date: session.startedAt, sets: [], setCount: 0, setsWithoutReps: 0, volume: 0, mostReps: 0)
             for item in session.exercises where item.exerciseID == exerciseID && (mode == nil || item.mode == mode)
                 && (variantID == nil || item.variantID == variantID) {
