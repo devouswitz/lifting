@@ -9643,6 +9643,30 @@ extension TrainingTests {
         }
     }
 
+    func testSaveToPlanAfterSwappingAwayAndBackKeepsTheDaysPlan() throws {
+        for saveAll in [false, true] {
+            let bench = Exercise(name: "Bench press")
+            let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")
+            let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)
+            var (data, day) = oneDayLibrary([bench, dumbbell], [plan])
+            try data.start(routineID: day.id)
+            let planned = data.activeSession!.exercises[0]
+            try data.toggleSet(exerciseID: planned.id, setID: planned.sets[0].id)
+            try data.substitute(sessionExerciseID: planned.id, with: dumbbell.id, future: false)
+            try data.substitute(sessionExerciseID: data.activeSession!.exercises[1].id, with: bench.id, future: false)
+            let back = data.activeSession!.exercises[1]
+            XCTAssertEqual(back.variantID, plan.id)
+            XCTAssertEqual(back.slotID, planned.slotID)
+            try data.setLoggedWeight(105, exerciseID: back.id, setID: back.sets[0].id)
+            if saveAll { try data.saveSessionPlans() } else { try data.saveSessionPlan(back.id) }
+            XCTAssertEqual(data.routine(day.id)?.slots.map(\.variantID), [plan.id])
+            XCTAssertEqual(data.variants.filter { $0.exerciseID == bench.id }.map(\.id), [plan.id])
+            XCTAssertEqual(data.activeSession!.exercises.map(\.variantID), [plan.id, plan.id])
+            XCTAssertEqual(data.variant(plan.id)?.resolvedWeights.first, 105)
+            XCTAssertNoThrow(try data.validated())
+        }
+    }
+
     func testRapidWeightAndRepCorrectionsSurviveFlushAndReplacement() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

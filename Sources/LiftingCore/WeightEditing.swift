@@ -417,9 +417,10 @@ public extension TrainingData {
         }
         // A repeated lift shares a plan until saved. The original slot keeps
         // it, or the first occurrence if the lift was added during the workout.
+        // Rows in the same slot are one exercise, split where it was swapped away and back.
         let uses = activeSession!.exercises.filter { $0.variantID == item.variantID }
         let owner = uses.first { $0.slotID != nil } ?? uses.first
-        if owner?.id != item.id {
+        if let owner, owner.id != item.id, item.slotID == nil || item.slotID != owner.slotID {
             item.variantID = copyPlan(source, label: source.label)
             activeSession!.exercises[position].variantID = item.variantID
         }
