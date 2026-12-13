@@ -125,10 +125,9 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
 
     /// Records what a recovered library changed since `baseline`, the digests of its records when it was recovered.
     /// A record this replica or another holds at a real revision keeps that copy's version, deletions included,
-    /// unless the lifter changed it since. Changed and new records are edits and records deleted since are deletions,
-    /// as a capture records them. Unchanged records no copy holds are added, untouched starter records as seeds, so a
-    /// plan another device trained still wins over this device's untouched copy, and this device's trained plan over
-    /// another device's untouched one.
+    /// unless it changed since. Changed and new records are recorded as edits and records deleted since as deletions.
+    /// Unchanged records no copy holds at a real revision are added, untouched starter records as seeds, as on a
+    /// first sync: a plan trained on either device wins over the other's untouched copy.
     private mutating func reconcile(_ local: TrainingData, since baseline: [String: String], with replicas: [DeviceSyncState]) throws {
         // Every record as the library holds it now; a first capture gives untouched starter records revision 0.
         var current = DeviceSyncState(deviceID: deviceID)

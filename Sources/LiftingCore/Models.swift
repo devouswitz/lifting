@@ -593,8 +593,9 @@ public struct HistoryImportLink: Codable, Equatable, Sendable {
 
 public struct TrainingData: Codable, Equatable, Sendable {
     public var schemaVersion: Int = 1
-    /// A library loaded from an older copy while device sync is on, which may predate this device's synced copy.
-    /// It follows edits and relaunches until the pull that reconciles it, a restore, or device sync being turned off.
+    /// True for a library loaded from an older copy while device sync is on, which may predate this device's synced
+    /// copy. It stays through edits and relaunches until the pull that reconciles it, a restore, or device sync being
+    /// turned off.
     public var needsSyncRecovery: Bool?
     /// A digest of each synced record as the recovered library held it, by sync key, so the reconciling pull tells
     /// records changed since then from the older copy's own.
