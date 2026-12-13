@@ -1,10 +1,10 @@
 import Foundation
 
 extension SetPlan {
+    /// A drop, or a custom lighter set that counts as work. Like any percentage it is of the nearest
+    /// working set before it, not of a percentage or fixed back-off. A run of them is one chain,
+    /// 80% then 64% of that working set, and a weight entered on one leads the rest of its chain.
     var isReduction: Bool { load == .percent && kind != .warmup && (kind == .drop || reducesPrevious == true) }
-    /// Successive drop percentages refer to the same starting load. A back-off
-    /// before them can be lighter than the exercise's ordinary working sets.
-    var suppliesReductionWeight: Bool { kind != .warmup && load != .none && !isReduction }
 }
 
 public extension Variant {
@@ -27,14 +27,13 @@ public extension Variant {
     /// Each set's load. `plates` rounds percentages for a lift loaded on a bar, as the workout does.
     func resolvedWeights(plates: PlateSet?) -> [Double?] {
         let firstWeight = referenceWeight(plates: plates)
-        var inherited = workingWeight, dropBase = workingWeight
+        var inherited = workingWeight
         return sets.map { plan in
             if plan.kind == .warmup {
                 return plan.resolvedWeight(working: firstWeight, increment: rounding, plates: plates)
             }
-            let weight = plan.resolvedWeight(working: plan.isReduction ? dropBase : inherited, increment: rounding, plates: plates)
+            let weight = plan.resolvedWeight(working: inherited, increment: rounding, plates: plates)
             if plan.load == .working, let weight { inherited = weight }
-            if plan.suppliesReductionWeight, let weight { dropBase = weight }
             return weight
         }
     }
@@ -44,12 +43,7 @@ public extension Variant {
         guard plan.kind != .warmup, let index = sets.firstIndex(where: { $0.id == plan.id }) else {
             return referenceWeight(plates: plates)
         }
-        let prior = sets.prefix(index)
-        let inherited = prior.last { $0.kind != .warmup && $0.load == .working && $0.weightOverride != nil }?.weightOverride ?? workingWeight
-        if plan.isReduction, let lead = prior.last(where: \.suppliesReductionWeight) {
-            return lead.resolvedWeight(working: inherited, increment: rounding, plates: plates) ?? inherited
-        }
-        return inherited
+        return sets.prefix(index).last { $0.kind != .warmup && $0.load == .working && $0.weightOverride != nil }?.weightOverride ?? workingWeight
     }
 
     /// Resolve the draft itself so the preview changes as its percentage is edited.
@@ -170,19 +164,21 @@ public extension Variant {
         }
     }
 
-    /// Entering a weight in place of a percentage fixes that set. A chain at
-    /// 80%, 64%, 51.2% then continues at 80%, 64% of the new fixed load.
+    /// Entering a weight in place of a percentage fixes that set. The rest of its drop chain keeps the loads
+    /// that weight leads to, still as percentages of the working set: on a 100 working set, 50 entered on an
+    /// 80% drop turns the 64% and 51.2% drops after it into 40% and 32%.
     fileprivate mutating func fixWeight(_ weight: Double, at index: Int) {
         let entry = sets[index]
+        let planned = entry.isReduction ? inheritedWeight(for: entry) * entry.percent / 100 : 0
         sets[index].load = .fixed
         sets[index].fixedWeight = weight
         sets[index].clearWeightEntry()
-        guard entry.isReduction, entry.percent > 0 else { return }
+        guard planned > 0, weight >= 0 else { return }
         var previous = entry.percent
         for next in sets.indices.dropFirst(index + 1) {
             guard sets[next].isReduction, sets[next].percent <= previous else { break }
             previous = sets[next].percent
-            sets[next].percent = previous / entry.percent * 100
+            sets[next].percent = Swift.min(previous * weight / planned, 1000)
         }
     }
 
@@ -304,7 +300,7 @@ public extension SessionExercise {
                     sets[next].weight = weight
                 }
             }
-        } else if sets[index].plan.isReduction || sets[index].plan.suppliesReductionWeight {
+        } else if sets[index].plan.isReduction {
             for next in sets.indices.dropFirst(index + 1) {
                 let set = sets[next], prior = sets[next - 1].plan
                 guard set.plan.isReduction, set.weightIsEdited != true, set.completedAt == nil else { break }
@@ -421,9 +417,10 @@ public extension TrainingData {
         }
         // A repeated lift shares a plan until saved. The original slot keeps
         // it, or the first occurrence if the lift was added during the workout.
+        // Rows in the same slot are one exercise, split where it was swapped away and back.
         let uses = activeSession!.exercises.filter { $0.variantID == item.variantID }
         let owner = uses.first { $0.slotID != nil } ?? uses.first
-        if owner?.id != item.id {
+        if let owner, owner.id != item.id, item.slotID == nil || item.slotID != owner.slotID {
             item.variantID = copyPlan(source, label: source.label)
             activeSession!.exercises[position].variantID = item.variantID
         }
@@ -468,19 +465,19 @@ public extension TrainingData {
             return plan
         }
         if item.mode == .bodyweight { variants[index].takeBodyweightLoads(in: today, includePending: true) }
-        // Only an explicitly typed load replaces a percentage. A logged
-        // suggestion still follows the working weight or training max.
-        for (offset, set) in today.sets.enumerated() where set.weightIsEdited == true {
-            if let weight = set.weight, set.plan.load == .percent || (set.plan.load == .none && item.mode != .bodyweight) {
-                variants[index].fixWeight(weight, at: offset)
-            }
-        }
         // The working weight is a working set's. A percentage or fixed set ahead of them is not it, so a plan of
         // percentages keeps the weight they are worked out from.
         if item.mode == .bodyweight {
             variants[index].workingWeight = item.workingLoad(fallback: variants[index].workingWeight)
         } else if let lead = item.sets.first(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.weight {
             variants[index].workingWeight = lead
+        }
+        // Only an explicitly typed load replaces a percentage. A logged
+        // suggestion still follows the working weight or training max.
+        for (offset, set) in today.sets.enumerated() where set.weightIsEdited == true {
+            if let weight = set.weight, set.plan.load == .percent || (set.plan.load == .none && item.mode != .bodyweight) {
+                variants[index].fixWeight(weight, at: offset)
+            }
         }
         variants[index].rounding = item.roundingIncrement ?? variants[index].rounding
         variants[index].restSeconds = item.restSeconds

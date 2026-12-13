@@ -204,7 +204,7 @@ final class AppStore: ObservableObject {
 
     func previousSet(_ set: LoggedSet, in item: SessionExercise) -> LoggedSet? {
         if previous == nil { previous = PreviousSets(sessions: data.sessions) }
-        return previous?.set(matching: set, in: item, unplanned: data.activeSession?.routineID == nil)
+        return previous?.set(matching: set, in: item)
     }
 
     /// The note written on this plan's exercise the last time it was in a workout, when that workout had one.
