@@ -102,31 +102,70 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         }
     }
 
-    /// A fallback is an older snapshot, not a series of edits. Keep all records
-    /// already known to any replica (including deletions) and add local-only
-    /// records. A failed read or merge leaves both the marker and revisions intact.
+    /// Captures the library and merges `replicas` into it. A library waiting for recovery is an older copy plus the
+    /// edits made since, so it is reconciled instead of captured. A failed read or merge leaves both the marker and
+    /// revisions intact.
     public mutating func synchronize(_ snapshot: TrainingData, with replicas: [DeviceSyncState]) throws -> TrainingData {
         var next = self
         next.resume(from: replicas)
         var local = snapshot
         if local.needsSyncRecovery == true {
             guard local.activeSession == nil else { throw TrainingError.invalid("Device merge waits until the workout ends.") }
-            local.needsSyncRecovery = nil
-            var additions = DeviceSyncState(deviceID: next.deviceID)
-            additions.clock = next.clock
-            try additions.capture(local)
-            var known = Set(next.records.keys)
-            for replica in replicas { known.formUnion(replica.records.keys) }
-            for (key, record) in additions.records where !known.contains(key) {
-                next.records[key] = record
-                next.clock = max(next.clock, additions.clock)
-            }
+            let baseline = local.syncRecoveryBaseline
+            local.clearSyncRecovery()
+            // A library an earlier build marked has no baseline; nothing in it then counts as changed.
+            try next.reconcile(local, since: baseline ?? Self.digests(of: local), with: replicas)
         } else {
             try next.capture(local)
         }
         let merged = try next.merge(replicas, into: local)
         self = next
         return merged
+    }
+
+    /// Records what a recovered library changed since `baseline`, the digests of its records when it was recovered.
+    /// A record this replica or another holds at a real revision keeps that copy's version, deletions included,
+    /// unless it changed since. Changed and new records are recorded as edits and records deleted since as deletions.
+    /// Unchanged records no copy holds at a real revision are added, untouched starter records as seeds, as on a
+    /// first sync: a plan trained on either device wins over the other's untouched copy.
+    private mutating func reconcile(_ local: TrainingData, since baseline: [String: String], with replicas: [DeviceSyncState]) throws {
+        // Every record as the library holds it now; a first capture gives untouched starter records revision 0.
+        var current = DeviceSyncState(deviceID: deviceID)
+        try current.capture(local)
+        let copies = [self] + replicas
+        func held(_ key: String) -> Bool { copies.contains { ($0.records[key]?.revision.counter ?? 0) > 0 } }
+        guard clock < Self.lastRevision else { throw TrainingError.invalid("Sync revision limit reached.") }
+        let counter = clock + 1
+        var changed = false
+        for (key, record) in current.records {
+            let edited = baseline[key] != record.payload.map(Self.digest)
+            guard edited || !held(key), records[key]?.payload != record.payload else { continue }
+            let seed = !edited && record.revision.counter == 0 && records[key] == nil
+            records[key] = SyncRecord(revision: SyncRevision(counter: seed ? 0 : counter, device: deviceID), payload: record.payload)
+            captured[key] = current.captured[key]
+            changed = true
+        }
+        for key in baseline.keys where current.records[key] == nil && copies.contains(where: { $0.records[key]?.payload != nil }) {
+            records[key] = SyncRecord(revision: SyncRevision(counter: counter, device: deviceID), payload: nil)
+            captured[key] = nil
+            changed = true
+        }
+        if changed { clock = counter }
+    }
+
+    /// The digest of each record `data` holds, by sync key, of the payload a capture encodes for it.
+    static func digests(of data: TrainingData) throws -> [String: String] {
+        var library = data
+        library.clearSyncRecovery()
+        var state = DeviceSyncState()
+        try state.capture(library)
+        return state.records.compactMapValues { $0.payload.map(digest) }
+    }
+    /// 64-bit FNV-1a of a payload, in hexadecimal.
+    static func digest(_ payload: Data) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in payload { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
+        return String(hash, radix: 16)
     }
     /// Takes up this device's own replica as the folder holds it, before a pass that reads the folder captures.
     /// A replica that starts over, because its file was lost or could not be read, resumes from that copy: records
@@ -250,6 +289,21 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
 }
 
 extension TrainingData {
+    /// Marks a library that may be older than this device's synced copy, as one loaded from `.previous`, so device
+    /// sync reconciles it at the next pull instead of capturing it. A library already marked keeps its baseline, so
+    /// what was changed after the first recovery still counts as changed.
+    public mutating func markForSyncRecovery() {
+        guard needsSyncRecovery != true || syncRecoveryBaseline == nil else { return }
+        syncRecoveryBaseline = try? DeviceSyncState.digests(of: self)
+        needsSyncRecovery = true
+    }
+    /// Ends a recovery without reconciling, as when device sync is off or a backup is restored. The library is then
+    /// captured like any other.
+    public mutating func clearSyncRecovery() {
+        needsSyncRecovery = nil
+        syncRecoveryBaseline = nil
+    }
+
     /// An exercise one device deleted while another put it in a day or a workout stays: the exercise, and any plan
     /// of it in use, come back from the copies `variant` and `exercise` find, on the device that used it and on the
     /// one that deleted it. Returns whether anything came back.

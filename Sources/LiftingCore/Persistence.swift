@@ -3,6 +3,9 @@ import Foundation
 public struct LoadResult {
     public var data: TrainingData
     public var recoveredBackup: Bool
+    /// True when the file's library was waiting for a sync recovery that this load ended because device sync is off,
+    /// so the library differs from the file until it is saved.
+    public var endedSyncRecovery = false
 }
 
 public struct LocalRepository {
@@ -27,21 +30,31 @@ public struct LocalRepository {
         data.separateSharedPlans()
         return try data.validated()
     }
-    private func recovered(_ backup: TrainingData) -> LoadResult {
-        var data = backup
-        data.needsSyncRecovery = true
-        return LoadResult(data: data, recoveredBackup: true)
+    /// With device sync on, a library recovered from `.previous` waits for the next pull to reconcile it, and one
+    /// still waiting from an earlier launch goes on waiting. With it off nothing waits, so turning sync on later
+    /// captures the library like any other.
+    private static func loaded(_ library: TrainingData, recovered: Bool, deviceSync: Bool) -> LoadResult {
+        var result = LoadResult(data: library, recoveredBackup: recovered)
+        if !deviceSync {
+            result.endedSyncRecovery = library.needsSyncRecovery != nil || library.syncRecoveryBaseline != nil
+            result.data.clearSyncRecovery()
+        } else if recovered || library.needsSyncRecovery == true { result.data.markForSyncRecovery() }
+        return result
     }
-    public func load() throws -> LoadResult? {
+    private func recovered(_ backup: TrainingData, deviceSync: Bool) -> LoadResult {
+        Self.loaded(backup, recovered: true, deviceSync: deviceSync)
+    }
+    /// `deviceSync` says whether this device syncs with others, as its saved sync configuration does.
+    public func load(deviceSync: Bool = true) throws -> LoadResult? {
         guard FileManager.default.fileExists(atPath: url.path) else {
             guard FileManager.default.fileExists(atPath: backupURL.path) else { return nil }
-            do { return recovered(try Self.decode(Data(contentsOf: backupURL))) }
+            do { return recovered(try Self.decode(Data(contentsOf: backupURL)), deviceSync: deviceSync) }
             catch { keepUnreadable(backupURL); throw error }
         }
         do {
             let data = try Self.decode(Data(contentsOf: url))
             known.record(url)
-            return LoadResult(data: data, recoveredBackup: false)
+            return Self.loaded(data, recovered: false, deviceSync: deviceSync)
         }
         catch {
             // The next save or restore writes over the file this build refused; a copy stays for a build that reads it.
@@ -50,7 +63,7 @@ public struct LocalRepository {
                 keepUnreadable(backupURL)
                 throw TrainingError.invalid("Local data could not be read. Your files were preserved. Use Restore Backup in Settings to recover.")
             }
-            return recovered(backup)
+            return recovered(backup, deviceSync: deviceSync)
         }
     }
     /// Copies a file `load` refused next to it, under a name no save or restore writes: its own name and its
@@ -81,8 +94,8 @@ public struct LocalRepository {
         guard bytes.count <= sizeLimit else { throw TrainingError.invalid("The backup is too large.") }
         guard (try? JSONDecoder().decode(BackupFileKind.self, from: bytes))?.isReplica == true else { return try decode(bytes) }
         let replica = try DeviceSyncState.decode(bytes)
-        // A replica carries no running workout, so the restored library has none.
-        var base = local; base.activeSession = nil; base.restDeadline = nil
+        // A replica carries no running workout, so the restored library has none. A restore ends any recovery.
+        var base = local; base.activeSession = nil; base.restDeadline = nil; base.clearSyncRecovery()
         var restoring = DeviceSyncState()
         var restored = try restoring.merge([replica], into: base)
         // Workouts the replica lacks are replaced, not deleted on another device, so their Apple Health copies stay.

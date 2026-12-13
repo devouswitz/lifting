@@ -9579,6 +9579,226 @@ extension TrainingTests {
         }
     }
 
+    /// Trains the program's next day: every working set of every strength lift at `weight`, then Finish.
+    private func trainNextDay(_ data: inout TrainingData, at start: Date, weight: Double) throws -> UUID {
+        try data.start(routineID: XCTUnwrap(data.activeProgram?.nextDayID), now: start)
+        for item in try XCTUnwrap(data.activeSession).exercises where item.mode == .strength {
+            for set in item.sets where set.plan.kind != .warmup {
+                try data.setLoggedWeight(weight, exerciseID: item.id, setID: set.id)
+                try data.toggleSet(exerciseID: item.id, setID: set.id, now: start + 60)
+            }
+        }
+        try data.finish(now: start + 900)
+        return try XCTUnwrap(data.sessions.last?.id)
+    }
+
+    func testEditsMadeAfterARecoveryOutliveTheReconcilingPull() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("training.json"))
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        // The phone and the iPad both sync, and the phone has four workouts, so its plans and rotation are trained.
+        var data = TrainingData.starter(unit: .kg)
+        let old = try trainNextDay(&data, at: start, weight: 50)
+        for n in 1..<4 { _ = try trainNextDay(&data, at: start + Double(n) * 86_400, weight: 50) }
+        var phone = DeviceSyncState(), ipad = DeviceSyncState()
+        data = try phone.synchronize(data, with: [])
+        var tablet = try ipad.synchronize(.starter(unit: .kg), with: [DeviceSyncState.decode(phone.encoded())])
+        data = try phone.synchronize(data, with: [DeviceSyncState.decode(ipad.encoded())])
+        try repo.save(data)
+        let folder = [try DeviceSyncState.decode(phone.encoded()), try DeviceSyncState.decode(ipad.encoded())]
+        // A workout is under way when the library file becomes unreadable, so the relaunch loads the previous save.
+        let today = start + 4 * 86_400
+        try data.start(routineID: XCTUnwrap(data.activeProgram?.nextDayID), now: today)
+        try repo.save(data)
+        try repo.save(data)
+        try Data("broken".utf8).write(to: repo.url)
+        var local = try XCTUnwrap(repo.load()).data
+        XCTAssertEqual(local.needsSyncRecovery, true)
+        XCTAssertNotNil(local.activeSession)
+        // Before the first pull: 80 kg on every working set, Finish, and an old workout deleted.
+        let item = try XCTUnwrap(local.activeSession?.exercises.first { $0.mode == .strength })
+        let planBefore = try XCTUnwrap(local.variant(item.variantID)?.workingWeight)
+        let dayBefore = try XCTUnwrap(local.activeProgram?.nextDayIndex)
+        for set in item.sets where set.plan.kind != .warmup {
+            try local.setLoggedWeight(80, exerciseID: item.id, setID: set.id)
+            try local.toggleSet(exerciseID: item.id, setID: set.id, now: today + 60)
+        }
+        try local.finish(now: today + 900)
+        let finished = try XCTUnwrap(local.sessions.last?.id)
+        local.deleteSession(old)
+        let plan = try XCTUnwrap(local.variant(item.variantID)?.workingWeight)
+        let nextDay = try XCTUnwrap(local.activeProgram?.nextDayIndex)
+        XCTAssertNotEqual(plan, planBefore)
+        XCTAssertNotEqual(nextDay, dayBefore)
+        XCTAssertEqual(local.needsSyncRecovery, true)
+        XCTAssertThrowsError(try phone.capture(local))
+        // The first pull keeps all of it, and the iPad takes it from the phone's replica.
+        let merged = try phone.synchronize(local, with: folder)
+        XCTAssertNil(merged.needsSyncRecovery)
+        XCTAssertNil(merged.syncRecoveryBaseline)
+        tablet = try ipad.synchronize(tablet, with: [DeviceSyncState.decode(phone.encoded())])
+        for library in [merged, tablet] {
+            XCTAssertEqual(library.variant(item.variantID)?.workingWeight, plan)
+            XCTAssertEqual(library.activeProgram?.nextDayIndex, nextDay)
+            XCTAssertEqual(Set(library.sessions.map(\.id)), Set(local.sessions.map(\.id)))
+            XCTAssertTrue(library.sessions.contains { $0.id == finished })
+            XCTAssertFalse(library.sessions.contains { $0.id == old })
+        }
+    }
+
+    func testARecoveredLibraryTakesBackWhatItsOlderCopyLacksAndKeepsWhatChangedSince() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("training.json"))
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var data = TrainingData.starter(unit: .kg)
+        var phone = DeviceSyncState()
+        let firstDay = try XCTUnwrap(data.activeProgram?.nextDayID)
+        let first = try trainNextDay(&data, at: start, weight: 50)
+        try phone.capture(data)
+        try repo.save(data)
+        // The next workout and a plan edit on its day are saved and synced; then that save becomes unreadable.
+        let secondDay = try XCTUnwrap(data.activeProgram?.nextDayID)
+        let second = try trainNextDay(&data, at: start + 86_400, weight: 60)
+        let synced = try XCTUnwrap(data.routine(secondDay)?.slots.first?.variantID)
+        let syncedIndex = try XCTUnwrap(data.variants.firstIndex { $0.id == synced })
+        data.variants[syncedIndex].workingWeight = 95
+        try phone.capture(data)
+        try repo.save(data)
+        let folder = [try DeviceSyncState.decode(phone.encoded())]
+        try Data("broken".utf8).write(to: repo.url)
+        var local = try XCTUnwrap(repo.load()).data
+        XCTAssertEqual(local.sessions.map(\.id), [first])
+        // A plan of the first day is edited and saved twice. The newer file becomes unreadable too, and the
+        // relaunch loads the save that was already waiting: its edit still counts as one.
+        let edited = try XCTUnwrap(data.routine(firstDay)?.slots.first?.variantID)
+        let editedIndex = try XCTUnwrap(local.variants.firstIndex { $0.id == edited })
+        local.variants[editedIndex].workingWeight = 120
+        try repo.save(local)
+        try repo.save(local)
+        try Data("broken again".utf8).write(to: repo.url)
+        let reopened = try XCTUnwrap(LocalRepository(url: repo.url).load()).data
+        XCTAssertEqual(reopened.needsSyncRecovery, true)
+        XCTAssertNotNil(reopened.syncRecoveryBaseline)
+        XCTAssertEqual(reopened.syncRecoveryBaseline, local.syncRecoveryBaseline)
+        XCTAssertEqual(reopened.variant(edited)?.workingWeight, 120)
+        let merged = try phone.synchronize(reopened, with: folder)
+        XCTAssertEqual(merged.sessions.map(\.id), [first, second])
+        XCTAssertEqual(merged.variant(edited)?.workingWeight, 120)
+        // What the older copy held of the second day and the program comes from the synced copy.
+        XCTAssertEqual(merged.variant(synced)?.workingWeight, 95)
+        XCTAssertEqual(merged.activeProgram?.nextDayIndex, data.activeProgram?.nextDayIndex)
+    }
+
+    func testAStarterLibraryOpenedForAMissingOneTakesBackTheSyncedLibraryAndKeepsWhatWasLoggedSince() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var data = TrainingData.starter(unit: .kg)
+        var phone = DeviceSyncState()
+        let first = try finishSession(&data, day: 0, at: start, minutes: 30)
+        let plan = data.dayTemplates[0].slots[0].variantID
+        let index = try XCTUnwrap(data.variants.firstIndex { $0.id == plan })
+        data.variants[index].workingWeight = 100
+        try phone.capture(data)
+        let folder = [try DeviceSyncState.decode(phone.encoded())]
+        // Both library files are gone. With device sync on, the app opens the starter library marked for recovery.
+        var fresh = TrainingData.starter(unit: .kg)
+        fresh.markForSyncRecovery()
+        let logged = try finishSession(&fresh, day: 1, at: start + 86_400, minutes: 30)
+        XCTAssertThrowsError(try phone.capture(fresh))
+        let merged = try phone.synchronize(fresh, with: folder)
+        XCTAssertEqual(merged.sessions.map(\.id), [first, logged])
+        XCTAssertEqual(merged.variant(plan)?.workingWeight, 100)
+        XCTAssertEqual(phone.sessionIDs, [first, logged])
+    }
+
+    func testARecoveryWithDeviceSyncOffLeavesNothingWaitingWhenSyncIsTurnedOn() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("training.json"))
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var data = TrainingData.starter(unit: .kg)
+        _ = try trainNextDay(&data, at: start, weight: 50)
+        try repo.save(data)
+        try repo.save(data)
+        try Data("broken".utf8).write(to: repo.url)
+        // Device sync is off when the relaunch recovers the previous save, so nothing waits for a pull.
+        var phone = try XCTUnwrap(repo.load(deviceSync: false)).data
+        XCTAssertNil(phone.needsSyncRecovery)
+        XCTAssertNil(phone.syncRecoveryBaseline)
+        // Months of training, saved and reopened.
+        for n in 1..<8 { _ = try trainNextDay(&phone, at: start + Double(n) * 86_400, weight: 90) }
+        try repo.save(phone)
+        phone = try XCTUnwrap(LocalRepository(url: repo.url).load(deviceSync: false)).data
+        XCTAssertNil(phone.needsSyncRecovery)
+        // A new iPad publishes its starter library first; then the phone turns device sync on.
+        var ipad = DeviceSyncState()
+        _ = try ipad.synchronize(.starter(unit: .kg), with: [])
+        let folder = [try DeviceSyncState.decode(ipad.encoded())]
+        var state = DeviceSyncState()
+        let merged = try state.synchronize(phone, with: folder)
+        XCTAssertTrue(phone.variants.allSatisfy { merged.variant($0.id) == $0 })
+        XCTAssertTrue(phone.routines.allSatisfy { merged.routine($0.id) == $0 })
+        XCTAssertEqual(merged.activeProgram?.nextDayIndex, phone.activeProgram?.nextDayIndex)
+        XCTAssertEqual(merged.sessions.map(\.id), phone.sessions.map(\.id))
+        // A library an earlier build left waiting, with no baseline, takes one when it loads with device sync on and
+        // stops waiting when it loads with device sync off, which tells the app to save it so.
+        var waiting = phone
+        waiting.needsSyncRecovery = true
+        try repo.save(waiting)
+        let resumed = try XCTUnwrap(LocalRepository(url: repo.url).load())
+        XCTAssertNotNil(resumed.data.syncRecoveryBaseline)
+        XCTAssertFalse(resumed.endedSyncRecovery)
+        let ended = try XCTUnwrap(LocalRepository(url: repo.url).load(deviceSync: false))
+        XCTAssertEqual(ended.data, phone)
+        XCTAssertTrue(ended.endedSyncRecovery)
+        try repo.save(ended.data)
+        XCTAssertNil(try XCTUnwrap(LocalRepository(url: repo.url).load()).data.needsSyncRecovery)
+        // Still waiting, its trained plans and rotation win over another device's untouched starter copies too.
+        waiting.markForSyncRecovery()
+        var other = DeviceSyncState()
+        let reconciled = try other.synchronize(waiting, with: folder)
+        XCTAssertTrue(phone.variants.allSatisfy { reconciled.variant($0.id) == $0 })
+        XCTAssertEqual(reconciled.activeProgram?.nextDayIndex, phone.activeProgram?.nextDayIndex)
+        // Turning device sync off ends the wait, leaving the library as it was.
+        waiting.clearSyncRecovery()
+        XCTAssertEqual(waiting, phone)
+    }
+
+    func testAFailedPullLeavesAWaitingLibrarysSyncCopyAsItWasAndItsBackupCurrent() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("training.json"))
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var data = TrainingData.starter(unit: .kg)
+        var phone = DeviceSyncState()
+        let first = try finishSession(&data, day: 0, at: start, minutes: 30)
+        data = try phone.synchronize(data, with: [])
+        try repo.save(data)
+        try repo.save(data)
+        try Data("broken".utf8).write(to: repo.url)
+        var local = try XCTUnwrap(repo.load()).data
+        let second = try finishSession(&local, day: 1, at: start + 86_400, minutes: 30)
+        // A copy from a newer build that this one refuses stops every pull.
+        var newer = DeviceSyncState()
+        try newer.capture(.starter(unit: .kg))
+        newer.version = 2
+        let published = try phone.encoded()
+        XCTAssertThrowsError(try phone.synchronize(local, with: [DeviceSyncState.decode(published), newer]))
+        // This device's replica stays as published and is not captured from the waiting library, while the backup
+        // holds the new workout.
+        XCTAssertEqual(try phone.encoded(), published)
+        XCTAssertThrowsError(try phone.capture(local))
+        let backup = try LocalRepository.restoring(LocalRepository.encode(local.withoutHealthData), onto: local)
+        XCTAssertEqual(backup.sessions.map(\.id), [first, second])
+        // Restoring a replica onto the waiting library ends the wait.
+        XCTAssertNil(try LocalRepository.restoring(published, onto: local).needsSyncRecovery)
+        // Once the folder reads, the pull keeps the workout.
+        let merged = try phone.synchronize(local, with: [DeviceSyncState.decode(published)])
+        XCTAssertEqual(merged.sessions.map(\.id), [first, second])
+        XCTAssertEqual(phone.sessionIDs, [first, second])
+    }
+
     func testPreviousUsesTheDaysOwnPlanAndFallsBackToTheExercise() throws {
         let bench = Exercise(name: "Bench press")
         let low = Variant(exerciseID: bench.id, label: "Heavy", workingWeight: 100, sets: [SetPlan(reps: 5, repCeiling: nil)])
