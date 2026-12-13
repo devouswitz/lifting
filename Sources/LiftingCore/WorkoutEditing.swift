@@ -504,9 +504,10 @@ public extension SetPlan {
     }
 }
 
-/// Last completed sets on each plan. Only a workout started without a day may borrow
-/// another plan's history. The same lookup drives Previous, tap-to-fill and automatic reps.
-/// Changing the exercise type must not turn a bar weight into added weight or assistance.
+/// Last completed sets on each plan. A plan with no history yet (a swapped or added exercise,
+/// a copied day) takes the last time the exercise was done anywhere. The same lookup drives
+/// Previous, tap-to-fill and automatic reps. Changing the exercise type must not turn a bar
+/// weight into added weight or assistance.
 public struct PreviousSets {
     private struct Source: Hashable {
         let id: UUID
@@ -526,10 +527,10 @@ public struct PreviousSets {
         }
     }
 
-    public func set(matching set: LoggedSet, in item: SessionExercise, unplanned: Bool) -> LoggedSet? {
+    public func set(matching set: LoggedSet, in item: SessionExercise) -> LoggedSet? {
         let plan = Source(id: item.variantID, mode: item.mode)
         let lift = Source(id: item.exerciseID, mode: item.mode)
-        guard let prior = byVariant[plan] ?? (unplanned ? byExercise[lift] : nil),
+        guard let prior = byVariant[plan] ?? byExercise[lift],
               let index = item.sets.firstIndex(where: { $0.id == set.id }) else { return nil }
         let ordinal = item.sets.prefix(index).filter { $0.plan.kind == set.plan.kind }.count
         let match = prior.lazy.filter { $0.plan.kind == set.plan.kind }.dropFirst(ordinal).first

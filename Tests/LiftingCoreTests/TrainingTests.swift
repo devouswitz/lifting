@@ -8737,23 +8737,21 @@ extension TrainingTests {
         try data.start(routineID: day.id)
         let assisted = data.activeSession!.exercises[0]
         let previous = PreviousSets(sessions: data.sessions)
-        for unplanned in [true, false] {
-            XCTAssertNil(previous.set(matching: assisted.sets[0], in: assisted, unplanned: unplanned))
-        }
+        XCTAssertNil(previous.set(matching: assisted.sets[0], in: assisted))
         try data.setLoggedWeight(-15, exerciseID: assisted.id, setID: assisted.sets[0].id)
         try data.setLoggedReps(12, exerciseID: assisted.id, setID: assisted.sets[0].id)
         try data.toggleSet(exerciseID: assisted.id, setID: assisted.sets[0].id)
         try data.finish()
         let lookup = PreviousSets(sessions: data.sessions)
-        let strength = try XCTUnwrap(lookup.set(matching: first.sets[0], in: first, unplanned: false))
+        let strength = try XCTUnwrap(lookup.set(matching: first.sets[0], in: first))
         XCTAssertEqual(strength.weight, 100)
         XCTAssertEqual(strength.reps, 8)
-        let added = try XCTUnwrap(lookup.set(matching: assisted.sets[0], in: assisted, unplanned: false))
+        let added = try XCTUnwrap(lookup.set(matching: assisted.sets[0], in: assisted))
         XCTAssertEqual(added.weight, -15)
         XCTAssertEqual(added.reps, 12)
         lift.mode = .cardio
         let run = SessionExercise(variant: plan, exercise: lift)
-        XCTAssertNil(lookup.set(matching: run.sets[0], in: run, unplanned: true))
+        XCTAssertNil(lookup.set(matching: run.sets[0], in: run))
     }
 
     func testStartingAnOlderStrengthPlanDropsOnlyNegativeAssistance() {
@@ -9494,7 +9492,7 @@ extension TrainingTests {
         }
     }
 
-    func testPreviousAndAutoFillStayOnTheBenchDay() throws {
+    func testPreviousUsesTheDaysOwnPlanAndFallsBackToTheExercise() throws {
         let bench = Exercise(name: "Bench press")
         let low = Variant(exerciseID: bench.id, label: "Heavy", workingWeight: 100, sets: [SetPlan(reps: 5, repCeiling: nil)])
         let high = Variant(exerciseID: bench.id, label: "Volume", workingWeight: 70, sets: [SetPlan(reps: 10, repCeiling: 12)])
@@ -9511,18 +9509,63 @@ extension TrainingTests {
             try data.finish(now: time + 120)
         }
         try log(heavy, count: 5, time: now)
+        // Volume has no history of its own yet, so it shows the last time the lift was done anywhere.
         let lookup = PreviousSets(sessions: data.sessions)
         let item = SessionExercise(variant: high, exercise: bench, slotID: volume.slots[0].id)
-        let prior = lookup.set(matching: item.sets[0], in: item, unplanned: false)
-        XCTAssertNil(prior)
-        XCTAssertNil(item.sets[0].filledReps(previous: prior))
+        let prior = lookup.set(matching: item.sets[0], in: item)
+        XCTAssertEqual(prior?.weight, 100)
+        XCTAssertEqual(prior?.reps, 5)
+        XCTAssertEqual(item.sets[0].filledReps(previous: prior), 5)
         let free = SessionExercise(variant: high, exercise: bench)
-        XCTAssertEqual(lookup.set(matching: free.sets[0], in: free, unplanned: true)?.reps, 5)
+        XCTAssertEqual(lookup.set(matching: free.sets[0], in: free)?.reps, 5)
+        // Once Volume is logged, its own history wins over a later Heavy day.
         try log(volume, count: 11, time: now + 86400)
         try log(heavy, count: 5, time: now + 172800)
-        let latest = PreviousSets(sessions: data.sessions).set(matching: item.sets[0], in: item, unplanned: false)
+        let latest = PreviousSets(sessions: data.sessions).set(matching: item.sets[0], in: item)
         XCTAssertEqual(latest?.weight, 70)
         XCTAssertEqual(item.sets[0].filledReps(previous: latest), 11)
+    }
+
+    func testPreviousAndFillWorkForASwapAnAddedExerciseAndACopiedDayInAPlannedWorkout() throws {
+        let press = Exercise(name: "Overhead press")
+        let dumbbell = Exercise(name: "Seated dumbbell press", equipment: "Dumbbell")
+        let pressPlan = Variant(exerciseID: press.id, label: "Push", workingWeight: 40, sets: (0..<2).map { _ in SetPlan(reps: 8, repCeiling: 12) })
+        let dumbbellPlan = Variant(exerciseID: dumbbell.id, label: "Shoulders", workingWeight: 25, sets: (0..<2).map { _ in SetPlan(reps: 8, repCeiling: 12) })
+        var (data, push) = oneDayLibrary([press, dumbbell], [pressPlan])
+        data.variants.append(dumbbellPlan)
+        let shoulders = Routine(name: "Shoulders", slots: [RoutineSlot(variantID: dumbbellPlan.id)])
+        data.routines.append(shoulders)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        try data.start(routineID: shoulders.id, now: now)
+        let logged = data.activeSession!.exercises[0]
+        for set in logged.sets {
+            try data.setLoggedReps(10, exerciseID: logged.id, setID: set.id)
+            try data.toggleSet(exerciseID: logged.id, setID: set.id, now: now + 60)
+        }
+        try data.finish(now: now + 600)
+        // Each route gives the day a plan with no history of its own.
+        func checkFallback(_ item: SessionExercise) throws {
+            XCTAssertNotEqual(item.variantID, dumbbellPlan.id)
+            XCTAssertNotNil(data.activeSession?.routineID)
+            let lookup = PreviousSets(sessions: data.sessions)
+            let previous = Dictionary(uniqueKeysWithValues: item.sets.compactMap { set in lookup.set(matching: set, in: item).map { (set.id, $0) } })
+            XCTAssertEqual(previous.count, 2)
+            XCTAssertEqual(item.sets.map { $0.filledReps(previous: previous[$0.id]) }, [10, 10])
+            try data.fillSessionSets(exerciseID: item.id, from: previous)
+            let filled = try XCTUnwrap(data.activeSession?.exercises.first { $0.id == item.id })
+            XCTAssertEqual(filled.sets.map(\.weight), [25, 25])
+            XCTAssertEqual(filled.sets.map(\.reps), [10, 10])
+            data.activeSession = nil
+        }
+        try data.start(routineID: push.id, now: now + 86400)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[0].id, with: dumbbell.id, future: false)
+        try checkFallback(XCTUnwrap(data.activeSession?.exercises.first { $0.exerciseID == dumbbell.id }))
+        try data.start(routineID: push.id, now: now + 86400)
+        try data.addExerciseToSession(dumbbell.id)
+        try checkFallback(XCTUnwrap(data.activeSession?.exercises.last))
+        let copy = try data.saveDayAsTemplate(shoulders.id, name: "Shoulders B")
+        try data.start(routineID: copy, now: now + 86400)
+        try checkFallback(XCTUnwrap(data.activeSession?.exercises.first))
     }
 
     func testFutureSwapRemembersTheWeightsLiftedWithoutSaveToPlan() throws {
