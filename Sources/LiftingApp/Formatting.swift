@@ -41,7 +41,7 @@ func setText(_ set: LoggedSet, mode: ExerciseMode, unit: WeightUnit, rpe: Bool =
     var parts: [String] = []
     if let count { parts.append(load.map { "\($0) × \(count)" } ?? (count == "–" ? count : "\(count) reps")) } else if let load { parts.append(load) }
     if let seconds = set.seconds { parts.append(clockText(seconds)) }
-    if let meters = set.meters { parts.append(distanceText(meters)) }
+    if let meters = set.meters { parts.append(unitLabel ? distanceText(meters) : distanceNumber(meters)) }
     if rpe, let value = set.rpe { parts.append("RPE \(number(value))") }
     return parts.joined(separator: " · ")
 }
