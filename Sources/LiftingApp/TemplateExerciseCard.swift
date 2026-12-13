@@ -140,8 +140,9 @@ struct TemplateExerciseCard: View {
                 SetTypeButton(plan: plan, preceding: variant.sets.prefix(index).last, change: { edited in update(plan.id) { $0 = edited } }, convert: { technique in
                     withAnimation(.snappy) { var edited = variant; edited.convertSet(plan.id, to: technique, defaults: store.data.techniqueDefaults(for: variant.exerciseID)); variant = edited }
                 }, details: { sheet = .details(plan) }, duplicate: { withAnimation(.snappy) { duplicate(plan) } }, delete: { withAnimation(.snappy) { variant.sets.removeAll { $0.id == plan.id } } },
+                    group: groupTitle.flatMap { title in plan.canLeaveGroup ? (title, plan.isOutOfGroup, { withAnimation(.snappy) { _ = update(plan.id) { $0.setOutOfGroup(!plan.isOutOfGroup) } } }) : nil },
                     reorder: (plan.id, setReordering, variant.sets.count > 1)) {
-                    SetBadge(text: badge, plan: plan)
+                    SetBadge(text: badge, plan: plan, out: groupTitle != nil && plan.isOutOfGroup)
                 }.accessibilityLabel("\(palette.title(plan)), set \(badge), change set type")
                 .modifier(ReorderActions(canMoveUp: index > 0, canMoveDown: index + 1 < variant.sets.count) { moveSet(plan.id, by: $0) })
             }.frame(width: labeled ? nil : badgeWidth)

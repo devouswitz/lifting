@@ -1009,6 +1009,33 @@ final class CoreFlowTests: XCTestCase {
         expect("Working set 1, Reps, 9")
     }
 
+    func testNextOnRepsStaysWithASetOutOfTheSuperset() {
+        launch()
+        startWorkout()
+        expect("Expand Overhead press").swipeRight()
+        tap("Link Overhead press with Bench press")
+        expect("Linked with Bench press")
+        tap("Expand Bench press")
+        tap("Working, set 1, change set type")
+        tap("Leave Superset")
+        expectUndo("Set 1 left the superset")
+        XCTAssertEqual(expect("Working, set 1, change set type").value as? String, "Out of superset")
+        tap("Working set 1, Reps")
+        expect("number.value")
+        app.buttons["8"].firstMatch.tap()
+        tap("Next Set")
+        // Bench set 1 was done on its own, so the round starts with bench set 2, not the overhead press.
+        XCTAssertEqual(expect("number.value").label, "Reps")
+        app.buttons["9"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        // Set 2 is in the round, which moves on to the overhead press.
+        expect("Collapse Overhead press")
+        tap("Expand Bench press")
+        expect("Working set 1, Reps, 8")
+        expect("Working set 2, Reps, 9")
+    }
+
     func testNextOnRepsOpensTimeForACardioPartner() {
         let directory = temporaryRoot().path
         launch(["--data-directory", directory, "-AppleLocale", "en_US"])

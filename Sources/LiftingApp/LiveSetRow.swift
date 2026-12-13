@@ -62,8 +62,9 @@ struct LiveSetRow: View {
                         check(set, item: item, large: false)
                     }
                 }
-                // A set's own rest, or none before a drop, which follows straight on.
-                if let rest = item.setRest(after: set) {
+                // A set's own rest, or none before a drop, which follows straight on. A set out of a superset or
+                // circuit shows the rest that runs after it: its own, or the exercise's.
+                if let rest = isOut(item) ? item.rest(after: set, settings: store.data.settings) : item.setRest(after: set) {
                     // The hit area runs to the row's edge and 6 points above and below the label, behind the values so they keep their taps.
                     Button { open(.rest) } label: {
                         Label(rest == 0 ? "No rest" : "\(clockText(Double(rest))) rest", systemImage: "timer")
@@ -90,8 +91,9 @@ struct LiveSetRow: View {
             }, convert: { technique in
                 withAnimation(.snappy) { _ = store.perform { try $0.convertSessionSet(exerciseID: exerciseID, setID: setID, to: technique) } }
             }, details: { present(.details(setID)) }, duplicate: duplicate, delete: removeSet, spokenName: "\(palette.title(set.plan)), set \(setLabel(item))",
+                group: groupChoice(set),
                 reorder: reorder.map { (setID, $0.reordering, $0.canMoveUp || $0.canMoveDown) }) {
-                SetBadge(text: setLabel(item), plan: set.plan)
+                SetBadge(text: setLabel(item), plan: set.plan, out: set.plan.isOutOfGroup && isOut(item))
             }
             .modifier(ReorderActions(canMoveUp: reorder?.canMoveUp ?? false, canMoveDown: reorder?.canMoveDown ?? false) { offset in
                 store.perform { $0.moveSessionSet(exerciseID: exerciseID, setID: setID, offset: offset) }
@@ -188,6 +190,15 @@ struct LiveSetRow: View {
             .accessibilityLabel("\(name), \(field.spokenTitle(mode: item?.mode)), \(value ?? "not set")\(spoken.map { ", \($0)" } ?? "")").accessibilityValue(skipped ? "Skipped" : "")
             .accessibilityIdentifier("workout.\(exerciseID).\(setID).\(field.rawValue)")
     }
+    /// The superset or circuit the exercise is in, when the set can leave it.
+    private func groupChoice(_ set: LoggedSet) -> (title: String, out: Bool, toggle: () -> Void)? {
+        guard set.plan.canLeaveGroup, let title = store.workoutSession?.linkTitle(for: exerciseID) else { return nil }
+        let out = set.plan.isOutOfGroup
+        return (title, out, { store.setOutOfGroup(!out, exerciseID, setID) })
+    }
+    /// In a superset or circuit, a set done on its own: one out of the rounds, or a drop or MYO mini-set after one.
+    /// Only the set taken out is marked.
+    private func isOut(_ item: SessionExercise) -> Bool { store.workoutSession?.linkTitle(for: exerciseID) != nil && item.isOutOfGroup(at: index) }
     func copy() { store.fillFromPrevious(exerciseID, setID: setID) }
     func removeSet() { store.removeSet(exerciseID, setID) }
     func duplicate() { store.duplicateSet(exerciseID, setID) }
