@@ -216,9 +216,9 @@ struct MuscleAnalyticsView: View {
         // Averages fill the list's width. With a period picked the scale is the largest any period reaches, so the
         // bars keep one scale from week to week. A target band is drawn to the same scale, so it has to fit.
         let scale = max(picked == nil ? muscles.map(\.value).max() ?? 0 : peak, targets.values.map(\.high).max() ?? 0)
-        // Area bars show only once an area has a target, and are scaled the same way among the areas.
+        // Area bars are scaled the same way among the areas.
         var areaScale = picked == nil ? areas.map(\.value).max() ?? 0 : 0
-        if !areaTargets.isEmpty, picked != nil {
+        if picked != nil {
             for period in periods {
                 var sums: [String: Double] = [:]
                 for (name, amount) in period.muscles { sums[areaOf[name] ?? "Other", default: 0] += amount.value(measure) }
@@ -524,10 +524,8 @@ struct MuscleAnalyticsView: View {
                         Spacer()
                         if let share { Text(share).font(.title3.weight(.semibold)).monospacedDigit() }
                     }
-                    // Every area takes a bar once one has a target, so the rows line up.
-                    if !board.areaTargets.isEmpty {
-                        bar(value, target: target, scale: board.areaScale, color: color, banded: true).padding(.leading, 18)
-                    }
+                    // Every area takes the band's height once targets show, so rows with and without one line up.
+                    bar(value, target: target, scale: board.areaScale, color: color, banded: !board.areaTargets.isEmpty).padding(.leading, 18)
                 }
                 .padding(.vertical, 10).contentShape(Rectangle())
             }
