@@ -46,18 +46,22 @@ struct ProgressView: View {
                     if view == .exercises {
                         exercises(scroller)
                     } else {
-                        // A hint left from the view shown before is not this view's.
-                        GestureHintRow(hints: view.hints.filter(viewHints.contains), lifts: true)
-                        VStack(alignment: .leading, spacing: 14) {
-                            RangeMenu(range: $range)
-                            switch view {
-                            case .muscles: MuscleAnalyticsView(programID: selectedProgramID, since: range.since, days: range.rawValue) { detailLiftID = $0 }
-                            case .cardio: CardioProgressView(programID: selectedProgramID, since: range.since, days: range.rawValue)
-                            default: BodyWeightView(since: range.since)
+                        // The hint shares the card's place in the lazy stack: as a place of its own, leaving it while
+                        // the card was scrolled into view emptied the page and dropped the sheet a hold had opened.
+                        VStack(alignment: .leading, spacing: 20) {
+                            // A hint left from the view shown before is not this view's.
+                            GestureHintRow(hints: view.hints.filter(viewHints.contains), lifts: true)
+                            VStack(alignment: .leading, spacing: 14) {
+                                RangeMenu(range: $range)
+                                switch view {
+                                case .muscles: MuscleAnalyticsView(programID: selectedProgramID, since: range.since, days: range.rawValue) { detailLiftID = $0 }
+                                case .cardio: CardioProgressView(programID: selectedProgramID, since: range.since, days: range.rawValue)
+                                default: BodyWeightView(since: range.since)
+                                }
                             }
+                            .card()
+                            .onPreferenceChange(GestureHintsKey.self) { viewHints = $0 }
                         }
-                        .card()
-                        .onPreferenceChange(GestureHintsKey.self) { viewHints = $0 }
                     }
                 }
                 .padding(16).padding(.bottom, tabBarRoom).readableWidth()
@@ -96,9 +100,11 @@ extension ProgressView {
         let history = ProgressHistory.current(store.data, programID: selectedProgramID, includeHidden: false)
         let lifts = history.recentLifts
         let hidden = ProgressHistory.current(store.data, programID: selectedProgramID).exercises.filter { $0.hiddenFromProgress == true }
-        // The goal holds are on one lift's card and its list; compared lifts have no figure to hold.
-        if !comparing, !lifts.isEmpty { GestureHintRow(hints: view.hints, lifts: true) }
         if let lift = lifts.first(where: { $0.id.uuidString == savedLiftID }) ?? lifts.first {
+            // The hint shares the card's place in the lazy stack, as on the other views.
+            VStack(alignment: .leading, spacing: 20) {
+            // The goal holds are on one lift's card and its list; compared lifts have no figure to hold.
+            if !comparing { GestureHintRow(hints: view.hints, lifts: true) }
             Group {
                 if comparing {
                     compareCard(history)
@@ -109,6 +115,7 @@ extension ProgressView {
                              range: $liftRange, compare: { withAnimation(.snappy(duration: 0.35)) { comparing = true } },
                              allTime: allPrograms.series(lift.id, metric: measure(for: lift, in: history)))
                 }
+            }
             }
             .id(Self.liftCard)
         } else {
