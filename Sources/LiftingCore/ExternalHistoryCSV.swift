@@ -191,10 +191,11 @@ public enum ExternalHistoryCSV {
                 case "cardio", "distance", "distanceduration", "distanceandduration": mode = .cardio
                 default: throw TrainingError.invalid("Unknown exercise type on row \(row).")
                 }
-            } else {
-                let measurements = inferred["\(name)|\(text(.equipment))"] ?? .empty
-                mode = measurements == .assisted ? .bodyweight : known?.mode ?? measurements.mode
             }
+            // A lift the catalog knows keeps the catalog's type, so one negative load cannot move it to a new
+            // exercise, and a file imported by an earlier build lands on the same exercise again.
+            else if let known { mode = known.mode }
+            else { mode = (inferred["\(name)|\(text(.equipment))"] ?? .empty).mode }
             let exerciseID = stableID("\(namespace)|exercise|\(name)|\(text(.equipment))|\(mode.rawValue)")
             let lift = exerciseIndices[exerciseID] ?? data.exercises.count
             if lift == data.exercises.count {

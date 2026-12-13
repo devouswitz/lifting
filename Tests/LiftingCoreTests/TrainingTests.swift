@@ -959,6 +959,26 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.sessions[0].exercises.map { $0.sets[0].weight }, [-20, -25])
     }
 
+    func testANegativeLoadOnACatalogLiftKeepsItsExerciseAcrossReimports() throws {
+        // A Strong export with one negative Lat Pulldown row, then the same export with one more workout.
+        let header = ["Date", "Workout Name", "Duration", "Exercise Name", "Set Order", "Weight", "Reps", "Distance", "Seconds", "Notes", "Workout Notes", "RPE"]
+        let first = [["2026-11-01 18:02:11", "Push Day", "1h", "Lat Pulldown (Cable)", "1", "-10", "8", "0", "0", "", "", ""],
+                     ["2026-11-01 18:02:11", "Push Day", "1h", "Lat Pulldown (Cable)", "2", "50", "8", "0", "0", "", "", ""]]
+        let later = ["2026-11-05 18:00:00", "Push Day", "1h", "Lat Pulldown (Cable)", "1", "55", "8", "0", "0", "", "", ""]
+        // The catalog lists Lat pulldown as strength, and that type picks the exercise, as it did in Build 42.
+        XCTAssertEqual(try externalImport([header] + first).content.exercises.map(\.mode), [.strength])
+        var data = TrainingData.starter(unit: .kg)
+        XCTAssertEqual(try data.importHistory(externalImport([header] + first)), 1)
+        XCTAssertEqual(try data.importHistory(externalImport([header] + first + [later])), 1)
+        let items = data.sessions.flatMap(\.exercises)
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(Set(items.map(\.exerciseID)).count, 1)
+        XCTAssertEqual(Set(items.map(\.variantID)).count, 1)
+        XCTAssertEqual(items.map(\.mode), [.strength, .strength])
+        XCTAssertEqual(items.last?.sets.map(\.weight), [55])
+        XCTAssertEqual(data.exercises.filter { $0.name.lowercased().contains("lat pull") }.map(\.mode), [.strength])
+    }
+
     func testStress_importers_blankWeightOnALaterRowDoesNotSplitAnExercise() throws {
         let bundle = try externalImport([["Date", "Workout", "Exercise", "Weight", "Reps"],
             ["2026-10-18", "Upper", "Custom lift", "50", "5"], ["2026-10-18", "Upper", "Custom lift", "", "10"], ["2026-10-25", "Upper", "Custom lift", "", "12"]])
