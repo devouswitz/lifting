@@ -6465,6 +6465,15 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(both.sessions[0].exercises[0].exerciseID, barbell.id)
     }
 
+    func testALiftLoggedOnlyAtWeightZeroWithRepsIsBodyweight() throws {
+        // Strong writes 0 in Weight for a bodyweight set; Ring Muscle-Up Hold is not in the catalog.
+        let header = ["Date", "Workout Name", "Exercise Name", "Set Order", "Weight", "Reps"]
+        let rows = [["1", "0", "12"], ["2", "0", "10"]].map { ["2026-11-01 18:02:11", "Pull", "Ring Muscle-Up Hold"] + $0 }
+        XCTAssertEqual(try externalImport([header] + rows).content.sessions[0].exercises[0].mode, .bodyweight)
+        // One set with weight still makes it a strength lift.
+        XCTAssertEqual(try externalImport([header] + rows + [["2026-11-01 18:02:11", "Pull", "Ring Muscle-Up Hold", "3", "5", "8"]]).content.sessions[0].exercises[0].mode, .strength)
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")

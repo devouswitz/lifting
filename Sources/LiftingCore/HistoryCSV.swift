@@ -10,7 +10,7 @@ enum ImportedMeasurements: Int {
     mutating func include(weight: Double?, reps: Double?, seconds: Double?, meters: Double?) {
         let row: Self
         if let weight, weight < 0 { row = .assisted }
-        else if (weight ?? 0) > 0 || (reps ?? 0) > 0 && weight != nil { row = .weighted }
+        else if (weight ?? 0) > 0 { row = .weighted }
         else if (reps ?? 0) > 0 { row = .repsOnly }
         else if (seconds ?? 0) > 0 || (meters ?? 0) > 0 { row = .timed }
         else { row = weight == nil ? .empty : .zeroWeight }
