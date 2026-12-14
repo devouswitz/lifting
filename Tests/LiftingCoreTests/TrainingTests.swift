@@ -6812,6 +6812,34 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try externalImport([header] + rows + [["2026-11-01 18:02:11", "Pull", "Ring Muscle-Up Hold", "3", "5", "8"]]).content.sessions[0].exercises[0].mode, .strength)
     }
 
+    func testALiftBuild46ReadAsStrengthAtWeightZeroStaysOneExerciseWhenImportedAgain() throws {
+        let header = ["Date", "Workout Name", "Exercise Name", "Weight", "Reps"]
+        let first = ["2026-11-01 18:02:11", "Pull", "Ring Muscle-Up Hold", "0", "12"], later = ["2026-11-08 18:02:11", "Pull", "Ring Muscle-Up Hold", "0", "10"]
+        var data = TrainingData()
+        let old = try externalImport([header, first])
+        XCTAssertEqual(try data.importHistory(old), 1)
+        // As Build 46 left it: it read the lift as strength, and the link and workout have the ids that type gave.
+        let strength = ExternalHistoryCSV.stableID("strong|exercise|Ring Muscle-Up Hold||strength")
+        let strengthTrack = ExternalHistoryCSV.stableID("strong|variant|\(strength)|Pull|")
+        let link = try XCTUnwrap(data.historyImports.firstIndex { $0.sourceVariantID == old.content.sessions[0].exercises[0].variantID })
+        data.historyImports[link].sourceExerciseID = strength; data.historyImports[link].sourceVariantID = strengthTrack
+        data.sessions[0].exercises[0].id = ExternalHistoryCSV.stableID("strong|item|\(data.sessions[0].id)|\(strengthTrack)|")
+        let lift = data.historyImports[link].exerciseID, track = data.historyImports[link].variantID, tracks = data.variants.count
+        data.exercises[try XCTUnwrap(data.exercises.firstIndex { $0.id == lift })].mode = .strength
+        data.sessions[0].exercises[0].mode = .strength
+        // A longer export of the same app adds its new workout to that exercise and track, read as that type.
+        let again = try externalImport([header, first, later])
+        XCTAssertEqual(try data.importHistory(again), 1)
+        XCTAssertEqual(data.exercises.filter { $0.name == "Ring Muscle-Up Hold" }.count, 1)
+        XCTAssertEqual(data.variants.count, tracks)
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].exerciseID }, [lift, lift])
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].variantID }, [track, track])
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].mode }, [.strength, .strength])
+        // A program built from it plans that track.
+        try data.createProgramFromHistory(again, name: "Imported")
+        XCTAssertEqual(data.activeProgram?.dayIDs.compactMap(data.routine).flatMap(\.slots).map(\.variantID), [track])
+    }
+
     func testABlankDurationOnSomeOfAWorkoutsRowsIsUnknownNotAConflict() throws {
         let header = ["Date", "Workout Name", "Duration", "Exercise Name", "Weight", "Reps"]
         let start = "2026-11-01 18:00:00"
