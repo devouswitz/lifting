@@ -240,10 +240,11 @@ struct EquipmentMenu: View {
         if let exercise = store.data.exercise(exerciseID), exercise.mode != .cardio {
             let family = store.data.equipmentFamily(of: exerciseID)
             let used = Set(family.map { ExerciseCategory.key(EquipmentFamily.equipment($0)) })
+            let titles = EquipmentFamily.titles(family)
             Menu {
-                ForEach(family) { member in
+                ForEach(Array(zip(family, titles)), id: \.0.id) { member, title in
                     Button { if member.id != exerciseID { choose(member.id) } } label: {
-                        if member.id == exerciseID { Label(title(member), systemImage: "checkmark") } else { Text(title(member)) }
+                        if member.id == exerciseID { Label(title, systemImage: "checkmark") } else { Text(title) }
                     }
                 }
                 let others = EquipmentFamily.choices.filter { !used.contains(ExerciseCategory.key($0)) }
