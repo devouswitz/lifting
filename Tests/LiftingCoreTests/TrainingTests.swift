@@ -8339,7 +8339,7 @@ extension TrainingTests {
         // Heavier: a weight record. The same weight for more reps than before at it: a reps record.
         try log(1, [(105, 3), (90, 9), (100, 5)])
         let session = data.activeSession!
-        let running = data.records(inRunning: session) { data.liftSessions(exerciseID: $0) }
+        let running = data.records(inRunning: session) { data.liftSessions(exerciseID: $0, mode: $1) }
         XCTAssertEqual(running.map(\.kind), [.weight, .reps])
         XCTAssertEqual(running.map(\.setID), [session.exercises[0].sets[2].id, session.exercises[0].sets[3].id])
         try data.finish(now: start.addingTimeInterval(606_000))
@@ -8349,7 +8349,7 @@ extension TrainingTests {
         let squat = data.activeSession!.exercises[0]
         data.activeSession!.exercises[0].sets[2].weight = lb.kilograms(200); data.activeSession!.exercises[0].sets[2].reps = 5
         try data.toggleSet(exerciseID: squat.id, setID: squat.sets[2].id)
-        XCTAssertTrue(data.records(inRunning: data.activeSession!) { data.liftSessions(exerciseID: $0) }.isEmpty)
+        XCTAssertTrue(data.records(inRunning: data.activeSession!) { data.liftSessions(exerciseID: $0, mode: $1) }.isEmpty)
     }
 
     func testRunningBodyweightRecordsUseTheFirstWeighInBeforeAny() throws {
@@ -8369,7 +8369,7 @@ extension TrainingTests {
         XCTAssertEqual(data.sessions[0].bodyWeight, 80)
         // More reps at body weight beat the estimated 1RM while lifting, as they will once the workout is saved.
         try log(at: now.addingTimeInterval(-600), reps: 10)
-        let running = data.records(inRunning: data.activeSession!, now: now) { data.liftSessions(exerciseID: $0) }
+        let running = data.records(inRunning: data.activeSession!, now: now) { data.liftSessions(exerciseID: $0, mode: $1) }
         XCTAssertEqual(running.map(\.kind), [.estimatedMax])
         try data.finish(now: now)
         XCTAssertEqual(data.records(in: data.sessions.last!), running)
