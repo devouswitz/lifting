@@ -123,19 +123,24 @@ public struct MuscleAreas: Equatable, Sendable {
     public func isMoved(_ muscle: String) -> Bool { moved[ExerciseCategory.key(muscle)] != nil }
 }
 
-/// Weekly sets a muscle aims for. Low and high both zero is no target.
+/// Weekly sets a muscle aims for, or its weekly volume in kilograms. Low and high both zero is no target.
 public struct MuscleTarget: Codable, Equatable, Sendable {
     public var low: Double
     public var high: Double
     public init(low: Double, high: Double) { self.low = low; self.high = high }
     public static let standard = MuscleTarget(low: 10, high: 20)
     public static let noTarget = MuscleTarget(low: 0, high: 0)
+    /// The most sets a week a target can reach.
+    public static let setLimit: Double = 100
+    /// The most volume a week a target can reach, in kilograms.
+    public static let volumeLimit: Double = 1_000_000
     public var isNone: Bool { low == 0 && high == 0 }
-    public var isValid: Bool { low.isFinite && high.isFinite && 0 <= low && low <= high && high <= 100 }
-    /// A target from two typed ends, each within 0 to 100 and put in order. Only a low end is that many sets; only a
+    public var isValid: Bool { isValid(upTo: Self.setLimit) }
+    public func isValid(upTo limit: Double) -> Bool { low.isFinite && high.isFinite && 0 <= low && low <= high && high <= limit }
+    /// A target from two typed ends, each within 0 to `limit` and put in order. Only a low end is that many sets; only a
     /// high end is up to that many. Nil when both are empty or zero.
-    public init?(typedLow low: Double?, typedHigh high: Double?) {
-        let ends = [low, high].map { $0.map { Swift.min(100, Swift.max(0, $0)) } }
+    public init?(typedLow low: Double?, typedHigh high: Double?, limit: Double = MuscleTarget.setLimit) {
+        let ends = [low, high].map { $0.map { Swift.min(limit, Swift.max(0, $0)) } }
         switch (ends[0], ends[1]) {
         case (nil, nil): return nil
         case let (low?, nil): self.init(low: low, high: low)
@@ -143,6 +148,14 @@ public struct MuscleTarget: Codable, Equatable, Sendable {
         case let (low?, high?): self.init(low: Swift.min(low, high), high: Swift.max(low, high))
         }
         if isNone { return nil }
+    }
+    /// A volume target typed in `unit`, as it is kept: in kilograms, never past `volumeLimit`.
+    public func kilograms(from unit: WeightUnit) -> MuscleTarget {
+        MuscleTarget(low: Swift.min(Self.volumeLimit, unit.kilograms(low)), high: Swift.min(Self.volumeLimit, unit.kilograms(high)))
+    }
+    /// A volume target kept in kilograms, in `unit` to the whole number, as it is typed and drawn.
+    public func shown(in unit: WeightUnit) -> MuscleTarget {
+        MuscleTarget(low: unit.display(low).rounded(), high: unit.display(high).rounded())
     }
     /// Under below the range, over above it, with 0.05 of slack for a value shown to one decimal.
     public func status(_ value: Double) -> MuscleStatus {
@@ -161,8 +174,9 @@ public struct MuscleRename: Sendable {
     public let merged: Bool
     /// The exercises that named the muscle, by id.
     let exercises: [UUID: Change<Muscles>]
-    /// The old and new names' own targets and areas, by key.
+    /// The old and new names' own targets, volume targets, and areas, by key.
     let targets: [String: Change<MuscleTarget?>]
+    let volumeTargets: [String: Change<MuscleTarget?>]
     let areas: [String: Change<String?>]
 }
 
@@ -206,6 +220,30 @@ public extension Settings {
     }
     var areaTargetsAreValid: Bool {
         (areaTargets ?? [:]).allSatisfy { MuscleGroups.placements.contains($0.key) && $0.value.isValid }
+    }
+    /// A muscle's weekly volume target in kilograms; nil when the lifter has set none.
+    func muscleVolumeTarget(for muscle: String) -> MuscleTarget? {
+        muscleVolumeTargets?[ExerciseCategory.key(muscle)].flatMap { $0.isNone ? nil : $0 }
+    }
+    /// Gives a muscle its own weekly volume target in kilograms, or none.
+    mutating func setMuscleVolumeTarget(_ target: MuscleTarget?, for muscle: String) {
+        var targets = muscleVolumeTargets ?? [:]
+        targets[ExerciseCategory.key(muscle)] = target.flatMap { $0.isNone ? nil : $0 }
+        muscleVolumeTargets = targets.isEmpty ? nil : targets
+    }
+    /// An area's weekly volume target in kilograms, apart from a muscle of the same name; nil when the lifter has set none.
+    func areaVolumeTarget(for area: String) -> MuscleTarget? { areaVolumeTargets?[area].flatMap { $0.isNone ? nil : $0 } }
+    /// Gives an area its own weekly volume target in kilograms, or none.
+    mutating func setAreaVolumeTarget(_ target: MuscleTarget?, for area: String) {
+        guard MuscleGroups.placements.contains(area) else { return }
+        var targets = areaVolumeTargets ?? [:]
+        targets[area] = target.flatMap { $0.isNone ? nil : $0 }
+        areaVolumeTargets = targets.isEmpty ? nil : targets
+    }
+    var volumeTargetsAreValid: Bool {
+        let muscles = muscleVolumeTargets ?? [:], areas = areaVolumeTargets ?? [:]
+        return muscles.count <= 200 && muscles.values.allSatisfy { $0.isValid(upTo: MuscleTarget.volumeLimit) }
+            && areas.allSatisfy { MuscleGroups.placements.contains($0.key) && $0.value.isValid(upTo: MuscleTarget.volumeLimit) }
     }
     /// Secondary muscles get half a set. On unless turned off.
     var countsSecondaryMuscles: Bool { get { countsSecondary ?? true } set { countsSecondary = newValue ? nil : false } }
@@ -358,7 +396,7 @@ public extension TrainingData {
 
     /// Renames a muscle on every exercise that names it, primary or secondary; logged workouts follow, as they count
     /// toward their exercise's muscles as they are now. A name already in use merges the two, keeping that muscle's
-    /// area and target; a new name takes the old one's area and target. Returns what changed, for `undoRename`, or nil
+    /// area and targets; a new name takes the old one's area and targets, sets and volume. Returns what changed, for `undoRename`, or nil
     /// when nothing would.
     mutating func renameMuscle(_ old: String, to typed: String) -> MuscleRename? {
         let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -378,26 +416,31 @@ public extension TrainingData {
         guard !named.isEmpty else { return nil }
         let merged = musclesInUse().contains(to)
         let keys = [ExerciseCategory.key(from), ExerciseCategory.key(to)], targets = settings.muscleTargets ?? [:], areas = settings.muscleAreas ?? [:]
-        let area = settings.muscleAreaMap.area(of: from), target = settings.muscleTarget(for: from)
+        let volumeTargets = settings.muscleVolumeTargets ?? [:]
+        let area = settings.muscleAreaMap.area(of: from), target = settings.muscleTarget(for: from), volumeTarget = settings.muscleVolumeTarget(for: from)
         for e in exercises.indices where named[exercises[e].id] != nil {
             if names(exercises[e].muscle) { exercises[e].muscle = to }
             exercises[e].secondaryMuscles = renamed(exercises[e].secondaryMuscles)?.filter { MuscleGroups.clean($0) != MuscleGroups.clean(exercises[e].muscle) }
         }
-        // The old name's area and target go with it, unless the name it joins has its own.
+        // The old name's area and targets go with it, unless the name it joins has its own.
         settings.muscleAreas?[ExerciseCategory.key(from)] = nil
         if !merged { moveMuscle(to, to: area) }
         if !merged, settings.muscleTarget(for: to) != target { settings.setMuscleTarget(target, for: to) }
+        if !merged { settings.setMuscleVolumeTarget(volumeTarget, for: to) }
         settings.muscleTargets?[ExerciseCategory.key(from)] = nil
+        settings.muscleVolumeTargets?[ExerciseCategory.key(from)] = nil
         if settings.muscleAreas?.isEmpty == true { settings.muscleAreas = nil }
         if settings.muscleTargets?.isEmpty == true { settings.muscleTargets = nil }
+        if settings.muscleVolumeTargets?.isEmpty == true { settings.muscleVolumeTargets = nil }
         var changed: [UUID: MuscleRename.Change<MuscleRename.Muscles>] = [:]
         for exercise in exercises {
             guard let before = named[exercise.id] else { continue }
             changed[exercise.id] = .init(before: before, after: MuscleRename.Muscles(primary: exercise.muscle, secondary: exercise.secondaryMuscles))
         }
-        let targetsNow = settings.muscleTargets ?? [:], areasNow = settings.muscleAreas ?? [:]
+        let targetsNow = settings.muscleTargets ?? [:], volumeTargetsNow = settings.muscleVolumeTargets ?? [:], areasNow = settings.muscleAreas ?? [:]
         return MuscleRename(old: from, new: to, merged: merged, exercises: changed,
                             targets: Dictionary(keys.map { ($0, .init(before: targets[$0], after: targetsNow[$0])) }, uniquingKeysWith: { first, _ in first }),
+                            volumeTargets: Dictionary(keys.map { ($0, .init(before: volumeTargets[$0], after: volumeTargetsNow[$0])) }, uniquingKeysWith: { first, _ in first }),
                             areas: Dictionary(keys.map { ($0, .init(before: areas[$0], after: areasNow[$0])) }, uniquingKeysWith: { first, _ in first }))
     }
 
@@ -409,10 +452,12 @@ public extension TrainingData {
             if exercises[e].muscle == change.after.primary { exercises[e].muscle = change.before.primary }
             if exercises[e].secondaryMuscles == change.after.secondary { exercises[e].secondaryMuscles = change.before.secondary }
         }
-        var targets = settings.muscleTargets ?? [:], areas = settings.muscleAreas ?? [:]
+        var targets = settings.muscleTargets ?? [:], volumeTargets = settings.muscleVolumeTargets ?? [:], areas = settings.muscleAreas ?? [:]
         for (key, change) in rename.targets where targets[key] == change.after { targets[key] = change.before }
+        for (key, change) in rename.volumeTargets where volumeTargets[key] == change.after { volumeTargets[key] = change.before }
         for (key, change) in rename.areas where areas[key] == change.after { areas[key] = change.before }
         settings.muscleTargets = targets.isEmpty ? nil : targets
+        settings.muscleVolumeTargets = volumeTargets.isEmpty ? nil : volumeTargets
         settings.muscleAreas = areas.isEmpty ? nil : areas
     }
 

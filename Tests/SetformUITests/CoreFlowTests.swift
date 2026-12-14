@@ -1816,6 +1816,48 @@ final class CoreFlowTests: XCTestCase {
         reads("target", false)
     }
 
+    func testHoldingAnAreaInVolumeSetsItsWeeklyVolumeTarget() {
+        launch()
+        openMuscleSets()
+        // With Volume chosen, the hold sets a weekly volume target in the app's unit. Volume has no default.
+        app.segmentedControls.buttons["Volume"].firstMatch.tap()
+        let row = element("muscles.area.Arms")
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        row.press(forDuration: 1.2)
+        expect("Weekly Volume Target")
+        XCTAssertFalse(element("Weekly Set Target").exists)
+        let low = app.textFields["Low (lb)"], high = app.textFields["High (lb)"]
+        XCTAssertTrue(low.waitForExistence(timeout: 5))
+        XCTAssertEqual(low.value as? String, "None")
+        low.tap(); low.typeText("2000")
+        high.tap(); high.typeText("6000")
+        XCTAssertEqual(low.value as? String, "2000"); XCTAssertEqual(high.value as? String, "6000")
+        // The lifts are listed with their volume.
+        let lift = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'muscles.lift.'")).firstMatch
+        XCTAssertTrue(lift.exists)
+        XCTAssertTrue(lift.label.contains(" lb"), "Expected \(lift.label) to give its volume")
+        tap("muscles.lifts.done")
+        // Setting it turns the bands on, and the area's row reads it.
+        let reads = { (text: String, holds: Bool) in
+            let waiting = XCTNSPredicateExpectation(predicate: NSPredicate(format: holds ? "value CONTAINS %@" : "NOT (value CONTAINS %@)", text), object: row)
+            XCTAssertEqual(XCTWaiter().wait(for: [waiting], timeout: 5), .completed, "Expected Arms \(holds ? "to read" : "not to read") \"\(text)\"")
+        }
+        reads("target 2000 to 6000 lb a week", true)
+        // It is apart from the area's set target, which it does not set.
+        app.segmentedControls.buttons["Sets"].firstMatch.tap()
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        reads("target", false)
+        // Back in Volume, No Target clears it.
+        app.segmentedControls.buttons["Volume"].firstMatch.tap()
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        reads("target 2000 to 6000 lb a week", true)
+        row.press(forDuration: 1.2)
+        tap("muscles.target.none")
+        XCTAssertEqual(low.value as? String, "None")
+        tap("muscles.lifts.done")
+        reads("target", false)
+    }
+
     func testSettingsChoosesTheAppIcon() {
         launch()
         selectTab("Settings")

@@ -600,6 +600,11 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Weekly set targets by area on the Muscles screen, keyed by the area's name (`MuscleGroups.placements`). An area
     /// has no default: it has a target only when the lifter sets one.
     public var areaTargets: [String: MuscleTarget]?
+    /// Weekly volume targets by muscle, in kilograms, keyed by `ExerciseCategory.key`. Volume has no default: a muscle
+    /// has one only when the lifter sets it.
+    public var muscleVolumeTargets: [String: MuscleTarget]?
+    /// Weekly volume targets by area, in kilograms, keyed as `areaTargets` are.
+    public var areaVolumeTargets: [String: MuscleTarget]?
     /// Muscles the lifter moved to another area on the Muscles screen, keyed by `ExerciseCategory.key`: the area's
     /// name. A muscle not here is in the area its name gives (`MuscleGroups.area(of:)`).
     public var muscleAreas: [String: String]?

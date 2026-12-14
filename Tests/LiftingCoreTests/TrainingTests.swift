@@ -5413,6 +5413,97 @@ final class TrainingTests: XCTestCase {
         XCTAssertTrue(settings.muscleTargetsAreValid)
     }
 
+    func testVolumeTargetsAreKeptInKilogramsApartFromSetTargets() throws {
+        var settings = Settings()
+        // Volume has no default: a main muscle with a set target has no volume target until one is set.
+        XCTAssertEqual(settings.muscleTarget(for: "Chest"), .standard)
+        XCTAssertNil(settings.muscleVolumeTarget(for: "Chest"))
+        // Typed in pounds, kept in kilograms, and shown again in either unit to the whole number.
+        let typed = try XCTUnwrap(MuscleTarget(typedLow: 12_000, typedHigh: 8000, limit: WeightUnit.lb.display(MuscleTarget.volumeLimit)))
+        XCTAssertEqual(typed, MuscleTarget(low: 8000, high: 12_000))
+        settings.setMuscleVolumeTarget(typed.kilograms(from: .lb), for: "chest")
+        let kept = try XCTUnwrap(settings.muscleVolumeTarget(for: "Chest"))
+        XCTAssertEqual(kept.low, 3628.73896, accuracy: 0.0001)
+        XCTAssertEqual(kept.high, 5443.10844, accuracy: 0.0001)
+        XCTAssertEqual(kept.shown(in: .lb), MuscleTarget(low: 8000, high: 12_000))
+        XCTAssertEqual(kept.shown(in: .kg), MuscleTarget(low: 3629, high: 5443))
+        XCTAssertEqual(MuscleTarget(low: 4000, high: 6000).kilograms(from: .kg), MuscleTarget(low: 4000, high: 6000))
+        // A typed end past the limit is kept at it, in either unit.
+        XCTAssertEqual(MuscleTarget(low: 0, high: 3_000_000).kilograms(from: .lb).high, MuscleTarget.volumeLimit)
+        // The set targets are untouched, and the other way round.
+        XCTAssertEqual(settings.muscleTarget(for: "Chest"), .standard)
+        XCTAssertNil(settings.muscleTargets)
+        settings.setMuscleTarget(MuscleTarget(low: 8, high: 12), for: "Chest")
+        XCTAssertEqual(settings.muscleVolumeTarget(for: "Chest"), kept)
+        // An area keeps its own, apart from its set target and from a muscle of its name; only the screen's areas take one.
+        settings.setAreaVolumeTarget(MuscleTarget(low: 9000, high: 15_000), for: "Chest")
+        XCTAssertEqual(settings.areaVolumeTarget(for: "Chest"), MuscleTarget(low: 9000, high: 15_000))
+        XCTAssertNil(settings.areaTarget(for: "Chest"))
+        XCTAssertEqual(settings.muscleVolumeTarget(for: "Chest"), kept)
+        settings.setAreaVolumeTarget(MuscleTarget(low: 100, high: 200), for: "Neck")
+        XCTAssertNil(settings.areaVolumeTarget(for: "Neck"))
+        XCTAssertTrue(settings.volumeTargetsAreValid)
+        // No Target, or 0 to 0, leaves nothing stored.
+        settings.setMuscleVolumeTarget(nil, for: "Chest")
+        settings.setAreaVolumeTarget(.noTarget, for: "Chest")
+        XCTAssertNil(settings.muscleVolumeTarget(for: "Chest"))
+        XCTAssertNil(settings.muscleVolumeTargets)
+        XCTAssertNil(settings.areaVolumeTargets)
+
+        // A volume target may reach past 100, which a set target may not; out of order, past the limit, or on a name
+        // that is no area, it fails validation.
+        var data = TrainingData.starter()
+        data.settings.muscleVolumeTargets = ["chest": MuscleTarget(low: 5000, high: 4000)]
+        XCTAssertThrowsError(try data.validated())
+        data.settings.muscleVolumeTargets = ["chest": MuscleTarget(low: 5000, high: MuscleTarget.volumeLimit + 1)]
+        XCTAssertThrowsError(try data.validated())
+        data.settings.muscleVolumeTargets = nil
+        data.settings.areaVolumeTargets = ["Neck": MuscleTarget(low: 100, high: 200)]
+        XCTAssertThrowsError(try data.validated())
+        data.settings.muscleVolumeTargets = ["chest": MuscleTarget(low: 4000, high: 6000)]
+        data.settings.areaVolumeTargets = ["Legs": MuscleTarget(low: 10_000, high: 16_000)]
+        XCTAssertNoThrow(try data.validated())
+
+        // Settings saved by Builds 44 and 45 have no volume targets and read with none; saved ones read back.
+        let plain = String(decoding: try LocalRepository.encode(TrainingData.starter()), as: UTF8.self)
+        XCTAssertFalse(plain.contains("VolumeTargets"))
+        let old = try LocalRepository.decode(Data(plain.utf8)).settings
+        XCTAssertNil(old.muscleVolumeTargets); XCTAssertNil(old.areaVolumeTargets)
+        let read = try LocalRepository.decode(LocalRepository.encode(data)).settings
+        XCTAssertEqual(read.muscleVolumeTarget(for: "Chest"), MuscleTarget(low: 4000, high: 6000))
+        XCTAssertEqual(read.areaVolumeTarget(for: "Legs"), MuscleTarget(low: 10_000, high: 16_000))
+        // Those builds decode settings as this one does, skipping keys they do not know, so a library with volume
+        // targets still opens there: a key this build does not know reads the same way here.
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: LocalRepository.encode(data)) as? [String: Any])
+        var saved = try XCTUnwrap(object["settings"] as? [String: Any])
+        saved["aLaterBuildsTargets"] = ["chest": ["low": 1, "high": 2]]
+        object["settings"] = saved
+        XCTAssertEqual(try LocalRepository.decode(JSONSerialization.data(withJSONObject: object)).settings, data.settings)
+    }
+
+    func testAVolumeTargetGoesWithARenamedMuscleAndUndoPutsItBack() throws {
+        var data = TrainingData()
+        let curl = Exercise(name: "Curl", muscle: "Biceps"), pushdown = Exercise(name: "Pushdown", muscle: "Triceps")
+        data.exercises = [curl, pushdown]
+        data.settings.setMuscleVolumeTarget(MuscleTarget(low: 2000, high: 3000), for: "Biceps")
+        data.settings.setMuscleVolumeTarget(MuscleTarget(low: 1500, high: 2500), for: "Triceps")
+        let before = data
+        // A new name takes the old one's volume target.
+        let rename = try XCTUnwrap(data.renameMuscle("Biceps", to: "Biceps brachii"))
+        XCTAssertEqual(data.settings.muscleVolumeTarget(for: "Biceps Brachii"), MuscleTarget(low: 2000, high: 3000))
+        XCTAssertNil(data.settings.muscleVolumeTarget(for: "Biceps"))
+        XCTAssertNoThrow(try data.validated())
+        data.undoRename(rename)
+        XCTAssertEqual(data, before)
+        // A name in use keeps its own.
+        let merge = try XCTUnwrap(data.renameMuscle("Biceps", to: "Triceps"))
+        XCTAssertTrue(merge.merged)
+        XCTAssertEqual(data.settings.muscleVolumeTarget(for: "Triceps"), MuscleTarget(low: 1500, high: 2500))
+        XCTAssertNil(data.settings.muscleVolumeTarget(for: "Biceps"))
+        data.undoRename(merge)
+        XCTAssertEqual(data, before)
+    }
+
     func testAnAreaTakesItsOwnTargetApartFromTheMuscleOfItsName() throws {
         var settings = Settings()
         // An area has no target until one is set, and no default to fall back to.
