@@ -8090,6 +8090,20 @@ extension TrainingTests {
         XCTAssertThrowsError(try state.encoded())
     }
 
+    func testAReplicaFromANewerBuildOrPastTheLimitsIsNotDamaged() throws {
+        var state = DeviceSyncState()
+        try state.capture(.starter())
+        let bytes = try state.encoded()
+        XCTAssertEqual(try DeviceSyncState.decodeUnlessDamaged(bytes), state)
+        XCTAssertNil(try DeviceSyncState.decodeUnlessDamaged(Data("damaged".utf8)))
+        XCTAssertNil(try DeviceSyncState.decodeUnlessDamaged(Data(String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: #""clock":1"#, with: #""clock":-1"#).utf8)))
+        var newer = state
+        newer.version = 2
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970
+        XCTAssertThrowsError(try DeviceSyncState.decodeUnlessDamaged(encoder.encode(newer)))
+        XCTAssertThrowsError(try DeviceSyncState.decodeUnlessDamaged(bytes, limit: bytes.count - 1))
+    }
+
     func testSyncKeepsRecordKindsFromANewerAppVersion() throws {
         let original = TrainingData.starter()
         var newer = DeviceSyncState(), older = DeviceSyncState()

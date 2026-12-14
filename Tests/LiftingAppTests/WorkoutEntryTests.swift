@@ -555,7 +555,7 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(try SyncFolderIO.read(configuration, unless: nil)?.replicas.count, 0)
     }
 
-    func testThisDevicesCopyIsReplacedWhenMissingOrDamagedButNotWhenItCannotBeRead() throws {
+    func testThisDevicesCopyIsReplacedWhenMissingOrDamagedButNotWhenItCannotBeReadOrIsNewer() throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let devices = folder.appendingPathComponent("Lifting Sync/Devices", isDirectory: true)
@@ -566,6 +566,12 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(try SyncFolderIO.own(configuration).count, 0)
         try Data("damaged".utf8).write(to: copy)
         XCTAssertEqual(try SyncFolderIO.own(configuration).count, 0)
+        // A copy a newer build wrote is kept for it.
+        var newer = DeviceSyncState(deviceID: configuration.deviceID)
+        newer.version = 2
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970
+        try encoder.encode(newer).write(to: copy)
+        XCTAssertThrowsError(try SyncFolderIO.own(configuration))
         try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: copy.path)
         defer { try? files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: copy.path) }
         XCTAssertThrowsError(try SyncFolderIO.own(configuration))

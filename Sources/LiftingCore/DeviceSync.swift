@@ -373,6 +373,20 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         try state.validateRevisions()
         return state
     }
+    /// The replica `bytes` hold, or nil when they are damaged. Bytes this build refuses because a newer build may
+    /// write them, past its size limit, its number of records or its version, are not damaged: they throw, so the
+    /// copy is kept for a build that reads it.
+    public static func decodeUnlessDamaged(_ bytes: Data, limit: Int = LocalRepository.sizeLimit) throws -> DeviceSyncState? {
+        do { return try decode(bytes, limit: limit) } catch {
+            guard bytes.count <= limit, !isNewer(bytes) else { throw error }
+            return nil
+        }
+    }
+    private static func isNewer(_ bytes: Data) -> Bool {
+        struct Header: Decodable { let version: Int }
+        if let header = try? decoder().decode(Header.self, from: bytes), header.version != 1 { return true }
+        return ((try? decoder().decode(Self.self, from: bytes))?.records.count ?? 0) > recordLimit
+    }
     private func validateRevisions() throws {
         guard supported, records.values.allSatisfy({ (0...clock).contains($0.revision.counter) }) else {
             throw TrainingError.invalid("Unsupported or invalid sync file.")
