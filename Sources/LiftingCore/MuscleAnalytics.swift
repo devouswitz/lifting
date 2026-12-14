@@ -681,20 +681,14 @@ public extension Array where Element == MuscleCredit {
     /// every muscle.
     func buckets(muscle: String?, since: Date, until: Date, monthly: Bool, calendar: Calendar) -> [MuscleBucket] {
         let first = Swift.max(since, self.first?.date ?? until)
-        let unit: Calendar.Component = monthly ? .month : .weekOfYear
-        guard var start = calendar.dateInterval(of: unit, for: first)?.start else { return [] }
-        var buckets: [MuscleBucket] = []
-        while start < until, buckets.count < 520 {
-            guard let end = calendar.date(byAdding: unit, value: 1, to: start) else { break }
-            var bucket = MuscleBucket(start: start, days: calendar.dateComponents([.day], from: start, to: end).day ?? 7, direct: 0, secondary: 0, volume: 0)
-            for credit in slice(since: start, until: end) {
+        return calendar.periods(from: first, until: until, monthly: monthly).map { period in
+            var bucket = MuscleBucket(start: period.start, days: calendar.dateComponents([.day], from: period.start, to: period.end).day ?? 7, direct: 0, secondary: 0, volume: 0)
+            for credit in slice(since: period.start, until: period.end) {
                 if muscle == nil || credit.primary == muscle { bucket.direct += credit.sets; bucket.volume += credit.volume }
                 if let muscle, credit.secondary.contains(muscle) { bucket.secondary += credit.sets }
             }
-            buckets.append(bucket)
-            start = end
+            return bucket
         }
-        return buckets
     }
 
     /// The Muscles chart: calendar weeks, or months when `monthly`, as `buckets` lays them out (from the one holding
@@ -704,22 +698,16 @@ public extension Array where Element == MuscleCredit {
     func periods(since: Date, until: Date, monthly: Bool, calendar: Calendar) -> [MusclePeriod] {
         let first = Swift.max(since, self.first?.date ?? until)
         let origin = calendar.startOfDay(for: self.first?.date ?? until)
-        let unit: Calendar.Component = monthly ? .month : .weekOfYear
-        guard var start = calendar.dateInterval(of: unit, for: first)?.start else { return [] }
-        var periods: [MusclePeriod] = []
-        while start < until, periods.count < 520 {
-            guard let end = calendar.date(byAdding: unit, value: 1, to: start) else { break }
+        return calendar.periods(from: first, until: until, monthly: monthly).map { period in
             var muscles: [String: MuscleAmount] = [:]
-            for credit in slice(since: start, until: end) {
+            for credit in slice(since: period.start, until: period.end) {
                 muscles[credit.primary, default: MuscleAmount()].direct += credit.sets
                 muscles[credit.primary, default: MuscleAmount()].volume += credit.volume
                 for name in credit.secondary { muscles[name, default: MuscleAmount()].secondary += credit.sets }
             }
-            let days = calendar.dateComponents([.day], from: Swift.max(start, origin), to: Swift.min(end, until)).day ?? 7
-            periods.append(MusclePeriod(start: start, end: end, days: Swift.max(7, days), inProgress: end > until, muscles: muscles))
-            start = end
+            let days = calendar.dateComponents([.day], from: Swift.max(period.start, origin), to: Swift.min(period.end, until)).day ?? 7
+            return MusclePeriod(start: period.start, end: period.end, days: Swift.max(7, days), inProgress: period.end > until, muscles: muscles)
         }
-        return periods
     }
 
     /// Each muscle's amount a week over the `days` just before `start`, divided by the weeks of them that have

@@ -545,6 +545,41 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(met.low, met.high)
         XCTAssertEqual(met.high, WeightUnit.lb.kilograms(220), accuracy: 0.000001)
     }
+    func testAllHistoryChartsPastTheirCapKeepTheLatestPeriods() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!; calendar.firstWeekday = 2
+        func day(_ year: Int, _ month: Int, _ day: Int) -> Date { calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 10))! }
+        let now = day(2026, 12, 14), thisMonth = calendar.dateInterval(of: .month, for: now)!.start
+        // A workout in January 1980 and one this month, more than 520 months apart: the latest 520 months are drawn.
+        let credits = [day(1980, 1, 15), day(2026, 12, 7)].map {
+            MuscleCredit(date: $0, sessionID: UUID(), exerciseID: UUID(), primary: "Chest", secondary: [], sets: 5, reps: 0, volume: 500)
+        }
+        let months = credits.periods(since: .distantPast, until: now, monthly: true, calendar: calendar)
+        XCTAssertEqual(months.count, 520)
+        XCTAssertEqual(months.last?.start, thisMonth); XCTAssertEqual(months.last?.inProgress, true)
+        XCTAssertEqual(months.last?.muscles["Chest"]?.direct, 5)
+        let buckets = credits.buckets(muscle: nil, since: .distantPast, until: now, monthly: true, calendar: calendar)
+        XCTAssertEqual(buckets.map(\.start), months.map(\.start)); XCTAssertEqual(buckets.last?.direct, 5)
+        var data = TrainingData.starter()
+        let run = try XCTUnwrap(data.exercises.first { $0.mode == .cardio })
+        let variant = Variant(exerciseID: run.id, label: "Run")
+        data.variants.append(variant)
+        for date in [day(1980, 1, 15), day(2026, 12, 7)] {
+            var item = SessionExercise(variant: variant, exercise: run)
+            var set = LoggedSet(plan: SetPlan(), variant: variant)
+            set.meters = 5000; set.completedAt = date
+            item.sets = [set]
+            data.sessions.append(Session(name: "Run", startedAt: date, endedAt: date.addingTimeInterval(1800), exercises: [item]))
+        }
+        let cardio = data.cardioBuckets(since: .distantPast, until: now, distance: true, monthly: true, calendar: calendar)
+        XCTAssertEqual(cardio.count, 520)
+        XCTAssertEqual(cardio.last?.start, thisMonth); XCTAssertEqual(cardio.last?.volume, 5000)
+        // Under the cap the periods run from the first one's month to the one in progress; one starting at `until` has
+        // not begun.
+        XCTAssertEqual(calendar.periods(from: day(2026, 10, 3), until: now, monthly: true).map(\.start),
+                       [calendar.dateInterval(of: .month, for: day(2026, 10, 3))!.start, calendar.dateInterval(of: .month, for: day(2026, 11, 3))!.start, thisMonth])
+        XCTAssertEqual(calendar.periods(from: day(2026, 10, 3), until: thisMonth, monthly: true).count, 2)
+    }
     func testAdHocWarmupsKeepScopeAndDoNotCreateLibraryRecords() throws {
         var data = TrainingData.starter()
         let day = data.dayTemplates[0], variantID = day.slots[0].variantID
