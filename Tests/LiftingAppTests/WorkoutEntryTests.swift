@@ -339,6 +339,34 @@ final class WorkoutEntryTests: XCTestCase {
             }
         }
     }
+
+    @MainActor func testARestoreWithDeviceSyncOffCountsTheWorkoutsTurningItOnDeletes() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = root.appendingPathComponent("Shared", isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let library = TrainingData.starter(unit: .kg), path = root.appendingPathComponent("Phone", isDirectory: true)
+        try LocalRepository(url: path.appendingPathComponent("training.json")).save(library)
+        let store = AppStore(arguments: ["--demo", "--data-directory", path.path])
+        defer { store.pendingSync?.cancel() }
+        try store.saveSyncConfiguration(.init(bookmark: folder.bookmarkData(options: SyncFolderIO.bookmarkOptions), name: "Shared", deviceSync: true))
+        store.start(library.routines[0])
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        store.toggle(item.id, try XCTUnwrap(item.sets.first { $0.plan.kind == .working }).id)
+        let finished = await store.finish()
+        XCTAssertTrue(finished)
+        store.pendingSync?.cancel()
+        await store.syncNow(force: true)
+        XCTAssertEqual(store.syncState?.sessionIDs.count, 1)
+        XCTAssertEqual(store.syncedWorkoutsMissing(from: store.data), 0)
+        // With sync off, a backup from before the workout is restored. Turning sync on would delete the workout from
+        // the other devices.
+        store.configureSync { $0.deviceSync = false }
+        let restored = await store.importBackup(library)
+        XCTAssertTrue(restored)
+        XCTAssertEqual(store.syncedWorkoutsMissing(from: store.data), 1)
+    }
     #endif
 
     @MainActor func testRecordsJudgeBarWeightsApartFromAddedWeightAndProgressKeepsBoth() async throws {

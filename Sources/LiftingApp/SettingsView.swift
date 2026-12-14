@@ -20,6 +20,7 @@ struct SettingsView: View {
     @State private var contentType = UTType.json
     @State private var importPreview: TrainingData?
     @State private var confirmingImport = false
+    @State private var confirmingDeviceSync = false
     @State private var exportName = "Setform-backup"
     /// True while an export's bytes are made or a picked backup is read, which can take a moment with years of history.
     @State private var preparingFile = false
@@ -198,6 +199,12 @@ struct SettingsView: View {
         } message: {
             Text(restoreMessage)
         }
+        .alert("Turn on Sync Between Devices?", isPresented: $confirmingDeviceSync) {
+            Button("Turn On", role: .destructive) { setDeviceSync(true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(deviceSyncMessage)
+        }
         .modifier(CSVImportModifier(isPresented: $importingCSV))
         .background {
             Color.clear.frame(width: 1, height: 1).fileImporter(isPresented: $choosingSyncFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
@@ -242,9 +249,19 @@ struct SettingsView: View {
         let preview = importPreview ?? TrainingData()
         let counts = [counted(preview.sessions.count, "workout"), counted(preview.programs.count, "program"), counted(preview.routines.count, "day"), counted(preview.exercises.count, "exercise")].joined(separator: ", ")
         guard store.syncConfiguration.deviceSync else { return counts }
-        let lost = (store.syncState?.sessionIDs ?? []).subtracting(preview.sessions.map(\.id)).count
+        let lost = store.syncedWorkoutsMissing(from: preview)
         return counts + "\n\nSync Between Devices is on, so this replaces the data on your other devices too."
             + (lost > 0 ? " \(counted(lost, "workout")) not in this backup will be deleted from them." : "")
+    }
+    /// Turning Sync Between Devices on deletes the workouts this device last synced that the library lacks, as after
+    /// a restore with it off, from the other devices. It asks first, as a restore with it on does.
+    private func requestDeviceSync(_ on: Bool) {
+        if on, store.syncedWorkoutsMissing(from: store.data) > 0 { confirmingDeviceSync = true } else { setDeviceSync(on) }
+    }
+    private func setDeviceSync(_ on: Bool) { withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.deviceSync = on } } }
+    private var deviceSyncMessage: String {
+        let lost = store.syncedWorkoutsMissing(from: store.data)
+        return "\(counted(lost, "workout")) this device synced before \(lost == 1 ? "is" : "are") not in this library and will be deleted from your other devices."
     }
 
     /// "1.0 (17)": the version and build the bundle was made with.
@@ -283,7 +300,7 @@ struct SettingsView: View {
                 Button(action: chooseFolder) { HStack { TileLabel(title: "Folder", symbol: "folder.fill", role: .action); Spacer(); Text(store.syncConfiguration.bookmark == nil ? "Choose" : store.syncConfiguration.name).foregroundStyle(store.syncConfiguration.bookmark == nil ? palette.action : .secondary).lineLimit(1) } }
                     .disabled(store.syncing || choosingMacFolder).accessibilityIdentifier("settings.syncFolder")
                 Toggle(isOn: Binding(get: { store.syncConfiguration.automaticBackup }, set: { value in withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.automaticBackup = value } } })) { TileLabel(title: "Automatic Backup", symbol: "externaldrive.fill", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.autoBackup")
-                Toggle(isOn: Binding(get: { store.syncConfiguration.deviceSync }, set: { value in withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.deviceSync = value } } })) { TileLabel(title: "Sync Between Devices", symbol: "arrow.triangle.2.circlepath", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.deviceSync")
+                Toggle(isOn: Binding(get: { store.syncConfiguration.deviceSync }, set: requestDeviceSync)) { TileLabel(title: "Sync Between Devices", symbol: "arrow.triangle.2.circlepath", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.deviceSync")
                 if store.syncConfiguration.automaticBackup || store.syncConfiguration.deviceSync {
                     Button(store.syncing ? "Syncing…" : "Sync Now") { Task { await store.syncNow(force: true) } }.disabled(store.syncing).accessibilityIdentifier("settings.syncNow")
                     Text(store.syncStatus).font(.caption).foregroundStyle(.secondary)

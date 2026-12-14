@@ -167,6 +167,11 @@ extension AppStore {
     var syncStateURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.json") }
     /// The install marker. Device backups leave this file out.
     var syncInstallURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-install") }
+    /// The workouts this device last synced that `library` lacks. Device sync records a deletion of each, which the
+    /// other devices apply; before the first sync there are none.
+    func syncedWorkoutsMissing(from library: TrainingData) -> Int {
+        (syncState?.sessionIDs ?? []).subtracting(library.sessions.map(\.id)).count
+    }
     func loadSyncConfiguration() {
         guard let url = syncConfigURL else { return }
         do {
