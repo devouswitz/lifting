@@ -54,7 +54,7 @@ public extension TrainingData {
     /// The other day's pinned note stays with that day.
     func newVariant(for exercise: Exercise, label: String) -> Variant {
         let lastDone = sessions.filter { $0.skipped != true }.sorted { $0.startedAt > $1.startedAt }.lazy.flatMap(\.exercises)
-            .first { $0.exerciseID == exercise.id && $0.mode == exercise.mode }.flatMap { variant($0.variantID) }
+            .first { $0.exerciseID == exercise.id && $0.mode == exercise.mode && $0.sets.contains { $0.completedAt != nil } }.flatMap { variant($0.variantID) }
         guard var plan = lastDone ?? variants.last(where: { $0.exerciseID == exercise.id }) else { return .standard(for: exercise, label: label, unit: settings.unit) }
         plan.id = UUID(); plan.label = label; plan.substitutionSourceID = nil; plan.progression.failures = 0; plan.notes = ""
         plan.sets = plan.sets.map { set in var copy = set; copy.id = UUID(); return copy }

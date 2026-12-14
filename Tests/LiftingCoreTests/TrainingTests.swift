@@ -11183,6 +11183,32 @@ extension TrainingTests {
         XCTAssertNoThrow(try data.validated())
     }
 
+    func testANewPlanStartsFromTheLastTimeTheExerciseWasDoneNotSkipped() throws {
+        let bench = Exercise(name: "Bench press"), row = Exercise(name: "Row")
+        let heavy = Variant(exerciseID: bench.id, label: "A", workingWeight: 100, sets: [SetPlan(reps: 5)])
+        let light = Variant(exerciseID: bench.id, label: "B", workingWeight: 60, sets: [SetPlan(reps: 10)])
+        let rows = Variant(exerciseID: row.id, label: "B", workingWeight: 50, sets: [SetPlan()])
+        var data = TrainingData()
+        data.exercises = [bench, row]; data.variants = [heavy, light, rows]
+        let a = Routine(name: "A", slots: [RoutineSlot(variantID: heavy.id)])
+        let b = Routine(name: "B", slots: [RoutineSlot(variantID: light.id), RoutineSlot(variantID: rows.id)])
+        data.routines = [a, b]
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        try data.start(routineID: a.id, now: start)
+        let done = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: done.id, setID: done.sets[0].id, now: start)
+        try data.finish(now: start.addingTimeInterval(600))
+        // Day B skips every bench set and logs the row.
+        try data.start(routineID: b.id, now: start.addingTimeInterval(86_400))
+        let skipped = data.activeSession!.exercises[0], logged = data.activeSession!.exercises[1]
+        data.skipSessionSet(exerciseID: skipped.id, setID: skipped.sets[0].id)
+        try data.toggleSet(exerciseID: logged.id, setID: logged.sets[0].id, now: start.addingTimeInterval(86_400))
+        try data.finish(now: start.addingTimeInterval(87_000))
+        let plan = data.newVariant(for: bench, label: "C")
+        XCTAssertEqual(plan.workingWeight, 100)
+        XCTAssertEqual(plan.sets.map(\.reps), [5])
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)
