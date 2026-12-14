@@ -10925,6 +10925,7 @@ extension TrainingTests {
             XCTAssertEqual(data.variants.filter { $0.exerciseID == bench.id }.map(\.id), [plan.id])
             XCTAssertEqual(data.activeSession!.exercises.map(\.variantID), [plan.id, plan.id])
             // The set done before the swap stays in the plan, ahead of the two done after it.
+            XCTAssertEqual(data.variant(plan.id)?.sets.count, 3)
             XCTAssertEqual(data.variant(plan.id)?.resolvedWeights, [100, 105, 105])
             XCTAssertNoThrow(try data.validated())
         }
