@@ -467,8 +467,8 @@ private struct LiftCard: View {
                 }
             }
             // One chart for every lift, plan, measure, and range, so Charts moves its marks from one to the next.
-            LiftChart(lift: lift, series: series, points: points, range: range, unit: unit, sessions: history.data(for: lift.id).sessions,
-                      variantID: variantID, goal: lift.goal.flatMap { $0.metric == measure ? $0.shown(in: unit) : nil })
+            LiftChart(lift: lift, series: series, points: points, allTimeBest: allTimeBest(series), range: range, unit: unit,
+                      sessions: history.data(for: lift.id).sessions, variantID: variantID, goal: lift.goal.flatMap { $0.metric == measure ? $0.shown(in: unit) : nil })
                 .longPress(goalAction, teaches: .goal, perform: requestGoal)
             HStack(spacing: 8) {
                 RangeMenu(range: $range)
@@ -607,11 +607,13 @@ private struct LiftCard: View {
         } else {
             lead = Text(points.count == 1 ? "One session \(phrase)" : "Too few sessions to compare").foregroundStyle(Color.secondary)
         }
-        let record = allTime ?? series
-        guard let best = record.best else { return lead }
+        guard let best = allTimeBest(series) else { return lead }
         if best.id == series.latest?.id { return Text("\(lead)\(Text(" · best ever").foregroundStyle(palette.best))") }
         return Text("\(lead)\(Text(" · best \(measureText(best.value, metric: measure, unit: unit))").foregroundStyle(palette.best))")
     }
+
+    /// The best across all programs when the card has them, as History's records judge it.
+    private func allTimeBest(_ series: LiftSeries) -> ProgressPoint? { (allTime ?? series).best }
 
     private var details: some View {
         NavigationLink { ExerciseProgress(exerciseID: lift.id, programID: programID) } label: {
@@ -636,6 +638,8 @@ private struct LiftChart: View {
     let series: LiftSeries
     /// The range's points, oldest first.
     let points: [ProgressPoint]
+    /// The best that `LiftCard` names, drawn in the Best color when it is one of `points`.
+    let allTimeBest: ProgressPoint?
     let range: ProgressRange
     let unit: WeightUnit
     /// The lift's sessions in scope, for a selected session's sets.
@@ -650,7 +654,7 @@ private struct LiftChart: View {
     private var regular: [ProgressPoint] { points.filter { !series.light.contains($0.id) } }
     private var light: [ProgressPoint] { points.filter { series.light.contains($0.id) } }
     /// The all-time best, when it falls in the range.
-    private var best: ProgressPoint? { series.best.flatMap { best in points.contains { $0.id == best.id } ? best : nil } }
+    private var best: ProgressPoint? { allTimeBest.flatMap { best in points.contains { $0.id == best.id } ? best : nil } }
     private var selected: ProgressPoint? {
         guard let selectedDate else { return nil }
         return points.min { abs($0.date.timeIntervalSince(selectedDate)) < abs($1.date.timeIntervalSince(selectedDate)) }
@@ -1063,7 +1067,7 @@ struct ExerciseProgress: View {
                 .card()
                 }
 
-                repRecords(history)
+                repRecords()
                 cardioBests(history)
 
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1191,10 +1195,10 @@ struct ExerciseProgress: View {
         .buttonStyle(.plain)
     }
 
-    /// The heaviest weight lifted for at least 1, 3, 5, 8, 10, and 12 reps, up to the most reps logged; each opens
-    /// its workout.
-    @ViewBuilder private func repRecords(_ history: ProgressHistory) -> some View {
-        let records = exercise?.mode == .strength ? history.data(for: exerciseID).repRecords(exerciseID: exerciseID, variantID: selectedVariant) : []
+    /// The heaviest weight lifted for at least 1, 3, 5, 8, 10, and 12 reps, up to the most reps logged, across all
+    /// programs as Records are; each opens its workout.
+    @ViewBuilder private func repRecords() -> some View {
+        let records = exercise?.mode == .strength ? allPrograms.data(for: exerciseID).repRecords(exerciseID: exerciseID, variantID: selectedVariant) : []
         if !records.isEmpty {
             SectionTitle(title: "Rep records")
             VStack(spacing: 0) {
