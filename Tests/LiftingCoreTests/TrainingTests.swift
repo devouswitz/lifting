@@ -1387,6 +1387,15 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(failure { try externalImport([["Date", "Exercise", "Rep Max"], ["2026-10-18", "Curl", "12"]]) }, "The file has no logged sets.")
     }
 
+    func testARowWithNoValuesIsLeftOutWhateverItsTypeCellSays() throws {
+        let header = ["Date", "Exercise", "Exercise Type", "Weight", "Reps"]
+        let bundle = try externalImport([header, ["2026-10-18", "Curl", "strength", "10", "8"], ["2026-10-18", "Curl", "planned", "", ""]])
+        XCTAssertEqual(bundle.content.sessions[0].exercises[0].sets.count, 1)
+        XCTAssertTrue(bundle.warnings.contains("1 row with no values was left out."))
+        // A row that logs something still needs a type the import knows.
+        XCTAssertEqual(failure { try externalImport([header, ["2026-10-18", "Curl", "planned", "10", "8"]]) }, "Unknown exercise type on row 2.")
+    }
+
     func testLoggedSetImportInfersAssistanceByExerciseAcrossAllRows() throws {
         let header = ["date", "workout", "exercise", "weight_kg", "reps", "seconds", "equipment"]
         let date = "2026-10-18T09:30:00Z"

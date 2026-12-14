@@ -197,8 +197,7 @@ private struct ExternalRow {
     /// Every cell by its column's name, kept with the set as its source fields.
     let cells: [String: String]
     let exercise: String, equipment: String, muscle: String
-    /// The type the row names; nil when it names none.
-    let mode: ExerciseMode?
+    let type: TypeCell
     let dateText: String, started: Date, ended: Date?
     /// The workout's name, "Imported workout" when the file gives none.
     let workout: String
@@ -214,6 +213,11 @@ private struct ExternalRow {
     let place: String
     /// The lift the row logs, by name and equipment.
     var lift: String { "\(exercise)|\(equipment)" }
+}
+
+/// What a row's exercise type cell says.
+private enum TypeCell: Equatable {
+    case blank, named(ExerciseMode), unknown
 }
 
 /// A row is a set, or another of Strong's rows: an exercise's rest timer or a note, with any note's text.
@@ -243,11 +247,7 @@ private struct RowReader {
         guard !exercise.isEmpty else { throw TrainingError.invalid("Missing exercise on row \(number).") }
         let started = try dates.date(row.text(.date), row: number)
         let ended = try row.text(.endedAt).isEmpty ? try row.duration(.workoutDuration, unit: "s").map(started.addingTimeInterval) : dates.date(row.text(.endedAt), row: number)
-        var mode: ExerciseMode?
-        if !row.text(.mode).isEmpty {
-            guard let named = ExternalHistoryCSV.exerciseMode(named: row.text(.mode)) else { throw TrainingError.invalid("Unknown exercise type on row \(number).") }
-            mode = named
-        }
+        let type: TypeCell = row.text(.mode).isEmpty ? .blank : ExternalHistoryCSV.exerciseMode(named: row.text(.mode)).map(TypeCell.named) ?? .unknown
         let weightUnit = row.text(.weightUnit).isEmpty ? options.weightUnit.rawValue : row.text(.weightUnit).lowercased()
         guard ["kg", "kgs", "kilograms", "lb", "lbs", "pounds"].contains(weightUnit) else { throw TrainingError.invalid("Unknown weight unit on row \(number).") }
         // Assisted bodyweight sets record the assistance as a negative load.
@@ -264,7 +264,7 @@ private struct RowReader {
         let kind = ExternalHistoryCSV.setKind(named: row.text(.kind))
         let fileProgram = row.text(.program)
         return .set(ExternalRow(
-            number: number, cells: cells, exercise: exercise, equipment: row.text(.equipment), muscle: row.text(.muscle), mode: mode,
+            number: number, cells: cells, exercise: exercise, equipment: row.text(.equipment), muscle: row.text(.muscle), type: type,
             dateText: row.text(.date), started: started, ended: ended, workout: row.text(.workout).isEmpty ? "Imported workout" : row.text(.workout),
             fileProgram: fileProgram, program: fileProgram.isEmpty ? options.programName : fileProgram,
             workoutID: row.text(.sessionID), workoutNotes: row.text(.workoutNotes), group: row.text(.group), setIndex: row.text(.setIndex), notes: row.text(.notes),
@@ -346,18 +346,18 @@ private struct DateReader {
 
 /// The type each set row is read as: the one it names, else its lift's.
 private struct ImportedModes {
-    /// The type of each lift whose rows name none, by `ExternalRow.lift`.
+    /// The type of each lift whose type cells are blank, by `ExternalRow.lift`.
     private var lifts: [String: ExerciseMode] = [:]
     /// The type Build 46 read such a lift as, where it differs.
     private var earlierLifts: [String: ExerciseMode] = [:]
 
     init(_ rows: [ExternalRow]) {
         var measured: [String: ImportedMeasurements] = [:]
-        for row in rows where row.mode == nil {
+        for row in rows where row.type == .blank {
             measured[row.lift, default: .empty].include(weight: row.weight, reps: row.reps, seconds: row.seconds, meters: row.meters)
         }
         let catalog = ExerciseCatalog.exercises.map { (identity: ExerciseMatching.identity($0), exercise: $0) }
-        for row in rows where row.mode == nil && lifts[row.lift] == nil {
+        for row in rows where row.type == .blank && lifts[row.lift] == nil {
             // A lift the catalog knows keeps the catalog's type, so one negative load cannot move it to a new
             // exercise, and a file imported by an earlier build lands on the same exercise again.
             let identity = ExerciseMatching.identity(Exercise(name: row.exercise, equipment: row.equipment))
@@ -370,9 +370,16 @@ private struct ImportedModes {
         }
     }
 
-    func mode(of row: ExternalRow) -> ExerciseMode { row.mode ?? lifts[row.lift]! }
+    /// The row's type; nil when its cell names one the import does not know.
+    func mode(of row: ExternalRow) -> ExerciseMode? {
+        switch row.type {
+        case .named(let mode): return mode
+        case .blank: return lifts[row.lift]!
+        case .unknown: return nil
+        }
+    }
     /// The type Build 46 read the row's lift as, when it read it as another type.
-    func earlierMode(of row: ExternalRow) -> ExerciseMode? { row.mode == nil ? earlierLifts[row.lift] : nil }
+    func earlierMode(of row: ExternalRow) -> ExerciseMode? { row.type == .blank ? earlierLifts[row.lift] : nil }
 }
 
 /// The ids an import gives what a row logs. They are made from the file's own cells, so the same file imported again,
@@ -456,9 +463,10 @@ private struct HistoryAssembly {
         // nothing logged.
         let cardio = mode == .cardio
         let weight = cardio ? row.weight.flatMap(nonZero) : row.weight, repValue = cardio ? row.reps.flatMap(nonZero) : row.reps
-        // A row with nothing logged (a planned or skipped line) is left out rather than failing the file. Maximum
-        // reps alone is a target, not a logged value.
+        // A row with nothing logged (a planned or skipped line) is left out rather than failing the file, whatever
+        // its type cell says. Maximum reps alone is a target, not a logged value.
         guard weight != nil || repValue != nil || row.seconds != nil || row.meters != nil || row.rpe != nil else { skipped += 1; return }
+        guard let mode else { throw TrainingError.invalid("Unknown exercise type on row \(row.number).") }
         let exerciseID = identity.exercise(of: row, mode: mode)
         let earlierExerciseID = modes.earlierMode(of: row).map { identity.exercise(of: row, mode: $0) }
         let lift = exerciseIndices[exerciseID] ?? data.exercises.count
