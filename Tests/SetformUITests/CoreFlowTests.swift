@@ -1712,6 +1712,76 @@ final class CoreFlowTests: XCTestCase {
         expectLabel(plates, holds: " bar", false)
     }
 
+    func testTypingALiftsBarKeepsTheWeightBeingTyped() {
+        launch()
+        startWorkout(collapsed: false)
+        tap(".weight")
+        let display = expect("number.value"), plates = expect("number.plates")
+        for key in ["1", "5", "5"] { app.buttons[key].firstMatch.tap() }
+        expectValue(display, "155")
+        // A tap on the plates line opens the bar choice the hold opens; Other… types any bar on a keypad of its own.
+        plates.tap()
+        app.buttons["Other…"].tap()
+        let bar = app.staticTexts.matching(NSPredicate(format: "identifier == 'number.value' AND label == 'Bar (lb)'")).firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "Expected the bar's keypad")
+        expectValue(bar, "45")
+        for key in ["3", "3"] { frontKey(key).tap() }
+        expectValue(bar, "33")
+        frontKey("number.done").tap()
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+        // The lift's own bar is the typed one, and the weight typed before it is still there.
+        expectLabel(plates, holds: "33 lb bar")
+        expectValue(display, "155")
+        app.buttons["number.done"].firstMatch.tap()
+        expectGone("number.value")
+        expectLabel(setCell("weight"), holds: "Weight, 155")
+        // The hold still opens the same choice, which now starts from the typed bar.
+        setCell("weight").tap()
+        expect("number.plates").press(forDuration: 1.2)
+        app.buttons["Other…"].tap()
+        expectValue(bar, "33")
+    }
+
+    /// The key on the keypad in front, when a keypad opened from another has the same keys.
+    private func frontKey(_ identifier: String) -> XCUIElement {
+        let keys = app.buttons.matching(identifier: identifier).allElementsBoundByIndex.filter(\.isHittable)
+        return keys.last ?? app.buttons[identifier].firstMatch
+    }
+
+    func testPlateCalculatorTypesTheBarInSettings() {
+        launch()
+        selectTab("Settings")
+        let open = {
+            let calculator = self.app.buttons["settings.plateCalculator"].firstMatch
+            for _ in 0..<8 where !calculator.isHittable { self.app.swipeUp() }
+            calculator.tap()
+        }
+        open()
+        let bar = app.textFields["Bar (lb)"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        expectValue(bar, "45")
+        // 135 lb on the 45 lb bar is a 45 a side; on a 35 lb bar it is 45 + 5.
+        expect("plates.perSide")
+        expectLabel(element("plates.perSide"), holds: "45")
+        bar.tap(); app.typeText("35")
+        expectValue(bar, "35")
+        expectLabel(element("plates.perSide"), holds: "45 + 5")
+        // It is the bar in Settings: Bar Weight reads the same.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        expectValue(app.textFields["Bar Weight (lb)"].firstMatch, "35")
+        // In kilograms the row types kilograms: 60 kg on a 15 kg bar is 20 + 2.5 a side.
+        for _ in 0..<8 where !app.segmentedControls.buttons["kg"].firstMatch.isHittable { app.swipeDown() }
+        app.segmentedControls.buttons["kg"].firstMatch.tap()
+        open()
+        let kilograms = app.textFields["Bar (kg)"].firstMatch
+        XCTAssertTrue(kilograms.waitForExistence(timeout: 5))
+        kilograms.tap(); app.typeText("15")
+        expectValue(kilograms, "15")
+        expectLabel(element("plates.perSide"), holds: "20 + 2.5")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        expectValue(app.textFields["Bar Weight (kg)"].firstMatch, "15")
+    }
+
     func testRenamingAMuscleRelabelsItAndUndoPutsItBack() {
         launch()
         openMuscleSets()
