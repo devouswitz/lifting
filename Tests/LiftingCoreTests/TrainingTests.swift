@@ -725,6 +725,72 @@ final class TrainingTests: XCTestCase {
         }
     }
 
+    func testBuild46RecordingAWeighInAgainDoesNotOverwriteACorrectionOrDeletion() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func replica(_ state: DeviceSyncState) throws -> DeviceSyncState { try DeviceSyncState.decode(state.encoded()) }
+        for deleting in [false, true] {
+            var phoneData = TrainingData.starter(unit: .kg)
+            let workout = try finishSession(&phoneData, day: 0, at: start, minutes: 30)
+            var phone = DeviceSyncState(), ipad = DeviceSyncState()
+            phoneData = try phone.synchronize(phoneData, with: [])
+            // The iPad runs Build 46. Its own edits put its clock ahead of the phone's.
+            var ipadData = try syncAsBuild46(&ipad, .starter(unit: .kg), with: [replica(phone)])
+            for note in ["1", "2", "3"] {
+                ipadData.routines[0].notes = note
+                ipadData = try syncAsBuild46(&ipad, ipadData, with: [])
+            }
+            // The phone publishes a weigh-in. The iPad reads it, and its next pass records the workout again with the
+            // body weight the weigh-in gives it.
+            try phoneData.saveBodyWeight(BodyWeightEntry(date: start - 86_400, kilograms: 80))
+            try phone.capture(phoneData)
+            ipadData = try syncAsBuild46(&ipad, ipadData, with: [replica(phone)])
+            ipadData = try syncAsBuild46(&ipad, ipadData, with: [])
+            // Before reading that, the phone corrects the workout or deletes it.
+            let index = try XCTUnwrap(phoneData.sessions.firstIndex { $0.id == workout })
+            if deleting { phoneData.deleteSession(workout) } else { phoneData.sessions[index].exercises[0].sets[0].reps! += 3 }
+            let expected = phoneData.sessions.first { $0.id == workout }
+            try phone.capture(phoneData)
+            phoneData = try phone.synchronize(phoneData, with: [replica(ipad)])
+            for _ in 0..<2 { ipadData = try syncAsBuild46(&ipad, ipadData, with: [replica(phone)]) }
+            phoneData = try phone.synchronize(phoneData, with: [replica(ipad)])
+            for library in [phoneData, ipadData] {
+                let session = library.sessions.first { $0.id == workout }
+                XCTAssertEqual(session?.exercises, expected?.exercises)
+                XCTAssertEqual(session?.bodyWeight, expected?.bodyWeight)
+            }
+        }
+    }
+
+    /// A pass of Build 46's device sync (`git show 0a86642^:Sources/LiftingCore/DeviceSync.swift`). It reads each
+    /// record's revision and payload alone, captures a workout whose body weight alone changed as an edit, and then
+    /// merges as this build does.
+    private func syncAsBuild46(_ state: inout DeviceSyncState, _ library: TrainingData, with replicas: [DeviceSyncState]) throws -> TrainingData {
+        func asBuild46(_ replica: DeviceSyncState) -> DeviceSyncState {
+            var read = replica
+            read.records = read.records.mapValues { SyncRecord(revision: $0.revision, payload: $0.payload) }
+            return read
+        }
+        let read = replicas.map(asBuild46)
+        state.resume(from: read)
+        // Build 46's capture keeps a recorded payload only while it decodes to the whole value, body weight included,
+        // and gives every changed record the capture's one revision.
+        let before = state.clock
+        try state.capture(library)
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        encoder.outputFormatting = [.sortedKeys]; encoder.dateEncodingStrategy = .millisecondsSince1970
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        let rewritten = try library.withoutHealthData.sessions.filter { session in
+            try state.records["session/\(session.id.uuidString)"]?.payload.map { try decoder.decode(Session.self, from: $0) } != session
+        }
+        if !rewritten.isEmpty, state.clock == before { state.clock += 1 }
+        for session in rewritten {
+            state.records["session/\(session.id.uuidString)"] = SyncRecord(revision: SyncRevision(counter: state.clock, device: state.deviceID), payload: try encoder.encode(session))
+        }
+        let merged = try state.merge(read, into: library)
+        state = asBuild46(state)
+        return merged
+    }
+
     func testABackupWithAnOutOfRangeLastWarmUpIsRefused() throws {
         var data = TrainingData.starter()
         // The Warm-ups sheet can change a row's type before applying, so the warm-ups applied last can hold one.
