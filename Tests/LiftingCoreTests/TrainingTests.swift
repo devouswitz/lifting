@@ -580,6 +580,27 @@ final class TrainingTests: XCTestCase {
                        [calendar.dateInterval(of: .month, for: day(2026, 10, 3))!.start, calendar.dateInterval(of: .month, for: day(2026, 11, 3))!.start, thisMonth])
         XCTAssertEqual(calendar.periods(from: day(2026, 10, 3), until: thisMonth, monthly: true).count, 2)
     }
+    func testACardioRangeStartingMidweekCountsThatWeekWholeFromItsFirstDay() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!; calendar.firstWeekday = 2
+        func day(_ month: Int, _ day: Int) -> Date { calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 10))! }
+        var data = TrainingData.starter()
+        let run = try XCTUnwrap(data.exercises.first { $0.mode == .cardio })
+        let variant = Variant(exerciseID: run.id, label: "Run")
+        data.variants.append(variant)
+        // A 5 km run on Monday, November 9, before a range starting Wednesday the 11th.
+        var item = SessionExercise(variant: variant, exercise: run)
+        var set = LoggedSet(plan: SetPlan(), variant: variant)
+        set.meters = 5000; set.completedAt = day(11, 9)
+        item.sets = [set]
+        data.sessions.append(Session(name: "Run", startedAt: day(11, 9), endedAt: day(11, 9).addingTimeInterval(1800), exercises: [item]))
+        let since = day(11, 11), week = try XCTUnwrap(calendar.period(holding: since, monthly: false))
+        XCTAssertEqual(week.start, calendar.startOfDay(for: day(11, 9)))
+        // The first bar is that week from Monday, the day the range's exercises are taken from, so the run is in both.
+        let buckets = data.cardioBuckets(since: since, until: day(12, 9), exerciseID: run.id, distance: true, monthly: false, calendar: calendar)
+        XCTAssertEqual(buckets.first?.start, week.start); XCTAssertEqual(buckets.first?.volume, 5000)
+        XCTAssertEqual(data.cardioEfforts(exerciseID: run.id).filter { $0.date >= week.start }.count, 1)
+    }
     func testAdHocWarmupsKeepScopeAndDoNotCreateLibraryRecords() throws {
         var data = TrainingData.starter()
         let day = data.dayTemplates[0], variantID = day.slots[0].variantID

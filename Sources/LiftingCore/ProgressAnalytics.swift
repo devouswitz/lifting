@@ -43,11 +43,16 @@ public extension Array where Element == VolumeBucket {
 }
 
 public extension Calendar {
+    /// The calendar week, or month when `monthly`, that holds `date`: a period of the Muscles and Cardio charts.
+    func period(holding date: Date, monthly: Bool) -> DateInterval? {
+        dateInterval(of: monthly ? .month : .weekOfYear, for: date)
+    }
+
     /// The calendar weeks, or months when `monthly`, from the one holding `first` to the one in progress at `until`.
     /// Past `limit` only the latest are kept, so a history reaching back decades still ends at the current period.
     func periods(from first: Date, until: Date, monthly: Bool, limit: Int = 520) -> [DateInterval] {
         let unit: Calendar.Component = monthly ? .month : .weekOfYear
-        guard let earliest = dateInterval(of: unit, for: first)?.start, var start = dateInterval(of: unit, for: until)?.start else { return [] }
+        guard let earliest = period(holding: first, monthly: monthly)?.start, var start = period(holding: until, monthly: monthly)?.start else { return [] }
         // A period starting at `until` has not begun.
         if start == until, let earlier = date(byAdding: unit, value: -1, to: start) { start = earlier }
         var periods: [DateInterval] = []
