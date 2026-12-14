@@ -1,17 +1,16 @@
 import Foundation
-import CryptoKit
 
 /// For logs without an exercise type, use all the lift's rows. The cases run from
 /// weakest to strongest evidence. For example, a single assisted set identifies
 /// a bodyweight lift even if its other sets have added weight.
 enum ImportedMeasurements: Int {
-    case empty, zeroWeight, timed, repsOnly, weighted, assisted
+    case empty, zeroWeight, timed, repsOnly, zeroWeightReps, weighted, assisted
 
     mutating func include(weight: Double?, reps: Double?, seconds: Double?, meters: Double?) {
         let row: Self
         if let weight, weight < 0 { row = .assisted }
         else if (weight ?? 0) > 0 { row = .weighted }
-        else if (reps ?? 0) > 0 { row = .repsOnly }
+        else if (reps ?? 0) > 0 { row = weight == nil ? .repsOnly : .zeroWeightReps }
         else if (seconds ?? 0) > 0 || (meters ?? 0) > 0 { row = .timed }
         else { row = weight == nil ? .empty : .zeroWeight }
         if row.rawValue > rawValue { self = row }
@@ -19,11 +18,21 @@ enum ImportedMeasurements: Int {
 
     var mode: ExerciseMode {
         switch self {
-        case .empty, .repsOnly, .assisted: return .bodyweight
+        case .empty, .repsOnly, .zeroWeightReps, .assisted: return .bodyweight
         case .timed: return .cardio
         case .weighted, .zeroWeight: return .strength
         }
     }
+
+    /// The type Build 46 read the lift as: it took reps at a weight of 0 for a strength lift's.
+    var earlierMode: ExerciseMode { self == .zeroWeightReps ? .strength : mode }
+}
+
+/// A cell of an imported file: its column's name and its text.
+public struct SourceCell: Equatable, Sendable {
+    public var column: String
+    public var value: String
+    public init(column: String, value: String) { self.column = column; self.value = value }
 }
 
 public struct HistoryBundle: Sendable {
@@ -31,14 +40,45 @@ public struct HistoryBundle: Sendable {
     public var warnings: [String]
     /// Ids earlier builds gave these workouts, by their id now, so a re-import after an update still skips them.
     public var previousSessionIDs: [UUID: [UUID]]
+    /// The date each workout's first row gives, as written, by the workout's id now.
+    public var sourceDates: [UUID: SourceCell]
     /// Ids earlier builds gave these tracks, by their id now, so a re-import still logs to the tracks they made.
     public var previousVariantIDs: [UUID: [UUID]]
-    public init(content: TrainingData, warnings: [String] = [], previousSessionIDs: [UUID: [UUID]] = [:], previousVariantIDs: [UUID: [UUID]] = [:]) {
-        self.content = content; self.warnings = warnings; self.previousSessionIDs = previousSessionIDs; self.previousVariantIDs = previousVariantIDs
+    /// Ids Build 46 gave these exercises, by their id now, for a lift it read as another type.
+    public var previousExerciseIDs: [UUID: [UUID]]
+    public init(content: TrainingData, warnings: [String] = [], previousSessionIDs: [UUID: [UUID]] = [:], sourceDates: [UUID: SourceCell] = [:],
+                previousVariantIDs: [UUID: [UUID]] = [:], previousExerciseIDs: [UUID: [UUID]] = [:]) {
+        self.content = content; self.warnings = warnings; self.previousSessionIDs = previousSessionIDs; self.sourceDates = sourceDates
+        self.previousVariantIDs = previousVariantIDs; self.previousExerciseIDs = previousExerciseIDs
     }
-    /// Whether a library holding these workout ids already has this workout, under its id now or an earlier build's.
-    public func isImported(_ sessionID: UUID, in known: Set<UUID>) -> Bool {
-        known.contains(sessionID) || (previousSessionIDs[sessionID] ?? []).contains(where: known.contains)
+    /// The id the file gives an exercise, then the ids earlier builds gave it.
+    func sourceIDs(ofExercise id: UUID) -> [UUID] { [id] + previousExerciseIDs[id, default: []] }
+    /// The id the file gives a track, then the ids earlier builds gave it.
+    func sourceIDs(ofTrack id: UUID) -> [UUID] { [id] + previousVariantIDs[id, default: []] }
+
+    /// The library workout each of the file's workouts already is, by the file's workout id: the one under its id now,
+    /// or one under an id an earlier build gave it that started at the same time or was imported from rows giving
+    /// the same date. Build 46 keyed another app's workout by its number alone, which a workout from another app
+    /// can share. Preview, import and program building all ask this.
+    public func libraryIDs(in library: TrainingData) -> [UUID: UUID] {
+        let workouts = Dictionary(uniqueKeysWithValues: library.sessions.map { ($0.id, $0) })
+        var found: [UUID: UUID] = [:]
+        for session in content.sessions {
+            if workouts[session.id] != nil { found[session.id] = session.id; continue }
+            let date = sourceDates[session.id]
+            found[session.id] = previousSessionIDs[session.id, default: []].first { id in
+                guard let earlier = workouts[id] else { return false }
+                return earlier.startedAt == session.startedAt || date.map(earlier.wasImported(from:)) == true
+            }
+        }
+        return found
+    }
+}
+
+extension Session {
+    /// Whether one of the rows this workout was imported from holds `cell`.
+    func wasImported(from cell: SourceCell) -> Bool {
+        exercises.contains { $0.sets.contains { $0.sourceFields?[cell.column].map(ExternalHistoryCSV.cellText) == cell.value } }
     }
 }
 
@@ -83,7 +123,7 @@ public enum HistoryCSV {
 
     public static func decode(_ bytes: Data) throws -> HistoryBundle {
         let table = try CSVCodec.parse(bytes)
-        let header = table[0].map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "_") }
+        let header = table[0].map(CSVImport.columnKey)
         try CSVCodec.requireDistinctColumns(header, titles: table[0])
         guard ["date", "workout", "exercise", "weight_kg"].allSatisfy(header.contains) else { throw TrainingError.invalid("Use a Setform day/program CSV or logged-set CSV with date, workout, exercise, and weight_kg columns.") }
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .millisecondsSince1970
@@ -103,7 +143,7 @@ public enum HistoryCSV {
         let columns = Dictionary(uniqueKeysWithValues: zip(header, header.indices))
         let rows = table.dropFirst().enumerated().lazy.map { CSVRow(columns: columns, fields: $0.element, number: $0.offset + 2) }
         func exerciseKey(_ row: CSVRow) throws -> UUID {
-            try row.uuid("exercise_id") ?? stableID("exercise|\(row.text("exercise"))|\(row.text("equipment"))")
+            try row.uuid("exercise_id") ?? ExternalHistoryCSV.stableID("exercise|\(row.text("exercise"))|\(row.text("equipment"))")
         }
         var inferred: [UUID: ImportedMeasurements] = [:]
         for row in rows where row.text("mode").isEmpty {
@@ -123,7 +163,7 @@ public enum HistoryCSV {
             let started = try date(r.text("date"), row: r.number)
             let ended = r.text("ended_at").isEmpty ? started : try date(r.text("ended_at"), row: r.number)
             let pauses = r.text("pause_intervals").isEmpty ? nil : try decoder.decode([PauseInterval].self, from: Data(r.text("pause_intervals").utf8)).map(\.interval)
-            let sessionID = try r.uuid("session_id") ?? stableID("session|\(r.text("date"))|\(workout)")
+            let sessionID = try r.uuid("session_id") ?? ExternalHistoryCSV.stableID("session|\(r.text("date"))|\(workout)")
             let exerciseID = try exerciseKey(r)
             let mode: ExerciseMode
             if r.text("mode").isEmpty { mode = inferred[exerciseID]?.mode ?? .strength }
@@ -140,7 +180,7 @@ public enum HistoryCSV {
                 data.exercises.append(exercise)
             }
             let label = r.text("variant").isEmpty ? workout : r.text("variant")
-            let variantID = try r.uuid("variant_id") ?? stableID("variant|\(exerciseID)|\(label)")
+            let variantID = try r.uuid("variant_id") ?? ExternalHistoryCSV.stableID("variant|\(exerciseID)|\(label)")
             let recurring = r.text("recurring_notes")
             let rest = try r.int("exercise_rest_seconds") ?? 90
             let v: Int
@@ -168,7 +208,7 @@ public enum HistoryCSV {
                 sessionIndices[sessionID] = s
                 data.sessions.append(session)
             }
-            let sessionExerciseID = try r.uuid("session_exercise_id") ?? stableID("session-exercise|\(sessionID)|\(variantID)")
+            let sessionExerciseID = try r.uuid("session_exercise_id") ?? ExternalHistoryCSV.stableID("session-exercise|\(sessionID)|\(variantID)")
             let e: Int
             if let index = data.sessions[s].exercises.firstIndex(where: { $0.id == sessionExerciseID }) {
                 e = index
@@ -202,7 +242,7 @@ public enum HistoryCSV {
             if !r.text("source_fields").isEmpty {
                 logged.sourceFields = try decoder.decode([String: String].self, from: Data(r.text("source_fields").utf8))
             }
-            logged.id = try r.uuid("set_id") ?? stableID("set|\(sessionExerciseID)|\(data.sessions[s].exercises[e].sets.count)")
+            logged.id = try r.uuid("set_id") ?? ExternalHistoryCSV.stableID("set|\(sessionExerciseID)|\(data.sessions[s].exercises[e].sets.count)")
             logged.completedAt = r.text("completed_at").isEmpty ? started : try date(r.text("completed_at"), row: r.number)
             data.sessions[s].exercises[e].sets.append(logged)
         }
@@ -225,6 +265,7 @@ public enum HistoryCSV {
                     data.variants[v].notes = item.recurringNotes
                     data.variants[v].restSeconds = item.restSeconds
                     data.variants[v].sets = item.sets.map(\.plan)
+                    data.variants[v].workingWeight = item.importedWorkingWeight
                 }
             }
         }
@@ -232,18 +273,18 @@ public enum HistoryCSV {
         let warnings = header.contains("ended_at") ? [] : ["Legacy CSV has no workout duration. Exercise types were inferred."]
         return HistoryBundle(content: try data.validated(), warnings: warnings)
     }
-
-    private static func stableID(_ text: String) -> UUID {
-        let b = Array(SHA256.hash(data: Data(text.utf8)).prefix(16))
-        return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
-    }
 }
 
 extension SessionExercise {
-    /// The working weight an imported workout gives its track: its first working, failure or MYO activation set's
-    /// weight, not a back-off or drop after it, else its first weighted set that is not a warm-up.
-    var loggedWorkingWeight: Double? {
-        sets.first { [.working, .failure, .myoActivation].contains($0.plan.kind) }?.weight ?? sets.first { $0.plan.kind != .warmup && $0.weight != nil }?.weight
+    /// The working weight an imported workout gives its track: its first weighted working, failure or MYO
+    /// activation set's weight, not a back-off or drop after it, else its first weighted set that is not a warm-up,
+    /// and never below zero. A bodyweight lift's logged weight is added or assisted load, kept on each set, so its
+    /// track has none.
+    var importedWorkingWeight: Double {
+        guard mode != .bodyweight else { return 0 }
+        let weighted = sets.filter { $0.weight != nil }
+        let weight = weighted.first { [.working, .failure, .myoActivation].contains($0.plan.kind) }?.weight ?? weighted.first { $0.plan.kind != .warmup }?.weight
+        return max(0, weight ?? 0)
     }
 }
 
@@ -253,7 +294,7 @@ private extension Variant {
     /// library's custom type for each of the file's.
     mutating func takeImportedSets(_ item: SessionExercise, plates: PlateSet?, setTypes: [UUID: UUID]) {
         let first = item.sets.first { $0.plan.kind != .warmup && $0.weight != nil }?.weight
-        workingWeight = item.mode == .bodyweight ? 0 : max(0, item.loggedWorkingWeight ?? 0)
+        workingWeight = item.importedWorkingWeight
         sets = item.sets.map { logged in
             var plan = logged.plan
             plan.id = UUID(); plan.customTypeID = plan.customTypeID.flatMap { setTypes[$0] }
@@ -290,8 +331,7 @@ public extension TrainingData {
             let r = routines.firstIndex { $0.id == dayID }!
             routines[r].notes = session.notes
             for item in session.exercises {
-                let sourceIDs = [item.variantID] + (bundle.previousVariantIDs[item.variantID] ?? [])
-                let mapped = sourceIDs.compactMap { links[$0] }.first ?? item.variantID
+                let mapped = bundle.sourceIDs(ofTrack: item.variantID).compactMap { links[$0] }.first ?? item.variantID
                 guard let original = tracks[mapped] else { throw TrainingError.invalid("Import the workout history before building its program.") }
                 // A plan that a day already uses stays that day's; this day gets its own.
                 let index: Int
@@ -307,10 +347,10 @@ public extension TrainingData {
                 routines[r].slots.append(slot)
             }
         }
-        // Workouts an earlier build imported are found by the ids it gave them.
+        // The file's workout each library workout is, an earlier build's import of it included.
+        let found = bundle.libraryIDs(in: self)
         var sourceSessions: [UUID: Session] = [:]
-        for session in bundle.content.sessions { for id in bundle.previousSessionIDs[session.id] ?? [] { sourceSessions[id] = session } }
-        for session in bundle.content.sessions { sourceSessions[session.id] = session }
+        for session in bundle.content.sessions { if let id = found[session.id] { sourceSessions[id] = session } }
         for s in sessions.indices {
             // Workouts that already belong to a day stay with it.
             guard let source = sourceSessions[sessions[s].id], sessions[s].routineID.flatMap(routine) == nil else { continue }
@@ -319,16 +359,16 @@ public extension TrainingData {
         }
         activeProgramID = programID
     }
-    /// The bundle's workouts this library does not have yet, under their id now or the id an earlier build gave them.
+    /// The bundle's workouts this library does not have yet (`HistoryBundle.libraryIDs(in:)`).
     func newSessions(in bundle: HistoryBundle) -> [Session] {
-        let known = Set(sessions.map(\.id))
-        return bundle.content.sessions.filter { !bundle.isImported($0.id, in: known) }
+        let found = bundle.libraryIDs(in: self)
+        return bundle.content.sessions.filter { found[$0.id] == nil }
     }
 
     @discardableResult mutating func importHistory(_ bundle: HistoryBundle) throws -> Int {
         let source = try bundle.content.validated()
-        let known = Set(sessions.map(\.id))
-        let incoming = source.sessions.filter { !bundle.isImported($0.id, in: known) }
+        let known = Set(sessions.map(\.id)), found = bundle.libraryIDs(in: self)
+        let incoming = source.sessions.filter { found[$0.id] == nil }
         guard !incoming.isEmpty else { return 0 }
         var next = self
         let priorVariants = Set(next.variants.map(\.id))
@@ -350,10 +390,14 @@ public extension TrainingData {
         let neededVariants = Set(incoming.flatMap(\.exercises).map(\.variantID))
         let neededExercises = Set(incoming.flatMap(\.exercises).map(\.exerciseID))
         var exerciseMap: [UUID: UUID] = [:], variantMap: [UUID: UUID] = [:]
+        // Exercises an earlier build imported as another type: their new workouts take the type the library has.
+        var keptTypes: [UUID: ExerciseMode] = [:]
         var catalog = next.catalogExercisesNotInLibrary()
         for exercise in source.exercises where neededExercises.contains(exercise.id) {
-            let linkedID = next.historyImports.first(where: { $0.sourceExerciseID == exercise.id })?.exerciseID
-            if let existing = linkedID.flatMap(next.exercise) ?? next.exercise(exercise.id) ?? ExerciseMatching.match(exercise, among: next.exercises) { exerciseMap[exercise.id] = existing.id }
+            let imported = next.importedExercise(exercise.id)
+            let earlier = imported == nil ? bundle.previousExerciseIDs[exercise.id, default: []].lazy.compactMap(next.importedExercise).first : nil
+            if let earlier { keptTypes[exercise.id] = earlier.mode }
+            if let existing = imported ?? earlier ?? ExerciseMatching.match(exercise, among: next.exercises) { exerciseMap[exercise.id] = existing.id }
             // A catalog exercise joins the library with its own id, as it does when picked.
             else if let entry = ExerciseMatching.match(exercise, among: catalog) {
                 next.exercises.append(entry); exerciseMap[exercise.id] = entry.id; catalog.removeAll { $0.id == entry.id }
@@ -371,10 +415,9 @@ public extension TrainingData {
             labels[track.exerciseID, default: []].insert(track.label.lowercased())
         }
         for variant in source.variants where neededVariants.contains(variant.id) {
-            let sourceIDs = [variant.id] + (bundle.previousVariantIDs[variant.id] ?? [])
-            let link = sourceIDs.compactMap { links[$0] }.first
+            let link = bundle.sourceIDs(ofTrack: variant.id).compactMap { links[$0] }.first
             if let link {
-                guard link.sourceExerciseID == variant.exerciseID, link.exerciseID == exerciseMap[variant.exerciseID] else { throw TrainingError.invalid("An imported track refers to a different exercise than its previous import.") }
+                guard bundle.sourceIDs(ofExercise: variant.exerciseID).contains(link.sourceExerciseID), link.exerciseID == exerciseMap[variant.exerciseID] else { throw TrainingError.invalid("An imported track refers to a different exercise than its previous import.") }
                 variantMap[variant.id] = link.variantID
             }
             else if let owner = trackOwners[variant.id], owner == exerciseMap[variant.exerciseID] { variantMap[variant.id] = variant.id }
@@ -395,7 +438,9 @@ public extension TrainingData {
         for var session in incoming {
             session.routineID = nil; session.advancesProgram = nil
             for e in session.exercises.indices {
-                session.exercises[e].exerciseID = exerciseMap[session.exercises[e].exerciseID]!; session.exercises[e].variantID = variantMap[session.exercises[e].variantID]!
+                let source = session.exercises[e].exerciseID
+                session.exercises[e].exerciseID = exerciseMap[source]!; session.exercises[e].variantID = variantMap[session.exercises[e].variantID]!
+                if let mode = keptTypes[source] { session.exercises[e].mode = mode }
                 if session.exercises[e].muscle?.lowercased() == "other" { session.exercises[e].muscle = nil }
             }
             next.sessions.append(session)
@@ -404,5 +449,10 @@ public extension TrainingData {
         next.adoptSetTypes(from: source, existingVariants: priorVariants, existingSessions: known)
         self = try next.validated()
         return incoming.count
+    }
+
+    /// The exercise an import of the source exercise `id` made: the one its link names, else one with that id.
+    private func importedExercise(_ id: UUID) -> Exercise? {
+        historyImports.first { $0.sourceExerciseID == id }.flatMap { exercise($0.exerciseID) } ?? exercise(id)
     }
 }

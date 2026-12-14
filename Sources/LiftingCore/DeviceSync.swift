@@ -243,6 +243,10 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         // Apple Health values never travel through the shared folder; keep this device's own.
         let health = Dictionary(local.sessions.compactMap { session in session.health.map { (session.id, $0) } }, uniquingKeysWith: { first, _ in first })
         result.sessions = try values("session", as: Session.self).map { session in var value = session; value.health = health[session.id]; return value }.sorted { $0.startedAt < $1.startedAt }
+        // Drop exact duplicate imports: a workout one device imported on Build 46 and another on a later build, unedited
+        // since, is kept once, under the later id.
+        let importedTwice = ExternalHistoryCSV.exactDuplicateImports(in: result.sessions)
+        result.sessions.removeAll { importedTwice.contains($0.id) }
         // Workouts this device saved to Apple Health for sessions another device deleted go too.
         let remaining = Set(result.sessions.map(\.id))
         let orphaned = local.sessions.filter { !remaining.contains($0.id) }.flatMap { $0.health?.savedWorkoutIDs ?? [] }
@@ -277,8 +281,9 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         result.customSetTypes = Self.ordered(result.customSetTypes, like: local.customSetTypes, by: \.id)
         result.historyImports = Self.ordered(result.historyImports, like: local.historyImports, by: \.sourceVariantID)
         // What came back is recorded in the same merge, newer than its deletion, so the replica this device writes
-        // never pairs the deletion with a use of it.
-        if kept { try next.capture(result) }
+        // never pairs the deletion with a use of it. A workout imported twice is recorded as deleted, so every device
+        // drops that copy.
+        if kept || !importedTwice.isEmpty { try next.capture(result) }
         self = next
         return result
     }

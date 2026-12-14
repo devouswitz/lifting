@@ -40,9 +40,24 @@ public enum ExternalHistoryJSON {
         return csv
     }
 
-    /// An exercise's type, equipment and muscle, under any name the mapper reads, which each of its sets takes
-    /// unless the set gives its own.
-    private static let exerciseKeys = Set([ImportField.mode, .equipment, .muscle].flatMap { ExternalHistoryCSV.aliases[$0] ?? [] }.map(ExternalHistoryCSV.normalized))
+    /// An exercise's type, equipment and muscle, which each of its sets takes unless the set gives its own: each
+    /// field's first name, the one the mapper prefers, and every name it reads the field under, normalized, in order.
+    private static let exerciseFields: [(column: String, names: [String])] = [ImportField.mode, .equipment, .muscle].map { field in
+        let names = ExternalHistoryCSV.aliases[field] ?? []
+        return (names[0], names.map(ExternalHistoryCSV.normalized))
+    }
+    private static let exerciseNames = Set(exerciseFields.flatMap(\.names))
+
+    /// An object's exercise field values that are not JSON null, by name normalized, and its other keys as they are.
+    private static func exerciseValues(in object: [String: Any]) -> (fields: [String: Any], rest: [String: Any]) {
+        var fields: [String: Any] = [:], rest: [String: Any] = [:]
+        for (key, value) in object {
+            let name = ExternalHistoryCSV.normalized(key)
+            if !exerciseNames.contains(name) { rest[key] = value }
+            else if !(value is NSNull) { fields[name] = value }
+        }
+        return (fields, rest)
+    }
 
     private static func forEachSet(in records: [[String: Any]], _ visit: ([String: Any]) throws -> Void) throws {
         // The first of a field's names that has a value: JSON null arrives as NSNull, which `??` would keep.
@@ -52,8 +67,14 @@ public enum ExternalHistoryJSON {
                 guard let exercises = workout["exercises"] as? [[String: Any]] else { throw TrainingError.invalid("An imported workout has no exercise list.") }
                 for exercise in exercises {
                     guard let sets = exercise["sets"] as? [[String: Any]] else { throw TrainingError.invalid("An imported exercise has no set list.") }
+                    let given = exerciseValues(in: exercise).fields
                     for (index, set) in sets.enumerated() {
-                        var row = set
+                        var (own, row) = exerciseValues(in: set)
+                        // Under any of its names, the set's own type, equipment or muscle comes first, then its
+                        // exercise's. Each goes under the field's first name, so every set's is read from one column.
+                        for field in exerciseFields {
+                            row[field.column] = field.names.lazy.compactMap { own[$0] }.first ?? field.names.lazy.compactMap { given[$0] }.first
+                        }
                         row["title"] = pick(workout, "title", "name")
                         row["start_time"] = pick(workout, "start_time", "started_at", "date")
                         row["end_time"] = pick(workout, "end_time", "ended_at")
@@ -62,7 +83,6 @@ public enum ExternalHistoryJSON {
                         row["exercise_title"] = pick(exercise, "title", "name")
                         row["exercise_notes"] = exercise["notes"]
                         row["superset_id"] = exercise["superset_id"]
-                        for (key, value) in exercise where exerciseKeys.contains(ExternalHistoryCSV.normalized(key)) && pick(set, key) == nil { row[key] = value }
                         row["set_index"] = pick(set, "index") ?? index
                         row["set_type"] = pick(set, "type", "set_type")
                         try visit(row)
