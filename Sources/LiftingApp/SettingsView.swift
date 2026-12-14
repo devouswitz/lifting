@@ -404,7 +404,7 @@ struct PlateCalculatorView: View {
                             ForEach(Array(result.plates.enumerated()), id: \.offset) { _, plate in
                                 Text(number(plate, decimals: 3)).font(.caption.weight(.semibold))
                                     .frame(minWidth: 40).frame(height: 50 + min(90, plate * 1.5))
-                                    .background(palette.action.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
+                                    .background(palette.action.opacity(palette.dark ? 0.3 : 0.15), in: RoundedRectangle(cornerRadius: 5))
                             }
                         }.frame(minHeight: 130)
                     }
