@@ -30,7 +30,7 @@ struct MuscleAnalyticsView: View {
     /// The same, as state: a fold written to `@AppStorage` alone turned the chevron but put the rows in place without
     /// animating them.
     @State private var foldedNow = UserDefaults.standard.string(forKey: "muscles.folded") ?? ""
-    /// Settings > Weekly Set Targets: a band for each muscle's target behind its sets.
+    /// Settings > Weekly Targets: a band for each muscle's target behind its sets or its volume.
     @AppStorage("muscles.targets") private var showsTargets = false
     /// A date inside the week or month picked on the chart. It stays picked until a tap on the chart or the
     /// headline clears it.
@@ -122,7 +122,7 @@ struct MuscleAnalyticsView: View {
         // An area that is one muscle of its own name sets that muscle's target, so the row has one target, not two.
         var owner = selection
         if case .area(let name) = selection, board.alone.contains(name) { owner = .muscle(name) }
-        lifts = MuscleLifts(id: selection.saved, title: selection.name, target: owner,
+        lifts = MuscleLifts(id: selection.saved, title: selection.name, target: owner, volume: volume,
                             period: board.picked.map { periodCaption(board.periods, index: $0) } ?? "Average", lifts: rows)
     }
 
@@ -160,11 +160,11 @@ struct MuscleAnalyticsView: View {
         let charted: Bool
         /// Each listed muscle's area, read from its name once.
         let areaOf: [String: String]
-        /// Weekly set targets by muscle, when they are switched on and the unit is sets.
+        /// Weekly targets by muscle when they are switched on, in the measure shown: sets, or volume in the app's unit.
         let targets: [String: MuscleTarget]
         /// Areas that are one muscle of their own name: no row under them, and that muscle's target is theirs.
         let alone: Set<String>
-        /// Weekly set targets by area, as `targets` are kept: an area's own, or the muscle's for one in `alone`.
+        /// Weekly targets by area, as `targets` are: an area's own, or the muscle's for one in `alone`.
         let areaTargets: [String: MuscleTarget]
         /// The amount the longest area bar stands for. An area adds up its muscles, so its bars have a scale of their own.
         let areaScale: Double
@@ -220,10 +220,13 @@ struct MuscleAnalyticsView: View {
         for row in muscles { current[row.name] = picked.map { shown(periods[$0].weekly(measure, muscle: row.name)) } ?? row.value }
         let alone = Set(Dictionary(grouping: names) { areaOf[$0] ?? "Other" }.filter { $0.value == [$0.key] }.keys)
         var targets: [String: MuscleTarget] = [:], areaTargets: [String: MuscleTarget] = [:]
-        if showsTargets, !volume {
-            let settings = store.data.settings
-            for name in names { targets[name] = settings.muscleTarget(for: name) }
-            for area in areas { areaTargets[area.name] = alone.contains(area.name) ? targets[area.name] : settings.areaTarget(for: area.name) }
+        if showsTargets {
+            let settings = store.data.settings, unit = self.unit
+            for name in names { targets[name] = volume ? settings.muscleVolumeTarget(for: name)?.shown(in: unit) : settings.muscleTarget(for: name) }
+            for area in areas {
+                areaTargets[area.name] = alone.contains(area.name) ? targets[area.name]
+                    : volume ? settings.areaVolumeTarget(for: area.name)?.shown(in: unit) : settings.areaTarget(for: area.name)
+            }
         }
         // Averages fill the list's width. With a period picked the scale is the largest any period reaches, so the
         // bars keep one scale from week to week. A target band is drawn to the same scale, so it has to fit.
@@ -595,8 +598,10 @@ struct MuscleAnalyticsView: View {
         .frame(height: banded ? 14 : 6)
     }
 
-    /// "target 10 to 20 sets a week", as VoiceOver reads a row's target.
-    private func spokenTarget(_ target: MuscleTarget) -> String { "target \(number(target.low)) to \(number(target.high)) sets a week" }
+    /// "target 10 to 20 sets a week" or "target 8000 to 12000 lb a week", as VoiceOver reads a row's target.
+    private func spokenTarget(_ target: MuscleTarget) -> String {
+        "target \(number(target.low)) to \(number(target.high)) \(volume ? unit.rawValue : "sets") a week"
+    }
 
     /// A muscle under its area: name and figure, over a bar in the area's color drawn to the list's scale. A swipe
     /// right offers Move, which puts the muscle in another area, at the outer edge, so a long swipe opens it outright,
@@ -652,27 +657,30 @@ private struct MuscleLifts: Identifiable {
     struct Lift: Identifiable { let id: UUID; let name: String; let figure: String }
     let id: String
     let title: String
-    /// The muscle or area whose weekly set target the sheet sets.
+    /// The muscle or area whose weekly target the sheet sets.
     let target: MuscleSelection
+    /// Whether that target is of volume rather than sets, as the screen shows.
+    let volume: Bool
     /// "Average", or the picked week or month.
     let period: String
     /// The most first.
     let lifts: [Lift]
 }
 
-/// A held muscle's or area's weekly set target, then each lift with its sets or volume, the most first. A tap on a
-/// lift opens its own Progress screen.
+/// A held muscle's or area's weekly target in the measure shown, sets or volume, then each lift with its sets or
+/// volume, the most first. A tap on a lift opens its own Progress screen.
 private struct MuscleLiftsSheet: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    /// Settings > Weekly Set Targets. Setting a target turns the bands on, so it shows.
+    /// Settings > Weekly Targets. Setting a target turns the bands on, so it shows.
     @AppStorage("muscles.targets") private var showsTargets = false
     let list: MuscleLifts
+    private var unit: WeightUnit { store.data.settings.unit }
     let open: (UUID) -> Void
     var body: some View {
         NavigationStack {
             ThemedForm {
-                targetSection(list.target)
+                if list.volume { volumeTargetSection(list.target) } else { targetSection(list.target) }
                 Section(list.period) {
                     if list.lifts.isEmpty { Text("No lifts logged.").foregroundStyle(.secondary) }
                     ForEach(list.lifts) { lift in
@@ -720,39 +728,74 @@ private struct MuscleLiftsSheet: View {
         }
     }
 
-    private func set(_ target: MuscleTarget?, for owner: MuscleSelection) {
-        withAnimation(.snappy(duration: 0.35)) {
-            let saved = store.perform { data in
-                switch owner {
-                case .muscle(let name): data.settings.setMuscleTarget(target, for: name)
-                case .area(let name): data.settings.setAreaTarget(target, for: name)
-                }
+    /// Low and High in the app's weight unit a week, kept in kilograms. Volume has no default, so a muscle or an area
+    /// has a volume target only once one is set here.
+    private func volumeTargetSection(_ owner: MuscleSelection) -> some View {
+        let settings = store.data.settings, unit = self.unit
+        let target: MuscleTarget?
+        switch owner {
+        case .muscle(let name): target = settings.muscleVolumeTarget(for: name)
+        case .area(let name): target = settings.areaVolumeTarget(for: name)
+        }
+        return Section("Weekly Volume Target") {
+            TargetRows(target: target?.shown(in: unit), low: "Low (\(unit.rawValue))", high: "High (\(unit.rawValue))",
+                       limit: unit.display(MuscleTarget.volumeLimit).rounded(.down), identifier: "muscles.target") { typed in
+                setVolume(typed?.kilograms(from: unit), for: owner)
             }
+            if target != nil {
+                Button("No Target") { setVolume(nil, for: owner) }.accessibilityIdentifier("muscles.target.none")
+            }
+        }
+    }
+
+    private func set(_ target: MuscleTarget?, for owner: MuscleSelection) {
+        save(target) { data in
+            switch owner {
+            case .muscle(let name): data.settings.setMuscleTarget(target, for: name)
+            case .area(let name): data.settings.setAreaTarget(target, for: name)
+            }
+        }
+    }
+
+    private func setVolume(_ target: MuscleTarget?, for owner: MuscleSelection) {
+        save(target) { data in
+            switch owner {
+            case .muscle(let name): data.settings.setMuscleVolumeTarget(target, for: name)
+            case .area(let name): data.settings.setAreaVolumeTarget(target, for: name)
+            }
+        }
+    }
+
+    private func save(_ target: MuscleTarget?, _ change: (inout TrainingData) -> Void) {
+        withAnimation(.snappy(duration: 0.35)) {
+            let saved = store.perform(change)
             guard saved, target != nil else { return }
             showsTargets = true
         }
     }
 }
 
-/// A weekly set target's two ends as typed. The fields keep what is typed while what is saved stays in order, so
+/// A weekly target's two ends as typed. The fields keep what is typed while what is saved stays in order, so
 /// typing 14 into High never passes through 1 and drags Low down with it.
 struct TargetRows: View {
     let target: MuscleTarget?
     var low = "Low", high = "High"
+    /// The most either end can be: 100 sets, or a volume in the unit typed.
+    var limit = MuscleTarget.setLimit
     let identifier: String
     let save: (MuscleTarget?) -> Void
     @State private var typedLow: Double?
     @State private var typedHigh: Double?
     var body: some View {
         Group {
-            NumberRow(low, value: Binding(get: { typedLow }, set: { typedLow = $0; save(MuscleTarget(typedLow: $0, typedHigh: typedHigh)) }), integer: true)
+            NumberRow(low, value: Binding(get: { typedLow }, set: { typedLow = $0; save(MuscleTarget(typedLow: $0, typedHigh: typedHigh, limit: limit)) }), integer: true)
                 .accessibilityIdentifier("\(identifier).low")
-            NumberRow(high, value: Binding(get: { typedHigh }, set: { typedHigh = $0; save(MuscleTarget(typedLow: typedLow, typedHigh: $0)) }), integer: true)
+            NumberRow(high, value: Binding(get: { typedHigh }, set: { typedHigh = $0; save(MuscleTarget(typedLow: typedLow, typedHigh: $0, limit: limit)) }), integer: true)
                 .accessibilityIdentifier("\(identifier).high")
         }
         // A change from elsewhere (No Target, Use Default) shows here; the fields' own saves already match.
         .onChange(of: target, initial: true) { _, new in
-            guard new != MuscleTarget(typedLow: typedLow, typedHigh: typedHigh) else { return }
+            guard new != MuscleTarget(typedLow: typedLow, typedHigh: typedHigh, limit: limit) else { return }
             typedLow = new?.low; typedHigh = new?.high
         }
     }

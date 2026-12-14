@@ -35,7 +35,7 @@ struct SettingsView: View {
     @State private var showsTipLink = false
     /// What This Week showed when it was switched off, so switching it on brings that back.
     @AppStorage("train.summaryWhenHidden") private var hiddenSummary = TrainSummary.days.rawValue
-    /// Progress > Muscles draws each muscle's weekly set target behind its sets. Off until switched on.
+    /// Progress > Muscles draws each muscle's weekly target behind its sets or its volume. Off until switched on.
     @AppStorage("muscles.targets") private var weeklySetTargets = false
     /// Progress > Cardio > Distance: the figures in a running track, or over the bars.
     @AppStorage(CardioTrackStyle.key) private var cardioTrack = CardioTrackStyle.standard
@@ -98,7 +98,7 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(get: { store.data.settings.showsWarmupVolume == true }, set: { value in store.perform { $0.settings.showsWarmupVolume = value ? true : nil } })) {
                     TileLabel(title: "Show Warm-up Volume", symbol: "scalemass", role: .warmup)
                 }
-                Toggle(isOn: $weeklySetTargets.animation(.snappy(duration: 0.35))) { TileLabel(title: "Weekly Set Targets", symbol: "target", role: .action) }.accessibilityIdentifier("settings.setTargets")
+                Toggle(isOn: $weeklySetTargets.animation(.snappy(duration: 0.35))) { TileLabel(title: "Weekly Targets", symbol: "target", role: .action) }.accessibilityIdentifier("settings.setTargets")
                 if weeklySetTargets {
                     // The target of the main muscles unless one has its own, set by holding it on Muscles.
                     let standard = store.data.settings.defaultMuscleTarget
