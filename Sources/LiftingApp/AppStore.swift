@@ -754,8 +754,8 @@ final class AppStore: ObservableObject {
         var nextID: UUID?
         if perform({ nextID = $0.collapseCompletedExercise(id) }), let nextID { autoFocusedExerciseID = nextID; autoFocusRevision += 1 }
     }
-    /// Rest alerts talk to the notification service off the main thread, in order, so logging a set never waits on it.
-    /// Each schedule or cancel starts a new generation; a slow settings check from an older one never adds an alert.
+    /// The alert for the end of the current rest. Registering it runs in a task, so logging a set never waits on the
+    /// notification service.
     private let restAlerts = RestAlerts()
 
     /// Text typed in the workout's name and note fields that has not been saved yet, by field. Each field saves
@@ -803,6 +803,8 @@ struct UndoStep: Identifiable, Equatable {
 
 /// The "Rest complete" alert for the running rest. A call made while another is being registered runs once that
 /// one is done, with the newest deadline, so a call repeated after permission is granted is never dropped.
+/// Registers one rest alert at a time. A rest scheduled or cancelled while one registers is registered after it, and
+/// the one it replaced, if still waiting on the notification settings, registers nothing.
 @MainActor final class RestAlerts {
     private var wanted: Date?
     private var requests = 0
@@ -813,11 +815,8 @@ struct UndoStep: Identifiable, Equatable {
         wanted = deadline; requests += 1
         guard registering == nil else { return }
         registering = Task {
-            while true {
-                let request = requests
-                await register(wanted)
-                if requests == request { break }
-            }
+            var request: Int
+            repeat { request = requests; await register(wanted, request: request) } while requests != request
             registering = nil
         }
         #endif
@@ -828,14 +827,14 @@ struct UndoStep: Identifiable, Equatable {
     func settled() async { await registering?.value }
 
     #if os(iOS)
-    private func register(_ deadline: Date?) async {
+    private func register(_ deadline: Date?, request: Int) async {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: ["rest"])
         // A rest that changed, ended, or gave way to the next set's rest makes a delivered alert stale.
         center.removeDeliveredNotifications(withIdentifiers: ["rest"])
         guard let deadline, deadline.timeIntervalSinceNow > 0 else { return }
         let status = await center.notificationSettings().authorizationStatus
-        guard [.authorized, .provisional, .ephemeral].contains(status), deadline.timeIntervalSinceNow > 0 else { return }
+        guard request == requests, [.authorized, .provisional, .ephemeral].contains(status), deadline.timeIntervalSinceNow > 0 else { return }
         let content = UNMutableNotificationContent(); content.title = "Rest complete"; content.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, deadline.timeIntervalSinceNow), repeats: false)
         try? await center.add(UNNotificationRequest(identifier: "rest", content: content, trigger: trigger))
