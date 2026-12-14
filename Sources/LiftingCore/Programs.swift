@@ -12,6 +12,15 @@ public struct TrainingProgram: Identifiable, Codable, Equatable, Sendable {
     public var nextDayID: UUID? { dayIDs.indices.contains(nextDayIndex) ? dayIDs[nextDayIndex] : dayIDs.first }
 }
 
+/// A day `skipNextDay` skipped, kept so the skip can be taken back.
+public struct SkippedDay: Sendable {
+    public let programID: UUID
+    public let dayID: UUID
+    public let sessionID: UUID
+    /// The day the skip made next.
+    public let nextDayID: UUID?
+}
+
 public extension TrainingData {
     func program(_ id: UUID) -> TrainingProgram? { programs.first { $0.id == id } }
     func routine(_ id: UUID) -> Routine? { routines.first { $0.id == id } }
@@ -102,7 +111,7 @@ public extension TrainingData {
     }
 
     /// Records the program's next day as skipped (every set unchecked) and moves Next to the following day.
-    mutating func skipNextDay(in programID: UUID, now: Date = Date()) throws {
+    @discardableResult mutating func skipNextDay(in programID: UUID, now: Date = Date()) throws -> SkippedDay {
         guard let p = programs.firstIndex(where: { $0.id == programID }), let dayID = programs[p].nextDayID,
               let day = routine(dayID), let index = programs[p].dayIDs.firstIndex(of: dayID) else { throw TrainingError.invalid("There is no next workout to skip.") }
         guard activeSession?.routineID != dayID else { throw TrainingError.invalid("Finish or discard this workout before skipping it.") }
@@ -116,6 +125,16 @@ public extension TrainingData {
         session.programID = programID; session.programName = programs[p].name; session.skipped = true
         sessions.append(session)
         programs[p].nextDayIndex = (index + 1) % programs[p].dayIDs.count
+        return SkippedDay(programID: programID, dayID: dayID, sessionID: session.id, nextDayID: programs[p].nextDayID)
+    }
+
+    /// Takes back a skip: removes its workout and makes the skipped day next again, unless Next has changed since,
+    /// as by Make Next Workout, and that later choice stands.
+    mutating func undoSkip(_ skip: SkippedDay) {
+        sessions.removeAll { $0.id == skip.sessionID }
+        guard let p = programs.firstIndex(where: { $0.id == skip.programID }), programs[p].nextDayID == skip.nextDayID,
+              let index = programs[p].dayIDs.firstIndex(of: skip.dayID) else { return }
+        programs[p].nextDayIndex = index
     }
 
     mutating func removeDay(_ dayID: UUID) {

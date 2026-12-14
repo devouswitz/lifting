@@ -670,6 +670,151 @@ final class TrainingTests: XCTestCase {
         XCTAssertNoThrow(try b.validated())
     }
 
+    func testAWeighInDoesNotOverwriteAnotherDevicesCorrectionOfAWorkout() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var phoneData = TrainingData.starter(unit: .kg)
+        let workout = try finishSession(&phoneData, day: 0, at: start, minutes: 30)
+        var phone = DeviceSyncState(), ipad = DeviceSyncState()
+        phoneData = try phone.synchronize(phoneData, with: [])
+        var ipadData = try ipad.synchronize(.starter(unit: .kg), with: [DeviceSyncState.decode(phone.encoded())])
+        // The phone corrects the workout's first set. The iPad has not read that when it logs its first weigh-in and
+        // corrects it, publishing each without a pull, as during a workout.
+        let index = try XCTUnwrap(phoneData.sessions.firstIndex { $0.id == workout })
+        let corrected = try XCTUnwrap(phoneData.sessions[index].exercises[0].sets[0].reps) + 3
+        phoneData.sessions[index].exercises[0].sets[0].reps = corrected
+        try phone.capture(phoneData)
+        var weighIn = BodyWeightEntry(date: start - 86_400, kilograms: 80)
+        try ipadData.saveBodyWeight(weighIn); try ipad.capture(ipadData)
+        weighIn.kilograms = 81
+        try ipadData.saveBodyWeight(weighIn); try ipad.capture(ipadData)
+        phoneData = try phone.synchronize(phoneData, with: [DeviceSyncState.decode(ipad.encoded())])
+        ipadData = try ipad.synchronize(ipadData, with: [DeviceSyncState.decode(phone.encoded())])
+        for library in [phoneData, ipadData] {
+            let session = try XCTUnwrap(library.sessions.first { $0.id == workout })
+            XCTAssertEqual(session.exercises[0].sets[0].reps, corrected)
+            XCTAssertEqual(session.bodyWeight, 81)
+        }
+    }
+
+    func testAWeighInCorrectedInARecoveredLibraryDoesNotOverwriteAnotherDevicesCorrection() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var phoneData = TrainingData.starter(unit: .kg)
+        let workout = try finishSession(&phoneData, day: 0, at: start, minutes: 30)
+        var weighIn = BodyWeightEntry(date: start - 86_400, kilograms: 80)
+        try phoneData.saveBodyWeight(weighIn)
+        var phone = DeviceSyncState(), ipad = DeviceSyncState()
+        phoneData = try phone.synchronize(phoneData, with: [])
+        var ipadData = try ipad.synchronize(.starter(unit: .kg), with: [DeviceSyncState.decode(phone.encoded())])
+        // A later edit on the phone puts its clock ahead of the iPad's.
+        phoneData.routines[0].notes = "Phone"
+        try phone.capture(phoneData)
+        let index = try XCTUnwrap(ipadData.sessions.firstIndex { $0.id == workout })
+        let corrected = try XCTUnwrap(ipadData.sessions[index].exercises[0].sets[0].reps) + 3
+        ipadData.sessions[index].exercises[0].sets[0].reps = corrected
+        try ipad.capture(ipadData)
+        // The phone recovers its library and corrects the weigh-in before the pull that reconciles it.
+        phoneData.markForSyncRecovery()
+        weighIn.kilograms = 81
+        try phoneData.saveBodyWeight(weighIn)
+        phoneData = try phone.synchronize(phoneData, with: [DeviceSyncState.decode(ipad.encoded())])
+        ipadData = try ipad.synchronize(ipadData, with: [DeviceSyncState.decode(phone.encoded())])
+        for library in [phoneData, ipadData] {
+            let session = try XCTUnwrap(library.sessions.first { $0.id == workout })
+            XCTAssertEqual(session.exercises[0].sets[0].reps, corrected)
+            XCTAssertEqual(session.bodyWeight, 81)
+        }
+    }
+
+    func testABackupWithAnOutOfRangeLastWarmUpIsRefused() throws {
+        var data = TrainingData.starter()
+        // The Warm-ups sheet can change a row's type before applying, so the warm-ups applied last can hold one.
+        var working = SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 5, repCeiling: nil)
+        working.changeType(to: .working)
+        data.settings.lastWarmups = WarmupPreset(name: "Last Warm-ups", sets: [working])
+        XCTAssertEqual(try LocalRepository.decode(LocalRepository.encode(data)).settings.lastWarmups, data.settings.lastWarmups)
+        data.settings.lastWarmups!.sets[0].seconds = 1e30
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        XCTAssertThrowsError(try LocalRepository.decode(encoder.encode(data)))
+    }
+
+    func testAPauseWithANegativeDurationIsRefusedWhenRead() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var data = TrainingData.starter()
+        _ = try finishSession(&data, day: 0, at: start, minutes: 30)
+        data.sessions[0].pauses = [DateInterval(start: start + 60, duration: 120)]
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        encoder.outputFormatting = [.sortedKeys]; encoder.dateEncodingStrategy = .millisecondsSince1970
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        // The pause's duration as JSON writes it, and as a CSV cell quotes it.
+        func negative(_ bytes: Data) -> Data {
+            Data(String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: #"duration":120"#, with: #"duration":-120"#)
+                .replacingOccurrences(of: #"duration"":120"#, with: #"duration"":-120"#).utf8)
+        }
+        // A backup, a device's sync record of the workout, and a logged-set CSV read as before.
+        let backup = try LocalRepository.encode(data), record = try encoder.encode(data.sessions[0]), csv = HistoryCSV.export(data)
+        XCTAssertEqual(try LocalRepository.decode(backup).sessions[0].pauses, data.sessions[0].pauses)
+        XCTAssertEqual(try decoder.decode(Session.self, from: record), data.sessions[0])
+        XCTAssertEqual(try HistoryCSV.decode(csv).content.sessions[0].pauses, data.sessions[0].pauses)
+        // Edited to a negative duration, each is refused.
+        XCTAssertEqual(failure { try LocalRepository.decode(negative(backup)) }, "Invalid workout pauses.")
+        XCTAssertEqual(failure { try decoder.decode(Session.self, from: negative(record)) }, "Invalid workout pauses.")
+        XCTAssertEqual(failure { try HistoryCSV.decode(negative(csv)) }, "Invalid workout pauses.")
+    }
+
+    func testMovingAWorkoutLaterDeletesTheHealthCopyOfItsOldTime() throws {
+        var (data, id, start) = try healthLibrary()
+        let end = start.addingTimeInterval(70 * 60), later: TimeInterval = 4 * 3600
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        let copy = HealthWorkout(start: start, end: end, sourceName: "Setform", isOwn: true, sessionID: id, activityName: "Strength training")
+        data.recordSavedHealthWorkout(copy.id, for: id)
+        XCTAssertEqual(data.reconcileHealth([copy], now: end.addingTimeInterval(20 * 60)), HealthPlan())
+        // The only workout is moved four hours later, so Health is read from its new start and the copy is not returned.
+        let index = try XCTUnwrap(data.sessions.firstIndex { $0.id == id })
+        data.sessions[index].startedAt += later
+        data.sessions[index].endedAt! += later
+        let now = end.addingTimeInterval(later + 20 * 60)
+        XCTAssertLessThan(copy.end, try XCTUnwrap(data.healthRange(now: now)).start)
+        let plan = data.reconcileHealth([], now: now)
+        XCTAssertEqual(plan.deletions, [copy.id])
+        XCTAssertEqual(plan.saves.map(\.start), [start + later])
+        // It stays queued until Health has deleted it.
+        XCTAssertEqual(data.healthCopiesToDelete, [copy.id])
+        XCTAssertEqual(data.reconcileHealth([], now: now).deletions, [copy.id])
+        data.forgetDeletedHealthCopies([copy.id])
+        XCTAssertNil(data.healthCopiesToDelete)
+    }
+
+    func testUndoingASkippedDayKeepsALaterChoiceOfNextWorkout() throws {
+        var data = TrainingData.starter()
+        try data.createProgram(name: "Test", templateIDs: data.dayTemplates.map(\.id))
+        let programID = data.programs.last!.id, days = data.programs.last!.dayIDs
+        XCTAssertGreaterThan(days.count, 2)
+        // Skip A, then make C next: undoing the skip removes its workout and leaves C next.
+        let skip = try data.skipNextDay(in: programID)
+        try data.selectNextDay(days[2], in: programID)
+        data.undoSkip(skip)
+        XCTAssertFalse(data.sessions.contains { $0.id == skip.sessionID })
+        XCTAssertEqual(data.program(programID)?.nextDayID, days[2])
+        // With Next as the skip left it, undo makes the skipped day next again, also after the days were reordered.
+        let again = try data.skipNextDay(in: programID)
+        try data.reorderDays(days.reversed(), in: programID)
+        data.undoSkip(again)
+        XCTAssertEqual(data.program(programID)?.nextDayID, days[2])
+        XCTAssertFalse(data.sessions.contains { $0.id == again.sessionID })
+    }
+
+    func testAnUnreadablePreviousSaveWithoutALibraryGivesTheRecoveryMessage() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let repo = LocalRepository(url: dir.appendingPathComponent("training.json"))
+        let partial = Data("partial".utf8)
+        try partial.write(to: repo.backupURL)
+        XCTAssertEqual(failure { try repo.load() }, "Local data could not be read. Your files were preserved. Use Restore Backup in Settings to recover.")
+        XCTAssertEqual(try keptCopies(of: "training.json.previous", in: dir), [partial])
+    }
+
     func testJSONConversionEnforcesLimitsOnTheExpandedTable() throws {
         let sparse = (0...CSVCodec.columnLimit).map { ["field\($0)": $0] }
         let wide = try JSONSerialization.data(withJSONObject: sparse)
@@ -3668,7 +3813,7 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.sessions.last!.health?.activeKcal ?? 0, 200, accuracy: 0.001)
         // With saving off, a copy that repeats another recording is still removed.
         data.settings.health?.write = false
-        XCTAssertEqual(data.reconcileHealth([full, run], now: end.addingTimeInterval(40 * 60)), HealthPlan(deletions: [full.id]))
+        XCTAssertEqual(data.reconcileHealth([full, trimmed, run], now: end.addingTimeInterval(40 * 60)), HealthPlan(deletions: [full.id]))
     }
 
     func testPausedTimeSurvivesCSVDateEditingAndIsExcludedFromHealth() throws {

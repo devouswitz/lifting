@@ -122,7 +122,7 @@ public enum HistoryCSV {
             guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !workout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TrainingError.invalid("Missing exercise or workout on row \(r.number).") }
             let started = try date(r.text("date"), row: r.number)
             let ended = r.text("ended_at").isEmpty ? started : try date(r.text("ended_at"), row: r.number)
-            let pauses = r.text("pause_intervals").isEmpty ? nil : try decoder.decode([DateInterval].self, from: Data(r.text("pause_intervals").utf8))
+            let pauses = r.text("pause_intervals").isEmpty ? nil : try decoder.decode([PauseInterval].self, from: Data(r.text("pause_intervals").utf8)).map(\.interval)
             let sessionID = try r.uuid("session_id") ?? stableID("session|\(r.text("date"))|\(workout)")
             let exerciseID = try exerciseKey(r)
             let mode: ExerciseMode

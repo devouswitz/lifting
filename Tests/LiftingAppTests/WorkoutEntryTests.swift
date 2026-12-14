@@ -13,6 +13,28 @@ final class WorkoutEntryTests: XCTestCase {
         }
     }
 
+    func testAnEditorSavesOnlyTheFieldsTheUserChangedOntoTheLatestRecord() throws {
+        let opened = try XCTUnwrap(TrainingData.starter().variants.first)
+        var draft = EditedCopy(opened)
+        // Another device changes the rounding and a finished workout counts a miss while the editor is open.
+        var latest = opened
+        latest.rounding = opened.rounding + 2.5
+        latest.progression.failures += 1
+        XCTAssertFalse(draft.changed)
+        XCTAssertEqual(draft.applied(to: latest, \.rounding, \.label, \.progression.mode, \.progression.increment), latest)
+        draft.value.label = "Heavy"
+        draft.value.progression.increment += 1
+        XCTAssertTrue(draft.changed)
+        var expected = latest
+        expected.label = "Heavy"
+        expected.progression.increment += 1
+        XCTAssertEqual(draft.applied(to: latest, \.rounding, \.label, \.progression.mode, \.progression.increment), expected)
+        // Where both changed a field, the user's edit wins.
+        draft.value.rounding = opened.rounding + 5
+        expected.rounding = opened.rounding + 5
+        XCTAssertEqual(draft.applied(to: latest, \.rounding, \.label, \.progression.mode, \.progression.increment), expected)
+    }
+
     func testFilePreviewsKeepNativeRoutinesAndExternalMappingsSeparate() throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -89,7 +111,7 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertTrue(restored)
         XCTAssertFalse(store.storageBlocked)
         XCTAssertNil(store.error)
-        XCTAssertEqual(try Data(contentsOf: file.appendingPathExtension("before-import")), unreadable)
+        XCTAssertEqual(try preImportCopies(of: file), [unreadable])
         store.emptyWorkout()
         XCTAssertTrue(store.workoutPresented)
         let workout = try XCTUnwrap(store.data.activeSession)
@@ -104,7 +126,6 @@ final class WorkoutEntryTests: XCTestCase {
         let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
         defer { store.pendingSync?.cancel() }
         let file = try XCTUnwrap(store.repository?.url)
-        let preserved = file.appendingPathExtension("before-import")
         let replacement = TrainingData.starter(unit: .kg)
         store.start(try XCTUnwrap(store.data.routines.first))
         let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
@@ -121,18 +142,19 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNil(store.pendingSave)
         XCTAssertNotNil(store.error)
         XCTAssertEqual(store.restoreRevision, 0)
-        XCTAssertFalse(files.fileExists(atPath: preserved.path))
+        XCTAssertEqual(try preImportCopies(of: file), [])
         try store.saver?.flush()
         XCTAssertEqual(try store.repository?.load()?.data.activeSession?.exercises[0].sets[0].weight, 55.625)
 
         // A failed pre-import copy must leave the source library where it was.
-        try files.createDirectory(at: preserved, withIntermediateDirectories: false)
+        let library = file.deletingLastPathComponent().path
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: library)
         store.error = nil
         let failed = await store.importBackup(replacement)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: library)
         XCTAssertFalse(failed)
         XCTAssertNotNil(store.error)
         XCTAssertEqual(try store.repository?.load()?.data.activeSession?.exercises[0].sets[0].weight, 55.625)
-        try files.removeItem(at: preserved)
 
         let restored = await store.importBackup(replacement)
         XCTAssertTrue(restored)
@@ -141,8 +163,92 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(store.restoreRevision, 1)
         XCTAssertNil(store.data.activeSession)
         XCTAssertNil(try store.repository?.load()?.data.activeSession)
-        let previous = try LocalRepository.decode(Data(contentsOf: preserved))
+        let previous = try LocalRepository.decode(XCTUnwrap(preImportCopies(of: file).first))
         XCTAssertEqual(previous.activeSession?.exercises[0].sets[0].weight, 55.625)
+
+        // A second restore keeps its own copy, so the library the first one replaced is still there.
+        let second = await store.importBackup(.starter(unit: .lb))
+        XCTAssertTrue(second)
+        let copies = try preImportCopies(of: file).map { try LocalRepository.decode($0) }
+        XCTAssertEqual(copies.count, 2)
+        XCTAssertEqual(copies.first?.activeSession?.exercises[0].sets[0].weight, 55.625)
+        XCTAssertEqual(copies.last?.settings.unit, WeightUnit.kg)
+    }
+
+    @MainActor func testAFailedSaveIsTriedAgainAndSaysWhenItStillFails() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        let file = try XCTUnwrap(store.repository?.url)
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let workout = try XCTUnwrap(store.data.activeSession)
+        store.error = nil
+        store.retryFailedSave()
+        XCTAssertEqual(store.error?.hasPrefix("Could not save."), true)
+        XCTAssertFalse(files.fileExists(atPath: file.path))
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        store.retryFailedSave()
+        XCTAssertEqual(try store.repository?.load()?.data.activeSession?.id, workout.id)
+    }
+
+    @MainActor func testAnUnreadableSyncConfigurationKeepsTheReplicasIdentity() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        let config = try XCTUnwrap(store.syncConfigURL), stateURL = try XCTUnwrap(store.syncStateURL)
+        let replica = DeviceSyncState(deviceID: UUID())
+        try replica.encoded().write(to: stateURL)
+        let damaged = Data("{\"deviceSync\":".utf8)
+        try damaged.write(to: config)
+        store.loadSyncConfiguration()
+        XCTAssertEqual(store.syncConfiguration.deviceID, replica.deviceID)
+        XCTAssertEqual(store.syncState?.deviceID, replica.deviceID)
+        XCTAssertNil(store.syncConfiguration.bookmark)
+        XCTAssertEqual(store.syncStatus, "Sync paused: its settings could not be read. Choose the folder again.")
+        let saved = try JSONDecoder().decode(FolderSyncConfiguration.self, from: Data(contentsOf: config))
+        XCTAssertEqual(saved.deviceID, replica.deviceID)
+        let kept = try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix(FolderSyncConfiguration.fileName + ".unreadable-") }
+        XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [damaged])
+    }
+
+    @MainActor func testARestoredReplicaIsRefusedWhenTheLibraryChangedAfterItWasPicked() async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        var replica = DeviceSyncState()
+        _ = try replica.synchronize(.starter(unit: .kg), with: [])
+        let bytes = try replica.encoded()
+        XCTAssertTrue(LocalRepository.isReplica(bytes))
+        XCTAssertFalse(LocalRepository.isReplica(try LocalRepository.encode(.starter(unit: .kg))))
+        let picked = store.data
+        let preview = try LocalRepository.restoring(bytes, onto: picked)
+        // A change synced from another device lands while the confirmation is open; the merge does not have it.
+        XCTAssertTrue(store.perform { $0.routines[0].notes = "Synced" })
+        let refused = await store.importBackup(preview, mergedOnto: picked)
+        XCTAssertFalse(refused)
+        XCTAssertEqual(store.error, "Import failed. Your data changed. Choose the backup again.")
+        XCTAssertEqual(store.data.routines[0].notes, "Synced")
+        // Picked again, the replica is merged onto the library as it is now.
+        let current = store.data
+        let restored = await store.importBackup(try LocalRepository.restoring(bytes, onto: current), mergedOnto: current)
+        XCTAssertTrue(restored)
+    }
+
+    /// The libraries restores kept beside `file`, oldest first.
+    private func preImportCopies(of file: URL) throws -> [Data] {
+        try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix(file.lastPathComponent + ".before-import-") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }.map { try Data(contentsOf: $0) }
     }
 
     @MainActor func testCorrectionsDuringFinishReachDiskOnce() async throws {
@@ -367,6 +473,61 @@ final class WorkoutEntryTests: XCTestCase {
                 }
             }
         }
+    }
+
+    @MainActor func testARestoreWithDeviceSyncOffCountsTheWorkoutsTurningItOnDeletes() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = root.appendingPathComponent("Shared", isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let library = TrainingData.starter(unit: .kg), path = root.appendingPathComponent("Phone", isDirectory: true)
+        try LocalRepository(url: path.appendingPathComponent("training.json")).save(library)
+        let store = AppStore(arguments: ["--demo", "--data-directory", path.path])
+        defer { store.pendingSync?.cancel() }
+        try store.saveSyncConfiguration(.init(bookmark: folder.bookmarkData(options: SyncFolderIO.bookmarkOptions), name: "Shared", deviceSync: true))
+        store.start(library.routines[0])
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        store.toggle(item.id, try XCTUnwrap(item.sets.first { $0.plan.kind == .working }).id)
+        let finished = await store.finish()
+        XCTAssertTrue(finished)
+        store.pendingSync?.cancel()
+        await store.syncNow(force: true)
+        XCTAssertEqual(store.syncState?.sessionIDs.count, 1)
+        XCTAssertEqual(store.syncedWorkoutsMissing(from: store.data), 0)
+        // With sync off, a backup from before the workout is restored. Turning sync on would delete the workout from
+        // the other devices.
+        store.configureSync { $0.deviceSync = false }
+        let restored = await store.importBackup(library)
+        XCTAssertTrue(restored)
+        XCTAssertEqual(store.syncedWorkoutsMissing(from: store.data), 1)
+    }
+
+    func testOtherFilesInTheDevicesFolderDoNotCountTowardItsLimit() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let devices = folder.appendingPathComponent("Lifting Sync/Devices", isDirectory: true)
+        try files.createDirectory(at: devices, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        for index in 0...100 { try Data().write(to: devices.appendingPathComponent("note-\(index).txt")) }
+        let configuration = FolderSyncConfiguration(bookmark: try folder.bookmarkData(options: SyncFolderIO.bookmarkOptions), name: "Shared", deviceSync: true)
+        XCTAssertEqual(try SyncFolderIO.read(configuration, unless: nil)?.replicas.count, 0)
+    }
+
+    func testThisDevicesCopyIsReplacedWhenMissingOrDamagedButNotWhenItCannotBeRead() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let devices = folder.appendingPathComponent("Lifting Sync/Devices", isDirectory: true)
+        try files.createDirectory(at: devices, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let configuration = FolderSyncConfiguration(bookmark: try folder.bookmarkData(options: SyncFolderIO.bookmarkOptions), name: "Shared", deviceSync: true)
+        let copy = devices.appendingPathComponent("\(configuration.deviceID.uuidString).json")
+        XCTAssertEqual(try SyncFolderIO.own(configuration).count, 0)
+        try Data("damaged".utf8).write(to: copy)
+        XCTAssertEqual(try SyncFolderIO.own(configuration).count, 0)
+        try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: copy.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: copy.path) }
+        XCTAssertThrowsError(try SyncFolderIO.own(configuration))
     }
     #endif
 

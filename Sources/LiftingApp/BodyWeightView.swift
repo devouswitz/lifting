@@ -207,13 +207,16 @@ private struct BodyWeightGoalSheet: View {
 struct BodyWeightEditor: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @State var entry: BodyWeightEntry
+    @Draft var entry: BodyWeightEntry
     @State private var deleted = false
-    private var isNew: Bool { !store.data.bodyWeights.contains { $0.id == entry.id } }
+    private var saved: BodyWeightEntry? { store.data.bodyWeights.first { $0.id == entry.id } }
+    private var isNew: Bool { saved == nil }
+    /// The weigh-in to save: the user's changes applied to the weigh-in as it is now.
+    private var edited: BodyWeightEntry { _entry.applied(to: saved ?? entry, \.kilograms, \.date) }
     var body: some View {
         let unit = store.data.settings.unit
-        DraftEditor(valid: entry.isValid && !deleted, changed: !deleted && (isNew || store.data.bodyWeights.first { $0.id == entry.id } != entry),
-                    saveID: "bodyweight.save", confirmation: isNew ? "Add" : nil, save: { withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.saveBodyWeight(entry) } } }) {
+        DraftEditor(valid: entry.isValid && !deleted, changed: !deleted && (isNew || _entry.changed),
+                    saveID: "bodyweight.save", confirmation: isNew ? "Add" : nil, save: { withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.saveBodyWeight(edited) } } }) {
             ThemedForm {
                 StoreErrorRow()
                 Section {

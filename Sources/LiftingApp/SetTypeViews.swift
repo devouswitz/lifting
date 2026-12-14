@@ -107,21 +107,17 @@ struct SetTypeEditor: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) var dismiss
     @Environment(\.palette) var palette
-    @State var type: CustomSetType
+    @Draft var type: CustomSetType
     @State private var deleting = false
     @State private var deleted = false
-    /// The type as the editor opened it: what a new type's edits are measured against, as a saved type's are against
-    /// the library's copy.
-    private let opened: CustomSetType
-    init(type: CustomSetType) {
-        opened = type.withRules
-        _type = State(initialValue: opened)
-    }
+    init(type: CustomSetType) { _type = Draft(wrappedValue: type.withRules) }
     private var saved: CustomSetType? { store.data.customSetTypes.first { $0.id == type.id } }
     private var isNew: Bool { saved == nil }
     private var preview: Palette { var p = palette; p.setTypes = [type]; return p }
     var body: some View {
-        DraftEditor(valid: type.isValid && !deleted, changed: !deleted && (saved?.withRules ?? opened) != type, confirmation: isNew ? "Create" : nil, save: { store.perform { try $0.saveSetType(type) } }) {
+        // Measured against the type as the editor opened it, so an untouched new type closes without asking. A set
+        // type's rules depend on one another, so an edited type is saved whole.
+        DraftEditor(valid: type.isValid && !deleted, changed: !deleted && _type.changed, confirmation: isNew ? "Create" : nil, save: { store.perform { try $0.saveSetType(type) } }) {
             ThemedForm {
                 Section {
                     LabeledContent("Name") {

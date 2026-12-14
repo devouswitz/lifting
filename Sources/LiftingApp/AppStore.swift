@@ -17,13 +17,15 @@ final class AppStore: ObservableObject {
             if restStartedAt != nil, data.restDeadline == nil || oldValue.activeSession?.id != data.activeSession?.id {
                 restStartedAt = nil
             }
-            if oldValue.sessions != data.sessions { previous = nil; lastNotes = nil; liftHistory = [:]; runningRecords = nil }
+            let historyChanged = oldValue.sessions != data.sessions
+            if historyChanged { previous = nil; lastNotes = nil; liftHistory = [:]; runningRecords = nil }
             if oldValue.activeSession?.id != data.activeSession?.id { liftHistory = [:] }
             // A weigh-in or change of lift mode can affect today's record without
             // changing any earlier workout or even the active set.
             if oldValue.bodyWeights != data.bodyWeights || oldValue.exercises != data.exercises { runningRecords = nil }
             DistanceDisplay.unit = data.settings.distance
-            if oldValue.activeSession != data.activeSession || oldValue.restDeadline != data.restDeadline || oldValue.settings != data.settings { refreshLiveActivity() }
+            // The count Complete Set fills comes from history, so an edit there changes what the Lock Screen shows.
+            if historyChanged || oldValue.activeSession != data.activeSession || oldValue.restDeadline != data.restDeadline || oldValue.settings != data.settings { refreshLiveActivity() }
             // One place schedules the rest-end alert, so no path that starts, moves, or ends a rest can leave a stale one.
             if oldValue.restDeadline != data.restDeadline {
                 // A disposable workout must not replace a real rest notification or fire after the demo closes.
@@ -128,7 +130,7 @@ final class AppStore: ObservableObject {
             // A library left waiting while device sync is off is saved without the wait, so a relaunch after sync is
             // turned on finds nothing waiting.
             if loaded?.endedSyncRecovery == true {
-                saver?.schedule(data) { [weak self] error in Task { @MainActor in self?.error = "Could not save. \(error.localizedDescription)" } }
+                saver?.schedule(data) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
             }
             if loaded?.recoveredBackup == true { error = "Recovered the previous local save. Export a backup now." }
         } catch {
@@ -166,13 +168,19 @@ final class AppStore: ObservableObject {
         scheduleFolderSync()
     }
 
+    func saveFailed(_ error: Error) { self.error = "Could not save. \(error.localizedDescription)" }
+    /// Writes the newest edit a failed background save left unwritten, and says so when it still cannot be written.
+    func retryFailedSave() {
+        do { try saver?.flush() } catch { saveFailed(error) }
+    }
+
     @discardableResult func perform(saveBeforePublishing: Bool = false, _ change: (inout TrainingData) throws -> Void) -> Bool {
         do {
             guard let next = try Self.edit(editableLibrary(), change)?.library else { return true }
             if saveBeforePublishing {
                 try saver?.write(next)
             } else {
-                saver?.schedule(next) { [weak self] error in Task { @MainActor in self?.error = "Could not save. \(error.localizedDescription)" } }
+                saver?.schedule(next) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
             }
             publish(next)
             return true
@@ -657,11 +665,12 @@ final class AppStore: ObservableObject {
         liveActivity.show(data, restStartedAt: restStartedAt, fill: next.flatMap { fillCount($0.set, in: $0.exercise) })
         #endif
     }
-    /// Waits until the Lock Screen and Dynamic Island show the newest state.
+    /// Waits until the Lock Screen and Dynamic Island show the newest state and the newest rest's alert is registered.
     func liveActivitySettled() async {
         #if os(iOS)
         await liveActivity.settled()
         #endif
+        await restAlerts.settled()
     }
     func refreshWorkoutReminders() {
         guard !demo else { return }
@@ -693,7 +702,9 @@ final class AppStore: ObservableObject {
         Task { if await notifications.requestPermission() { refreshWorkoutReminders(); restAlerts.schedule(data.restDeadline) } }
     }
     func pauseWorkout(_ paused: Bool) { perform { $0.setWorkoutPaused(paused) } }
-    @discardableResult func importBackup(_ incoming: TrainingData) async -> Bool {
+    /// Replaces the library with a confirmed backup. `base` is the library a sync replica was merged onto when it was
+    /// picked; a change to the library since then is not in the restore, so the restore is refused.
+    @discardableResult func importBackup(_ incoming: TrainingData, mergedOnto base: TrainingData? = nil) async -> Bool {
         guard pendingSave == nil else { return false }
         commitPendingText()
         pendingSave = .restore
@@ -711,7 +722,7 @@ final class AppStore: ObservableObject {
                 let previous = storageBlocked ? nil : try await saver.prepare(before)
                 // A change from the Lock Screen or another device was not
                 // part of the replacement the user confirmed.
-                guard data == before else { throw TrainingError.invalid("Your data changed. Choose the backup again.") }
+                guard data == before, base.map({ $0 == before }) ?? true else { throw TrainingError.invalid("Your data changed. Choose the backup again.") }
                 try saver.restore(replacement, preserving: previous)
             } else {
                 _ = try next.validated()
@@ -785,31 +796,46 @@ struct UndoStep: Identifiable, Equatable {
     static func == (a: UndoStep, b: UndoStep) -> Bool { a.id == b.id }
 }
 
-final class RestAlerts: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "rest-alerts")
-    private var generation = 0
+/// The "Rest complete" alert for the running rest. A call made while another is being registered runs once that
+/// one is done, with the newest deadline, so a call repeated after permission is granted is never dropped.
+@MainActor final class RestAlerts {
+    private var wanted: Date?
+    private var requests = 0
+    private var registering: Task<Void, Never>?
+
     func schedule(_ deadline: Date?) {
         #if os(iOS)
-        queue.async {
-            self.generation += 1
-            let current = self.generation
-            let center = UNUserNotificationCenter.current()
-            center.removePendingNotificationRequests(withIdentifiers: ["rest"])
-            // A rest that changed, ended, or gave way to the next set's rest makes a delivered alert stale.
-            center.removeDeliveredNotifications(withIdentifiers: ["rest"])
-            guard let deadline, deadline.timeIntervalSinceNow > 0 else { return }
-            center.getNotificationSettings { settings in
-                guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else { return }
-                self.queue.async {
-                    guard current == self.generation, deadline.timeIntervalSinceNow > 0 else { return }
-                    let content = UNMutableNotificationContent(); content.title = "Rest complete"; content.sound = .default
-                    let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, deadline.timeIntervalSinceNow), repeats: false)
-                    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "rest", content: content, trigger: trigger))
-                }
+        wanted = deadline; requests += 1
+        guard registering == nil else { return }
+        registering = Task {
+            while true {
+                let request = requests
+                await register(wanted)
+                if requests == request { break }
             }
+            registering = nil
         }
         #endif
     }
+
+    /// Waits until the alert for the newest rest is registered. A Lock Screen button runs in the background, and the
+    /// app can be suspended as soon as it returns.
+    func settled() async { await registering?.value }
+
+    #if os(iOS)
+    private func register(_ deadline: Date?) async {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["rest"])
+        // A rest that changed, ended, or gave way to the next set's rest makes a delivered alert stale.
+        center.removeDeliveredNotifications(withIdentifiers: ["rest"])
+        guard let deadline, deadline.timeIntervalSinceNow > 0 else { return }
+        let status = await center.notificationSettings().authorizationStatus
+        guard [.authorized, .provisional, .ephemeral].contains(status), deadline.timeIntervalSinceNow > 0 else { return }
+        let content = UNMutableNotificationContent(); content.title = "Rest complete"; content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, deadline.timeIntervalSinceNow), repeats: false)
+        try? await center.add(UNNotificationRequest(identifier: "rest", content: content, trigger: trigger))
+    }
+    #endif
 }
 
 struct BackupDocument: FileDocument {

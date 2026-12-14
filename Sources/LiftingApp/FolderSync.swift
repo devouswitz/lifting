@@ -78,8 +78,10 @@ enum SyncFolderIO {
             let directory = root.appendingPathComponent("Lifting Sync/Devices", isDirectory: true)
             let keys: [URLResourceKey] = [.fileSizeKey, .ubiquitousItemDownloadingStatusKey, .contentModificationDateKey]
             let files = FileManager.default.fileExists(atPath: directory.path) ? try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys, options: []) : []
-            guard files.count <= 100 else { throw TrainingError.invalid("Too many device sync files.") }
-            let replicas = try files.filter { $0.pathExtension == "json" || $0.lastPathComponent.hasSuffix(".json.icloud") }.map { ($0, try $0.resourceValues(forKeys: Set(keys))) }
+            // Only replicas count toward the limit, so other files in the folder, such as Finder's, never stop sync.
+            let replicaFiles = files.filter { $0.pathExtension == "json" || $0.lastPathComponent.hasSuffix(".json.icloud") }
+            guard replicaFiles.count <= 100 else { throw TrainingError.invalid("Too many device sync files in Lifting Sync/Devices.") }
+            let replicas = try replicaFiles.map { ($0, try $0.resourceValues(forKeys: Set(keys))) }
             let dates = Dictionary(replicas.map { ($0.0.lastPathComponent, $0.1.contentModificationDate ?? .distantPast) }, uniquingKeysWith: { first, _ in first })
             if dates == seen { return nil }
             // Every file still in iCloud Drive starts downloading on this pass, not one a pass.
@@ -95,7 +97,8 @@ enum SyncFolderIO {
         }
     }
     /// This device's own copy in the folder, for a pass that could not read the rest. None when there is no copy or it
-    /// can't be read, as after it was damaged; this device's replica then replaces it.
+    /// can't be decoded, as after it was damaged; this device's replica then replaces it. A copy that is there but
+    /// can't be read now is not known to be damaged, so that throws and a later pass tries again.
     static func own(_ configuration: FolderSyncConfiguration) throws -> [DeviceSyncState] {
         let folder = try resolve(configuration).url
         return try coordinated(folder, writing: false) { root in
@@ -106,7 +109,9 @@ enum SyncFolderIO {
                 try? FileManager.default.startDownloadingUbiquitousItem(at: file)
                 throw TrainingError.invalid("Waiting for iCloud Drive to download device data.")
             }
-            guard (values?.fileSize ?? 0) <= 100_000_000, let bytes = try? Data(contentsOf: file), let copy = try? DeviceSyncState.decode(bytes) else { return [] }
+            guard FileManager.default.fileExists(atPath: file.path), (values?.fileSize ?? 0) <= 100_000_000 else { return [] }
+            let bytes = try Data(contentsOf: file)
+            guard let copy = try? DeviceSyncState.decode(bytes) else { return [] }
             return [copy]
         }
     }
@@ -167,16 +172,36 @@ extension AppStore {
     var syncStateURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.json") }
     /// The install marker. Device backups leave this file out.
     var syncInstallURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-install") }
+    /// The workouts this device last synced that `library` lacks. Device sync records a deletion of each, which the
+    /// other devices apply; before the first sync there are none.
+    func syncedWorkoutsMissing(from library: TrainingData) -> Int {
+        (syncState?.sessionIDs ?? []).subtracting(library.sessions.map(\.id)).count
+    }
     func loadSyncConfiguration() {
         guard let url = syncConfigURL else { return }
         do {
             let saved = FileManager.default.fileExists(atPath: url.path)
-            if saved { syncConfiguration = try JSONDecoder().decode(FolderSyncConfiguration.self, from: Data(contentsOf: url)) }
+            let read = saved ? savedSyncConfiguration(at: url) : nil
+            if let read { syncConfiguration = read }
+            let unreadable = saved && read == nil
             if let stateURL = syncStateURL, FileManager.default.fileExists(atPath: stateURL.path) { syncState = try DeviceSyncState.decode(Data(contentsOf: stateURL)) }
+            // A configuration that can't be read starts over without a folder, but keeps the replica's identity, so
+            // choosing the folder again continues this device's replica and its clock rather than starting another.
+            if unreadable, let syncState { syncConfiguration.deviceID = syncState.deviceID }
             if saved { try checkInstall() }
             if let syncState { guard syncState.deviceID == syncConfiguration.deviceID else { throw TrainingError.invalid("Sync device identity mismatch.") } }
             syncMemory.savedState = syncState
+            if unreadable { syncStatus = "Sync paused: its settings could not be read. Choose the folder again." }
         } catch { syncConfiguration.automaticBackup = false; syncConfiguration.deviceSync = false; syncStatus = "Sync paused: \(error.localizedDescription)" }
+    }
+    /// The saved configuration, or nil when it can't be read; that file is then kept beside it as
+    /// `folder-sync.json.unreadable-<time>`.
+    private func savedSyncConfiguration(at url: URL) -> FolderSyncConfiguration? {
+        guard let saved = try? JSONDecoder().decode(FolderSyncConfiguration.self, from: Data(contentsOf: url)) else {
+            LocalRepository.keepUnreadable(url)
+            return nil
+        }
+        return saved
     }
     /// A configuration restored from a device backup, or moved to a new device, would give this device the identity
     /// of the one it came from, and both would write one replica. Its marker is left out of backups, so such a copy
@@ -312,7 +337,7 @@ extension AppStore {
             if let merged = pass.merged {
                 // Saved off the main thread like an edit; the replica that holds the merge is written after it.
                 data = merged; watchForForgottenWorkout()
-                saver?.schedule(merged) { [weak self] error in Task { @MainActor in self?.error = "Could not save. \(error.localizedDescription)" } }
+                saver?.schedule(merged) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
             }
             syncState = pass.state
             if pull, remote != nil { syncMemory.resumed = true }

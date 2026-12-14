@@ -61,13 +61,14 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         func add<T: Codable & Equatable & Sendable>(_ items: [T], kind: String, id: (T) -> UUID) throws {
             for item in items {
                 let key = "\(kind)/\(id(item).uuidString)"
-                // A value equal to the one last captured keeps the payload already recorded for it.
-                if let old = captured[key] as? T, old == item, let payload = records[key]?.payload { payloads[key] = payload }
+                // A value the same as the one last captured keeps the payload already recorded for it.
+                if let old = captured[key] as? T, Self.same(old, item), let payload = records[key]?.payload { payloads[key] = payload }
                 else {
                     var payload = try encoder.encode(item)
                     // With nothing remembered, as after a relaunch, a recorded payload that still reads as this value
                     // is kept too. It can hold fields a newer app version wrote that this build does not read.
-                    if captured[key] == nil, let recorded = records[key]?.payload, recorded != payload, (try? decoder.decode(T.self, from: recorded)) == item { payload = recorded }
+                    if captured[key] == nil, let recorded = records[key]?.payload, recorded != payload,
+                       let value = try? decoder.decode(T.self, from: recorded), Self.same(value, item) { payload = recorded }
                     payloads[key] = payload
                 }
                 if first, Self.isStarter(item) { seeds.insert(key) }
@@ -90,6 +91,13 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
             records[key] = SyncRecord(revision: revision, payload: payloads[key])
         }
         captured = values
+    }
+
+    /// Whether two values of a record are the same edit. A workout's body weight is left out: every device sets it
+    /// from the weigh-ins, which sync as records of their own, so a weigh-in is not an edit of the workouts it covers.
+    private static func same<T: Equatable>(_ a: T, _ b: T) -> Bool {
+        guard let a = a as? Session, let b = b as? Session else { return a == b }
+        return a.withoutBodyWeight == b.withoutBodyWeight
     }
 
     private static func isStarter<T>(_ item: T) -> Bool {
@@ -136,9 +144,10 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         func held(_ key: String) -> Bool { copies.contains { ($0.records[key]?.revision.counter ?? 0) > 0 } }
         guard clock < Self.lastRevision else { throw TrainingError.invalid("Sync revision limit reached.") }
         let counter = clock + 1
+        let encoder = Self.encoder()
         var changed = false
         for (key, record) in current.records {
-            let edited = baseline[key] != record.payload.map(Self.digest)
+            let edited = try Self.isEdited(key, record.payload, current.captured[key], since: baseline, encoder: encoder)
             guard edited || !held(key), records[key]?.payload != record.payload else { continue }
             let seed = !edited && record.revision.counter == 0 && records[key] == nil
             records[key] = SyncRecord(revision: SyncRevision(counter: seed ? 0 : counter, device: deviceID), payload: record.payload)
@@ -153,13 +162,31 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         if changed { clock = counter }
     }
 
-    /// The digest of each record `data` holds, by sync key, of the payload a capture encodes for it.
+    /// The digest of each record `data` holds, by sync key, of the payload a capture encodes for it. A workout with a
+    /// body weight also has the digest of its payload without one, under a key no record has, which an earlier build
+    /// never looks up.
     static func digests(of data: TrainingData) throws -> [String: String] {
         var library = data
         library.clearSyncRecovery()
         var state = DeviceSyncState()
         try state.capture(library)
-        return state.records.compactMapValues { $0.payload.map(digest) }
+        var digests = state.records.compactMapValues { $0.payload.map(digest) }
+        let encoder = Self.encoder()
+        for session in library.withoutHealthData.sessions where session.bodyWeight != nil {
+            digests[withoutBodyWeightKey(session.id)] = try digestWithoutBodyWeight(session, encoder: encoder)
+        }
+        return digests
+    }
+    /// Whether a record changed since `baseline`. A workout whose body weight alone changed did not, as in `same`.
+    private static func isEdited(_ key: String, _ payload: Data?, _ value: (any Sendable)?, since baseline: [String: String], encoder: JSONEncoder) throws -> Bool {
+        guard baseline[key] != payload.map(digest) else { return false }
+        guard let session = value as? Session else { return true }
+        // A workout with no body weight in the baseline has only its whole digest, which is the one without.
+        return (baseline[withoutBodyWeightKey(session.id)] ?? baseline[key]) != (try digestWithoutBodyWeight(session, encoder: encoder))
+    }
+    private static func withoutBodyWeightKey(_ id: UUID) -> String { "session/\(id.uuidString)/without-body-weight" }
+    private static func digestWithoutBodyWeight(_ session: Session, encoder: JSONEncoder) throws -> String {
+        digest(try encoder.encode(session.withoutBodyWeight))
     }
     /// 64-bit FNV-1a of a payload, in hexadecimal.
     static func digest(_ payload: Data) -> String {
@@ -286,6 +313,10 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
             throw TrainingError.invalid("Unsupported or invalid sync file.")
         }
     }
+}
+
+private extension Session {
+    var withoutBodyWeight: Session { var session = self; session.bodyWeight = nil; return session }
 }
 
 extension TrainingData {

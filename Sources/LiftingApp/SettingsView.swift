@@ -18,8 +18,11 @@ struct SettingsView: View {
     @State private var importingCSV = false
     @State private var document = BackupDocument()
     @State private var contentType = UTType.json
-    @State private var importPreview: TrainingData?
+    /// A picked backup waiting to be confirmed, and for a sync replica the library it was merged onto.
+    private struct PendingRestore: Sendable { let library: TrainingData; let base: TrainingData? }
+    @State private var importPreview: PendingRestore?
     @State private var confirmingImport = false
+    @State private var confirmingDeviceSync = false
     @State private var exportName = "Setform-backup"
     /// True while an export's bytes are made or a picked backup is read, which can take a moment with years of history.
     @State private var preparingFile = false
@@ -190,13 +193,19 @@ struct SettingsView: View {
         .alert("Replace all data with this backup?", isPresented: $confirmingImport) {
             Button("Replace All Data", role: .destructive) {
                 if let importPreview {
-                    Task { if await store.importBackup(importPreview) { store.announce("Backup restored") } }
+                    Task { if await store.importBackup(importPreview.library, mergedOnto: importPreview.base) { store.announce("Backup restored") } }
                 }
                 importPreview = nil
             }
             Button("Cancel", role: .cancel) { importPreview = nil }
         } message: {
             Text(restoreMessage)
+        }
+        .alert("Turn on Sync Between Devices?", isPresented: $confirmingDeviceSync) {
+            Button("Turn On", role: .destructive) { setDeviceSync(true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(deviceSyncMessage)
         }
         .modifier(CSVImportModifier(isPresented: $importingCSV))
         .background {
@@ -219,6 +228,7 @@ struct SettingsView: View {
     }
     /// Reads and decodes a picked backup off the main thread, then asks before it replaces the library.
     private func readBackup(_ url: URL) {
+        store.commitPendingText()
         let local = store.data
         preparingFile = true
         Task {
@@ -228,7 +238,8 @@ struct SettingsView: View {
                     let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
                     let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                     guard size <= 100_000_000 else { throw TrainingError.invalid("The backup is too large.") }
-                    return try LocalRepository.restoring(Data(contentsOf: url), onto: local)
+                    let bytes = try Data(contentsOf: url)
+                    return PendingRestore(library: try LocalRepository.restoring(bytes, onto: local), base: LocalRepository.isReplica(bytes) ? local : nil)
                 }.value
                 confirmingImport = true
             } catch { store.error = "Import failed. \(error.localizedDescription)" }
@@ -239,12 +250,22 @@ struct SettingsView: View {
     /// device last synced that the backup lacks. The sync state is read even when the library here could not be;
     /// before the first sync there is none, and that sync deletes nothing.
     private var restoreMessage: String {
-        let preview = importPreview ?? TrainingData()
+        let preview = importPreview?.library ?? TrainingData()
         let counts = [counted(preview.sessions.count, "workout"), counted(preview.programs.count, "program"), counted(preview.routines.count, "day"), counted(preview.exercises.count, "exercise")].joined(separator: ", ")
         guard store.syncConfiguration.deviceSync else { return counts }
-        let lost = (store.syncState?.sessionIDs ?? []).subtracting(preview.sessions.map(\.id)).count
+        let lost = store.syncedWorkoutsMissing(from: preview)
         return counts + "\n\nSync Between Devices is on, so this replaces the data on your other devices too."
             + (lost > 0 ? " \(counted(lost, "workout")) not in this backup will be deleted from them." : "")
+    }
+    /// Turning Sync Between Devices on deletes the workouts this device last synced that the library lacks, as after
+    /// a restore with it off, from the other devices. It asks first, as a restore with it on does.
+    private func requestDeviceSync(_ on: Bool) {
+        if on, store.syncedWorkoutsMissing(from: store.data) > 0 { confirmingDeviceSync = true } else { setDeviceSync(on) }
+    }
+    private func setDeviceSync(_ on: Bool) { withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.deviceSync = on } } }
+    private var deviceSyncMessage: String {
+        let lost = store.syncedWorkoutsMissing(from: store.data)
+        return "\(counted(lost, "workout")) this device synced before \(lost == 1 ? "is" : "are") not in this library and will be deleted from your other devices."
     }
 
     /// The arrow on a row that opens a web page. Grey from Color.primary: inside a Link, `.tertiary` alone takes the tint.
@@ -288,7 +309,7 @@ struct SettingsView: View {
                 Button(action: chooseFolder) { HStack { TileLabel(title: "Folder", symbol: "folder.fill", role: .action); Spacer(); Text(store.syncConfiguration.bookmark == nil ? "Choose" : store.syncConfiguration.name).foregroundStyle(store.syncConfiguration.bookmark == nil ? palette.action : .secondary).lineLimit(1) } }
                     .disabled(store.syncing || choosingMacFolder).accessibilityIdentifier("settings.syncFolder")
                 Toggle(isOn: Binding(get: { store.syncConfiguration.automaticBackup }, set: { value in withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.automaticBackup = value } } })) { TileLabel(title: "Automatic Backup", symbol: "externaldrive.fill", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.autoBackup")
-                Toggle(isOn: Binding(get: { store.syncConfiguration.deviceSync }, set: { value in withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.deviceSync = value } } })) { TileLabel(title: "Sync Between Devices", symbol: "arrow.triangle.2.circlepath", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.deviceSync")
+                Toggle(isOn: Binding(get: { store.syncConfiguration.deviceSync }, set: requestDeviceSync)) { TileLabel(title: "Sync Between Devices", symbol: "arrow.triangle.2.circlepath", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.deviceSync")
                 if store.syncConfiguration.automaticBackup || store.syncConfiguration.deviceSync {
                     Button(store.syncing ? "Syncing…" : "Sync Now") { Task { await store.syncNow(force: true) } }.disabled(store.syncing).accessibilityIdentifier("settings.syncNow")
                     Text(store.syncStatus).font(.caption).foregroundStyle(.secondary)
