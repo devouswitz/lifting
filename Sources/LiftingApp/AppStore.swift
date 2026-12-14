@@ -17,13 +17,15 @@ final class AppStore: ObservableObject {
             if restStartedAt != nil, data.restDeadline == nil || oldValue.activeSession?.id != data.activeSession?.id {
                 restStartedAt = nil
             }
-            if oldValue.sessions != data.sessions { previous = nil; lastNotes = nil; liftHistory = [:]; runningRecords = nil }
+            let historyChanged = oldValue.sessions != data.sessions
+            if historyChanged { previous = nil; lastNotes = nil; liftHistory = [:]; runningRecords = nil }
             if oldValue.activeSession?.id != data.activeSession?.id { liftHistory = [:] }
             // A weigh-in or change of lift mode can affect today's record without
             // changing any earlier workout or even the active set.
             if oldValue.bodyWeights != data.bodyWeights || oldValue.exercises != data.exercises { runningRecords = nil }
             DistanceDisplay.unit = data.settings.distance
-            if oldValue.activeSession != data.activeSession || oldValue.restDeadline != data.restDeadline || oldValue.settings != data.settings { refreshLiveActivity() }
+            // The count Complete Set fills comes from history, so an edit there changes what the Lock Screen shows.
+            if historyChanged || oldValue.activeSession != data.activeSession || oldValue.restDeadline != data.restDeadline || oldValue.settings != data.settings { refreshLiveActivity() }
             // One place schedules the rest-end alert, so no path that starts, moves, or ends a rest can leave a stale one.
             if oldValue.restDeadline != data.restDeadline {
                 // A disposable workout must not replace a real rest notification or fire after the demo closes.
