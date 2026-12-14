@@ -1285,8 +1285,8 @@ final class TrainingTests: XCTestCase {
             older.historyImports[link].sourceVariantID = ExternalHistoryCSV.stableID("strong|variant|\(item.exerciseID)|\(session.name)|PPL")
         }
         let olderTracks = older.variants.count
-        let again = try bundle([old, lower, new], program: "PPL"), known = Set(older.sessions.map(\.id))
-        XCTAssertEqual(again.content.sessions.filter { !again.isImported($0.id, in: known) }.count, 1)
+        let again = try bundle([old, lower, new], program: "PPL")
+        XCTAssertEqual(older.newSessions(in: again).count, 1)
         XCTAssertEqual(try older.importHistory(again), 1)
         XCTAssertEqual(older.variants.count, olderTracks)
         XCTAssertEqual(Set(older.sessions.filter { $0.name == "Upper" }.flatMap(\.exercises).map(\.variantID)).count, 1)
@@ -6713,6 +6713,30 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.newSessions(in: push).count, 0)
         // Rows of one workout id with another date still conflict.
         XCTAssertEqual(failure { try externalImport([header, ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5"], ["2026-01-02T10:00:00Z", "1", "Push", "Press", "50", "5"]]) }, "Conflicting workout times on row 3.")
+    }
+
+    func testAWorkoutBuild46KeyedByItsNumberAloneIsOnlyTheWorkoutOfItsDate() throws {
+        let header = ["date", "workout_id", "workout", "exercise", "weight", "reps"]
+        let push = try externalImport([header, ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5"]])
+        let legs = try externalImport([header, ["2026-02-02T10:00:00Z", "1", "Legs", "Squat", "90", "5"]])
+        // Build 46 imported one app's workout 1 under an id made from the number alone.
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(push), 1)
+        let earlier = ExternalHistoryCSV.stableID("csv|session|1")
+        data.sessions[0].id = earlier
+        // Another app's workout 1, on another day, is counted, added, and not given the first workout's day.
+        XCTAssertEqual(data.newSessions(in: legs).count, 1)
+        XCTAssertEqual(try data.importHistory(legs), 1)
+        try data.createProgramFromHistory(legs, name: "Imported")
+        XCTAssertNil(data.sessions.first { $0.id == earlier }?.routineID)
+        XCTAssertNotNil(data.sessions.first { $0.name == "Legs" }?.routineID)
+        // The first app's export is still found when its time reads differently, as after travelling: its rows give
+        // the same date.
+        let s = try XCTUnwrap(data.sessions.firstIndex { $0.id == earlier })
+        data.sessions[s].startedAt.addTimeInterval(3600); data.sessions[s].endedAt?.addTimeInterval(3600)
+        XCTAssertEqual(data.newSessions(in: push).count, 0)
+        try data.createProgramFromHistory(push, name: "Push")
+        XCTAssertNotNil(data.sessions[s].routineID)
     }
 
     func testAnRPEOnlySetLoggedWithoutAnRPESurvivesItsOwnHistoryCSV() throws {

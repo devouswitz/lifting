@@ -77,6 +77,8 @@ public enum ExternalHistoryCSV {
     }
 
     public static func normalized(_ value: String) -> String { value.lowercased().filter { $0.isLetter || $0.isNumber } }
+    /// A cell's text as the import reads it.
+    static func cellText(_ cell: String) -> String { CSVCodec.unprotect(cell).trimmingCharacters(in: .whitespacesAndNewlines) }
     /// The column names each field is found under, in order of preference.
     static let aliases: [ImportField: [String]] = [
         .date: ["start_time", "date", "started_at", "start", "timestamp"], .workout: ["title", "workout_name", "workout", "routine", "day"],
@@ -104,6 +106,10 @@ public enum ExternalHistoryCSV {
         let b = Array(SHA256.hash(data: Data(value.utf8)).prefix(16))
         return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
     }
+    /// The id a workout another app numbered is given: its number with the date its first row gives, as written.
+    static func numberedWorkoutID(namespace: String, number: String, date: String) -> UUID { stableID("\(namespace)|session|\(number)|\(date)") }
+    /// The id Build 46 gave such a workout, from its number alone.
+    static func undatedWorkoutID(namespace: String, number: String) -> UUID { stableID("\(namespace)|session|\(number)") }
     /// The type a cell names, by any name the apps the import reads use for it; nil when it names none.
     static func exerciseMode(named text: String) -> ExerciseMode? {
         switch normalized(text) {
@@ -250,7 +256,7 @@ private struct MappedCells {
 
     func text(_ field: ImportField) -> String {
         guard let column = columns[field] else { return "" }
-        return CSVCodec.unprotect(cells[column] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return ExternalHistoryCSV.cellText(cells[column] ?? "")
     }
     func number(_ field: ImportField, minimum: Double = 0, maximum: Double = 10_000_000) throws -> Double? {
         let input = text(field); if input.isEmpty { return nil }
@@ -356,14 +362,15 @@ private struct ExternalIdentity {
     /// do not share workouts.
     mutating func session(of row: ExternalRow) -> UUID {
         guard !row.workoutID.isEmpty else { return id("session|\(row.dateText)|\(row.workout)|\(row.fileProgram)") }
-        let firstDate = workoutDates[row.workoutID] ?? row.dateText
-        workoutDates[row.workoutID] = firstDate
-        return id("session|\(row.workoutID)|\(firstDate)")
+        if workoutDates[row.workoutID] == nil { workoutDates[row.workoutID] = row.dateText }
+        return ExternalHistoryCSV.numberedWorkoutID(namespace: namespace, number: row.workoutID, date: firstDate(of: row))
     }
+    /// The date the first row of the row's workout gives, as written.
+    func firstDate(of row: ExternalRow) -> String { workoutDates[row.workoutID] ?? row.dateText }
     /// Ids earlier builds gave the workout: keyed by its workout id alone, or by its parsed time and by a typed
     /// program name.
     func earlierSessions(of row: ExternalRow) -> [UUID] {
-        guard row.workoutID.isEmpty else { return [id("session|\(row.workoutID)")] }
+        guard row.workoutID.isEmpty else { return [ExternalHistoryCSV.undatedWorkoutID(namespace: namespace, number: row.workoutID)] }
         var earlier = [id("session|\(row.started.timeIntervalSince1970)|\(row.workout)|\(row.program)")]
         if row.program != row.fileProgram {
             earlier += [id("session|\(row.dateText)|\(row.workout)|\(row.program)"), id("session|\(row.started.timeIntervalSince1970)|\(row.workout)|\(row.fileProgram)")]
@@ -400,7 +407,7 @@ private struct HistoryAssembly {
     private var exerciseIndices: [UUID: Int] = [:], variantIndices: [UUID: Int] = [:], sessionIndices: [UUID: Int] = [:]
     /// Workouts whose rows so far leave the end time and duration blank: an end another of their rows gives is kept.
     private var unknownEnds: Set<UUID> = []
-    private var previousSessions: [UUID: [UUID]] = [:], previousVariants: [UUID: [UUID]] = [:]
+    private var previousSessions: [UUID: [UUID]] = [:], sourceDates: [UUID: SourceCell] = [:], previousVariants: [UUID: [UUID]] = [:]
     private var skipped = 0
     private var warnings: Set<String> = ["Workout history only. Exported files may not contain saved routines or progression rules."]
 
@@ -438,6 +445,7 @@ private struct HistoryAssembly {
             session.programID = row.program.isEmpty ? nil : identity.program(named: row.program)
             sessionIndices[sessionID] = data.sessions.count; data.sessions.append(session)
             previousSessions[sessionID] = identity.earlierSessions(of: row)
+            sourceDates[sessionID] = SourceCell(column: options.columns[.date] ?? "", value: identity.firstDate(of: row))
         }
         if let earlier = identity.earlierVariant(of: row, exercise: exerciseID) { previousVariants[variantID] = [earlier] }
         let s = sessionIndices[sessionID]!
@@ -481,6 +489,6 @@ private struct HistoryAssembly {
         if options.columns[.endedAt] == nil && options.columns[.workoutDuration] == nil { warnings.insert("Workout duration is unavailable in this export.") }
         if options.columns[.weight] == nil { warnings.insert("No column is mapped to Weight, so the sets have no weights.") }
         if skipped > 0 { warnings.insert(skipped == 1 ? "1 row with no values was left out." : "\(skipped) rows with no values were left out.") }
-        return HistoryBundle(content: try data.validated(), warnings: warnings.sorted(), previousSessionIDs: previousSessions, previousVariantIDs: previousVariants)
+        return HistoryBundle(content: try data.validated(), warnings: warnings.sorted(), previousSessionIDs: previousSessions, sourceDates: sourceDates, previousVariantIDs: previousVariants)
     }
 }

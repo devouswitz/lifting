@@ -26,19 +26,49 @@ enum ImportedMeasurements: Int {
     }
 }
 
+/// A cell of an imported file: its column's name and its text.
+public struct SourceCell: Equatable, Sendable {
+    public var column: String
+    public var value: String
+    public init(column: String, value: String) { self.column = column; self.value = value }
+}
+
 public struct HistoryBundle: Sendable {
     public var content: TrainingData
     public var warnings: [String]
     /// Ids earlier builds gave these workouts, by their id now, so a re-import after an update still skips them.
     public var previousSessionIDs: [UUID: [UUID]]
+    /// The date each workout's first row gives, as written, by the workout's id now.
+    public var sourceDates: [UUID: SourceCell]
     /// Ids earlier builds gave these tracks, by their id now, so a re-import still logs to the tracks they made.
     public var previousVariantIDs: [UUID: [UUID]]
-    public init(content: TrainingData, warnings: [String] = [], previousSessionIDs: [UUID: [UUID]] = [:], previousVariantIDs: [UUID: [UUID]] = [:]) {
-        self.content = content; self.warnings = warnings; self.previousSessionIDs = previousSessionIDs; self.previousVariantIDs = previousVariantIDs
+    public init(content: TrainingData, warnings: [String] = [], previousSessionIDs: [UUID: [UUID]] = [:], sourceDates: [UUID: SourceCell] = [:], previousVariantIDs: [UUID: [UUID]] = [:]) {
+        self.content = content; self.warnings = warnings; self.previousSessionIDs = previousSessionIDs; self.sourceDates = sourceDates; self.previousVariantIDs = previousVariantIDs
     }
-    /// Whether a library holding these workout ids already has this workout, under its id now or an earlier build's.
-    public func isImported(_ sessionID: UUID, in known: Set<UUID>) -> Bool {
-        known.contains(sessionID) || (previousSessionIDs[sessionID] ?? []).contains(where: known.contains)
+
+    /// The library workout each of the file's workouts already is, by the file's workout id: the one under its id now,
+    /// or one under an id an earlier build gave it that started at the same time or was imported from rows giving
+    /// the same date. Build 46 keyed another app's workout by its number alone, which a workout from another app
+    /// can share. Preview, import and program building all ask this.
+    public func libraryIDs(in library: TrainingData) -> [UUID: UUID] {
+        let workouts = Dictionary(uniqueKeysWithValues: library.sessions.map { ($0.id, $0) })
+        var found: [UUID: UUID] = [:]
+        for session in content.sessions {
+            if workouts[session.id] != nil { found[session.id] = session.id; continue }
+            let date = sourceDates[session.id]
+            found[session.id] = previousSessionIDs[session.id, default: []].first { id in
+                guard let earlier = workouts[id] else { return false }
+                return earlier.startedAt == session.startedAt || date.map(earlier.wasImported(from:)) == true
+            }
+        }
+        return found
+    }
+}
+
+extension Session {
+    /// Whether one of the rows this workout was imported from holds `cell`.
+    func wasImported(from cell: SourceCell) -> Bool {
+        exercises.contains { $0.sets.contains { $0.sourceFields?[cell.column].map(ExternalHistoryCSV.cellText) == cell.value } }
     }
 }
 
@@ -307,10 +337,10 @@ public extension TrainingData {
                 routines[r].slots.append(slot)
             }
         }
-        // Workouts an earlier build imported are found by the ids it gave them.
+        // The file's workout each library workout is, an earlier build's import of it included.
+        let found = bundle.libraryIDs(in: self)
         var sourceSessions: [UUID: Session] = [:]
-        for session in bundle.content.sessions { for id in bundle.previousSessionIDs[session.id] ?? [] { sourceSessions[id] = session } }
-        for session in bundle.content.sessions { sourceSessions[session.id] = session }
+        for session in bundle.content.sessions { if let id = found[session.id] { sourceSessions[id] = session } }
         for s in sessions.indices {
             // Workouts that already belong to a day stay with it.
             guard let source = sourceSessions[sessions[s].id], sessions[s].routineID.flatMap(routine) == nil else { continue }
@@ -319,16 +349,16 @@ public extension TrainingData {
         }
         activeProgramID = programID
     }
-    /// The bundle's workouts this library does not have yet, under their id now or the id an earlier build gave them.
+    /// The bundle's workouts this library does not have yet (`HistoryBundle.libraryIDs(in:)`).
     func newSessions(in bundle: HistoryBundle) -> [Session] {
-        let known = Set(sessions.map(\.id))
-        return bundle.content.sessions.filter { !bundle.isImported($0.id, in: known) }
+        let found = bundle.libraryIDs(in: self)
+        return bundle.content.sessions.filter { found[$0.id] == nil }
     }
 
     @discardableResult mutating func importHistory(_ bundle: HistoryBundle) throws -> Int {
         let source = try bundle.content.validated()
-        let known = Set(sessions.map(\.id))
-        let incoming = source.sessions.filter { !bundle.isImported($0.id, in: known) }
+        let known = Set(sessions.map(\.id)), found = bundle.libraryIDs(in: self)
+        let incoming = source.sessions.filter { found[$0.id] == nil }
         guard !incoming.isEmpty else { return 0 }
         var next = self
         let priorVariants = Set(next.variants.map(\.id))
