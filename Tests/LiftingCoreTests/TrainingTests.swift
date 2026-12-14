@@ -1727,7 +1727,7 @@ final class TrainingTests: XCTestCase {
         XCTAssertNoThrow(try target.validated())
     }
 
-    func testHistoryCSVInterleavedWorkoutsKeepTheirOrderAndFirstPlan() throws {
+    func testHistoryCSVInterleavedWorkoutsKeepTheirOrderAndLatestPlan() throws {
         let a = UUID(), b = UUID()
         let rows = [
             "date,workout,session_id,exercise,weight_kg,reps,notes",
@@ -1743,8 +1743,8 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(first.map(\.name), ["Press", "Row"])
         XCTAssertEqual(first[0].sets.map(\.reps), [8, 7])
         XCTAssertEqual(first[1].notes, "")
-        XCTAssertEqual(read.variant(first[0].variantID)?.sets.map(\.reps), [8, 7])
-        XCTAssertEqual(read.variant(first[1].variantID)?.sets.map(\.reps), [10])
+        XCTAssertEqual(read.variant(first[0].variantID)?.sets.map(\.reps), [11])
+        XCTAssertEqual(read.variant(first[1].variantID)?.sets.map(\.reps), [12])
         XCTAssertEqual(read.sessions[1].exercises.map(\.name), ["Row", "Press"])
         XCTAssertEqual(read.sessions[1].exercises.last?.sets.first?.weight, 55.625)
         let conflict = rows + ["2026-10-18T12:00:00Z,Lower,\(a),Press,45,7,First"]
@@ -6416,6 +6416,16 @@ final class TrainingTests: XCTestCase {
         let old = try XCTUnwrap(legacy.content.sessions.first?.exercises.first?.sets.first)
         XCTAssertEqual(old.plan.rpe, 8)
         XCTAssertEqual(old.rpe, 8)
+    }
+
+    func testATrackImportedFromLoggedSetsPlansItsLatestWorkoutInEitherFileOrder() throws {
+        let header = ["date", "workout", "exercise", "weight_kg", "reps"]
+        let earlier = ["2026-10-18T09:30:00Z", "Push", "Bench", "80", "5"], later = ["2026-10-25T09:30:00Z", "Push", "Bench", "85", "3"]
+        for rows in [[earlier, later], [later, earlier]] {
+            let track = try XCTUnwrap(HistoryCSV.decode(CSVCodec.render([header] + rows)).content.variants.first)
+            XCTAssertEqual(track.sets.map(\.fixedWeight), [85])
+            XCTAssertEqual(track.sets.map(\.reps), [3])
+        }
     }
 
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {

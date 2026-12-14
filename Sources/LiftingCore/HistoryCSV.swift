@@ -208,7 +208,7 @@ public enum HistoryCSV {
         // History keeps the snapshot from each workout. A new library or program starts
         // from the latest settings, even when the file was sorted oldest first.
         var latestLifts: [UUID: Date] = [:]
-        var latestTracks: [UUID: (date: Date, mode: ExerciseMode)] = [:]
+        var latestTracks: [UUID: Date] = [:]
         for session in data.sessions {
             for item in session.exercises {
                 if let lift = exerciseIndices[item.exerciseID], session.startedAt > latestLifts[item.exerciseID] ?? .distantPast {
@@ -218,14 +218,12 @@ public enum HistoryCSV {
                     data.exercises[lift].muscle = item.muscle ?? "Other"
                     data.exercises[lift].secondaryMuscles = item.secondaryMuscles
                 }
-                let prior = latestTracks[item.variantID]
-                if let v = variantIndices[item.variantID], session.startedAt > prior?.date ?? .distantPast {
-                    latestTracks[item.variantID] = (session.startedAt, item.mode)
+                if let v = variantIndices[item.variantID], session.startedAt > latestTracks[item.variantID] ?? .distantPast {
+                    latestTracks[item.variantID] = session.startedAt
                     data.variants[v].label = item.label
                     data.variants[v].notes = item.recurringNotes
                     data.variants[v].restSeconds = item.restSeconds
-                    // Keep the first prescription unless the exercise changed type.
-                    if prior?.mode != item.mode { data.variants[v].sets = item.sets.map(\.plan) }
+                    data.variants[v].sets = item.sets.map(\.plan)
                 }
             }
         }
