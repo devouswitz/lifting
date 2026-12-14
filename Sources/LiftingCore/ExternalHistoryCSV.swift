@@ -58,9 +58,30 @@ public struct ExternalCSVOptions: Sendable {
         let name = ExternalHistoryCSV.normalized(column ?? "")
         return name.contains("lb") || name.contains("pound") ? .lb : name.contains("kg") || name.contains("kilogram") ? .kg : nil
     }
-    static func distanceUnit(named column: String?) -> String? {
-        let name = ExternalHistoryCSV.normalized(column ?? "")
-        return name.contains("km") ? "km" : name.contains("mile") ? "mi" : nil
+    /// The distance unit a column's name or a unit cell gives, as m, km or mi: the last of its words that names
+    /// meters, kilometers or miles, in any spelling or abbreviation, as in Distance (mi); nil when none does.
+    static func distanceUnit(named text: String?) -> String? {
+        // A unit written onto the field's name, as in distancekm, counts as a word of its own.
+        let words = Self.words(text ?? "").map { $0.hasPrefix("distance") ? String($0.dropFirst("distance".count)) : $0 }
+        return words.reversed().lazy.compactMap { distanceUnits[$0] }.first
+    }
+    static func meters(per distanceUnit: String) -> Double { distanceUnit == "km" ? 1000 : distanceUnit == "mi" ? 1609.344 : 1 }
+    private static let distanceUnits = [
+        "m": "m", "meter": "m", "meters": "m", "metre": "m", "metres": "m",
+        "km": "km", "kms": "km", "kilometer": "km", "kilometers": "km", "kilometre": "km", "kilometres": "km",
+        "mi": "mi", "mile": "mi", "miles": "mi"
+    ]
+    /// A name's words, lowercased: split at anything but a letter or digit, and where a lowercase letter meets a
+    /// capital, as in DistanceKm.
+    private static func words(_ text: String) -> [String] {
+        var words: [String] = [], word = ""
+        for character in text {
+            let boundary = !(character.isLetter || character.isNumber) || (character.isUppercase && word.last?.isLowercase == true)
+            if boundary, !word.isEmpty { words.append(word.lowercased()); word = "" }
+            if character.isLetter || character.isNumber { word.append(character) }
+        }
+        if !word.isEmpty { words.append(word.lowercased()) }
+        return words
     }
 }
 
@@ -85,7 +106,7 @@ public enum ExternalHistoryCSV {
         .exercise: ["exercise_title", "exercise_name", "exercise", "movement"], .weight: ["weight_kg", "weight_kgs", "weight_kilograms", "weight_lb", "weight_lbs", "weight_pounds", "weight", "load"],
         .mode: ["exercise_type", "exercise_mode", "mode"],
         .weightUnit: ["weight_unit", "weight_units", "unit"], .reps: ["reps", "repetitions", "rep_min", "min_reps"], .repMaximum: ["rep_max", "max_reps", "rep_ceiling"],
-        .seconds: ["duration_seconds", "duration_sec", "duration_secs", "seconds", "time", "time_seconds", "time_sec", "set_duration"], .distance: ["distance_km", "distance_miles", "distance_meters", "distance_m", "distance", "meters"], .distanceUnit: ["distance_unit", "distance_units"],
+        .seconds: ["duration_seconds", "duration_sec", "duration_secs", "seconds", "time", "time_seconds", "time_sec", "set_duration"], .distance: ["distance_km", "distance_miles", "distance_meters", "distance_m", "distance_mi", "distance", "meters"], .distanceUnit: ["distance_unit", "distance_units"],
         .rpe: ["rpe"], .kind: ["set_type", "kind", "type", "set_order"], .setIndex: ["set_index", "set_order", "set_number", "set"],
         .notes: ["exercise_notes", "notes", "comment"], .workoutNotes: ["description", "workout_notes", "session_notes"],
         .endedAt: ["end_time", "ended_at", "end"], .workoutDuration: ["workout_duration", "duration"], .program: ["program", "program_name", "plan"],
@@ -253,9 +274,8 @@ private struct RowReader {
         // Assisted bodyweight sets record the assistance as a negative load.
         let weight = try row.number(.weight, minimum: -10_000_000).map { weightUnit.hasPrefix("lb") || weightUnit == "pounds" ? WeightUnit.lb.kilograms($0) : $0 }
         let seconds = try row.duration(.seconds, unit: options.timeUnit).flatMap(nonZero)
-        let distanceUnit = row.text(.distanceUnit).isEmpty ? options.distanceUnit : row.text(.distanceUnit).lowercased()
-        guard ["m", "meter", "meters", "km", "kilometers", "mi", "mile", "miles"].contains(distanceUnit) else { throw TrainingError.invalid("Unknown distance unit on row \(number).") }
-        let meters = try row.number(.distance).map { $0 * (distanceUnit == "km" || distanceUnit == "kilometers" ? 1000 : ["mi", "mile", "miles"].contains(distanceUnit) ? 1609.344 : 1) }.flatMap(nonZero)
+        guard let distanceUnit = row.text(.distanceUnit).isEmpty ? options.distanceUnit : ExternalCSVOptions.distanceUnit(named: row.text(.distanceUnit)) else { throw TrainingError.invalid("Unknown distance unit on row \(number).") }
+        let meters = try row.number(.distance).map { $0 * ExternalCSVOptions.meters(per: distanceUnit) }.flatMap(nonZero)
         let reps = try row.number(.reps), ceiling = try row.number(.repMaximum)
         // A logged count can hold a part rep; a range's bounds are whole.
         guard [options.repsAreMinimum ? reps : nil, ceiling].compactMap({ $0 }).allSatisfy({ $0.rounded() == $0 }),

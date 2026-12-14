@@ -6615,6 +6615,27 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try set(options).meters, 1)
     }
 
+    func testADistanceColumnsNameGivesMetersKilometersOrMilesByAnySpelling() throws {
+        let bytes = CSVCodec.render([["date", "exercise", "Distance", "distance_meters", "Distance (mi)", "Distance Unit"],
+                                     ["2026-12-01", "Row", "2", "2000", "1", ""], ["2026-12-01", "Run", "3", "3000", "2", "kilometres"]])
+        func meters(_ options: ExternalCSVOptions) throws -> [Double?] { try ExternalHistoryCSV.decode(bytes, options: options).content.sessions[0].exercises.map { $0.sets[0].meters } }
+        var options = ExternalHistoryCSV.detect(try CSVCodec.header(bytes))
+        XCTAssertEqual(options.columns[.distance], "distance_meters")
+        // Kilometers chosen for the column without a unit, then a column in meters picked.
+        options.map(.distance, to: "Distance", appUnit: .kg); options.distanceUnit = "km"
+        options.map(.distance, to: "distance_meters", appUnit: .kg)
+        XCTAssertEqual(options.distanceUnit, "m")
+        XCTAssertEqual(try meters(options), [2000, 3_000_000])
+        options.map(.distance, to: "Distance (mi)", appUnit: .kg)
+        XCTAssertEqual(options.distanceUnit, "mi")
+        XCTAssertEqual(try XCTUnwrap(try meters(options)[0]), 1609.344, accuracy: 0.001)
+        XCTAssertEqual(ExternalHistoryCSV.detect(["Date", "Exercise", "Distance (mi)"]).distanceUnit, "mi")
+        var spelled = ExternalHistoryCSV.detect(["Date", "Exercise", "DistanceKm", "Distance in metres"])
+        XCTAssertEqual(spelled.distanceUnit, "km")
+        spelled.map(.distance, to: "Distance in metres", appUnit: .kg)
+        XCTAssertEqual(spelled.distanceUnit, "m")
+    }
+
     func testANestedJSONSetsOwnTypeComesBeforeItsExercisesUnderAnyName() throws {
         let json = Data("""
         {"workouts":[{"title":"Rings","start_time":"2026-12-01T09:00:00Z","exercises":[
