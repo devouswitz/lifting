@@ -125,6 +125,8 @@ struct WarmupsSheet: View {
                 if basis != nil { Text(unit.rawValue).frame(maxWidth: .infinity) }
                 Text("Reps").frame(maxWidth: .infinity)
             }.font(.caption.weight(.medium)).foregroundStyle(.secondary).accessibilityHidden(true)
+            // Grows only as far as the cells under it do, so Set fits over its 44-point badges.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, plan in
                 SwipeToDelete(action: { rows.removeAll { $0.id == plan.id } }) { row(plan, index: index, unit: unit) }
             }

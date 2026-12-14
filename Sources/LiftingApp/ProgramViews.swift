@@ -147,6 +147,8 @@ struct ProgramEditor: View {
     @Environment(\.palette) var palette
     @Environment(\.dismiss) var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The day numbers' column, which grows with the text so a two-digit day still fits.
+    @ScaledMetric(relativeTo: .subheadline) private var dayNumberWidth = 20.0
     #if os(iOS)
     @State private var editMode = EditMode.inactive
     #endif
@@ -170,7 +172,7 @@ struct ProgramEditor: View {
                         if let day = store.data.routine(id) {
                             NavigationLink { RoutineEditor(routineID: id) } label: {
                                 HStack(spacing: 12) {
-                                    Text("\(index + 1)").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).frame(width: 20)
+                                    Text("\(index + 1)").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).frame(width: dayNumberWidth)
                                     // At accessibility text sizes Next goes under the day, so the day keeps the row's width.
                                     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
                                     layout {
