@@ -93,4 +93,26 @@ final class SetEditingTests: XCTestCase {
         XCTAssertEqual(set?.id, changed)
         XCTAssertEqual(set?.after, false)
     }
+
+    func testALoadReadsWithItsUnitAlikeInRecordsSummariesAndVoiceOver() throws {
+        XCTAssertNil(loadTextWithUnit(nil, mode: .strength, unit: .kg))
+        XCTAssertEqual(loadTextWithUnit(70.625, mode: .strength, unit: .kg), "70.625 kg")
+        XCTAssertEqual(loadTextWithUnit(nil, mode: .bodyweight, unit: .kg), "BW")
+        XCTAssertEqual(loadTextWithUnit(-20, mode: .bodyweight, unit: .kg), "−20 kg")
+        XCTAssertEqual(recordWeightText(nil, mode: .strength, unit: .kg), "0 kg")
+        XCTAssertEqual(recordWeightText(0, mode: .bodyweight, unit: .kg), "BW")
+        XCTAssertEqual(recordWeightText(WeightUnit.lb.kilograms(25), mode: .bodyweight, unit: .lb), "+25 lb")
+
+        var set = LoggedSet(plan: SetPlan(), variant: try XCTUnwrap(TrainingData.starter().variants.first))
+        set.weight = 70.625
+        set.reps = 8
+        set.rpe = 8.5
+        XCTAssertEqual(loggedSetSummary(set, unit: .kg), "70.625 kg · 8 reps · RPE 8.5")
+        XCTAssertEqual(setText(set, mode: .strength, unit: .kg), "70.625 kg × 8 · RPE 8.5")
+        XCTAssertEqual(setText(set, mode: .strength, unit: .kg, unitLabel: false), "70.625 × 8 · RPE 8.5")
+        set.weight = nil
+        XCTAssertEqual(loggedSetSummary(set, unit: .kg), "8 reps · RPE 8.5")
+        XCTAssertEqual(loggedSetSummary(set, mode: .bodyweight, unit: .kg), "BW · 8 reps · RPE 8.5")
+        XCTAssertEqual(setText(set, mode: .bodyweight, unit: .kg), "BW × 8 · RPE 8.5")
+    }
 }

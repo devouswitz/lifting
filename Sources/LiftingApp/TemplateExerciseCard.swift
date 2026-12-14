@@ -157,7 +157,7 @@ struct TemplateExerciseCard: View {
             } else {
                 SetValueCell(title: "Weight", value: load, labeled: labeled) { open(plan.id, .weight) }
                     .longPress("Weight settings", teaches: .weight) { sheet = .load(plan) }
-                    .accessibilityLabel("Set \(badge), weight, \(spokenLoadText(plan.initialWeight(weight), mode: mode, unit: unit) ?? load)")
+                    .accessibilityLabel("Set \(badge), weight, \(loadTextWithUnit(plan.initialWeight(weight), mode: mode, unit: unit) ?? load)")
                 SetValueCell(title: "Reps", value: plan.repTarget.map(displayTarget) ?? "–", labeled: labeled) { sheet = .reps(plan) }
                     .accessibilityLabel("Set \(badge), rep target, \(plan.repTarget ?? "none")")
             }

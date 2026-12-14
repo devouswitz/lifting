@@ -123,7 +123,7 @@ struct LiveSetRow: View {
     @ViewBuilder private func values(_ set: LoggedSet, item: SessionExercise, columns: SetTableColumns, unit: WeightUnit, labeled: Bool) -> some View {
         if columns.weight {
             cell(title: item.mode == .bodyweight ? "+\(unit.rawValue.uppercased())" : unit.rawValue.uppercased(), value: loadText(set.weight, mode: item.mode, unit: unit),
-                 spokenValue: spokenLoadText(set.weight, mode: item.mode, unit: unit), field: .weight, labeled: labeled)
+                 spokenValue: loadTextWithUnit(set.weight, mode: item.mode, unit: unit), field: .weight, labeled: labeled)
                 .frame(minWidth: labeled ? nil : SetTableColumns.minimumWeightWidth)
                 .longPress("Weight settings", teaches: .weight) { present(.load(setID)) }
         }
@@ -422,7 +422,7 @@ func untypedTarget(_ plan: SetPlan) -> String? { plan.repRange != nil || plan.am
 
 func loggedSetSummary(_ set: LoggedSet, mode: ExerciseMode = .strength, unit: WeightUnit) -> String {
     var parts: [String] = []
-    if let load = loadText(set.weight, mode: mode, unit: unit) { parts.append(mode == .bodyweight && load == "BW" ? load : "\(load) \(unit.rawValue)") }
+    if let load = loadTextWithUnit(set.weight, mode: mode, unit: unit) { parts.append(load) }
     if let reps = set.repCount { parts.append("\(repsText(reps)) reps") }
     else if let target = untypedTarget(set.plan) { parts.append(set.plan.amrap && set.plan.reps == nil ? target : "\(target) reps") }
     if let seconds = set.seconds { parts.append(clockText(seconds)) }
