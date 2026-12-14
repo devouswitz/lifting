@@ -18,7 +18,9 @@ struct SettingsView: View {
     @State private var importingCSV = false
     @State private var document = BackupDocument()
     @State private var contentType = UTType.json
-    @State private var importPreview: TrainingData?
+    /// A picked backup waiting to be confirmed, and for a sync replica the library it was merged onto.
+    private struct PendingRestore: Sendable { let library: TrainingData; let base: TrainingData? }
+    @State private var importPreview: PendingRestore?
     @State private var confirmingImport = false
     @State private var confirmingDeviceSync = false
     @State private var exportName = "Setform-backup"
@@ -191,7 +193,7 @@ struct SettingsView: View {
         .alert("Replace all data with this backup?", isPresented: $confirmingImport) {
             Button("Replace All Data", role: .destructive) {
                 if let importPreview {
-                    Task { if await store.importBackup(importPreview) { store.announce("Backup restored") } }
+                    Task { if await store.importBackup(importPreview.library, mergedOnto: importPreview.base) { store.announce("Backup restored") } }
                 }
                 importPreview = nil
             }
@@ -226,6 +228,7 @@ struct SettingsView: View {
     }
     /// Reads and decodes a picked backup off the main thread, then asks before it replaces the library.
     private func readBackup(_ url: URL) {
+        store.commitPendingText()
         let local = store.data
         preparingFile = true
         Task {
@@ -235,7 +238,8 @@ struct SettingsView: View {
                     let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
                     let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                     guard size <= 100_000_000 else { throw TrainingError.invalid("The backup is too large.") }
-                    return try LocalRepository.restoring(Data(contentsOf: url), onto: local)
+                    let bytes = try Data(contentsOf: url)
+                    return PendingRestore(library: try LocalRepository.restoring(bytes, onto: local), base: LocalRepository.isReplica(bytes) ? local : nil)
                 }.value
                 confirmingImport = true
             } catch { store.error = "Import failed. \(error.localizedDescription)" }
@@ -246,7 +250,7 @@ struct SettingsView: View {
     /// device last synced that the backup lacks. The sync state is read even when the library here could not be;
     /// before the first sync there is none, and that sync deletes nothing.
     private var restoreMessage: String {
-        let preview = importPreview ?? TrainingData()
+        let preview = importPreview?.library ?? TrainingData()
         let counts = [counted(preview.sessions.count, "workout"), counted(preview.programs.count, "program"), counted(preview.routines.count, "day"), counted(preview.exercises.count, "exercise")].joined(separator: ", ")
         guard store.syncConfiguration.deviceSync else { return counts }
         let lost = store.syncedWorkoutsMissing(from: preview)

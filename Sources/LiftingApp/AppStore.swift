@@ -683,7 +683,9 @@ final class AppStore: ObservableObject {
         Task { if await notifications.requestPermission() { refreshWorkoutReminders(); restAlerts.schedule(data.restDeadline) } }
     }
     func pauseWorkout(_ paused: Bool) { perform { $0.setWorkoutPaused(paused) } }
-    @discardableResult func importBackup(_ incoming: TrainingData) async -> Bool {
+    /// Replaces the library with a confirmed backup. `base` is the library a sync replica was merged onto when it was
+    /// picked; a change to the library since then is not in the restore, so the restore is refused.
+    @discardableResult func importBackup(_ incoming: TrainingData, mergedOnto base: TrainingData? = nil) async -> Bool {
         guard pendingSave == nil else { return false }
         commitPendingText()
         pendingSave = .restore
@@ -701,7 +703,7 @@ final class AppStore: ObservableObject {
                 let previous = storageBlocked ? nil : try await saver.prepare(before)
                 // A change from the Lock Screen or another device was not
                 // part of the replacement the user confirmed.
-                guard data == before else { throw TrainingError.invalid("Your data changed. Choose the backup again.") }
+                guard data == before, base.map({ $0 == before }) ?? true else { throw TrainingError.invalid("Your data changed. Choose the backup again.") }
                 try saver.restore(replacement, preserving: previous)
             } else {
                 _ = try next.validated()

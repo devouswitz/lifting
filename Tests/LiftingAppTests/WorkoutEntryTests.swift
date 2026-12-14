@@ -190,6 +190,31 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [damaged])
     }
 
+    @MainActor func testARestoredReplicaIsRefusedWhenTheLibraryChangedAfterItWasPicked() async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        var replica = DeviceSyncState()
+        _ = try replica.synchronize(.starter(unit: .kg), with: [])
+        let bytes = try replica.encoded()
+        XCTAssertTrue(LocalRepository.isReplica(bytes))
+        XCTAssertFalse(LocalRepository.isReplica(try LocalRepository.encode(.starter(unit: .kg))))
+        let picked = store.data
+        let preview = try LocalRepository.restoring(bytes, onto: picked)
+        // A change synced from another device lands while the confirmation is open; the merge does not have it.
+        XCTAssertTrue(store.perform { $0.routines[0].notes = "Synced" })
+        let refused = await store.importBackup(preview, mergedOnto: picked)
+        XCTAssertFalse(refused)
+        XCTAssertEqual(store.error, "Import failed. Your data changed. Choose the backup again.")
+        XCTAssertEqual(store.data.routines[0].notes, "Synced")
+        // Picked again, the replica is merged onto the library as it is now.
+        let current = store.data
+        let restored = await store.importBackup(try LocalRepository.restoring(bytes, onto: current), mergedOnto: current)
+        XCTAssertTrue(restored)
+    }
+
     /// The libraries restores kept beside `file`, oldest first.
     private func preImportCopies(of file: URL) throws -> [Data] {
         try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil)

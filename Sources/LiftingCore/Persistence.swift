@@ -87,13 +87,17 @@ public struct LocalRepository {
     public static func csv(_ data: TrainingData) -> Data {
         HistoryCSV.export(data)
     }
+    /// Whether `bytes` hold a sync replica, which `restoring` merges onto the library here, rather than a library backup.
+    public static func isReplica(_ bytes: Data) -> Bool {
+        (try? JSONDecoder().decode(BackupFileKind.self, from: bytes))?.isReplica == true
+    }
     /// The library a file picked in Restore Backup holds. A library backup has `schemaVersion` at its top level and
     /// a sync replica has `deviceID`, so each is read by its own decoder and a refused backup gives its own reason.
     /// A replica holds only the records devices share: the library is the replica's, and this device's settings,
     /// list order and Apple Health links stay as `local` has them.
     public static func restoring(_ bytes: Data, onto local: TrainingData) throws -> TrainingData {
         guard bytes.count <= sizeLimit else { throw TrainingError.invalid("The backup is too large.") }
-        guard (try? JSONDecoder().decode(BackupFileKind.self, from: bytes))?.isReplica == true else { return try decode(bytes) }
+        guard isReplica(bytes) else { return try decode(bytes) }
         let replica = try DeviceSyncState.decode(bytes)
         // A replica carries no running workout, so the restored library has none. A restore ends any recovery.
         var base = local; base.activeSession = nil; base.restDeadline = nil; base.clearSyncRecovery()
