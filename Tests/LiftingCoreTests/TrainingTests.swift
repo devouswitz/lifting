@@ -576,6 +576,61 @@ final class TrainingTests: XCTestCase {
         XCTAssertNoThrow(try b.validated())
     }
 
+    func testAWeighInDoesNotOverwriteAnotherDevicesCorrectionOfAWorkout() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var phoneData = TrainingData.starter(unit: .kg)
+        let workout = try finishSession(&phoneData, day: 0, at: start, minutes: 30)
+        var phone = DeviceSyncState(), ipad = DeviceSyncState()
+        phoneData = try phone.synchronize(phoneData, with: [])
+        var ipadData = try ipad.synchronize(.starter(unit: .kg), with: [DeviceSyncState.decode(phone.encoded())])
+        // The phone corrects the workout's first set. The iPad has not read that when it logs its first weigh-in and
+        // corrects it, publishing each without a pull, as during a workout.
+        let index = try XCTUnwrap(phoneData.sessions.firstIndex { $0.id == workout })
+        let corrected = try XCTUnwrap(phoneData.sessions[index].exercises[0].sets[0].reps) + 3
+        phoneData.sessions[index].exercises[0].sets[0].reps = corrected
+        try phone.capture(phoneData)
+        var weighIn = BodyWeightEntry(date: start - 86_400, kilograms: 80)
+        try ipadData.saveBodyWeight(weighIn); try ipad.capture(ipadData)
+        weighIn.kilograms = 81
+        try ipadData.saveBodyWeight(weighIn); try ipad.capture(ipadData)
+        phoneData = try phone.synchronize(phoneData, with: [DeviceSyncState.decode(ipad.encoded())])
+        ipadData = try ipad.synchronize(ipadData, with: [DeviceSyncState.decode(phone.encoded())])
+        for library in [phoneData, ipadData] {
+            let session = try XCTUnwrap(library.sessions.first { $0.id == workout })
+            XCTAssertEqual(session.exercises[0].sets[0].reps, corrected)
+            XCTAssertEqual(session.bodyWeight, 81)
+        }
+    }
+
+    func testAWeighInCorrectedInARecoveredLibraryDoesNotOverwriteAnotherDevicesCorrection() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var phoneData = TrainingData.starter(unit: .kg)
+        let workout = try finishSession(&phoneData, day: 0, at: start, minutes: 30)
+        var weighIn = BodyWeightEntry(date: start - 86_400, kilograms: 80)
+        try phoneData.saveBodyWeight(weighIn)
+        var phone = DeviceSyncState(), ipad = DeviceSyncState()
+        phoneData = try phone.synchronize(phoneData, with: [])
+        var ipadData = try ipad.synchronize(.starter(unit: .kg), with: [DeviceSyncState.decode(phone.encoded())])
+        // A later edit on the phone puts its clock ahead of the iPad's.
+        phoneData.routines[0].notes = "Phone"
+        try phone.capture(phoneData)
+        let index = try XCTUnwrap(ipadData.sessions.firstIndex { $0.id == workout })
+        let corrected = try XCTUnwrap(ipadData.sessions[index].exercises[0].sets[0].reps) + 3
+        ipadData.sessions[index].exercises[0].sets[0].reps = corrected
+        try ipad.capture(ipadData)
+        // The phone recovers its library and corrects the weigh-in before the pull that reconciles it.
+        phoneData.markForSyncRecovery()
+        weighIn.kilograms = 81
+        try phoneData.saveBodyWeight(weighIn)
+        phoneData = try phone.synchronize(phoneData, with: [DeviceSyncState.decode(ipad.encoded())])
+        ipadData = try ipad.synchronize(ipadData, with: [DeviceSyncState.decode(phone.encoded())])
+        for library in [phoneData, ipadData] {
+            let session = try XCTUnwrap(library.sessions.first { $0.id == workout })
+            XCTAssertEqual(session.exercises[0].sets[0].reps, corrected)
+            XCTAssertEqual(session.bodyWeight, 81)
+        }
+    }
+
     func testJSONConversionEnforcesLimitsOnTheExpandedTable() throws {
         let sparse = (0...CSVCodec.columnLimit).map { ["field\($0)": $0] }
         let wide = try JSONSerialization.data(withJSONObject: sparse)
