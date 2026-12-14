@@ -101,6 +101,7 @@ struct PlanEditor: View {
                 Section("Logged Values") {
                     DurationRow(title: "Time", seconds: loggedSet.seconds)
                     NumberRow("Distance (\(DistanceDisplay.unit.rawValue))", value: loggedSet.meters, factor: DistanceDisplay.unit.meters)
+                    NumberRow("RPE", value: loggedSet.rpe)
                 }
             }
         }.formStyle(.grouped).navigationTitle(palette.title(plan)).inlineTitle()
