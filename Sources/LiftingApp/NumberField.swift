@@ -10,10 +10,12 @@ struct NumberRow: View {
     var integer = false
     /// Takes a minus sign, for an assisted set's negative added weight.
     var signed = false
+    /// Lines the title up with the TileLabel titles around it, for a row that belongs to the tiled row above.
+    var indented = false
     @State private var focused = false
 
-    init(_ title: String, value: Binding<Double?>, placeholder: String = "None", factor: Double = 1, integer: Bool = false, signed: Bool = false) {
-        self.title = title; _value = value; self.placeholder = placeholder; self.factor = factor; self.integer = integer; self.signed = signed
+    init(_ title: String, value: Binding<Double?>, placeholder: String = "None", factor: Double = 1, integer: Bool = false, signed: Bool = false, indented: Bool = false) {
+        self.title = title; _value = value; self.placeholder = placeholder; self.factor = factor; self.integer = integer; self.signed = signed; self.indented = indented
     }
     init(_ title: String, value: Binding<Double>, factor: Double = 1, signed: Bool = false) {
         self.init(title, value: Binding(get: { value.wrappedValue }, set: { if let valueToSave = $0 { value.wrappedValue = valueToSave } }), placeholder: "0", factor: factor, signed: signed)
@@ -24,10 +26,14 @@ struct NumberRow: View {
     var body: some View {
         // As tall as a form's other rows: the field and the row's target keep 44 points by reaching into the row's margins.
         HStack(spacing: 12) {
-            Text(title).frame(maxWidth: .infinity, alignment: .leading)
+            titleLabel.frame(maxWidth: .infinity, alignment: .leading)
             NumberField(title: title, value: $value, placeholder: placeholder, factor: factor, integer: integer, signed: signed, focused: $focused)
                 .frame(minWidth: 88, maxWidth: 140).padding(.vertical, -11)
         }.padding(.vertical, 11).frame(minHeight: 44).contentShape(Rectangle()).onTapGesture { focused = true }.padding(.vertical, -11)
+    }
+    /// Indented, the title is a label with a tile's room and no tile, so the list lays it out as it does a TileLabel.
+    @ViewBuilder private var titleLabel: some View {
+        if indented { Label { Text(title) } icon: { Color.clear.frame(width: TileLabel.side, height: TileLabel.side) } } else { Text(title) }
     }
 }
 

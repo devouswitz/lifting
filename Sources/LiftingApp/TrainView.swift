@@ -80,6 +80,7 @@ struct TrainView: View {
 struct WeekSummary: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         let mode = store.data.settings.trainSummary ?? .days
         if mode != .off {
@@ -95,7 +96,9 @@ struct WeekSummary: View {
             let workouts = trained.reduce(0) { $0 + $1.count }
             let total = volumes.reduce(0, +), top = max(volumes.max() ?? 0, 1)
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline) {
+                // At accessibility text sizes the count goes under the heading, so the heading keeps one line.
+                let header = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+                header {
                     Menu {
                         Picker("This week shows", selection: Binding(get: { mode }, set: { value in withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.settings.trainSummary = value == .days ? nil : value } } })) {
                             ForEach([TrainSummary.days, .volume]) { Text($0.title).tag($0) }
@@ -106,7 +109,7 @@ struct WeekSummary: View {
                             Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         }
                     }.compactMenu().accessibilityLabel("This week, showing \(mode.title)").accessibilityIdentifier("train.summary")
-                    Spacer()
+                    if !typeSize.isAccessibilitySize { Spacer() }
                     let trailing = mode == .volume ? (total > 0 ? "\(grouped(unit.display(total))) \(unit.rawValue)" : "") : (workouts == 0 ? "" : counted(workouts, "workout"))
                     Text(trailing).font(.subheadline).foregroundStyle(.secondary).monospacedDigit().contentTransition(.numericText())
                 }.padding(.horizontal, 4).padding(.top, 8)

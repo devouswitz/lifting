@@ -9,6 +9,8 @@ struct CalendarDay: View {
     var trained = false
     var skipped = false
     var selected = false
+    /// Fades the number of a day with nothing to open, leaving today's ring at full strength.
+    var dimmed = false
     /// Grows with the text, up to what seven days across a phone allow; the digits shrink past that.
     @ScaledMetric(relativeTo: .subheadline) private var size = 34.0
     var body: some View {
@@ -18,6 +20,7 @@ struct CalendarDay: View {
             .font(.subheadline.weight(trained || today ? .semibold : .regular)).monospacedDigit()
             .lineLimit(1).minimumScaleFactor(0.5).padding(2)
             .foregroundStyle(trained ? palette.on(.completed) : .primary)
+            .opacity(dimmed ? 0.5 : 1)
             .frame(width: side, height: side)
             .background(trained ? palette.completed : .clear, in: Circle())
             .overlay(Circle().strokeBorder(skipped ? Color.secondary.opacity(0.6) : .clear, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])))
@@ -188,13 +191,14 @@ private struct MonthPager: View {
             VStack(spacing: 8) {
                 LazyVGrid(columns: columns, spacing: 8) {
                     ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, day in
-                        Text(day).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.bottom, 2)
+                        // Shrinks rather than wraps in its seventh of the width, as the day numbers under it do.
+                        Text(day).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity).padding(.bottom, 2)
                     }
                 }
                 ZStack(alignment: .top) {
                     LazyVGrid(columns: columns, spacing: 8) {
                         ForEach(Array(days.enumerated()), id: \.offset) { _, date in
-                            if let date { dayButton(date, workoutDays: workoutDays, skippedDays: skippedDays) }
+                            if let date { dayCell(date, workoutDays: workoutDays, skippedDays: skippedDays) }
                             else { Color.clear.frame(height: 36).accessibilityHidden(true) }
                         }
                     }
@@ -249,17 +253,24 @@ private struct MonthPager: View {
         }
     }
 
-    private func dayButton(_ date: Date, workoutDays: [Date: Int], skippedDays: Set<Date>) -> some View {
+    /// A day with a workout or a skip is a button that shows it under the calendar. A day with nothing to open is
+    /// drawn faded rather than as a disabled button, which would fade today's ring along with the number.
+    private func dayCell(_ date: Date, workoutDays: [Date: Int], skippedDays: Set<Date>) -> some View {
         let hasWorkout = workoutDays[date] != nil
         let skipped = !hasWorkout && skippedDays.contains(date)
         let selected = selectedDay.map { calendar.isDate($0, inSameDayAs: date) } ?? false
-        // The day's workouts come in under the calendar rather than appearing at once.
-        return Button { withAnimation(.snappy(duration: 0.25)) { selectedDay = selected ? nil : date } } label: {
-            CalendarDay(date: date, trained: hasWorkout, skipped: skipped, selected: selected)
-                .frame(maxWidth: .infinity, minHeight: 36)
-                .contentShape(Rectangle())
+        let opens = hasWorkout || skipped
+        let day = CalendarDay(date: date, trained: hasWorkout, skipped: skipped, selected: selected, dimmed: !opens)
+            .frame(maxWidth: .infinity, minHeight: 36)
+        return Group {
+            if opens {
+                // The day's workouts come in under the calendar rather than appearing at once.
+                Button { withAnimation(.snappy(duration: 0.25)) { selectedDay = selected ? nil : date } } label: { day.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+            } else {
+                day
+            }
         }
-        .buttonStyle(.plain).disabled(!hasWorkout && !skipped)
         .accessibilityLabel("\(date.formatted(.dateTime.weekday(.wide).month(.wide).day().year())), \(skipped ? "skipped" : counted(workoutDays[date] ?? 0, "workout"))")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("history.day.\(calendar.component(.year, from: date))-\(calendar.component(.month, from: date))-\(calendar.component(.day, from: date))")

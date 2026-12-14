@@ -117,7 +117,6 @@ struct CardioProgressView: View {
     @ViewBuilder private func chart(_ buckets: [VolumeBucket], values: [Double], segments: [Segment], rows: [Summary], monthly: Bool, figures shown: Bool) -> some View {
         let figures = figures(buckets, values: values)
         let average = figures.average, selected = figures.selected
-        let span = (buckets.last?.start ?? .now).timeIntervalSince(buckets.first?.start ?? .now)
         if shown {
             VStack(alignment: .leading, spacing: 2) {
                 Text(amount(values[selected])).font(.figure(28)).foregroundStyle(.primary).contentTransition(.numericText())
@@ -143,7 +142,7 @@ struct CardioProgressView: View {
             }
         }
         .chartYAxisLabel(distance ? DistanceDisplay.unit.rawValue : "min", position: .topLeading)
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: monthly && span <= 366 * 86_400 ? .dateTime.month(.abbreviated) : axisDateFormat(span: span)) } }
+        .chartXAxis { periodAxis(buckets.map(\.start), monthly: monthly) }
         // The height is fixed, so past the largest standard text size the axis labels would run into each other.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: 200)

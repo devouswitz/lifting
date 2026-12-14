@@ -28,6 +28,12 @@ func recordWeightText(_ weight: Double?, mode: ExerciseMode, unit: WeightUnit) -
     return "\(weightNumber(unit.display(weight ?? 0))) \(unit.rawValue)"
 }
 
+/// `loadText` as VoiceOver reads it in a set's weight cell, whose column title names the unit on screen: "190 lb",
+/// "+25 lb", "−40 lb", or "BW".
+func spokenLoadText(_ kilograms: Double?, mode: ExerciseMode, unit: WeightUnit) -> String? {
+    loadText(kilograms, mode: mode, unit: unit).map { $0 == "BW" ? $0 : "\($0) \(unit.rawValue)" }
+}
+
 /// An estimate, whole: estimates are not exact.
 /// What a record beat: "up from 185 lb", "up from 190 × 7", or "est. 1RM 234 lb, up from 228".
 func recordBeatenText(_ record: RecordSet, unit: WeightUnit) -> String {

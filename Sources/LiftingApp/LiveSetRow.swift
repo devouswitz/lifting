@@ -124,7 +124,8 @@ struct LiveSetRow: View {
     /// The set's value cells: weight, reps, time, distance, and RPE, as the exercise uses them.
     @ViewBuilder private func values(_ set: LoggedSet, item: SessionExercise, columns: SetTableColumns, unit: WeightUnit, labeled: Bool) -> some View {
         if columns.weight {
-            cell(title: item.mode == .bodyweight ? "+\(unit.rawValue.uppercased())" : unit.rawValue.uppercased(), value: loadText(set.weight, mode: item.mode, unit: unit), field: .weight, labeled: labeled)
+            cell(title: item.mode == .bodyweight ? "+\(unit.rawValue.uppercased())" : unit.rawValue.uppercased(), value: loadText(set.weight, mode: item.mode, unit: unit),
+                 spokenValue: spokenLoadText(set.weight, mode: item.mode, unit: unit), field: .weight, labeled: labeled)
                 .frame(minWidth: labeled ? nil : SetTableColumns.minimumWeightWidth)
                 .longPress("Weight settings", teaches: .weight) { present(.load(setID)) }
         }
@@ -140,7 +141,10 @@ struct LiveSetRow: View {
                 .longPress("Edit rep target", teaches: .reps) { present(.reps(setID)) }
         }
         if columns.time { cell(title: "TIME", value: set.seconds.map(clockText), field: .time, labeled: labeled) }
-        if columns.distance { cell(title: DistanceDisplay.unit.rawValue.uppercased(), value: set.meters.map { number(DistanceDisplay.value($0), decimals: 2) }, field: .distance, labeled: labeled) }
+        if columns.distance {
+            let distance = set.meters.map { number(DistanceDisplay.value($0), decimals: 2) }
+            cell(title: DistanceDisplay.unit.rawValue.uppercased(), value: distance, spokenValue: distance.map { "\($0) \(DistanceDisplay.unit.rawValue)" }, field: .distance, labeled: labeled)
+        }
         // The target RPE shows in grey; only an entered RPE is logged.
         if columns.rpe {
             cell(title: "RPE", value: set.rpe.map { number($0) }, field: .rpe, labeled: labeled, placeholder: set.plan.rpe.map { number($0) })
@@ -181,7 +185,9 @@ struct LiveSetRow: View {
         let last = title.lowercased().split(whereSeparator: { $0 == " " || $0 == "-" }).last
         return last == "set" ? title : "\(title) set"
     }
-    func cell(title: String, value: String?, field: SetField, labeled: Bool = false, placeholder: String? = nil, caption: String? = nil, spokenPlaceholder: String? = nil) -> some View {
+    /// `spokenValue` is read in place of `value` where the column title, not the cell, shows the value's unit.
+    func cell(title: String, value: String?, spokenValue: String? = nil, field: SetField, labeled: Bool = false, placeholder: String? = nil, caption: String? = nil,
+              spokenPlaceholder: String? = nil) -> some View {
         let set = self.set
         // Named as the badge and the checkmark name it: "Working set 1", not its place among the warm-ups.
         let name = set.flatMap { set in item.map { "\(spokenType(set.plan)) \(setLabel($0))" } } ?? "Set \(index + 1)"
@@ -189,7 +195,7 @@ struct LiveSetRow: View {
         let skipped = set?.isSkipped == true
         return SetValueCell(title: title, value: value ?? placeholder ?? "–", labeled: labeled, filled: set?.isPending == true,
                             dimmed: value == nil || (field == .weight && set?.weightIsEdited != true && set?.completedAt == nil), struck: skipped, caption: caption) { open(field) }
-            .accessibilityLabel("\(name), \(field.spokenTitle(mode: item?.mode)), \(value ?? "not set")\(spoken.map { ", \($0)" } ?? "")").accessibilityValue(skipped ? "Skipped" : "")
+            .accessibilityLabel("\(name), \(field.spokenTitle(mode: item?.mode)), \(spokenValue ?? value ?? "not set")\(spoken.map { ", \($0)" } ?? "")").accessibilityValue(skipped ? "Skipped" : "")
             .accessibilityIdentifier("workout.\(exerciseID).\(setID).\(field.rawValue)")
     }
     /// The superset or circuit the exercise is in, when the set can leave it.
@@ -435,6 +441,8 @@ struct SetTableColumns {
     let distance: Bool
     /// With `rpeWhenUsed`, RPE shows only on an exercise with a planned or logged RPE, or with no other column.
     let rpe: Bool
+    /// The set table's width, once measured.
+    var width: CGFloat?
     var hasMeasurements: Bool { weight || reps || time || distance }
     var fieldAfterReps: SetField {
         if reps { return .reps }
@@ -444,7 +452,16 @@ struct SetTableColumns {
         return .rpe
     }
     private var measurementCount: Int { [weight, reps, time, distance].filter { $0 }.count }
-    func wraps(at size: DynamicTypeSize) -> Bool { size >= .xxLarge || measurementCount > 2 }
+    /// The narrowest a row's cells fit side by side: the badge, Previous, each value and the check, 6 points apart.
+    /// A row's 2-point insets are left out: at 375 points they give way, and the cells still sit inside the card.
+    private var sideBySideWidth: CGFloat {
+        let values: [CGFloat?] = [weight ? Self.minimumWeightWidth : nil, reps ? 44 : nil, time ? 44 : nil, distance ? 44 : nil, rpe ? 44 : nil]
+        let cells = [badgeWidth, 44] + values.compactMap { $0 } + [44]
+        return cells.reduce(0, +) + 6 * CGFloat(cells.count - 1)
+    }
+    /// Each set's values go under its badge at large text sizes, with more than two measurements, or in a table too
+    /// narrow for them side by side, such as a narrow iPad window.
+    func wraps(at size: DynamicTypeSize) -> Bool { size >= .xxLarge || measurementCount > 2 || (width ?? .infinity) < sideBySideWidth }
     func gridWidth(at size: DynamicTypeSize) -> Int {
         let fields = measurementCount + (rpe ? 1 : 0)
         if size >= .accessibility3 || fields == 1 { return 1 }
@@ -459,8 +476,10 @@ struct SetTableColumns {
         distance = item.mode == .cardio || sets.contains { $0.meters != nil }
         rpe = !rpeWhenUsed || sets.contains { $0.rpe != nil || $0.plan.rpe != nil } || !(weight || reps || time || distance)
     }
-    /// The workout's columns for an exercise. At accessibility text sizes each value is labeled, so RPE always shows.
-    init(item: SessionExercise, settings: LiftingCore.Settings, typeSize: DynamicTypeSize, roomy: Bool) {
+    /// The workout's columns for an exercise, in a table `width` wide. At accessibility text sizes each value is
+    /// labeled, so RPE always shows.
+    init(item: SessionExercise, settings: LiftingCore.Settings, typeSize: DynamicTypeSize, roomy: Bool, width: CGFloat?) {
         self.init(item: item, rpeWhenUsed: settings.rpeOnlyWhenUsed == true && !typeSize.isAccessibilitySize, roomy: roomy)
+        self.width = width
     }
 }

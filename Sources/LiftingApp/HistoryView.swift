@@ -247,6 +247,7 @@ struct SessionDetail: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
     let sessionID: UUID
     @State private var deleting = false
     @State private var editing = false
@@ -306,7 +307,9 @@ struct SessionDetail: View {
                     if session.skipped == true {
                         Label("Skipped", systemImage: "forward").font(.headline).foregroundStyle(.secondary)
                     } else {
-                        HStack(alignment: .top, spacing: 16) {
+                        // At accessibility text sizes the figures stack, so none breaks across lines in a third of the width.
+                        let metrics = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                        metrics {
                             detailMetric("Sets", value: "\(session.completedSets)", change: earlier.map { delta(Double(session.completedSets - $0.completedSets)) })
                             detailMetric("Duration", value: clockText(session.duration()), change: earlier.map { timeDelta(session.duration() - $0.duration()) })
                             let total = WorkTotal(session, settings: store.data.settings)
