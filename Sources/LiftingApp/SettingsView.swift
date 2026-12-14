@@ -171,11 +171,11 @@ struct SettingsView: View {
             Section {
                 if showsTipLink {
                     Link(destination: URL(string: "https://ko-fi.com/devouswitz")!) {
-                        HStack { TileLabel(title: "Support Setform on Ko-fi", symbol: "heart.fill", color: .pink); Spacer(); Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+                        HStack { TileLabel(title: "Support Setform on Ko-fi", symbol: "heart.fill", color: .pink); Spacer(); webArrow }
                     }.accessibilityIdentifier("settings.kofi")
                 }
                 Link(destination: URL(string: "https://devouswitz.github.io/lifting-log/privacy.html")!) {
-                    HStack { TileLabel(title: "Privacy Policy", symbol: "hand.raised.fill", color: .blue); Spacer(); Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+                    HStack { TileLabel(title: "Privacy Policy", symbol: "hand.raised.fill", color: .blue); Spacer(); webArrow }
                 }.accessibilityIdentifier("settings.privacy")
                 LabeledContent("Version", value: appVersion)
             }
@@ -245,6 +245,11 @@ struct SettingsView: View {
         let lost = (store.syncState?.sessionIDs ?? []).subtracting(preview.sessions.map(\.id)).count
         return counts + "\n\nSync Between Devices is on, so this replaces the data on your other devices too."
             + (lost > 0 ? " \(counted(lost, "workout")) not in this backup will be deleted from them." : "")
+    }
+
+    /// The arrow on a row that opens a web page. Grey from Color.primary: inside a Link, `.tertiary` alone takes the tint.
+    private var webArrow: some View {
+        Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.tertiary)
     }
 
     /// "1.0 (17)": the version and build the bundle was made with.
