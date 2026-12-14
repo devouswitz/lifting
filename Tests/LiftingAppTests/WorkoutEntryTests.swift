@@ -82,7 +82,7 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertTrue(restored)
         XCTAssertFalse(store.storageBlocked)
         XCTAssertNil(store.error)
-        XCTAssertEqual(try Data(contentsOf: file.appendingPathExtension("before-import")), unreadable)
+        XCTAssertEqual(try preImportCopies(of: file), [unreadable])
         store.emptyWorkout()
         XCTAssertTrue(store.workoutPresented)
         let workout = try XCTUnwrap(store.data.activeSession)
@@ -97,7 +97,6 @@ final class WorkoutEntryTests: XCTestCase {
         let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
         defer { store.pendingSync?.cancel() }
         let file = try XCTUnwrap(store.repository?.url)
-        let preserved = file.appendingPathExtension("before-import")
         let replacement = TrainingData.starter(unit: .kg)
         store.start(try XCTUnwrap(store.data.routines.first))
         let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
@@ -114,18 +113,19 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNil(store.pendingSave)
         XCTAssertNotNil(store.error)
         XCTAssertEqual(store.restoreRevision, 0)
-        XCTAssertFalse(files.fileExists(atPath: preserved.path))
+        XCTAssertEqual(try preImportCopies(of: file), [])
         try store.saver?.flush()
         XCTAssertEqual(try store.repository?.load()?.data.activeSession?.exercises[0].sets[0].weight, 55.625)
 
         // A failed pre-import copy must leave the source library where it was.
-        try files.createDirectory(at: preserved, withIntermediateDirectories: false)
+        let library = file.deletingLastPathComponent().path
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: library)
         store.error = nil
         let failed = await store.importBackup(replacement)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: library)
         XCTAssertFalse(failed)
         XCTAssertNotNil(store.error)
         XCTAssertEqual(try store.repository?.load()?.data.activeSession?.exercises[0].sets[0].weight, 55.625)
-        try files.removeItem(at: preserved)
 
         let restored = await store.importBackup(replacement)
         XCTAssertTrue(restored)
@@ -134,8 +134,23 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(store.restoreRevision, 1)
         XCTAssertNil(store.data.activeSession)
         XCTAssertNil(try store.repository?.load()?.data.activeSession)
-        let previous = try LocalRepository.decode(Data(contentsOf: preserved))
+        let previous = try LocalRepository.decode(XCTUnwrap(preImportCopies(of: file).first))
         XCTAssertEqual(previous.activeSession?.exercises[0].sets[0].weight, 55.625)
+
+        // A second restore keeps its own copy, so the library the first one replaced is still there.
+        let second = await store.importBackup(.starter(unit: .lb))
+        XCTAssertTrue(second)
+        let copies = try preImportCopies(of: file).map { try LocalRepository.decode($0) }
+        XCTAssertEqual(copies.count, 2)
+        XCTAssertEqual(copies.first?.activeSession?.exercises[0].sets[0].weight, 55.625)
+        XCTAssertEqual(copies.last?.settings.unit, WeightUnit.kg)
+    }
+
+    /// The libraries restores kept beside `file`, oldest first.
+    private func preImportCopies(of file: URL) throws -> [Data] {
+        try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix(file.lastPathComponent + ".before-import-") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }.map { try Data(contentsOf: $0) }
     }
 
     @MainActor func testCorrectionsDuringFinishReachDiskOnce() async throws {

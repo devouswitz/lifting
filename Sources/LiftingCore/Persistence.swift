@@ -196,12 +196,13 @@ public final class SaveQueue: @unchecked Sendable {
             lastFailure = nil
         }
     }
-    /// A confirmed restore keeps the entire old library apart from rolling
-    /// recovery. Nil means the on-disk file couldn't be decoded at launch.
+    /// A confirmed restore keeps the entire old library apart from rolling recovery, each in a copy of its own, so a
+    /// second restore never writes over the library the first one replaced. Nil means the on-disk file couldn't be
+    /// decoded at launch.
     public func restore(_ replacement: PreparedSave, preserving previous: PreparedSave?) throws {
         try queue.sync {
             let url = repository.url
-            let snapshot = url.appendingPathExtension("before-import")
+            let snapshot = url.appendingPathExtension("before-import-\(Int64(Date().timeIntervalSince1970 * 1000))")
             if let previous {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try previous.bytes.write(to: snapshot, options: .atomic)
