@@ -6699,6 +6699,26 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(bundle.content.liftSessions(exerciseID: item.exerciseID).first?.volume, 400)
     }
 
+    func testANegativeLoadOnAStrengthLiftIsNoTopWeightButAssistanceIs() throws {
+        let header = ["Date", "Workout Name", "Exercise Name", "Set Order", "Weight", "Reps"]
+        var data = try externalImport([header, ["2026-11-01 18:02:11", "Pull", "Lat Pulldown (Cable)", "1", "-10", "8"],
+                                               ["2026-11-01 18:02:11", "Pull", "Band dip", "1", "-20", "8"],
+                                               ["2026-11-08 18:02:11", "Pull", "Lat Pulldown (Cable)", "1", "50", "8"]]).content
+        let pulldown = try XCTUnwrap(data.exercises.first { $0.name == "Lat Pulldown (Cable)" })
+        let dip = try XCTUnwrap(data.exercises.first { $0.name == "Band dip" })
+        XCTAssertEqual(data.points(exerciseID: pulldown.id, metric: .weight).map(\.value), [50])
+        XCTAssertEqual(data.points(exerciseID: dip.id, metric: .weight).map(\.value), [-20])
+        // Every metric is offered exactly when it has points.
+        for id in [pulldown.id, dip.id] {
+            XCTAssertEqual(data.loggedMetrics(exerciseID: id), Set(Metric.allCases.filter { !data.points(exerciseID: id, metric: $0).isEmpty }))
+        }
+        // With only the -10 kg workout left, the pulldown has no top weight to offer.
+        let first = try XCTUnwrap(data.sessions.map(\.startedAt).min())
+        data.sessions.removeAll { $0.startedAt > first }
+        XCTAssertFalse(data.loggedMetrics(exerciseID: pulldown.id).contains(.weight))
+        XCTAssertTrue(data.points(exerciseID: pulldown.id, metric: .weight).isEmpty)
+    }
+
     func testWorkoutIDsFromTwoAppsThatBothCountFromOneAreDifferentWorkouts() throws {
         let header = ["date", "workout_id", "workout", "exercise", "weight", "reps"]
         let push = try externalImport([header, ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5"]])

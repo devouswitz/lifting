@@ -175,7 +175,7 @@ extension ProgressView {
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(lift.name).foregroundStyle(Color.primary)
-                Text(latestSet(lift, history: history, unit: unit)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Text(Self.latestSet(lift, history: history, unit: unit)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(change.map { changeText($0, metric: measure, unit: unit) ?? "same" } ?? "–")
@@ -189,14 +189,14 @@ extension ProgressView {
     }
 
     /// The heaviest set of the lift's latest workout and its date, as entered: "190 × 8 · Dec 3", "BW × 12 · Dec 3".
-    private func latestSet(_ lift: Exercise, history: ProgressHistory, unit: WeightUnit) -> String {
+    static func latestSet(_ lift: Exercise, history: ProgressHistory, unit: WeightUnit) -> String {
         guard let session = history.latestSession(lift.id) else { return "" }
         // Drop and MYO mini-sets are done fatigued; they are the top set only when nothing else has reps.
         let main = session.sets.filter { $0.kind != .drop && $0.kind != .myoMini }
         guard let top = (main.isEmpty ? session.sets : main).max(by: { outlifts(($1.weight ?? 0, $1.reps), ($0.weight ?? 0, $0.reps)) }) else {
             return shortDate(session.date)
         }
-        let set = loadText(top.weight, mode: lift.mode, unit: unit).map { "\($0) × \(repsText(top.reps))" } ?? "\(repsText(top.reps)) \(top.reps == 1 ? "rep" : "reps")"
+        let set = loadText(top.weight, mode: top.mode, unit: unit).map { "\($0) × \(repsText(top.reps))" } ?? "\(repsText(top.reps)) \(top.reps == 1 ? "rep" : "reps")"
         return "\(set) · \(shortDate(session.date))"
     }
 
@@ -1039,7 +1039,7 @@ struct ExerciseProgress: View {
 
     var body: some View {
         let history = ProgressHistory.current(store.data, programID: programID)
-        let plans = history.plans(exerciseID: exerciseID)
+        let plans = history.pickerPlans(exerciseID: exerciseID)
         let plan = history.shownPlan(selectedVariant, exerciseID: exerciseID)
         let logged = resultSessions(history, plan: plan)
         let noted = logged.filter { hasNote($0, plan: plan) }
@@ -1052,7 +1052,7 @@ struct ExerciseProgress: View {
                 } else {
                 let tracks = history.tracks(exerciseID: exerciseID, variantID: plan, metric: metric, range: range)
                 VStack(alignment: .leading, spacing: 16) {
-                    if plans.count > 1 {
+                    if !plans.isEmpty {
                         trackPicker(plans, shown: plan)
                     }
                     HStack {
@@ -1082,7 +1082,7 @@ struct ExerciseProgress: View {
                     if sessions.isEmpty { EmptyState(symbol: notesOnly ? "note.text" : "clock", text: notesOnly ? "No notes in this range." : "No logged sets in this range.", compact: true) }
                     ForEach(sessions) { session in
                         NavigationLink { SessionDetail(sessionID: session.id) } label: {
-                            resultRow(session, history: history, plan: plan, namesPlans: plans.count > 1)
+                            resultRow(session, history: history, plan: plan, namesPlans: !plans.isEmpty)
                         }
                         .buttonStyle(.plain)
                         if session.id != sessions.last?.id { Divider() }
@@ -1137,7 +1137,7 @@ struct ExerciseProgress: View {
     @ViewBuilder private func liftCard(_ lift: Exercise, history: ProgressHistory, plans: [ProgressPlan], plan: UUID?) -> some View {
         let measure = liftMeasure(lift, in: history)
         VStack(alignment: .leading, spacing: 12) {
-            if plans.count > 1 { trackPicker(plans, shown: plan) }
+            if !plans.isEmpty { trackPicker(plans, shown: plan) }
             LiftCard(lift: lift, lifts: [], history: history, unit: unit, programID: programID, liftID: .constant(lift.id),
                      measure: Binding(get: { measure }, set: { setLiftMeasure($0, for: lift.id) }), range: $liftRange,
                      variantID: plan, allTime: allPrograms.series(lift.id, variantID: plan, metric: measure), standalone: true)
@@ -1884,14 +1884,21 @@ private struct ProgressStatistics: View {
 
     func trackLabel(_ id: UUID, fallback: String) -> String { trackLabels[id] ?? fallback }
 
-    /// The plans an exercise was logged with, in track order: what its plan picker offers, whatever is charted.
-    func plans(exerciseID: UUID) -> [ProgressPlan] {
-        descriptors[exerciseID, default: []].map { ProgressPlan(id: $0.id, label: trackLabel($0.id, fallback: $0.label)) }
+    /// What an exercise's plan picker offers, in track order, whatever is charted; empty when there is no picker.
+    func pickerPlans(exerciseID: UUID) -> [ProgressPlan] {
+        pickable(exerciseID).map { ProgressPlan(id: $0.id, label: trackLabel($0.id, fallback: $0.label)) }
     }
 
-    /// The plan an exercise's screen charts: the one picked while it is among the exercise's plans, otherwise nil for all.
+    /// The plan an exercise's screen charts: the one picked while the picker offers it, otherwise nil for all.
     func shownPlan(_ picked: UUID?, exerciseID: UUID) -> UUID? {
-        plans(exerciseID: exerciseID).contains { $0.id == picked } ? picked : nil
+        pickable(exerciseID).contains { $0.id == picked } ? picked : nil
+    }
+
+    /// An exercise's plans when it has more than one. One plan is the whole exercise here, so it gets no picker
+    /// and is never a filter: a filter would also narrow the bests drawn from every program.
+    private func pickable(_ exerciseID: UUID) -> [Descriptor] {
+        let plans = descriptors[exerciseID, default: []]
+        return plans.count > 1 ? plans : []
     }
 
     /// An exercise's tracks with values in a measure: one per plan, or the given plan's alone.
