@@ -276,10 +276,11 @@ public extension TrainingData {
             item.resolvePendingPercentages(fallback: replacement.workingWeight, plates: plates)
             item.restSeconds = old.restSeconds
         }
+        // An exercise split by a swap is not judged for progression in any of its parts, swapped back or not.
+        item.progressionEligible = old.progressionEligible && completed.isEmpty
         if !completed.isEmpty {
             activeSession!.exercises[index].sets = completed
             activeSession!.exercises[index].progressionEligible = false
-            item.progressionEligible = false
             activeSession!.exercises.insert(item, at: index + 1)
         } else { activeSession!.exercises[index] = item }
         // The exercise swapped in arrives open, and as when a card is opened, the others close. The sets already

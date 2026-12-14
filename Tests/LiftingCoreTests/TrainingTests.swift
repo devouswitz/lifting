@@ -11253,6 +11253,24 @@ extension TrainingTests {
         XCTAssertNil(data.restDeadline)
     }
 
+    func testAnExerciseSwappedAwayAndBackIsNotJudgedOnTheSetsAfterTheSwap() throws {
+        let bench = Exercise(name: "Bench press")
+        let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")
+        var plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100, sets: (0..<3).map { _ in SetPlan(reps: 5, repCeiling: nil) })
+        plan.progression.mode = .linear
+        var (data, day) = oneDayLibrary([bench, dumbbell], [plan])
+        try data.start(routineID: day.id)
+        let planned = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: planned.id, setID: planned.sets[0].id)
+        try data.substitute(sessionExerciseID: planned.id, with: dumbbell.id, future: false)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[1].id, with: bench.id, future: false)
+        let back = data.activeSession!.exercises[1]
+        XCTAssertFalse(back.progressionEligible)
+        for set in back.sets { try data.toggleSet(exerciseID: back.id, setID: set.id) }
+        try data.finish()
+        XCTAssertEqual(data.variant(plan.id)?.workingWeight, 100)
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)
