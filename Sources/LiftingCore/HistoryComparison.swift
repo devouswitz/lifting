@@ -98,6 +98,11 @@ public extension Session {
         pauses = kept.isEmpty ? nil : kept
         endedAt = end
     }
+    /// The most `changeDuration` may set: a duration that ends the workout by now. A workout saved to end later
+    /// keeps its own duration as the most, so it can be shortened but not run on.
+    func longestDuration(endingBy now: Date = Date()) -> TimeInterval {
+        duration(at: now) + max(0, now.timeIntervalSince(endedAt ?? startedAt))
+    }
 
     /// Adds a set that was done but not logged: a completed copy of the last completed working set, placed
     /// after it and timed at the end of the workout. A skipped set is never the copy, since it would read as
