@@ -631,6 +631,19 @@ final class TrainingTests: XCTestCase {
         }
     }
 
+    func testABackupWithAnOutOfRangeLastWarmUpIsRefused() throws {
+        var data = TrainingData.starter()
+        // The Warm-ups sheet can change a row's type before applying, so the warm-ups applied last can hold one.
+        var working = SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 5, repCeiling: nil)
+        working.changeType(to: .working)
+        data.settings.lastWarmups = WarmupPreset(name: "Last Warm-ups", sets: [working])
+        XCTAssertEqual(try LocalRepository.decode(LocalRepository.encode(data)).settings.lastWarmups, data.settings.lastWarmups)
+        data.settings.lastWarmups!.sets[0].seconds = 1e30
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        XCTAssertThrowsError(try LocalRepository.decode(encoder.encode(data)))
+    }
+
     func testJSONConversionEnforcesLimitsOnTheExpandedTable() throws {
         let sparse = (0...CSVCodec.columnLimit).map { ["field\($0)": $0] }
         let wide = try JSONSerialization.data(withJSONObject: sparse)
