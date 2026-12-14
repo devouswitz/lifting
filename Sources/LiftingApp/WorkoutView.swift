@@ -56,9 +56,7 @@ struct WorkoutView: View {
                         }
                         if !session.exercises.isEmpty {
                             let lifts = session.exercises.contains { $0.mode != .cardio }
-                            GestureHintRow(hints: GestureHint.workout(lifts: lifts, bar: session.exercises.contains { store.data.plateSet(for: $0.exerciseID) != nil },
-                                                             moves: session.exercises.count > 1),
-                                           lifts: lifts, workout: true)
+                            GestureHintRow(hints: GestureHint.workout(lifts: lifts, moves: session.exercises.count > 1), lifts: lifts, workout: true)
                         }
                         ForEach(session.exercises) { exercise in WorkoutExerciseCard(exerciseID: exercise.id, reordering: reordering, closeSheets: closeCardSheets).id(exercise.id) }
                         Button { adding = true } label: { Label("Add Exercise", systemImage: "plus") }.buttonStyle(FieldButtonStyle()).padding(.top, 4)

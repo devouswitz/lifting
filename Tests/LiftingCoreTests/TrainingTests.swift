@@ -8578,10 +8578,12 @@ extension TrainingTests {
         XCTAssertEqual(data.activeSession!.exercises[0].sets.map { lb.display($0.weight ?? 0).rounded() }, [20, 40, 30])
     }
 
-    func testALiftsOwnBarLoadsItsPlatesAndReworksAnOpenWorkout() throws {
+    func testALiftsBarFromAnEarlierBuildIsKeptAndItsPlatesUseTheSettingsBar() throws {
         var data = TrainingData.starter()
         let lb = WeightUnit.lb
-        let curl = Exercise(name: "EZ-bar curl", muscle: "Biceps", equipment: "Barbell")
+        // A 25 lb EZ bar, as builds 40 to 46 saved it.
+        var curl = Exercise(name: "EZ-bar curl", muscle: "Biceps", equipment: "Barbell")
+        curl.bar = lb.kilograms(25)
         data.exercises.append(curl)
         XCTAssertEqual(lb.display(data.plateSet(for: curl.id)!.bar), 45, accuracy: 0.0001)
         let plan = Variant(exerciseID: curl.id, label: "Day", workingWeight: lb.kilograms(75), rounding: lb.kilograms(2.5),
@@ -8592,17 +8594,10 @@ extension TrainingTests {
         try data.start(routineID: day.id)
         // On the 45 lb bar in Settings, 37.5 lb is under the bar and keeps its weight.
         XCTAssertEqual(lb.display(data.activeSession!.exercises[0].sets[0].weight ?? 0), 37.5, accuracy: 0.0001)
-        // A 25 lb EZ bar: the warm-up still to do becomes 35 lb, the bar and a 5 on each side.
-        var next = data
-        next.setExerciseBar(lb.kilograms(25), exerciseID: curl.id)
-        next.refreshBars(since: data); data = next
-        XCTAssertEqual(lb.display(data.plateSet(for: curl.id)!.bar), 25, accuracy: 0.0001)
-        XCTAssertEqual(lb.display(data.activeSession!.exercises[0].sets[0].weight ?? 0), 35, accuracy: 0.0001)
         XCTAssertNoThrow(try data.validated())
-        // Clearing it goes back to the bar in Settings.
-        data.setExerciseBar(nil, exerciseID: curl.id)
-        XCTAssertNil(data.exercise(curl.id)?.bar)
-        XCTAssertEqual(lb.display(data.plateSet(for: curl.id)!.bar), 45, accuracy: 0.0001)
+        // The lift's bar is saved and read back as it was.
+        let reopened = try LocalRepository.decode(LocalRepository.encode(data))
+        XCTAssertEqual(lb.display(reopened.exercise(curl.id)?.bar ?? 0), 25, accuracy: 0.0001)
     }
 
     func testBarbellPercentagesRoundToThePlatesAndOtherLiftsDoNot() throws {
@@ -10259,7 +10254,7 @@ extension TrainingTests {
         XCTAssertEqual(shown(lb), [80, 165, 190, 215])
         // A 55 lb bar: each set is still its percentage of the training max.
         let before = data
-        data.setExerciseBar(lb.kilograms(55), exerciseID: squat.id)
+        data.settings.barWeight = lb.kilograms(55)
         data.refreshBars(since: before)
         XCTAssertEqual(Array(shown(lb).dropFirst()), [165, 190, 215])
         // A percentage changed on the keypad is of the training max too: 80% of 255 is 202.5, 200 on the plates.
@@ -10269,7 +10264,7 @@ extension TrainingTests {
         XCTAssertEqual(shown(lb)[2], 200)
         // Switching to kilograms works them out with kilogram rounding and plates, warm-up from the new first set.
         data.activeSession = nil
-        data.setExerciseBar(nil, exerciseID: squat.id)
+        data.settings.barWeight = lb.defaultBar
         try data.start(routineID: day.id)
         data.setAppUnit(.kg)
         XCTAssertEqual(shown(kg), [37.5, 75, 85, 97.5])

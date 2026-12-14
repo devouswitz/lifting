@@ -234,7 +234,6 @@ extension AppStore {
         case .rpe: value = set.rpe
         case .rest: value = set.plan.restSeconds.map(Double.init)
         }
-        let liftID = item.exerciseID, barLift = field == .weight && data.plateSet(for: liftID) != nil
         let confirms = field == .reps && data.settings.completesSetOnReps
         let linked = confirms && data.activeSession?.linkTitle(for: exerciseID) != nil
         let hasNext = linked || adjacentSetID(id, in: item, offset: 1, field: field) != nil
@@ -250,12 +249,6 @@ extension AppStore {
                 // circuit, Next still follows the workout to the partner's field.
                 if linked { prompt.next = next }
                 return prompt
-            } : nil,
-            bar: barLift ? BarChoice(unit: unit, own: { [weak self] in self?.data.exercise(liftID)?.bar },
-                                     settingsBar: data.settings.bar(in: unit),
-                                     plates: { [weak self] in self?.liftPlateLine($0, liftID: liftID) }) { [weak self] kilograms in
-                self?.perform { $0.setExerciseBar(kilograms, exerciseID: liftID) }
-                return self?.data.activeSession?.exercises.first { $0.id == exerciseID }?.sets.first { $0.id == id }?.weight.map(unit.display)
             } : nil,
             // Grey on the keypad: the target RPE, the count a range or AMRAP set will be logged with, or the rest the
             // row shows while the set has none of its own.
@@ -323,31 +316,6 @@ extension AppStore {
     }
 }
 
-/// The plates on each side for a weight on the keypad, in the display unit: "45 + 10 + 5 per side", "Bar only", or
-/// what the plates make when they cannot make it, "25 per side makes 95 lb, not 97.5". Nothing under the bar.
-extension AppStore {
-    /// The plates line for a lift's weight on its bar, naming the bar when it is the lift's own.
-    func liftPlateLine(_ value: Double, liftID: UUID) -> String? {
-        guard let plates = data.plateSet(for: liftID), let line = plateLine(value, plates: plates) else { return nil }
-        guard let own = data.exercise(liftID)?.bar else { return line }
-        return "\(line), \(weightNumber(plates.unit.display(own))) \(plates.unit.rawValue) bar"
-    }
-}
-
-func plateLine(_ value: Double, plates: PlateSet) -> String? {
-    guard let loading = plates.loading(plates.unit.kilograms(value)) else { return nil }
-    // Keep heavy loads and their rounding visible in the same two lines as a single plate.
-    let groups = Dictionary(grouping: loading.plates, by: { $0 }).sorted { $0.key > $1.key }
-    let sizes = groups.map { size, copies in
-        let label = number(size, decimals: 3)
-        return copies.count == 1 ? label : "\(copies.count) × \(label)"
-    }
-    let side = sizes.isEmpty ? "Bar only" : sizes.joined(separator: " + ") + " per side"
-    if loading.exact { return side }
-    let made = weightNumber(value - loading.short), target = weightNumber(value)
-    return made == target ? side : "\(side) makes \(made) \(plates.unit.rawValue), not \(target)"
-}
-
 /// A value in a set row. Workouts and saved days share each field's keypad.
 enum SetField: String {
     case weight, reps, time, distance, rpe, rest, percent
@@ -367,7 +335,7 @@ enum SetField: String {
 
     /// `unit` is the app's (Settings), read through `TrainingData.unit(for:)`.
     func edit(value: Double?, context: String, unit: WeightUnit, mode: ExerciseMode, previous: (() -> NumericEdit?)?, next: (() -> NumericEdit?)?,
-              confirm: (() -> NumericEdit?)? = nil, bar: BarChoice? = nil, base: Double? = nil,
+              confirm: (() -> NumericEdit?)? = nil, base: Double? = nil,
               save: @escaping (Double?) -> Bool) -> NumericEdit {
         let title: String, step: Double, maximum: Double
         var format = NumericEdit.Format.number
@@ -384,7 +352,7 @@ enum SetField: String {
         case .percent: title = "Percent of Working Set"; step = 5; maximum = 1000
         }
         // A percentage set always has a percentage, so its keypad cannot be confirmed empty.
-        return NumericEdit(title: title, context: context, bar: bar, value: value, base: base, canClearSuggestion: self == .reps,
+        return NumericEdit(title: title, context: context, value: value, base: base, canClearSuggestion: self == .reps,
                            requiresValue: self == .percent, step: step, maximum: maximum, decimals: self == .reps ? 2 : nil, format: format,
                            presets: self == .rest ? restPresets : [], previous: previous, next: next, confirm: confirm, onSave: save)
     }

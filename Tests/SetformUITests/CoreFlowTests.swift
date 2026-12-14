@@ -533,7 +533,6 @@ final class CoreFlowTests: XCTestCase {
         let number = expect("number.value")
         let one = app.buttons["1"].firstMatch
         let original = one.frame.midY
-        // First digit drops below the bar, then the plate breakdown returns.
         one.tap()
         XCTAssertEqual(number.value as? String, "1")
         XCTAssertEqual(one.frame.midY, original, accuracy: 1)
@@ -546,9 +545,6 @@ final class CoreFlowTests: XCTestCase {
         app.buttons["Clear"].firstMatch.tap()
         XCTAssertEqual(one.frame.midY, original, accuracy: 1)
         for key in ["4", "9", "5", "Decimal point", "5"] { app.buttons[key].firstMatch.tap() }
-        let plates = expect("number.plates")
-        expectLabel(plates, holds: "5 × 45 per side")
-        expectLabel(plates, holds: "makes 495 lb")
         XCTAssertEqual(one.frame.midY, original, accuracy: 1)
         app.buttons["Clear"].firstMatch.tap()
         one.tap()
@@ -1717,79 +1713,20 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertTrue(heading.staticTexts["RPE"].waitForExistence(timeout: 5), "Expected Bench press's RPE column back")
     }
 
-    func testChangingBarRefreshesTheUntouchedWeightButKeepsTypedDigits() {
+    func testSwitchingToKilogramsOpensAndSavesTheWeightInKilograms() {
         launch()
         selectTab("Settings")
         app.segmentedControls.buttons["kg"].firstMatch.tap()
         selectTab("Train")
         startWorkout(collapsed: false)
         setCell("weight").tap()
-        let display = expect("number.value"), plates = expect("number.plates")
+        let display = expect("number.value")
         expectValue(display, "42.5")
-        plates.press(forDuration: 1.2)
-        app.buttons["7 kg"].tap()
-        expectValue(display, "42")
         app.buttons["5"].firstMatch.tap()
-        expectLabel(plates, holds: "7 kg bar")
-        plates.press(forDuration: 1.2)
-        app.buttons["Settings Bar, 20 kg"].tap()
         expectValue(display, "5")
         app.buttons["Done"].firstMatch.tap()
         expectGone("number.value")
         expectLabel(setCell("weight"), holds: "Weight, 5")
-    }
-
-    func testHoldingThePlatesChoosesALiftsBar() {
-        launch()
-        startWorkout(collapsed: false)
-        // Bench press's first set on the weight keypad: plates per side on the 45 lb bar in Settings.
-        tap(".weight")
-        let plates = expect("number.plates")
-        expectLabel(plates, holds: "per side")
-        expectLabel(plates, holds: " bar", false)
-        // Holding the plates picks the lift's own bar, which the line then names.
-        plates.press(forDuration: 1.2)
-        app.buttons["35 lb"].tap()
-        expectLabel(plates, holds: "35 lb bar")
-        plates.press(forDuration: 1.2)
-        app.buttons["Settings Bar, 45 lb"].tap()
-        expectLabel(plates, holds: " bar", false)
-    }
-
-    func testTypingALiftsBarKeepsTheWeightBeingTyped() {
-        launch()
-        startWorkout(collapsed: false)
-        tap(".weight")
-        let display = expect("number.value"), plates = expect("number.plates")
-        for key in ["1", "5", "5"] { app.buttons[key].firstMatch.tap() }
-        expectValue(display, "155")
-        // A tap on the plates line opens the bar choice the hold opens; Other… types any bar on a keypad of its own.
-        plates.tap()
-        app.buttons["Other…"].tap()
-        let bar = app.staticTexts.matching(NSPredicate(format: "identifier == 'number.value' AND label == 'Bar (lb)'")).firstMatch
-        XCTAssertTrue(bar.waitForExistence(timeout: 5), "Expected the bar's keypad")
-        expectValue(bar, "45")
-        for key in ["3", "3"] { frontKey(key).tap() }
-        expectValue(bar, "33")
-        frontKey("number.done").tap()
-        XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
-        // The lift's own bar is the typed one, and the weight typed before it is still there.
-        expectLabel(plates, holds: "33 lb bar")
-        expectValue(display, "155")
-        app.buttons["number.done"].firstMatch.tap()
-        expectGone("number.value")
-        expectLabel(setCell("weight"), holds: "Weight, 155")
-        // The hold still opens the same choice, which now starts from the typed bar.
-        setCell("weight").tap()
-        expect("number.plates").press(forDuration: 1.2)
-        app.buttons["Other…"].tap()
-        expectValue(bar, "33")
-    }
-
-    /// The key on the keypad in front, when a keypad opened from another has the same keys.
-    private func frontKey(_ identifier: String) -> XCUIElement {
-        let keys = app.buttons.matching(identifier: identifier).allElementsBoundByIndex.filter(\.isHittable)
-        return keys.last ?? app.buttons[identifier].firstMatch
     }
 
     func testPlateCalculatorTypesTheBarInSettings() {

@@ -55,8 +55,9 @@ public struct Exercise: Identifiable, Codable, Equatable, Sendable {
     public var unit: WeightUnit?
     /// How the lifter sets the exercise up, on every day it is done: seat height, pin hole, grip. Nil is none.
     public var setup: String?
-    /// The bar a barbell or Smith machine lift is loaded on, in kilograms: an EZ bar, a trap bar, a Smith machine's
-    /// own. Nil is the bar in Settings.
+    /// A bar of its own, in kilograms, chosen on the weight keypad in builds 40 to 46. Plates and percentage rounding
+    /// now use the bar in Settings (`TrainingData.plateSet(for:)`). Kept so those builds' saves and synced records
+    /// decode and save unchanged.
     public var bar: Double?
     /// The lift's goal on Progress. Nil is none.
     public var goal: LiftGoal?

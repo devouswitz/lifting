@@ -6,7 +6,7 @@ import LiftingCore
 /// again. A swipe is taught once by motion instead, at the edges of the row (`SwipeToDelete.lesson`). With Reduce
 /// Motion or VoiceOver on, where that motion is not shown or not seen, a swipe has a line like the holds.
 enum GestureHint: String, CaseIterable {
-    case swipe, sets, reps, weight, badge, move, quick, rest, note, setup, columns, bar
+    case swipe, sets, reps, weight, badge, move, quick, rest, note, setup, columns
     /// Progress: a lift's goal on Exercises, the goal weight on Body, and on Muscles a target and the swipe on a muscle.
     case goal, bodyGoal, target, muscleSwipe
     /// History's calendar, which changes month only by a swipe.
@@ -25,7 +25,6 @@ enum GestureHint: String, CaseIterable {
         case .note: return "Hold a note to pin it to this day."
         case .setup: return lifts ? "Hold the working weight or the space beside Rest to write an exercise's setup." : "Hold the space beside Rest to write an exercise's setup."
         case .columns: return "Hold the column names to show RPE only where a set has one."
-        case .bar: return "Tap or hold the plates line on a weight's keypad to choose or type the lift's bar."
         case .goal: return "Hold the latest value, the chart or a lift in the list to set a goal."
         case .bodyGoal: return "Hold the latest weight or the chart to set a goal weight."
         case .target: return "Hold an area or a muscle for its lifts and its weekly target; an area's hold also adds muscles to it."
@@ -37,16 +36,16 @@ enum GestureHint: String, CaseIterable {
     var isSwipe: Bool { self == .swipe || self == .sets || self == .muscleSwipe }
     var symbol: String { isSwipe || self == .month ? "hand.draw" : "hand.tap" }
     /// The gestures a workout has, in the order they are taught. Cardio has no weights, reps, or quick-add buttons,
-    /// only a lift loaded on a bar (`bar`) has the plates line, and an exercise moves only when there is another.
-    static func workout(lifts: Bool, bar: Bool, moves: Bool) -> [GestureHint] {
-        (lifts ? [.swipe, .sets, .reps, .weight, .badge, .move, .quick, .rest, .note, .setup, .columns, .bar]
-               : [.swipe, .sets, .badge, .move, .rest, .note, .setup, .columns]).filter { (bar || $0 != .bar) && (moves || $0 != .move) }
+    /// and an exercise moves only when there is another.
+    static func workout(lifts: Bool, moves: Bool) -> [GestureHint] {
+        (lifts ? [.swipe, .sets, .reps, .weight, .badge, .move, .quick, .rest, .note, .setup, .columns]
+               : [.swipe, .sets, .badge, .move, .rest, .note, .setup, .columns]).filter { moves || $0 != .move }
     }
     /// A day sets rep targets with a tap, so it has no hold on reps, and a swipe on its sets only deletes. Its note
-    /// field is the pinned note itself, so there is nothing to pin. Its RPE column always shows, as that is where RPE
-    /// is planned, and its keypads have no plates line.
+    /// field is the pinned note itself, so there is nothing to pin, and its RPE column always shows, as that is where
+    /// RPE is planned.
     static func day(lifts: Bool, moves: Bool) -> [GestureHint] {
-        workout(lifts: lifts, bar: false, moves: moves).filter { $0 != .reps && $0 != .sets && $0 != .note && $0 != .columns }
+        workout(lifts: lifts, moves: moves).filter { $0 != .reps && $0 != .sets && $0 != .note && $0 != .columns }
     }
 }
 
