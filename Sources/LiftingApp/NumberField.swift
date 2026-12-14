@@ -14,11 +14,18 @@ struct NumberRow: View {
     var indented = false
     @State private var focused = false
 
-    init(_ title: String, value: Binding<Double?>, placeholder: String = "None", factor: Double = 1, integer: Bool = false, signed: Bool = false, indented: Bool = false) {
-        self.title = title; _value = value; self.placeholder = placeholder; self.factor = factor; self.integer = integer; self.signed = signed; self.indented = indented
+    /// `range` holds the value inside it as it is typed, as a stepper would, so a row that saves each digit never
+    /// saves a value out of range.
+    init(_ title: String, value: Binding<Double?>, placeholder: String = "None", factor: Double = 1, integer: Bool = false, signed: Bool = false, indented: Bool = false,
+         range: ClosedRange<Double>? = nil) {
+        self.title = title; self.placeholder = placeholder; self.factor = factor; self.integer = integer; self.signed = signed; self.indented = indented
+        _value = range.map { range in
+            Binding(get: { value.wrappedValue }, set: { value.wrappedValue = $0.map { min(max($0, range.lowerBound), range.upperBound) } })
+        } ?? value
     }
-    init(_ title: String, value: Binding<Double>, factor: Double = 1, signed: Bool = false) {
-        self.init(title, value: Binding(get: { value.wrappedValue }, set: { if let valueToSave = $0 { value.wrappedValue = valueToSave } }), placeholder: "0", factor: factor, signed: signed)
+    init(_ title: String, value: Binding<Double>, factor: Double = 1, signed: Bool = false, range: ClosedRange<Double>? = nil) {
+        self.init(title, value: Binding(get: { value.wrappedValue }, set: { if let valueToSave = $0 { value.wrappedValue = valueToSave } }), placeholder: "0", factor: factor, signed: signed,
+                  range: range)
     }
     init(_ title: String, value: Binding<Int>) {
         self.init(title, value: Binding(get: { Double(value.wrappedValue) }, set: { if let valueToSave = $0 { value.wrappedValue = Int(valueToSave) } }), placeholder: "0", integer: true)

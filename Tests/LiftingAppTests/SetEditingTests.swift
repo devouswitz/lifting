@@ -1,0 +1,118 @@
+import SwiftUI
+import XCTest
+import LiftingCore
+@testable import LiftingApp
+
+/// The rules behind a set's keypads, rows and text, checked without drawing the screens.
+final class SetEditingTests: XCTestCase {
+    func testAPercentageCannotBeConfirmedEmpty() throws {
+        // The workout, the day, the Warm-ups sheet and a warm-up's details all build this keypad.
+        let keypad = SetField.percent.edit(value: 50, context: "Squat", unit: .lb, mode: .strength, previous: nil, next: nil) { _ in true }
+        XCTAssertTrue(keypad.requiresValue)
+
+        // Weight Settings on the Percent rule.
+        let plan = SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 5, repCeiling: nil)
+        var entry = KeypadValue.number(NumericEntry(value: plan.percent, maximum: 1000, integer: false))
+        XCTAssertEqual(LoadRuleEditor.applying(entry, to: plan, unit: .lb), plan)
+        entry.press(.clear(includingSuggestion: false))
+        XCTAssertNil(LoadRuleEditor.applying(entry, to: plan, unit: .lb))
+        entry.press(.digit("6"))
+        entry.press(.digit("5"))
+        XCTAssertEqual(LoadRuleEditor.applying(entry, to: plan, unit: .lb)?.percent, 65)
+
+        // An empty Working entry still saves: the set follows the sets before it.
+        var working = plan
+        working.load = .working
+        working.weightOverride = 50
+        var weight = KeypadValue.number(NumericEntry(value: 110, maximum: 100000, integer: false))
+        weight.press(.clear(includingSuggestion: false))
+        XCTAssertNil(try XCTUnwrap(LoadRuleEditor.applying(weight, to: working, unit: .lb)).weightOverride)
+    }
+
+    @MainActor func testTypingAnRPEPastTenSavesTenWithoutAnError() throws {
+        let store = AppStore(arguments: ["--showcase"])
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        let setID = try XCTUnwrap(item.sets.first?.id)
+        func logged() -> Double? { store.data.activeSession?.exercises.first { $0.id == item.id }?.sets.first { $0.id == setID }?.rpe }
+        // A set's details save each digit of a logged RPE as it is typed: 1, then 11.
+        let row = NumberRow("Logged RPE", value: Binding(get: logged, set: { rpe in store.editSet(item.id, setID) { $0.rpe = rpe } }), range: rpeScale)
+        row.value = 1
+        row.value = 11
+        XCTAssertNil(store.error)
+        XCTAssertEqual(logged(), 10)
+        row.value = nil
+        XCTAssertNil(logged())
+
+        // A percentage beside its stepper stops at the stepper's bounds.
+        var percent = 70.0
+        let drop = NumberRow("Reduce each drop (%)", value: Binding(get: { percent }, set: { percent = $0 }), range: 0...95)
+        drop.value = 120
+        XCTAssertEqual(percent, 95)
+    }
+
+    func testWeightAndRepsStayOnOneLineAt320PointsWide() throws {
+        var data = TrainingData.starter(unit: .lb)
+        try data.start(routineID: data.routines[0].id)
+        var item = try XCTUnwrap(data.activeSession?.exercises.first)
+        var settings = data.settings
+        settings.rpeOnlyWhenUsed = true
+        // The set table is the screen less 64 points of padding: 256 points at 320 wide, 311 at 375.
+        func columns(_ width: CGFloat) -> SetTableColumns { SetTableColumns(item: item, settings: settings, typeSize: .large, roomy: false, width: width) }
+        XCTAssertTrue(columns(256).weight && columns(256).reps && !columns(256).rpe)
+        XCTAssertFalse(columns(256).wraps(at: .large))
+        XCTAssertTrue(columns(250).wraps(at: .large))
+        // With RPE as well, the row wraps at 320 and stays on one line at 375.
+        item.sets[0].plan.rpe = 8
+        XCTAssertTrue(columns(256).wraps(at: .large))
+        XCTAssertFalse(columns(311).wraps(at: .large))
+    }
+
+    func testADraggedSetLandsOnlyAmongItsOwnGroup() throws {
+        // A day's exercise card: two warm-ups, a set just changed from warm-up to work, and a work set, in one table.
+        let first = UUID(), second = UUID(), changed = UUID(), work = UUID()
+        let resting = Dictionary(uniqueKeysWithValues: [first, second, changed, work].enumerated().map { index, id in
+            (id, CGRect(x: 0, y: CGFloat(index) * 52, width: 300, height: 44))
+        })
+        let warmups: Set<UUID> = [first, second]
+        let rows = RowFrames()
+        let reordering = Reordering(space: "sets", lifted: .constant(nil), rows: rows, canLand: { warmups.contains($0) == warmups.contains($1) }) { _, _, _ in }
+        func drag(_ id: UUID, by offset: CGFloat) throws -> (id: UUID, after: Bool)? {
+            let frame = try XCTUnwrap(resting[id])
+            // A lifted row's frame follows the finger.
+            rows.frames = resting
+            rows.frames[id] = frame.offsetBy(dx: 0, dy: offset)
+            return reordering.target(for: LiftedRow(id: id, offset: offset, location: CGPoint(x: frame.midX, y: frame.midY + offset)))
+        }
+        // The first warm-up held over the changed set goes after the last warm-up.
+        let warmup = try drag(first, by: 104)
+        XCTAssertEqual(warmup?.id, second)
+        XCTAssertEqual(warmup?.after, true)
+        // The work set held between the warm-ups goes before the changed set, now the first work set.
+        let set = try drag(work, by: -130)
+        XCTAssertEqual(set?.id, changed)
+        XCTAssertEqual(set?.after, false)
+    }
+
+    func testALoadReadsWithItsUnitAlikeInRecordsSummariesAndVoiceOver() throws {
+        XCTAssertNil(loadTextWithUnit(nil, mode: .strength, unit: .kg))
+        XCTAssertEqual(loadTextWithUnit(70.625, mode: .strength, unit: .kg), "70.625 kg")
+        XCTAssertEqual(loadTextWithUnit(nil, mode: .bodyweight, unit: .kg), "BW")
+        XCTAssertEqual(loadTextWithUnit(-20, mode: .bodyweight, unit: .kg), "−20 kg")
+        XCTAssertEqual(recordWeightText(nil, mode: .strength, unit: .kg), "0 kg")
+        XCTAssertEqual(recordWeightText(0, mode: .bodyweight, unit: .kg), "BW")
+        XCTAssertEqual(recordWeightText(WeightUnit.lb.kilograms(25), mode: .bodyweight, unit: .lb), "+25 lb")
+
+        var set = LoggedSet(plan: SetPlan(), variant: try XCTUnwrap(TrainingData.starter().variants.first))
+        set.weight = 70.625
+        set.reps = 8
+        set.rpe = 8.5
+        XCTAssertEqual(loggedSetSummary(set, unit: .kg), "70.625 kg · 8 reps · RPE 8.5")
+        XCTAssertEqual(setText(set, mode: .strength, unit: .kg), "70.625 kg × 8 · RPE 8.5")
+        XCTAssertEqual(setText(set, mode: .strength, unit: .kg, unitLabel: false), "70.625 × 8 · RPE 8.5")
+        set.weight = nil
+        XCTAssertEqual(loggedSetSummary(set, unit: .kg), "8 reps · RPE 8.5")
+        XCTAssertEqual(loggedSetSummary(set, mode: .bodyweight, unit: .kg), "BW · 8 reps · RPE 8.5")
+        XCTAssertEqual(setText(set, mode: .bodyweight, unit: .kg), "BW × 8 · RPE 8.5")
+    }
+}

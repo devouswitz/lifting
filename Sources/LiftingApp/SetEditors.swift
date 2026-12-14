@@ -101,7 +101,7 @@ struct PlanEditor: View {
                 Section("Logged Values") {
                     DurationRow(title: "Time", seconds: loggedSet.seconds)
                     NumberRow("Distance (\(DistanceDisplay.unit.rawValue))", value: loggedSet.meters, factor: DistanceDisplay.unit.meters)
-                    NumberRow("RPE", value: loggedSet.rpe)
+                    NumberRow("RPE", value: loggedSet.rpe, range: rpeScale)
                 }
             }
         }.formStyle(.grouped).navigationTitle(palette.title(plan)).inlineTitle()
@@ -296,6 +296,9 @@ struct TechniqueEditor: View {
     }
 }
 
+/// The RPE a workout accepts. A logged RPE row saves each digit as it is typed, so it is held to this.
+let rpeScale: ClosedRange<Double> = 0...10
+
 struct PercentControl: View {
     let title: String
     @Binding var value: Double
@@ -303,7 +306,7 @@ struct PercentControl: View {
     var body: some View {
         HStack {
             // A typed percentage stops at the same bounds as the stepper.
-            NumberRow(title, value: Binding(get: { value }, set: { value = min(max($0, range.lowerBound), range.upperBound) }))
+            NumberRow(title, value: $value, range: range)
             Stepper(title, value: $value, in: range, step: 5).labelsHidden().fixedSize()
         }
     }

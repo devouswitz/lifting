@@ -24,8 +24,7 @@ struct TemplateExerciseCard: View {
     var substitute: (() -> Void)? = nil
     @State private var sheet: Sheet?
     @State private var liftedSet: LiftedRow?
-    @State private var warmupRows = RowFrames()
-    @State private var workRows = RowFrames()
+    @State private var setRows = RowFrames()
     private var unit: WeightUnit { store.data.unit(for: variant.exerciseID) }
     private var exercise: Exercise? { store.data.exercise(variant.exerciseID) }
     private var mode: ExerciseMode { exercise?.mode ?? .strength }
@@ -90,7 +89,7 @@ struct TemplateExerciseCard: View {
                         SetGroupLabel(title: "Working sets", color: .secondary).padding(.top, 6)
                     }
                     SwipeToDelete(action: { variant.sets.removeAll { $0.id == plan.id } }) { row(plan, index: index, weight: weights[index], badgeWidth: badgeWidth) }
-                        .reorderRow(plan.id, setReordering(plan))
+                        .reorderRow(plan.id, setReordering)
                 }
             }.reorderingStack("sets.\(slotID)")
             ExerciseActions(addTitle: "Add Set", quickAdds: mode != .cardio, adder: adder, customize: { sheet = .technique($0) })
@@ -144,7 +143,7 @@ struct TemplateExerciseCard: View {
                     withAnimation(.snappy) { var edited = variant; edited.convertSet(plan.id, to: technique, defaults: store.data.techniqueDefaults(for: variant.exerciseID)); variant = edited }
                 }, details: { sheet = .details(plan) }, duplicate: { withAnimation(.snappy) { duplicate(plan) } }, delete: { withAnimation(.snappy) { variant.sets.removeAll { $0.id == plan.id } } },
                     group: groupTitle.flatMap { title in plan.canLeaveGroup ? (title, plan.isOutOfGroup, { withAnimation(.snappy) { _ = update(plan.id) { $0.setOutOfGroup(!plan.isOutOfGroup) } } }) : nil },
-                    reorder: (plan.id, setReordering(plan), canMoveUp || canMoveDown)) {
+                    reorder: (plan.id, setReordering, canMoveUp || canMoveDown)) {
                     SetBadge(text: badge, plan: plan, out: groupTitle != nil && plan.isOutOfGroup)
                 }.accessibilityLabel("\(palette.title(plan)), set \(badge), change set type")
                 .modifier(ReorderActions(canMoveUp: canMoveUp, canMoveDown: canMoveDown) { moveSet(plan.id, by: $0) })
@@ -158,7 +157,7 @@ struct TemplateExerciseCard: View {
             } else {
                 SetValueCell(title: "Weight", value: load, labeled: labeled) { open(plan.id, .weight) }
                     .longPress("Weight settings", teaches: .weight) { sheet = .load(plan) }
-                    .accessibilityLabel("Set \(badge), weight, \(spokenLoadText(plan.initialWeight(weight), mode: mode, unit: unit) ?? load)")
+                    .accessibilityLabel("Set \(badge), weight, \(loadTextWithUnit(plan.initialWeight(weight), mode: mode, unit: unit) ?? load)")
                 SetValueCell(title: "Reps", value: plan.repTarget.map(displayTarget) ?? "–", labeled: labeled) { sheet = .reps(plan) }
                     .accessibilityLabel("Set \(badge), rep target, \(plan.repTarget ?? "none")")
             }
@@ -240,10 +239,12 @@ struct TemplateExerciseCard: View {
     private func moveSet(_ id: UUID, by offset: Int) {
         var edited = variant; edited.moveSet(id, by: offset); variant = edited
     }
-    /// Dragging a set's number moves it among its group, warm-ups or work, as in a workout: each group's rows are
-    /// the only places it can land.
-    private func setReordering(_ plan: SetPlan) -> Reordering {
-        Reordering(space: "sets.\(slotID)", lifted: $liftedSet, rows: plan.kind == .warmup ? warmupRows : workRows) { source, target, after in
+    /// Dragging a set's number moves it among its group, warm-ups or work, as in a workout: the rows of the held
+    /// set's group are the only places it can land. One table holds every set's frame, so a set whose type changes
+    /// leaves no frame behind in the group it left.
+    private var setReordering: Reordering {
+        let warmups = Set(variant.sets.filter { $0.kind == .warmup }.map(\.id))
+        return Reordering(space: "sets.\(slotID)", lifted: $liftedSet, rows: setRows, canLand: { warmups.contains($0) == warmups.contains($1) }) { source, target, after in
             var edited = variant; edited.moveSet(source, relativeTo: target, after: after); variant = edited
         }
     }

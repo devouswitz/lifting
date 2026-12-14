@@ -19,18 +19,13 @@ func repsDelta(_ value: Double) -> String {
     return change.rounded() == change ? delta(change) : "\(change > 0 ? "+" : "−")\(repsText(abs(change)))"
 }
 
-/// A set's weight with its unit: "190 lb", "BW", "+25 lb".
+/// A set's weight with its unit: "190 lb", "BW", "+25 lb". A weighted set with no weight reads "0 lb".
 func recordWeightText(_ weight: Double?, mode: ExerciseMode, unit: WeightUnit) -> String {
-    if mode == .bodyweight {
-        let load = loadText(weight, mode: .bodyweight, unit: unit) ?? "BW"
-        return load == "BW" ? load : "\(load) \(unit.rawValue)"
-    }
-    return "\(weightNumber(unit.display(weight ?? 0))) \(unit.rawValue)"
+    loadTextWithUnit(weight ?? 0, mode: mode, unit: unit) ?? ""
 }
 
-/// `loadText` as VoiceOver reads it in a set's weight cell, whose column title names the unit on screen: "190 lb",
-/// "+25 lb", "−40 lb", or "BW".
-func spokenLoadText(_ kilograms: Double?, mode: ExerciseMode, unit: WeightUnit) -> String? {
+/// `loadText` with its unit: "190 lb", "+25 lb", "−40 lb", or "BW", which takes none.
+func loadTextWithUnit(_ kilograms: Double?, mode: ExerciseMode, unit: WeightUnit) -> String? {
     loadText(kilograms, mode: mode, unit: unit).map { $0 == "BW" ? $0 : "\($0) \(unit.rawValue)" }
 }
 
@@ -50,7 +45,7 @@ func estimateText(_ kilograms: Double, unit: WeightUnit) -> String { "\(number(u
 /// entered. A set still to do shows the range it aims for ("195 lb × 6–8"). `unitLabel` false leaves the unit
 /// out where a column header already names it ("195 × 8").
 func setText(_ set: LoggedSet, mode: ExerciseMode, unit: WeightUnit, rpe: Bool = true, unitLabel: Bool = true) -> String {
-    let load = loadText(set.weight, mode: mode, unit: unit).map { !unitLabel || (mode == .bodyweight && $0 == "BW") ? $0 : "\($0) \(unit.rawValue)" }
+    let load = unitLabel ? loadTextWithUnit(set.weight, mode: mode, unit: unit) : loadText(set.weight, mode: mode, unit: unit)
     // A count, else for a set still to do the range it aims for; a set done without a count shows a dash.
     let count = set.repCount.map(repsText) ?? (set.completedAt == nil ? untypedTarget(set.plan) : set.plan.repTarget.map { _ in "–" })
     var parts: [String] = []

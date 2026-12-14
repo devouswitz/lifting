@@ -123,7 +123,7 @@ struct LiveSetRow: View {
     @ViewBuilder private func values(_ set: LoggedSet, item: SessionExercise, columns: SetTableColumns, unit: WeightUnit, labeled: Bool) -> some View {
         if columns.weight {
             cell(title: item.mode == .bodyweight ? "+\(unit.rawValue.uppercased())" : unit.rawValue.uppercased(), value: loadText(set.weight, mode: item.mode, unit: unit),
-                 spokenValue: spokenLoadText(set.weight, mode: item.mode, unit: unit), field: .weight, labeled: labeled)
+                 spokenValue: loadTextWithUnit(set.weight, mode: item.mode, unit: unit), field: .weight, labeled: labeled)
                 .frame(minWidth: labeled ? nil : SetTableColumns.minimumWeightWidth)
                 .longPress("Weight settings", teaches: .weight) { present(.load(setID)) }
         }
@@ -390,7 +390,7 @@ func untypedTarget(_ plan: SetPlan) -> String? { plan.repRange != nil || plan.am
 
 func loggedSetSummary(_ set: LoggedSet, mode: ExerciseMode = .strength, unit: WeightUnit) -> String {
     var parts: [String] = []
-    if let load = loadText(set.weight, mode: mode, unit: unit) { parts.append(mode == .bodyweight && load == "BW" ? load : "\(load) \(unit.rawValue)") }
+    if let load = loadTextWithUnit(set.weight, mode: mode, unit: unit) { parts.append(load) }
     if let reps = set.repCount { parts.append("\(repsText(reps)) reps") }
     else if let target = untypedTarget(set.plan) { parts.append(set.plan.amrap && set.plan.reps == nil ? target : "\(target) reps") }
     if let seconds = set.seconds { parts.append(clockText(seconds)) }
@@ -403,6 +403,9 @@ struct SetTableColumns {
     /// Keep fractional weights such as 155.625 readable without shifting
     /// the other targets when the lifter types or checks a set.
     static let minimumWeightWidth: CGFloat = 60
+    /// How far a row's cells may run past the set table, into the card's padding, and stay side by side, so weight
+    /// and reps keep to one line at 320 points wide.
+    static let overhang: CGFloat = 4
     let badgeWidth: CGFloat
     let weight: Bool
     let reps: Bool
@@ -430,7 +433,7 @@ struct SetTableColumns {
     }
     /// Each set's values go under its badge at large text sizes, with more than two measurements, or in a table too
     /// narrow for them side by side, such as a narrow iPad window.
-    func wraps(at size: DynamicTypeSize) -> Bool { size >= .xxLarge || measurementCount > 2 || (width ?? .infinity) < sideBySideWidth }
+    func wraps(at size: DynamicTypeSize) -> Bool { size >= .xxLarge || measurementCount > 2 || (width ?? .infinity) + Self.overhang < sideBySideWidth }
     func gridWidth(at size: DynamicTypeSize) -> Int {
         let fields = measurementCount + (rpe ? 1 : 0)
         if size >= .accessibility3 || fields == 1 { return 1 }

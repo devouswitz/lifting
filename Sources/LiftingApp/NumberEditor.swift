@@ -319,21 +319,28 @@ struct LoadRuleEditor: View {
     @State private var original: SetPlan?
     @State private var entry: KeypadValue = .integer(nil)
     @State private var drafts: [LoadRule: KeypadValue] = [:]
-    private var edited: SetPlan {
-        // A rule change alone must not round a converted weight through the display.
-        guard entry.changed else { return plan }
+    private var edited: SetPlan? { Self.applying(entry, to: plan, unit: unit) }
+    /// `plan` with the keypad's entry applied to its rule. Nil while it cannot be saved: an invalid entry or plan,
+    /// or the Percent rule with no percentage, which a percentage set always has, as on its Percent keypad.
+    static func applying(_ entry: KeypadValue, to plan: SetPlan, unit: WeightUnit) -> SetPlan? {
+        guard entry.isValid else { return nil }
         var value = plan
-        switch plan.load {
-        case .working: value.weightOverride = entry.value.map(unit.kilograms)
-        case .percent: value.percent = entry.value ?? 0
-        case .fixed: value.fixedWeight = unit.kilograms(entry.value ?? 0)
-        case .none: break
+        // A rule change alone must not round a converted weight through the display.
+        if entry.changed {
+            switch plan.load {
+            case .working: value.weightOverride = entry.value.map(unit.kilograms)
+            case .percent:
+                guard let percent = entry.value else { return nil }
+                value.percent = percent
+            case .fixed: value.fixedWeight = unit.kilograms(entry.value ?? 0)
+            case .none: break
+            }
         }
-        return value
+        return value.isValid ? value : nil
     }
     var body: some View {
         // Changed means a key was pressed or the rule switched; reopening never rewrites a load through display rounding.
-        DraftEditor(valid: entry.isValid && edited.isValid, changed: entry.changed || original.map { $0.load != plan.load } == true, save: { save(edited) }) {
+        DraftEditor(valid: edited != nil, changed: entry.changed || original.map { $0.load != plan.load } == true, save: { edited.map(save) ?? false }) {
             let step: Double = plan.load == .percent || unit == .lb ? 5 : 2.5
             let base = plan.load == .working ? suggestedWeight.map { unit.display($0) } : nil
             KeypadScroll {
