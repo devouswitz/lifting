@@ -6963,6 +6963,20 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(session.endedAt, start.addingTimeInterval(3600))
     }
 
+    func testEveryImportGivesATrackTheWeightOfItsFirstWeightedWorkingSetAndABodyweightTrackNone() throws {
+        let header = ["Date", "Workout", "Exercise", "Exercise Type", "Set Type", "Weight", "Reps"]
+        let rows = [["Bench", "", "normal", "", "5"], ["Bench", "", "drop", "80", "8"], ["Bench", "", "normal", "100", "5"], ["Dip", "bodyweight", "normal", "10", "8"]]
+        func weights(_ data: TrainingData) -> [String: Double] {
+            Dictionary(uniqueKeysWithValues: data.variants.map { track in (data.exercises.first { $0.id == track.exerciseID }?.name ?? "", track.workingWeight) })
+        }
+        let bundle = try externalImport([header] + rows.map { ["2026-11-01", "Push"] + $0 })
+        XCTAssertEqual(weights(bundle.content), ["Bench": 100, "Dip": 0])
+        XCTAssertEqual(weights(try HistoryCSV.decode(HistoryCSV.export(bundle.content)).content), ["Bench": 100, "Dip": 0])
+        var library = TrainingData()
+        try library.importHistory(bundle); try library.createProgramFromHistory(bundle, name: "Plan")
+        XCTAssertEqual(weights(library), ["Bench": 100, "Dip": 0])
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")

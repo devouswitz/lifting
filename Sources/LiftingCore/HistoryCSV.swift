@@ -266,6 +266,7 @@ public enum HistoryCSV {
                     data.variants[v].notes = item.recurringNotes
                     data.variants[v].restSeconds = item.restSeconds
                     data.variants[v].sets = item.sets.map(\.plan)
+                    data.variants[v].workingWeight = item.importedWorkingWeight
                 }
             }
         }
@@ -281,10 +282,15 @@ public enum HistoryCSV {
 }
 
 extension SessionExercise {
-    /// The working weight an imported workout gives its track: its first working, failure or MYO activation set's
-    /// weight, not a back-off or drop after it, else its first weighted set that is not a warm-up.
-    var loggedWorkingWeight: Double? {
-        sets.first { [.working, .failure, .myoActivation].contains($0.plan.kind) }?.weight ?? sets.first { $0.plan.kind != .warmup && $0.weight != nil }?.weight
+    /// The working weight an imported workout gives its track: its first weighted working, failure or MYO
+    /// activation set's weight, not a back-off or drop after it, else its first weighted set that is not a warm-up,
+    /// and never below zero. A bodyweight lift's logged weight is added or assisted load, kept on each set, so its
+    /// track has none.
+    var importedWorkingWeight: Double {
+        guard mode != .bodyweight else { return 0 }
+        let weighted = sets.filter { $0.weight != nil }
+        let weight = weighted.first { [.working, .failure, .myoActivation].contains($0.plan.kind) }?.weight ?? weighted.first { $0.plan.kind != .warmup }?.weight
+        return max(0, weight ?? 0)
     }
 }
 
@@ -294,7 +300,7 @@ private extension Variant {
     /// library's custom type for each of the file's.
     mutating func takeImportedSets(_ item: SessionExercise, plates: PlateSet?, setTypes: [UUID: UUID]) {
         let first = item.sets.first { $0.plan.kind != .warmup && $0.weight != nil }?.weight
-        workingWeight = item.mode == .bodyweight ? 0 : max(0, item.loggedWorkingWeight ?? 0)
+        workingWeight = item.importedWorkingWeight
         sets = item.sets.map { logged in
             var plan = logged.plan
             plan.id = UUID(); plan.customTypeID = plan.customTypeID.flatMap { setTypes[$0] }

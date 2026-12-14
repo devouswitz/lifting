@@ -544,8 +544,7 @@ private struct HistoryAssembly {
         for session in data.sessions.sorted(by: { $0.startedAt > $1.startedAt }) {
             for latest in session.exercises {
                 guard let v = unplanned.removeValue(forKey: latest.variantID) else { continue }
-                // An assisted lift's negative load stays on its sets; a working weight is never below zero.
-                data.variants[v].sets = latest.sets.map(\.plan); data.variants[v].workingWeight = max(0, latest.loggedWorkingWeight ?? 0)
+                data.variants[v].sets = latest.sets.map(\.plan); data.variants[v].workingWeight = latest.importedWorkingWeight
             }
             if unplanned.isEmpty { break }
         }
