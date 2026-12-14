@@ -149,6 +149,18 @@ public extension TrainingData {
         guard let r = routines.firstIndex(where: { $0.id == routineID }) else { return }
         routines[r].slots = routines[r].slots.movingLinked(slotID, by: offset) { $0.group }
     }
+    /// Takes an exercise out of a day.
+    mutating func removeSlot(_ slotID: UUID, from routineID: UUID) {
+        guard let r = routines.firstIndex(where: { $0.id == routineID }) else { return }
+        routines[r].slots.removeAll { $0.id == slotID }
+    }
+    /// Puts an exercise taken out of a day back in its place, or last in a day that is shorter now. Refused once the
+    /// day is deleted or has the exercise again.
+    mutating func restoreSlot(_ slot: RoutineSlot, at index: Int, in routineID: UUID) throws {
+        guard let r = routines.firstIndex(where: { $0.id == routineID }) else { throw TrainingError.invalid("The day has been deleted since, so this can't be undone.") }
+        guard !routines[r].slots.contains(where: { $0.id == slot.id }) else { throw TrainingError.invalid("The exercise is back in the day already.") }
+        routines[r].slots.insert(slot, at: min(index, routines[r].slots.count))
+    }
 
     mutating func addExercises(_ exerciseIDs: [UUID], to routineID: UUID) throws {
         guard let index = routines.firstIndex(where: { $0.id == routineID }),

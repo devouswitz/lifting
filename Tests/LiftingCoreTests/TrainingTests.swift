@@ -4757,6 +4757,27 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.activeSession!.exercises.prefix(3).map(\.id), [items[1].id, items[2].id, items[0].id])
     }
 
+    func testAnExerciseTakenOutOfADayComesBackInItsPlaceOnlyOnce() throws {
+        var data = TrainingData.starter()
+        let day = try XCTUnwrap(data.routines.first { $0.slots.count > 2 })
+        let first = day.slots[0], second = day.slots[1], last = day.slots[day.slots.count - 1]
+        data.removeSlot(second.id, from: day.id)
+        try data.restoreSlot(second, at: 1, in: day.id)
+        XCTAssertEqual(data.routine(day.id)?.slots, day.slots)
+        // An exercise in the day again is not added twice.
+        XCTAssertThrowsError(try data.restoreSlot(second, at: 1, in: day.id))
+        XCTAssertEqual(data.routine(day.id)?.slots, day.slots)
+        // In a day that is shorter now, the last exercise still goes last.
+        data.removeSlot(last.id, from: day.id)
+        data.removeSlot(first.id, from: day.id)
+        try data.restoreSlot(last, at: day.slots.count - 1, in: day.id)
+        XCTAssertEqual(data.routine(day.id)?.slots.last, last)
+        // A deleted day brings nothing back.
+        data.removeDay(day.id)
+        XCTAssertThrowsError(try data.restoreSlot(first, at: 0, in: day.id))
+        XCTAssertNil(data.routine(day.id))
+    }
+
     func testMoveUpAndDownStepPastAnExerciseBetweenASupersetsMembers() throws {
         var data = TrainingData.starter()
         let day = data.routines[0].id

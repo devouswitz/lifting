@@ -137,4 +137,29 @@ final class SetEditingTests: XCTestCase {
         XCTAssertTrue(plan.isValid)
         XCTAssertNil(plan.repCeiling)
     }
+
+    @MainActor func testRemovingAnExerciseFromADayOffersUndoOnlyForWhatWasRemoved() throws {
+        let store = AppStore(arguments: ["--showcase"])
+        let day = try XCTUnwrap(store.data.routines.first { $0.slots.count > 1 })
+        let slot = day.slots[1]
+        // A removal the store refuses leaves the day as it was and offers nothing to undo.
+        store.storageBlocked = true
+        store.removeSlot(slot.id, from: day.id)
+        XCTAssertEqual(store.data.routine(day.id)?.slots, day.slots)
+        XCTAssertNil(store.undoStep)
+        store.storageBlocked = false
+        store.error = nil
+        // Undo puts the exercise back in its place.
+        store.removeSlot(slot.id, from: day.id)
+        XCTAssertEqual(store.data.routine(day.id)?.slots.count, day.slots.count - 1)
+        store.undo()
+        XCTAssertEqual(store.data.routine(day.id)?.slots, day.slots)
+        XCTAssertNil(store.error)
+        // Once the day is deleted, Undo brings nothing back and says why.
+        store.removeSlot(slot.id, from: day.id)
+        store.perform { $0.removeDay(day.id) }
+        store.undo()
+        XCTAssertNil(store.data.routine(day.id))
+        XCTAssertNotNil(store.error)
+    }
 }

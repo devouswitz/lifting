@@ -618,6 +618,16 @@ final class AppStore: ObservableObject {
     @discardableResult func add(_ exercises: [Exercise], to routineID: UUID) -> Bool {
         perform { try $0.addExercises(exercises.map(\.id), to: routineID) }
     }
+    /// Takes an exercise out of a day at once. The notice offers Undo, which puts it back in its place.
+    func removeSlot(_ slotID: UUID, from routineID: UUID) {
+        guard let day = data.routine(routineID), let index = day.slots.firstIndex(where: { $0.id == slotID }) else { return }
+        let slot = day.slots[index]
+        let name = data.variant(slot.variantID).flatMap { data.exercise($0.exerciseID)?.name } ?? "exercise"
+        guard perform({ $0.removeSlot(slotID, from: routineID) }) else { return }
+        announce("Removed \(name)", symbol: "trash.fill", role: .failure) { [weak self] in
+            self?.perform { try $0.restoreSlot(slot, at: index, in: routineID) } ?? false
+        }
+    }
     /// Answers tapped notifications. Runs as the app launches, so a Rest complete alert or reminder tapped while the
     /// app was closed still opens the workout.
     func prepareNotificationDelegate() {
