@@ -264,16 +264,23 @@ final class AppStore: ObservableObject {
 
     /// Offers one change to take back, in place of any offered before. `workout` is true for a change to the
     /// running workout, whose pill shows on the workout screen; the rest show on the app's other screens. `run`
-    /// returns false when the change could not be taken back, having shown why.
+    /// returns false when the change could not be taken back, having shown why; one that ran and changed nothing
+    /// is reported by `undo`.
     func offerUndo(_ text: String, workout: Bool, run: @escaping () -> Bool) {
         undoStep = UndoStep(text: text, workout: workout, run: run)
         AccessibilityNotification.Announcement("\(text). Undo available.").post()
     }
-    /// Takes back the offered change.
+    /// Takes back the offered change. A step that left the library as it was, as when what it would put back has
+    /// changed since, says so instead of "Undone".
     func undo() {
         guard let step = undoStep else { return }
         undoStep = nil
+        let before = data
         guard withAnimation(.snappy, { step.run() }) else { return }
+        guard data != before else {
+            if error == nil { error = "This has changed since, so it can't be undone." }
+            return
+        }
         Haptic.light.play()
         AccessibilityNotification.Announcement("Undone").post()
     }

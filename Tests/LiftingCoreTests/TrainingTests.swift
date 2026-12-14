@@ -11909,10 +11909,6 @@ extension TrainingTests {
         try data.substitute(sessionExerciseID: item.id, with: other.id, future: false)
         XCTAssertThrowsError(try data.undoPin(variantID: variantID, before: before, pinned: pinned, today: "Seat 4", exerciseID: item.id))
         XCTAssertEqual(data.variant(variantID)?.notes, pinned)
-        // A pin of last time's note whose pinned note was edited since has nothing left to take back.
-        data.setPinnedNote("Pause at the bottom", variantID: variantID)
-        XCTAssertThrowsError(try data.undoPin(variantID: variantID, before: before, pinned: pinned, today: nil, exerciseID: item.id))
-        XCTAssertEqual(data.variant(variantID)?.notes, "Pause at the bottom")
     }
 
     func testLoggingASetOnASkippedDayInHistoryMakesItAWorkout() throws {
@@ -12088,6 +12084,22 @@ extension TrainingTests {
         // The pause ended the first set's rest, so unchecking the second does not bring it back.
         try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: start.addingTimeInterval(90))
         XCTAssertNil(data.restDeadline)
+    }
+
+    func testUndoOfASetChangeRefusesOnceASwapTookTheSetsStillToDo() throws {
+        let bench = Exercise(name: "Bench press"), dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")
+        var (data, day) = oneDayLibrary([bench, dumbbell], [Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        let before = data.activeSession!
+        data.removeSessionSet(exerciseID: item.id, setID: item.sets[1].id)
+        let after = data.activeSession!
+        // The swap leaves the bench card the set done and gives the set still to do to the dumbbells.
+        try data.substitute(sessionExerciseID: item.id, with: dumbbell.id, future: false)
+        let swapped = data.activeSession!
+        XCTAssertThrowsError(try data.undoSessionChange(from: before, to: after, restBefore: data.restDeadline, restAfter: data.restDeadline))
+        XCTAssertEqual(data.activeSession, swapped)
     }
 
     func testAnExerciseSwappedAwayAndBackIsNotJudgedOnTheSetsAfterTheSwap() throws {

@@ -215,7 +215,7 @@ public extension TrainingData {
     /// back: it throws, and nothing changes.
     mutating func undoSessionChange(from before: Session, to after: Session, restBefore: Date?, restAfter: Date?) throws {
         let altered = after.exercises.filter { item in before.exercises.first { $0.id == item.id } != item }
-        guard altered.allSatisfy({ item in activeSession?.exercises.contains { $0.id == item.id } == true }) else {
+        guard let session = activeSession, !altered.contains(where: { session.swappedSince(after, card: $0.id) }) else {
             throw TrainingError.invalid("The exercise has been swapped or removed since, so this can't be undone.")
         }
         let timerAsLeft = restDeadline == restAfter && activeSession?.pausedSince(after) == false
@@ -455,14 +455,12 @@ public extension TrainingData {
 
     /// Takes back a pin. The plan's pinned note goes back from `pinned`, what the pin made it, to `before`; one
     /// edited since, such as in the day editor, keeps that edit. `today`, the note a pin took from today's field,
-    /// goes back into it, above anything written there since. Throws, changing nothing, when there is nothing to
-    /// take back, or today's note has no field to go back to because the exercise was swapped or removed since.
+    /// goes back into it, above anything written there since. Throws, changing nothing, when today's note has no
+    /// field to go back to because the exercise was swapped or removed since.
     mutating func undoPin(variantID: UUID, before: String, pinned: String, today: String?, exerciseID: UUID) throws {
         let e = activeSession?.exercises.firstIndex { $0.id == exerciseID }
         if today != nil, e == nil { throw TrainingError.invalid("The exercise has been swapped or removed since, so this can't be undone.") }
-        let unpins = variant(variantID)?.notes == pinned
-        guard unpins || today != nil else { throw TrainingError.invalid("The pinned note has been changed since, so this can't be undone.") }
-        if unpins { setPinnedNote(before, variantID: variantID) }
+        if variant(variantID)?.notes == pinned { setPinnedNote(before, variantID: variantID) }
         if let today, let e { activeSession!.exercises[e].notes = Self.adding(activeSession!.exercises[e].notes, to: today) }
     }
 
@@ -632,6 +630,14 @@ public struct PreviousSets {
 extension Session {
     /// Whether the workout was paused or resumed since it stood as `earlier`. A pause ends any rest.
     func pausedSince(_ earlier: Session) -> Bool { pausedAt != earlier.pausedAt || pauses != earlier.pauses }
+
+    /// Whether the card with `id` was swapped or taken out since the workout stood as `earlier`: it is gone, or a
+    /// swap took the sets it had still to do to a new card below it, leaving it the sets done (`swapParts`).
+    func swappedSince(_ earlier: Session, card id: UUID) -> Bool {
+        guard let index = exercises.firstIndex(where: { $0.id == id }) else { return true }
+        let known = Set(earlier.exercises.map(\.id))
+        return exercises.indices.dropFirst(index + 1).contains { !known.contains(exercises[$0].id) && swapParts(above: $0).contains(index) }
+    }
 
     /// The cards right above an exercise that hold the sets done before it was swapped in: settled, in the same
     /// place in the day, for the same planned exercise. They open and close with it.

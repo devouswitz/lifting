@@ -888,6 +888,22 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(saved.sessions[0].exercises[0].sets[0].seconds, 120)
     }
 
+    @MainActor func testAnUndoThatPutsNothingBackSaysSoInsteadOfUndone() throws {
+        let store = AppStore(arguments: ["--showcase"])
+        var data = TrainingData.starter(unit: .lb)
+        try data.start(routineID: data.routines[0].id)
+        data.restDeadline = Date().addingTimeInterval(120)
+        store.data = data
+        store.skipRest()
+        XCTAssertNotNil(store.undoStep)
+        // A pause ends any rest, so the skipped one cannot come back.
+        store.pauseWorkout(true)
+        let paused = store.data
+        store.undo()
+        XCTAssertEqual(store.data, paused)
+        XCTAssertEqual(store.error, "This has changed since, so it can't be undone.")
+    }
+
     @MainActor func testDraggingPastZeroEndsRestNowAndRepeatedMinusCannotBackdateIt() async throws {
         let store = AppStore(arguments: ["--showcase"])
         var data = TrainingData.starter(unit: .lb)
