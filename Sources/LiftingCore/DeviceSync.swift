@@ -243,8 +243,9 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         // Apple Health values never travel through the shared folder; keep this device's own.
         let health = Dictionary(local.sessions.compactMap { session in session.health.map { (session.id, $0) } }, uniquingKeysWith: { first, _ in first })
         result.sessions = try values("session", as: Session.self).map { session in var value = session; value.health = health[session.id]; return value }.sorted { $0.startedAt < $1.startedAt }
-        // A workout one device imported on Build 46 and another on a later build is kept once, under the later id.
-        let importedTwice = ExternalHistoryCSV.earlierImportCopies(in: result.sessions)
+        // Drop exact duplicate imports: a workout one device imported on Build 46 and another on a later build, unedited
+        // since, is kept once, under the later id.
+        let importedTwice = ExternalHistoryCSV.exactDuplicateImports(in: result.sessions)
         result.sessions.removeAll { importedTwice.contains($0.id) }
         // Workouts this device saved to Apple Health for sessions another device deleted go too.
         let remaining = Set(result.sessions.map(\.id))

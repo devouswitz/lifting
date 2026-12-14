@@ -131,13 +131,14 @@ public enum ExternalHistoryCSV {
     static func numberedWorkoutID(namespace: String, number: String, date: String) -> UUID { stableID("\(namespace)|session|\(number)|\(date)") }
     /// The id Build 46 gave such a workout, from its number alone.
     static func undatedWorkoutID(namespace: String, number: String) -> UUID { stableID("\(namespace)|session|\(number)") }
-    /// Workouts imported twice from one workout of another app's log that sync brought together: once by Build 46,
-    /// under the id it made from the app's workout id alone, and once by a later build, under the id with the date
-    /// the workout's first row gives. Each imported set keeps its row, so the Build 46 copy's first row gives the
-    /// workout id and date that make both ids, and only a workout whose own row makes both is matched. Returns the
-    /// Build 46 copies.
-    static func earlierImportCopies(in sessions: [Session]) -> Set<UUID> {
-        let ids = Set(sessions.map(\.id))
+    /// Workouts imported twice from one workout of another app's log that sync brought together, by Build 46 and
+    /// by a later build, and not edited since: the Build 46 copies, which can be removed. Build 46 keyed a workout
+    /// by the app's workout id alone, later builds add the date the workout's first row gives. Each imported set
+    /// keeps its row, so a copy's first row gives the workout id and date that make both ids. Only a copy whose own
+    /// row makes both, and that holds exactly what the later copy holds, is returned; an edited copy is kept, so
+    /// the lifter sees both rather than losing the edit.
+    static func exactDuplicateImports(in sessions: [Session]) -> Set<UUID> {
+        let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // Rows of one file share their columns; the columns are read the way the file was mapped when it opened.
         var mappings: [[String]: ExternalCSVOptions] = [:]
         var copies: Set<UUID> = []
@@ -148,10 +149,29 @@ public enum ExternalHistoryCSV {
             mappings[headers] = options
             guard let numberColumn = options.columns[.sessionID], let dateColumn = options.columns[.date] else { continue }
             let namespace = options.source.lowercased(), number = cellText(row[numberColumn] ?? "")
-            guard !number.isEmpty, session.id == undatedWorkoutID(namespace: namespace, number: number) else { continue }
-            if ids.contains(numberedWorkoutID(namespace: namespace, number: number, date: cellText(row[dateColumn] ?? ""))) { copies.insert(session.id) }
+            guard !number.isEmpty, session.id == undatedWorkoutID(namespace: namespace, number: number),
+                  let later = byID[numberedWorkoutID(namespace: namespace, number: number, date: cellText(row[dateColumn] ?? ""))],
+                  sameImportedWorkout(session, later) else { continue }
+            copies.insert(session.id)
         }
         return copies
+    }
+    /// Whether two imports of one workout hold the same workout: the same exercises in the same order, the same
+    /// sets with the same values and completion, and the same notes and times. Only the ids each import made for
+    /// the workout, its exercises, its sets and their plans are left out, with what this device keeps beside the
+    /// workout rather than in it: its Apple Health link and the body weight its weigh-ins give.
+    static func sameImportedWorkout(_ a: Session, _ b: Session) -> Bool {
+        func content(_ session: Session) -> Session {
+            let none = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+            var copy = session
+            copy.id = none; copy.health = nil; copy.bodyWeight = nil
+            for e in copy.exercises.indices {
+                copy.exercises[e].id = none
+                for s in copy.exercises[e].sets.indices { copy.exercises[e].sets[s].id = none; copy.exercises[e].sets[s].plan.id = none }
+            }
+            return copy
+        }
+        return content(a) == content(b)
     }
     /// The type a cell names, by any name the apps the import reads use for it; nil when it names none.
     static func exerciseMode(named text: String) -> ExerciseMode? {

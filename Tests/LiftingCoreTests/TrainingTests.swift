@@ -6769,13 +6769,13 @@ final class TrainingTests: XCTestCase {
         // number alone, and the pad on this build.
         XCTAssertEqual(try phone.importHistory(bundle), 1); XCTAssertEqual(try pad.importHistory(bundle), 1)
         let earlier = ExternalHistoryCSV.stableID("csv|session|1"), later = pad.sessions[0].id
-        phone.sessions[0].id = earlier
-        XCTAssertEqual(ExternalHistoryCSV.earlierImportCopies(in: phone.sessions + pad.sessions), [earlier])
+        phone.sessions[0] = build46Copy(of: phone.sessions[0], id: earlier)
+        XCTAssertEqual(ExternalHistoryCSV.exactDuplicateImports(in: phone.sessions + pad.sessions), [earlier])
         // Another app's workout 1, on another day, is not a copy.
         var legs = TrainingData()
         try legs.importHistory(externalImport([header, ["2026-02-02T10:00:00Z", "1", "Legs", "Squat", "90", "5"]]))
         legs.sessions[0].id = earlier
-        XCTAssertEqual(ExternalHistoryCSV.earlierImportCopies(in: legs.sessions + pad.sessions), [])
+        XCTAssertEqual(ExternalHistoryCSV.exactDuplicateImports(in: legs.sessions + pad.sessions), [])
         try phoneSync.capture(phone); try padSync.capture(pad)
         pad = try padSync.merge([phoneSync], into: pad)
         XCTAssertEqual(pad.sessions.map(\.id), [later])
@@ -6785,6 +6785,43 @@ final class TrainingTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(padSync.records[key]).revision, try XCTUnwrap(phoneSync.records[key]).revision)
         phone = try phoneSync.merge([padSync], into: phone)
         XCTAssertEqual(phone.sessions.map(\.id), [later])
+    }
+
+    func testABuild46CopyEditedBeforeSyncIsKeptBesideTheLaterOne() throws {
+        let header = ["date", "workout_id", "workout", "exercise", "weight", "reps"]
+        let row = ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5"]
+        let bundle = try externalImport([header, row, row])
+        let original = TrainingData.starter()
+        var phone = original, pad = original
+        var phoneSync = DeviceSyncState(), padSync = DeviceSyncState()
+        try phoneSync.capture(original); _ = try padSync.merge([phoneSync], into: original)
+        try phone.importHistory(bundle); try pad.importHistory(bundle)
+        let earlier = ExternalHistoryCSV.stableID("csv|session|1"), later = pad.sessions[0].id
+        let copy = build46Copy(of: phone.sessions[0], id: earlier)
+        XCTAssertEqual(ExternalHistoryCSV.exactDuplicateImports(in: [copy] + pad.sessions), [earlier])
+        // A corrected weight, a note, a deleted set or a moved start each keeps both copies.
+        var weight = copy; weight.exercises[0].sets[0].weight = 52.5
+        var note = copy; note.exercises[0].notes = "Paused reps"
+        var deleted = copy; deleted.exercises[0].sets.removeLast()
+        var moved = copy; moved.startedAt = copy.startedAt.addingTimeInterval(-600)
+        for edited in [weight, note, deleted, moved] { XCTAssertEqual(ExternalHistoryCSV.exactDuplicateImports(in: [edited] + pad.sessions), []) }
+        phone.sessions[0] = weight
+        try phoneSync.capture(phone); try padSync.capture(pad)
+        pad = try padSync.merge([phoneSync], into: pad)
+        XCTAssertEqual(Set(pad.sessions.map(\.id)), [earlier, later])
+        XCTAssertEqual(pad.sessions.first { $0.id == earlier }?.exercises[0].sets[0].weight, 52.5)
+    }
+
+    /// A workout as Build 46 imported it: under `id`, its workout id alone, with ids of its own for its exercises,
+    /// sets and set plans.
+    private func build46Copy(of session: Session, id: UUID) -> Session {
+        var copy = session
+        copy.id = id
+        for e in copy.exercises.indices {
+            copy.exercises[e].id = UUID()
+            for s in copy.exercises[e].sets.indices { copy.exercises[e].sets[s].id = UUID(); copy.exercises[e].sets[s].plan.id = UUID() }
+        }
+        return copy
     }
 
     func testAWorkoutBuild46KeyedByItsNumberAloneIsOnlyTheWorkoutOfItsDate() throws {
