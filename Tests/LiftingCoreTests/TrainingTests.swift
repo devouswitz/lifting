@@ -793,15 +793,36 @@ final class TrainingTests: XCTestCase {
         // Skip A, then make C next: undoing the skip removes its workout and leaves C next.
         let skip = try data.skipNextDay(in: programID)
         try data.selectNextDay(days[2], in: programID)
-        data.undoSkip(skip)
+        try data.undoSkip(skip)
         XCTAssertFalse(data.sessions.contains { $0.id == skip.sessionID })
         XCTAssertEqual(data.program(programID)?.nextDayID, days[2])
         // With Next as the skip left it, undo makes the skipped day next again, also after the days were reordered.
         let again = try data.skipNextDay(in: programID)
         try data.reorderDays(days.reversed(), in: programID)
-        data.undoSkip(again)
+        try data.undoSkip(again)
         XCTAssertEqual(data.program(programID)?.nextDayID, days[2])
         XCTAssertFalse(data.sessions.contains { $0.id == again.sessionID })
+    }
+
+    func testUndoingASkipKeepsAWorkoutLoggedOnTheSkippedDaySince() throws {
+        var data = TrainingData.starter()
+        try data.createProgram(name: "Test", templateIDs: data.dayTemplates.map(\.id))
+        let programID = data.programs.last!.id
+        let skip = try data.skipNextDay(in: programID)
+        let next = data.program(programID)?.nextDayID
+        // A set logged on the skipped day in History makes it a workout, which the undo keeps, with Next as it is.
+        data.editSavedSession(skip.sessionID) { session in
+            session.exercises[0].sets[0].completedAt = session.endedAt
+            session.exercises[0].sets[0].skipped = nil
+        }
+        let logged = data.sessions
+        XCTAssertThrowsError(try data.undoSkip(skip))
+        XCTAssertEqual(data.sessions, logged)
+        XCTAssertEqual(data.program(programID)?.nextDayID, next)
+        // So does a skipped workout deleted since: Next stays where the skip moved it.
+        data.sessions.removeAll { $0.id == skip.sessionID }
+        XCTAssertThrowsError(try data.undoSkip(skip))
+        XCTAssertEqual(data.program(programID)?.nextDayID, next)
     }
 
     func testAnUnreadablePreviousSaveWithoutALibraryGivesTheRecoveryMessage() throws {
@@ -11861,7 +11882,7 @@ extension TrainingTests {
         let pinned = try XCTUnwrap(data.variant(variantID)?.notes)
         // A note written after the pin stays, under the one the undo puts back.
         data.activeSession!.exercises[0].notes = "Elbow sore"
-        data.undoPin(variantID: variantID, before: before, pinned: pinned, today: "Seat 4", exerciseID: item.id)
+        try data.undoPin(variantID: variantID, before: before, pinned: pinned, today: "Seat 4", exerciseID: item.id)
         XCTAssertEqual(data.variant(variantID)?.notes, before)
         XCTAssertEqual(data.activeSession!.exercises[0].recurringNotes, before)
         XCTAssertEqual(data.activeSession!.exercises[0].notes, "Seat 4\nElbow sore")
@@ -11869,9 +11890,29 @@ extension TrainingTests {
         data.pinSessionNote(item.id)
         let again = try XCTUnwrap(data.variant(variantID)?.notes)
         data.setPinnedNote("Pause at the bottom", variantID: variantID)
-        data.undoPin(variantID: variantID, before: before, pinned: again, today: "Seat 4\nElbow sore", exerciseID: item.id)
+        try data.undoPin(variantID: variantID, before: before, pinned: again, today: "Seat 4\nElbow sore", exerciseID: item.id)
         XCTAssertEqual(data.variant(variantID)?.notes, "Pause at the bottom")
         XCTAssertEqual(data.activeSession!.exercises[0].notes, "Seat 4\nElbow sore")
+    }
+
+    func testUndoingAPinAfterTheExerciseWasSwappedKeepsThePinnedNote() throws {
+        var data = TrainingData.starter()
+        let variantID = data.routines[0].slots[0].variantID
+        let other = try XCTUnwrap(data.exercises.first { $0.id != data.variant(variantID)?.exerciseID && $0.mode == .strength })
+        try data.start(routineID: data.routines[0].id)
+        let item = data.activeSession!.exercises[0]
+        let before = try XCTUnwrap(data.variant(variantID)?.notes)
+        data.activeSession!.exercises[0].notes = "Seat 4"
+        data.pinSessionNote(item.id)
+        let pinned = try XCTUnwrap(data.variant(variantID)?.notes)
+        // Swapped before a set was logged, the exercise has a new card, and today's note has no field to go back to.
+        try data.substitute(sessionExerciseID: item.id, with: other.id, future: false)
+        XCTAssertThrowsError(try data.undoPin(variantID: variantID, before: before, pinned: pinned, today: "Seat 4", exerciseID: item.id))
+        XCTAssertEqual(data.variant(variantID)?.notes, pinned)
+        // A pin of last time's note whose pinned note was edited since has nothing left to take back.
+        data.setPinnedNote("Pause at the bottom", variantID: variantID)
+        XCTAssertThrowsError(try data.undoPin(variantID: variantID, before: before, pinned: pinned, today: nil, exerciseID: item.id))
+        XCTAssertEqual(data.variant(variantID)?.notes, "Pause at the bottom")
     }
 
     func testLoggingASetOnASkippedDayInHistoryMakesItAWorkout() throws {

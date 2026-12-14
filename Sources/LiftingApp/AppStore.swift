@@ -374,7 +374,7 @@ final class AppStore: ObservableObject {
         guard changed, pinned != old || data.activeSession?.exercises.first(where: { $0.id == exerciseID })?.notes != today else { return }
         Haptic.light.play()
         offerUndo("Pinned note", workout: true) { [weak self] in
-            self?.perform { $0.undoPin(variantID: variantID, before: old, pinned: pinned, today: text == nil ? today : nil, exerciseID: exerciseID) } ?? false
+            self?.perform { try $0.undoPin(variantID: variantID, before: old, pinned: pinned, today: text == nil ? today : nil, exerciseID: exerciseID) } ?? false
         }
     }
     /// Passes over a set still to do: it stays in its place, struck through, and leaves the counts. No rest starts

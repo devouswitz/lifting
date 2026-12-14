@@ -185,11 +185,11 @@ struct NextDayCard: View {
         guard canSkip else { return }
         let programID = program.id
         var skipped: SkippedDay?
-        // The card and the days under it move to the new order rather than switch.
-        withAnimation(.snappy(duration: 0.35)) { _ = store.perform { skipped = try $0.skipNextDay(in: programID) } }
-        guard let skipped else { return }
+        // The card and the days under it move to the new order rather than switch. A skip the store refused set
+        // `skipped` but saved nothing.
+        guard withAnimation(.snappy(duration: 0.35), { store.perform { skipped = try $0.skipNextDay(in: programID) } }), let skipped else { return }
         store.announce("Skipped \(day.name)", symbol: "forward.fill", role: .rest) { [weak store] in
-            store?.perform { $0.undoSkip(skipped) } ?? false
+            store?.perform { try $0.undoSkip(skipped) } ?? false
         }
     }
     /// When this day was last trained: "Last done today", "3 days ago", or its date once it is two weeks back,

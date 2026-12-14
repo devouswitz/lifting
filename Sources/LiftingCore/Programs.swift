@@ -16,9 +16,11 @@ public struct TrainingProgram: Identifiable, Codable, Equatable, Sendable {
 public struct SkippedDay: Sendable {
     public let programID: UUID
     public let dayID: UUID
-    public let sessionID: UUID
+    /// The skipped workout as the skip recorded it.
+    public let session: Session
     /// The day the skip made next.
     public let nextDayID: UUID?
+    public var sessionID: UUID { session.id }
 }
 
 public extension TrainingData {
@@ -125,13 +127,17 @@ public extension TrainingData {
         session.programID = programID; session.programName = programs[p].name; session.skipped = true
         sessions.append(session)
         programs[p].nextDayIndex = (index + 1) % programs[p].dayIDs.count
-        return SkippedDay(programID: programID, dayID: dayID, sessionID: session.id, nextDayID: programs[p].nextDayID)
+        return SkippedDay(programID: programID, dayID: dayID, session: session, nextDayID: programs[p].nextDayID)
     }
 
     /// Takes back a skip: removes its workout and makes the skipped day next again, unless Next has changed since,
-    /// as by Make Next Workout, and that later choice stands.
-    mutating func undoSkip(_ skip: SkippedDay) {
-        sessions.removeAll { $0.id == skip.sessionID }
+    /// as by Make Next Workout, and that later choice stands. A skipped workout changed or deleted since, as by a
+    /// set logged on it in History or on another device, stays, and so does Next: the skip is not taken back.
+    mutating func undoSkip(_ skip: SkippedDay) throws {
+        guard let s = sessions.firstIndex(where: { $0.id == skip.sessionID }), sessions[s] == skip.session else {
+            throw TrainingError.invalid("The skipped workout has been changed since, so this can't be undone.")
+        }
+        sessions.remove(at: s)
         guard let p = programs.firstIndex(where: { $0.id == skip.programID }), programs[p].nextDayID == skip.nextDayID,
               let index = programs[p].dayIDs.firstIndex(of: skip.dayID) else { return }
         programs[p].nextDayIndex = index

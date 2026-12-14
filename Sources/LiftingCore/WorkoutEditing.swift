@@ -436,11 +436,15 @@ public extension TrainingData {
 
     /// Takes back a pin. The plan's pinned note goes back from `pinned`, what the pin made it, to `before`; one
     /// edited since, such as in the day editor, keeps that edit. `today`, the note a pin took from today's field,
-    /// goes back into it, above anything written there since.
-    mutating func undoPin(variantID: UUID, before: String, pinned: String, today: String?, exerciseID: UUID) {
-        if variant(variantID)?.notes == pinned { setPinnedNote(before, variantID: variantID) }
-        guard let today, let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
-        activeSession!.exercises[e].notes = Self.adding(activeSession!.exercises[e].notes, to: today)
+    /// goes back into it, above anything written there since. Throws, changing nothing, when there is nothing to
+    /// take back, or today's note has no field to go back to because the exercise was swapped or removed since.
+    mutating func undoPin(variantID: UUID, before: String, pinned: String, today: String?, exerciseID: UUID) throws {
+        let e = activeSession?.exercises.firstIndex { $0.id == exerciseID }
+        if today != nil, e == nil { throw TrainingError.invalid("The exercise has been swapped or removed since, so this can't be undone.") }
+        let unpins = variant(variantID)?.notes == pinned
+        guard unpins || today != nil else { throw TrainingError.invalid("The pinned note has been changed since, so this can't be undone.") }
+        if unpins { setPinnedNote(before, variantID: variantID) }
+        if let today, let e { activeSession!.exercises[e].notes = Self.adding(activeSession!.exercises[e].notes, to: today) }
     }
 
     /// Copies a note, such as last time's, into today's note on an exercise of the running workout, on a new
