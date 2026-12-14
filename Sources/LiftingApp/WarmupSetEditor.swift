@@ -55,7 +55,7 @@ struct WarmupSetEditor: View {
                     if let loggedSet {
                         DurationRow(title: "Logged time", seconds: loggedSet.seconds)
                         NumberRow("Logged distance (\(DistanceDisplay.unit.rawValue))", value: loggedSet.meters, factor: DistanceDisplay.unit.meters)
-                        NumberRow("Logged RPE", value: loggedSet.rpe)
+                        NumberRow("Logged RPE", value: loggedSet.rpe, range: rpeScale)
                     }
                 } label: {
                     LabeledContent("RPE, time, distance") { Text(extras).foregroundStyle(.secondary) }

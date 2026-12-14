@@ -28,4 +28,26 @@ final class SetEditingTests: XCTestCase {
         weight.press(.clear(includingSuggestion: false))
         XCTAssertNil(try XCTUnwrap(LoadRuleEditor.applying(weight, to: working, unit: .lb)).weightOverride)
     }
+
+    @MainActor func testTypingAnRPEPastTenSavesTenWithoutAnError() throws {
+        let store = AppStore(arguments: ["--showcase"])
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        let setID = try XCTUnwrap(item.sets.first?.id)
+        func logged() -> Double? { store.data.activeSession?.exercises.first { $0.id == item.id }?.sets.first { $0.id == setID }?.rpe }
+        // A set's details save each digit of a logged RPE as it is typed: 1, then 11.
+        let row = NumberRow("Logged RPE", value: Binding(get: logged, set: { rpe in store.editSet(item.id, setID) { $0.rpe = rpe } }), range: rpeScale)
+        row.value = 1
+        row.value = 11
+        XCTAssertNil(store.error)
+        XCTAssertEqual(logged(), 10)
+        row.value = nil
+        XCTAssertNil(logged())
+
+        // A percentage beside its stepper stops at the stepper's bounds.
+        var percent = 70.0
+        let drop = NumberRow("Reduce each drop (%)", value: Binding(get: { percent }, set: { percent = $0 }), range: 0...95)
+        drop.value = 120
+        XCTAssertEqual(percent, 95)
+    }
 }
