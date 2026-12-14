@@ -6253,6 +6253,23 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try externalImport([["Date", "Exercise", "Weight", "Reps", long]] + rows.prefix(10)).content.sessions[0].exercises[0].sets.count, 10)
     }
 
+    func testDatedLogsWithOtherAppsColumnsGoToTheColumnMapper() throws {
+        func reader(_ rows: [[String]]) throws -> String {
+            switch try CSVImport.read(CSVCodec.render(rows)) { case .routines: return "routines"; case .history: return "history"; case .external: return "external" }
+        }
+        // An exercise_order column does not make a dated log a saved day.
+        XCTAssertEqual(try reader([["date", "day", "exercise", "exercise_order", "weight_kg", "reps"], ["2026-12-01", "Push", "Bench press", "1", "100", "8"]]), "external")
+        XCTAssertEqual(try reader([["day", "exercise", "exercise_order"], ["Push", "Bench press", "1"]]), "routines")
+        // The logged-set reader has no set_type column; the mapper reads it, so a warm-up stays out of working volume.
+        let warmup = [["date", "workout", "exercise", "weight_kg", "reps", "set_type"], ["2026-12-01T12:00:00Z", "Push", "Bench press", "40", "10", "warmup"]]
+        XCTAssertEqual(try reader(warmup), "external")
+        let session = try externalImport(warmup).content.sessions[0]
+        XCTAssertEqual(session.exercises[0].sets[0].plan.kind, .warmup)
+        XCTAssertEqual(session.volume, 0)
+        // Logged-set columns alone still read as before.
+        XCTAssertEqual(try reader([["date", "workout", "exercise", "weight_kg", "reps", "kind"], ["2026-12-01T12:00:00Z", "Push", "Bench press", "40", "10", "warmup"]]), "history")
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")
