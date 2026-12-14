@@ -2072,6 +2072,22 @@ func axisDateFormat(span: TimeInterval) -> Date.FormatStyle {
     span > 366 * 86_400 ? .dateTime.month(.abbreviated).year() : .dateTime.month(.abbreviated).day()
 }
 
+/// The date axis under a chart with a bar a week or a month, given each bar's start. A month's bar spans the month,
+/// so its label goes under the middle of the bar rather than at the month's start, where Swift Charts puts a date.
+/// Up to four months are each labelled; past that, every second, third and so on.
+@AxisContentBuilder func periodAxis(_ starts: [Date], monthly: Bool) -> some AxisContent {
+    let span = (starts.last ?? .now).timeIntervalSince(starts.first ?? .now)
+    if monthly {
+        let step = max(1, (starts.count + 3) / 4)
+        let middles = stride(from: 0, to: starts.count, by: step)
+            .compactMap { Calendar.current.dateInterval(of: .month, for: starts[$0]) }
+            .map { $0.start + $0.duration / 2 }
+        AxisMarks(values: middles) { AxisValueLabel(format: span <= 366 * 86_400 ? .dateTime.month(.abbreviated) : axisDateFormat(span: span), anchor: .top) }
+    } else {
+        AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: axisDateFormat(span: span)) }
+    }
+}
+
 /// A logged exercise's completed sets past the warm-ups (or the warm-ups, when nothing else was done), with
 /// matching sets grouped: "3 × 8 · 190 lb".
 func loggedExerciseSummary(_ exercise: SessionExercise, unit: WeightUnit) -> String {

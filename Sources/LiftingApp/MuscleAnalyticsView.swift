@@ -394,7 +394,6 @@ struct MuscleAnalyticsView: View {
     /// figure is a week's worth. The period in progress is lighter. Sliding across picks a period; a tap clears it.
     private func chart(_ board: Board) -> some View {
         let periods = board.periods
-        let span = (periods.last?.start ?? .now).timeIntervalSince(periods.first?.start ?? .now)
         let colors = board.parts.map(areaColor)
         // The chosen muscle's or area's target is a band behind its bars.
         var band: MuscleTarget?
@@ -425,7 +424,7 @@ struct MuscleAnalyticsView: View {
                 AxisValueLabel { if let amount = value.as(Double.self) { Text(figure(amount)) } }
             }
         }
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: monthly && span <= 366 * 86_400 ? .dateTime.month(.abbreviated) : axisDateFormat(span: span)) } }
+        .chartXAxis { periodAxis(periods.map(\.start), monthly: monthly) }
         // The height is fixed, so past the largest standard text size the axis labels would run into each other.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: 200)
