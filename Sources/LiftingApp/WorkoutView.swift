@@ -424,7 +424,7 @@ struct RestBar: View {
                 let start = store.restStartedAt ?? store.data.activeSession?.exercises.flatMap(\.sets).compactMap(\.completedAt).max()
                 total = max(1, deadline.timeIntervalSince(start ?? Date()))
             }
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .slideTransition(from: .bottom)
             .onDisappear(perform: resetDrag)
         }
     }
@@ -558,7 +558,7 @@ struct WorkoutExerciseCard: View {
                         Label(last, systemImage: "clock.arrow.circlepath").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .slideTransition(from: .top)
                         .longPress("Pin Note", teaches: .note) { store.pinNote(exerciseID, text: last) }
                         .accessibilityLabel("Last time's note: \(last)").accessibilityHint("Copies it into today's note")
                         .accessibilityIdentifier("workout.\(exerciseID).lastNote")

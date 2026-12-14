@@ -45,7 +45,7 @@ struct UndoPill: View {
         .shadow(color: .black.opacity(palette.dark ? 0.5 : 0.12), radius: 16, y: 4)
         .padding(.horizontal, 12).padding(.bottom, 8)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .slideTransition(from: .bottom)
         .id(step.id)
     }
 }
@@ -239,6 +239,16 @@ extension View {
     @ViewBuilder func floatingCapsule() -> some View {
         if #available(iOS 26.0, macOS 26.0, *) { self.glassEffect(.regular, in: Capsule()) }
         else { self.background(.regularMaterial, in: Capsule()).overlay(Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)) }
+    }
+    /// Slides in from an edge as it fades in, and out the same way; with Reduce Motion on, it only fades.
+    func slideTransition(from edge: Edge) -> some View { modifier(SlideTransition(edge: edge)) }
+}
+
+private struct SlideTransition: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let edge: Edge
+    func body(content: Content) -> some View {
+        content.transition(reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity))
     }
 }
 
