@@ -110,12 +110,18 @@ struct SetTypeEditor: View {
     @State var type: CustomSetType
     @State private var deleting = false
     @State private var deleted = false
-    init(type: CustomSetType) { _type = State(initialValue: type.withRules) }
+    /// The type as the editor opened it: what a new type's edits are measured against, as a saved type's are against
+    /// the library's copy.
+    private let opened: CustomSetType
+    init(type: CustomSetType) {
+        opened = type.withRules
+        _type = State(initialValue: opened)
+    }
     private var saved: CustomSetType? { store.data.customSetTypes.first { $0.id == type.id } }
     private var isNew: Bool { saved == nil }
     private var preview: Palette { var p = palette; p.setTypes = [type]; return p }
     var body: some View {
-        DraftEditor(valid: type.isValid && !deleted, changed: !deleted && saved?.withRules != type, confirmation: isNew ? "Create" : nil, save: { store.perform { try $0.saveSetType(type) } }) {
+        DraftEditor(valid: type.isValid && !deleted, changed: !deleted && (saved?.withRules ?? opened) != type, confirmation: isNew ? "Create" : nil, save: { store.perform { try $0.saveSetType(type) } }) {
             ThemedForm {
                 Section {
                     LabeledContent("Name") {
