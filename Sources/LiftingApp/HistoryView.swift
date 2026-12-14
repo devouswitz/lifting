@@ -409,14 +409,17 @@ struct SessionDetail: View {
     }
 
     private func editForm(_ session: Session) -> some View {
-        ThemedForm {
+        // A new date or duration keeps the workout's end at or before now: moving the start moves the end with it.
+        let end = session.endedAt ?? session.startedAt
+        let longest = session.duration() + Date.now.timeIntervalSince(end)
+        return ThemedForm {
             Section {
                 DatePicker("Date", selection: Binding(get: { self.session?.startedAt ?? .now }, set: { date in
                     update { $0.changeStart(to: date) }
-                }), in: ...Date.now)
+                }), in: ...Date.now.addingTimeInterval(-end.timeIntervalSince(session.startedAt)))
                 DurationRow(title: "Duration", seconds: Binding(get: { self.session?.duration() }, set: { value in
                     if let value { update { $0.changeDuration(to: value) } }
-                }))
+                }), maximum: min(86400, max(0, longest)))
                 DeferredTextField(title: "Name", value: session.name, accepts: isValidName) { value in update { $0.name = value } }
                 DeferredTextField(title: "Workout note", value: session.notes, axis: .vertical) { value in update { $0.notes = value } }
             }
