@@ -128,10 +128,7 @@ public extension TrainingData {
         if previous.plan.kind == .myoMini && plan.kind != .myoMini {
             activeSession!.exercises[e].forgetCluster(after: setID)
         }
-        // A drop that becomes another type gives the set before it back the rest it gave up to lead into the drop.
-        if previous.plan.kind == .drop, plan.kind != .drop, s > 0, item.sets[s - 1].plan.restSeconds == 0 {
-            activeSession!.exercises[e].sets[s - 1].plan.restSeconds = nil
-        }
+        if previous.plan.kind == .drop { activeSession!.exercises[e].giveBackRest(before: s) }
         // A weight typed for a drop stays with the set when it becomes a set at the working load.
         let keepsEntry = keepEnteredWeight || (previous.plan.isReduction && !plan.isReduction && plan.load == .working)
         if previous.completedAt == nil {
@@ -248,8 +245,9 @@ public extension TrainingData {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
               let s = activeSession!.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { return }
         cancelRest(forRemovedSets: [setID])
-        activeSession!.exercises[e].sets.remove(at: s)
+        let removed = activeSession!.exercises[e].sets.remove(at: s)
         activeSession!.exercises[e].forgetCluster(after: setID)
+        if removed.plan.kind == .drop { activeSession!.exercises[e].giveBackRest(before: s) }
     }
 
     private mutating func cancelRest(forRemovedSets ids: Set<UUID>) {

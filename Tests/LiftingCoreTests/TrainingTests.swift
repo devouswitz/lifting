@@ -11209,6 +11209,28 @@ extension TrainingTests {
         XCTAssertEqual(plan.sets.map(\.reps), [5])
     }
 
+    func testDeletingADropGivesTheSetBeforeItsRestBack() throws {
+        let press = Exercise(name: "Press")
+        let plan = Variant(exerciseID: press.id, label: "Day", workingWeight: 50, restSeconds: 90, sets: [SetPlan(), SetPlan()])
+        var (data, day) = oneDayLibrary([press], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0], drop = item.sets[1].id
+        try data.convertSessionSet(exerciseID: item.id, setID: drop, to: .drop)
+        let second = try data.duplicateSessionSet(exerciseID: item.id, setID: drop)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[0].plan.restSeconds, 0)
+        // With one drop of two deleted, the other still follows the set straight away.
+        data.removeSessionSet(exerciseID: item.id, setID: drop)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[0].plan.restSeconds, 0)
+        let before = data.activeSession!
+        data.removeSessionSet(exerciseID: item.id, setID: second)
+        let left = data.activeSession!.exercises[0]
+        XCTAssertNil(left.sets[0].plan.restSeconds)
+        XCTAssertEqual(left.rest(after: left.sets[0], settings: data.settings), 90)
+        // Undo puts the drop back with no rest before it.
+        data.undoSessionChange(from: before, to: data.activeSession!)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.restSeconds), before.exercises[0].sets.map(\.plan.restSeconds))
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)
