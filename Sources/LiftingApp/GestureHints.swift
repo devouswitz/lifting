@@ -28,7 +28,7 @@ enum GestureHint: String, CaseIterable {
         case .bar: return "Tap or hold the plates line on a weight's keypad to choose or type the lift's bar."
         case .goal: return "Hold the latest value, the chart or a lift in the list to set a goal."
         case .bodyGoal: return "Hold the latest weight or the chart to set a goal weight."
-        case .target: return "Hold an area or a muscle for its lifts and its weekly target."
+        case .target: return "Hold an area or a muscle for its lifts and its weekly target; an area's hold also adds muscles to it."
         case .muscleSwipe: return "Swipe a muscle right to move it to another area or rename it."
         case .month: return "Swipe the calendar to change the month, and tap its title to return to this one."
         }

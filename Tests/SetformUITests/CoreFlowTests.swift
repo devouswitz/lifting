@@ -285,6 +285,50 @@ final class CoreFlowTests: XCTestCase {
         expect("muscles.muscle.Biceps")
     }
 
+    func testHoldingAnAreaAddsAMuscleToItAndRearDeltsStartInBack() {
+        launch()
+        openMuscleSets()
+        // Rear delts count with the back: Back's fold hides them.
+        let back = element("muscles.fold.Back"), rear = "muscles.muscle.Rear Delts", side = "muscles.muscle.Side Delts"
+        for _ in 0..<6 where !back.isHittable { app.swipeUp() }
+        expect(rear)
+        back.tap()
+        expectGone(rear)
+        back.tap()
+        expect(rear)
+        // Back's hold ends with Add Muscle, which lists the muscles in other areas, not Back's own.
+        element("muscles.area.Back").press(forDuration: 1.2)
+        // It follows Back's lifts: a drag up the list opens the sheet to its full height and scrolls to it. (A quick
+        // swipe leaves a half-height sheet where it is.)
+        let lift = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'muscles.lift.'")).firstMatch
+        XCTAssertTrue(lift.waitForExistence(timeout: 5))
+        let add = app.buttons["muscles.addMuscle"].firstMatch
+        for _ in 0..<4 where !add.exists || !add.isHittable {
+            let start = lift.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        add.tap()
+        expect("muscles.add.Side Delts")
+        XCTAssertFalse(element("muscles.add.Lats").exists, "Expected Back's own muscles left out")
+        XCTAssertFalse(element("muscles.add.Rear Delts").exists, "Expected Rear Delts already in Back")
+        tap("muscles.add.Side Delts")
+        expectUndo("Moved Side Delts to Back")
+        // Side Delts now folds away with Back.
+        for _ in 0..<6 where !back.isHittable { app.swipeUp() }
+        back.tap()
+        expectGone(side)
+        back.tap()
+        expect(side)
+        // Undo puts it back under Shoulders.
+        tap("notice.undo")
+        let shoulders = element("muscles.fold.Shoulders")
+        for _ in 0..<6 where !shoulders.isHittable { app.swipeUp() }
+        shoulders.tap()
+        expectGone(side)
+        shoulders.tap()
+        expect(side)
+    }
+
     func testWorkoutSwapRemoveUndoLogAndFinishReachesHistory() {
         launch()
         startWorkout()
@@ -2682,6 +2726,28 @@ final class CoreFlowTests: XCTestCase {
         expect("Delete Pull?")
         app.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 5))
+    }
+
+    func testSetsAndVolumeFoldsAnAreaInOneCardAndRemembersIt() {
+        launch()
+        tap("train.program")
+        tap("Open Push Pull Legs")
+        tap("program.summary")
+        // Each area has a line of its own and opens into its muscles; its chevron folds them away in that card only.
+        let quads = "planSummary.total.Quadriceps", fold = "planSummary.total.fold.Legs"
+        expect(quads)
+        XCTAssertEqual(expect("planSummary.total.area.Legs").value as? String, "17 sets")
+        tap(fold)
+        expectGone(quads)
+        XCTAssertTrue(element("planSummary.Legs.Quadriceps").exists, "Expected the Legs day to keep its muscles open")
+        XCTAssertEqual(element("planSummary.total.area.Legs").value as? String, "17 sets")
+        // The fold is kept: closed and opened again, Legs stays folded, and a tap on the area's row opens it.
+        tap("planSummary.done")
+        tap("program.summary")
+        XCTAssertTrue(element("planSummary.total.area.Legs").waitForExistence(timeout: 5))
+        XCTAssertFalse(element(quads).exists, "Expected Legs to stay folded")
+        element("planSummary.total.area.Legs").tap()
+        expect(quads)
     }
 
     func testSetsAndVolumeOpensFromTheProgramAndFromADay() {

@@ -18,8 +18,13 @@ struct PlanSummarySheet: View {
     @Environment(\.palette) private var palette
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The Muscles screen's switch, so both count a secondary muscle alike.
     @AppStorage("muscles.secondary") private var secondary = false
+    /// Areas folded to their own row, each as its card's id and the area's name, joined by newlines; kept on the device.
+    @AppStorage("planSummary.folded") private var foldedSaved = ""
+    /// The same, as state, so a fold animates its rows rather than putting them in place.
+    @State private var foldedNow = UserDefaults.standard.string(forKey: "planSummary.folded") ?? ""
     let source: PlanSummarySource
     /// The widest name in any card's first column, so every card's bars start at one edge.
     @State private var nameWidth: CGFloat = 0
@@ -63,8 +68,9 @@ struct PlanSummarySheet: View {
     var body: some View {
         let cards = self.cards
         let placement = store.data.settings.muscleAreaMap
-        // Days share one scale, so a muscle's bar compares from day to day; the total has its own.
-        let dayScale = cards.filter { !$0.isTotal }.flatMap { $0.work.areas(placement, includeSecondary: secondary).flatMap(\.muscles) }.map(\.sets).max() ?? 1
+        // A full line is a card's largest area, so each muscle's line is a part of its area's. Days share one scale, so
+        // a line compares from day to day; the total has its own.
+        let dayScale = cards.filter { !$0.isTotal }.flatMap { $0.work.areas(placement, includeSecondary: secondary) }.map(\.sets).max() ?? 1
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -74,7 +80,7 @@ struct PlanSummarySheet: View {
                             .accessibilityIdentifier("planSummary.secondary")
                         ForEach(cards) { card in
                             let areas = card.work.areas(placement, includeSecondary: secondary)
-                            let scale = card.isTotal ? areas.flatMap(\.muscles).map(\.sets).max() ?? 1 : dayScale
+                            let scale = card.isTotal ? areas.map(\.sets).max() ?? 1 : dayScale
                             cardView(card, areas: areas, scale: max(scale, 0.0001)).id(card.id)
                         }
                     }
@@ -92,6 +98,20 @@ struct PlanSummarySheet: View {
     }
 
     // MARK: A card
+
+    private var folded: Set<String> { Set(foldedNow.split(separator: "\n").map(String.init)) }
+    private func foldKey(_ card: Card, _ area: String) -> String { "\(card.id)|\(area)" }
+    private func isOpen(_ card: Card, _ area: PlannedArea) -> Bool { !folded.contains(foldKey(card, area.name)) }
+    private func toggleFold(_ card: Card, _ area: String) {
+        var names = folded
+        let key = foldKey(card, area)
+        if names.contains(key) { names.remove(key) } else { names.insert(key) }
+        let saved = names.sorted().joined(separator: "\n")
+        withAnimation(.smooth(duration: 0.3)) { foldedNow = saved }
+        foldedSaved = saved
+    }
+    /// The muscles' rows as they fold away under their area and come back from under it.
+    private var rowTransition: AnyTransition { reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -10)) }
 
     private func cardView(_ card: Card, areas: [PlannedArea], scale: Double) -> some View {
         let sets = card.work.sets(includeSecondary: secondary)
@@ -117,8 +137,9 @@ struct PlanSummarySheet: View {
         .card(padding: 16)
     }
 
-    /// Name, bar, and sets on one line, the bars lined up in one column. An area that is one muscle of its own name,
-    /// such as Chest, is one row, as on the Muscles screen.
+    /// Name, bar, and sets on one line, the bars lined up in one column. Each area has a line of its own over its
+    /// muscles' lines; one that opens into muscles folds them away with a tap. An area that is one muscle of its own name, such
+    /// as Chest, is one row, as on the Muscles screen.
     private func grid(_ areas: [PlannedArea], card: Card, scale: Double) -> some View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
             ForEach(areas) { area in
@@ -128,21 +149,29 @@ struct PlanSummarySheet: View {
                         nameCell(areaName(area.name, color: color)).modifier(Spoken(name: area.name, sets: area.sets, id: "planSummary.\(card.key).\(area.name)"))
                         bar(area.sets, scale: scale, color: color)
                         figure(area.sets, strong: true)
+                        Color.clear.frame(width: chevronWidth, height: 1).accessibilityHidden(true)
                     }
                 } else {
+                    let open = isOpen(card, area)
                     GridRow {
-                        // Across the bar's column, so an area's name never pushes its muscles' bars along.
-                        areaName(area.name, color: color)
-                            .modifier(Spoken(name: area.name, sets: area.sets, id: "planSummary.\(card.key).area.\(area.name)"))
-                            .gridCellColumns(2)
+                        nameCell(areaName(area.name, color: color))
+                            .modifier(Spoken(name: area.name, sets: area.sets, id: "planSummary.\(card.key).area.\(area.name)",
+                                             fold: open ? "Folds its muscles" : "Shows its muscles") { toggleFold(card, area.name) })
+                        bar(area.sets, scale: scale, color: color)
+                            .contentShape(Rectangle()).onTapGesture { toggleFold(card, area.name) }
                         figure(area.sets, strong: true)
+                            .contentShape(Rectangle()).onTapGesture { toggleFold(card, area.name) }
+                        chevron(open: open, card: card, area: area.name)
                     }
-                    ForEach(area.muscles) { muscle in
-                        GridRow {
-                            nameCell(Text(muscle.name).font(.subheadline).padding(.leading, 18))
-                                .modifier(Spoken(name: muscle.name, sets: muscle.sets, id: "planSummary.\(card.key).\(muscle.name)"))
-                            bar(muscle.sets, scale: scale, color: color)
-                            figure(muscle.sets, strong: false)
+                    if open {
+                        ForEach(area.muscles) { muscle in
+                            GridRow {
+                                nameCell(Text(muscle.name).font(.subheadline).padding(.leading, 18))
+                                    .modifier(Spoken(name: muscle.name, sets: muscle.sets, id: "planSummary.\(card.key).\(muscle.name)"))
+                                bar(muscle.sets, scale: scale, color: color)
+                                figure(muscle.sets, strong: false)
+                            }
+                            .transition(rowTransition)
                         }
                     }
                 }
@@ -155,15 +184,26 @@ struct PlanSummarySheet: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(areas) { area in
                 let color = areaColor(area.name)
+                let open = area.isOneMuscle || isOpen(card, area)
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline) {
-                        areaName(area.name, color: color)
-                        Spacer(minLength: 8)
-                        figure(area.sets, strong: true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline) {
+                            areaName(area.name, color: color)
+                            Spacer(minLength: 8)
+                            figure(area.sets, strong: true)
+                            if !area.isOneMuscle {
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                    .rotationEffect(.degrees(open ? 90 : 0)).accessibilityHidden(true)
+                            }
+                        }
+                        bar(area.sets, scale: scale, color: color).padding(.leading, 18)
                     }
-                    .modifier(Spoken(name: area.name, sets: area.sets, id: "planSummary.\(card.key).\(area.isOneMuscle ? "" : "area.")\(area.name)"))
-                    if area.isOneMuscle { bar(area.sets, scale: scale, color: color).padding(.leading, 18) }
-                    else {
+                    .contentShape(Rectangle())
+                    .modifier(area.isOneMuscle
+                              ? Spoken(name: area.name, sets: area.sets, id: "planSummary.\(card.key).\(area.name)")
+                              : Spoken(name: area.name, sets: area.sets, id: "planSummary.\(card.key).area.\(area.name)",
+                                       fold: open ? "Folds its muscles" : "Shows its muscles") { toggleFold(card, area.name) })
+                    if !area.isOneMuscle && open {
                         ForEach(area.muscles) { muscle in
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(alignment: .firstTextBaseline) {
@@ -175,6 +215,7 @@ struct PlanSummarySheet: View {
                                 bar(muscle.sets, scale: scale, color: color)
                             }
                             .padding(.leading, 18)
+                            .transition(rowTransition)
                         }
                     }
                 }
@@ -188,6 +229,23 @@ struct PlanSummarySheet: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 if width > nameWidth + 0.5 { nameWidth = width }
             }
+    }
+
+    /// The chevron's column, which other rows leave clear.
+    private var chevronWidth: CGFloat { 12 }
+
+    /// Points right when the area is folded and down when it is open, as on the Muscles screen. Its 44-point target
+    /// reaches over the figure beside it.
+    private func chevron(open: Bool, card: Card, area: String) -> some View {
+        Button { toggleFold(card, area) } label: {
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                .rotationEffect(.degrees(open ? 90 : 0))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(width: chevronWidth, height: 20)
+        .accessibilityLabel(open ? "Fold \(area)" : "Unfold \(area)")
+        .accessibilityIdentifier("planSummary.\(card.key).fold.\(area)")
     }
 
     private func areaName(_ name: String, color: Color) -> some View {
@@ -222,16 +280,25 @@ struct PlanSummarySheet: View {
     private func setsText(_ sets: Double) -> String { "\(number(sets, decimals: 1)) \(number(sets, decimals: 1) == "1" ? "set" : "sets")" }
     private func volumeText(_ kilograms: Double) -> String { "\(grouped(unit.display(kilograms))) \(unit.rawValue)" }
 
-    /// A row as VoiceOver reads it, "Chest, 7 sets", under an identifier the tests find it by.
+    /// A row as VoiceOver reads it, "Chest, 7 sets", under an identifier the tests find it by. An area that folds is a
+    /// button that does, and a tap on it folds or unfolds.
     private struct Spoken: ViewModifier {
         let name: String
         let sets: Double
         let id: String
+        var fold: String? = nil
+        var toggle: () -> Void = {}
         func body(content: Content) -> some View {
-            content.accessibilityElement(children: .ignore)
+            let spoken = content.accessibilityElement(children: .ignore)
                 .accessibilityLabel(name)
                 .accessibilityValue("\(number(sets, decimals: 1)) \(number(sets, decimals: 1) == "1" ? "set" : "sets")")
                 .accessibilityIdentifier(id)
+            if let fold {
+                spoken.contentShape(Rectangle()).onTapGesture(perform: toggle)
+                    .accessibilityAddTraits(.isButton).accessibilityHint(fold).accessibilityAction(.default, toggle)
+            } else {
+                spoken
+            }
         }
     }
 }

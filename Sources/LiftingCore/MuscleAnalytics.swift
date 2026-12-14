@@ -52,10 +52,10 @@ public enum MuscleGroups {
     public static let parents: [String: [String]] = [
         "Legs": ["Quadriceps", "Hamstrings", "Glutes", "Calves", "Adductors", "Abductors"],
         "Arms": ["Biceps", "Triceps", "Forearms"],
-        "Back": ["Lats", "Upper Back", "Traps", "Lower Back"],
-        "Shoulders": ["Front Delts", "Side Delts", "Rear Delts"]]
+        "Back": ["Lats", "Upper Back", "Rear Delts", "Traps", "Lower Back"],
+        "Shoulders": ["Front Delts", "Side Delts"]]
     /// Row order. Anything else follows, A to Z.
-    public static let order = ["Chest", "Back", "Lats", "Upper Back", "Traps", "Lower Back", "Shoulders", "Front Delts", "Side Delts", "Rear Delts",
+    public static let order = ["Chest", "Back", "Lats", "Upper Back", "Rear Delts", "Traps", "Lower Back", "Shoulders", "Front Delts", "Side Delts",
                                "Biceps", "Triceps", "Forearms", "Quadriceps", "Hamstrings", "Glutes", "Calves", "Core"]
     /// Muscles that have a target unless the lifter clears it. Traps, Lower Back, and Front Delts are left out: rows,
     /// hinges, and presses work them plenty.
@@ -66,14 +66,16 @@ public enum MuscleGroups {
     }
     /// The broad areas, each muscle counted in one.
     public static let areas = ["Chest", "Back", "Shoulders", "Arms", "Legs", "Core"]
-    /// The area a muscle belongs to, read from its words so Bicep, Rear delts, Quads or Lower back land in theirs.
-    /// A muscle that names none of them is Other.
+    /// The area a muscle belongs to, read from its words so Bicep, Side delts, Quads or Lower back land in theirs.
+    /// Rear delts count with the back, as the rows, face pulls, and reverse flys of a pull day train them. A muscle
+    /// that names none of them is Other.
     public static func area(of muscle: String) -> String {
         let words = muscle.lowercased().split { !$0.isLetter }.map(String.init)
         func has(_ whole: Set<String>, _ stems: [String]) -> Bool {
             words.contains { word in whole.contains(word) || stems.contains { word.hasPrefix($0) } }
         }
         if has(["pec", "pecs"], ["chest", "pectoral"]) { return "Chest" }
+        if has(["rear", "posterior"], []) && has([], ["delt", "shoulder"]) { return "Back" }
         if has([], ["delt", "shoulder"]) { return "Shoulders" }
         if has(["arm", "arms", "bi", "bis", "tri", "tris"], ["bicep", "tricep", "forearm", "brachi", "wrist", "grip"]) { return "Arms" }
         if has(["leg", "legs", "quad", "quads", "ham", "hams", "hip", "hips", "calf"],
@@ -582,10 +584,28 @@ public extension TrainingData {
         settings.muscleRevision = Swift.max(settings.muscleRevision ?? 0, 2)
     }
 
+    /// The muscles strength lifts name, the library's and those logged with an exercise no longer in it, that count
+    /// in an area other than `area`, grouped by the area each counts in now. Areas come in `placements` order and
+    /// muscles in `MuscleGroups.sorted` order. Add Muscle on an area's hold offers these.
+    func muscles(outside area: String) -> [(area: String, muscles: [String])] {
+        let placement = settings.muscleAreaMap
+        var names = Set<String>()
+        for exercise in exercises where exercise.mode != .cardio {
+            names.insert(MuscleGroups.clean(exercise.muscle))
+            (exercise.secondaryMuscles ?? []).filter { !ExerciseCategory.clean($0).isEmpty }.forEach { names.insert(MuscleGroups.clean($0)) }
+        }
+        names.formUnion(loggedMuscles())
+        let grouped = Dictionary(grouping: names.filter { placement.area(of: $0) != area }) { placement.area(of: $0) }
+        return MuscleGroups.placements.compactMap { place in grouped[place].map { (place, MuscleGroups.sorted($0)) } }
+    }
+
     /// Every muscle a row on the Muscles screen can name: the library's, and those recorded with workouts whose
     /// exercise is no longer in it.
-    private func namedMuscles() -> Set<String> {
-        var names = musclesInUse()
+    private func namedMuscles() -> Set<String> { musclesInUse().union(loggedMuscles()) }
+
+    /// The muscles of strength work logged with an exercise no longer in the library.
+    private func loggedMuscles() -> Set<String> {
+        var names = Set<String>()
         let library = Set(exercises.map(\.id))
         for item in (sessions + [activeSession].compactMap { $0 }).flatMap(\.exercises) where item.mode != .cardio && !library.contains(item.exerciseID) {
             let muscles = muscles(of: item, exercise: nil)

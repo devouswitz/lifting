@@ -3967,7 +3967,10 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(pairs.filter { _, old, _ in !([old.muscle] + old.secondary).contains { $0 == "Back" || $0 == "Shoulders" } }.map(\.0), [])
         XCTAssertEqual(pairs.filter { _, old, now in now.muscle == old.muscle && (now.secondaryMuscles ?? []) == old.secondary }.map(\.0), [])
         // The work stays in the areas it was in: the primary muscle's, and its secondary muscles' or the primary's.
-        XCTAssertEqual(pairs.filter { _, old, now in MuscleGroups.area(of: now.muscle) != MuscleGroups.area(of: old.muscle) }.map(\.0), [])
+        // Rear delts, since counted with the back, are the one move: a face pull or reverse fly's Shoulders is Back now.
+        XCTAssertEqual(pairs.filter { _, old, now in
+            MuscleGroups.area(of: now.muscle) != MuscleGroups.area(of: old.muscle) && !(now.muscle == "Rear Delts" && old.muscle == "Shoulders")
+        }.map(\.0), [])
         XCTAssertEqual(pairs.filter { _, old, now in
             let before = Set(old.secondary.map(MuscleGroups.area(of:)) + [MuscleGroups.area(of: old.muscle)])
             return !Set((now.secondaryMuscles ?? []).map(MuscleGroups.area(of:))).isSubset(of: before)
@@ -5889,7 +5892,8 @@ final class TrainingTests: XCTestCase {
             ("Quadriceps", "Legs"), ("Quads", "Legs"), ("Hamstrings", "Legs"), ("Glutes", "Legs"), ("Calves", "Legs"),
             ("Adductors", "Legs"), ("Abductors", "Legs"), ("Hip flexors", "Legs"), ("Legs", "Legs"),
             ("Chest", "Chest"), ("Upper chest", "Chest"), ("Pecs", "Chest"),
-            ("Shoulders", "Shoulders"), ("Rear delts", "Shoulders"), ("Lateral delts", "Shoulders"),
+            ("Shoulders", "Shoulders"), ("Lateral delts", "Shoulders"), ("Front delts", "Shoulders"), ("Delts", "Shoulders"),
+            ("Rear delts", "Back"), ("Posterior deltoid", "Back"), ("Rear shoulders", "Back"),
             ("Back", "Back"), ("Lats", "Back"), ("Latissimus dorsi", "Back"), ("Lower back", "Back"), ("Traps", "Back"),
             ("Core", "Core"), ("Abs", "Core"), ("Obliques", "Core"),
             ("Full Body", "Other"), ("Cardio", "Other"), ("Other", "Other")]
@@ -5903,8 +5907,8 @@ final class TrainingTests: XCTestCase {
         let parts = MuscleGroups.parents.flatMap { area, parts in parts.map { (area, $0) } }
         XCTAssertEqual(parts.filter { MuscleGroups.area(of: $0.1) != $0.0 || MuscleGroups.clean($0.1) != $0.1 }.map(\.1), [])
         XCTAssertEqual(parts.filter { !ExerciseCategory.muscle.defaults.contains($0.1) }.map(\.1), [])
-        XCTAssertEqual(MuscleGroups.parents["Back"], ["Lats", "Upper Back", "Traps", "Lower Back"])
-        XCTAssertEqual(MuscleGroups.parents["Shoulders"], ["Front Delts", "Side Delts", "Rear Delts"])
+        XCTAssertEqual(MuscleGroups.parents["Back"], ["Lats", "Upper Back", "Rear Delts", "Traps", "Lower Back"])
+        XCTAssertEqual(MuscleGroups.parents["Shoulders"], ["Front Delts", "Side Delts"])
         // A part named in the singular or by another common name is the same muscle.
         for (typed, muscle) in [("rear delt", "Rear Delts"), ("Rear deltoid", "Rear Delts"), ("posterior delts", "Rear Delts"),
                                 ("side delt", "Side Delts"), ("Lateral delts", "Side Delts"), ("front delt", "Front Delts"),
@@ -6208,6 +6212,36 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(year.first?.start, day(11, 1, hour: 0)); XCTAssertEqual(year.first?.days, 30)
         // Weeks are whole: a first week that began on the Friday is still a week.
         XCTAssertEqual(credits.periods(since: .distantPast, until: now, monthly: false, calendar: calendar).first?.days, 7)
+    }
+
+    func testAddMuscleOffersEveryOtherAreasMusclesAndRearDeltsStartInBack() {
+        var data = TrainingData()
+        let fly = Exercise(name: "Reverse fly", muscle: "Rear delt")
+        var press = Exercise(name: "Overhead press", muscle: "Front Delts")
+        press.secondaryMuscles = ["Triceps", " "]
+        var row = Exercise(name: "Row", muscle: "Upper Back")
+        row.secondaryMuscles = ["Lats", "Biceps"]
+        data.exercises = [fly, press, row, Exercise(name: "Bike", muscle: "Cardio", mode: .cardio)]
+        // Rear delts count with the back unless moved; Add Muscle on Back offers the rest, by the area each is in now,
+        // and never a cardio lift's Cardio or a blank secondary.
+        XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Rear Delts"), "Back")
+        let outside = data.muscles(outside: "Back")
+        XCTAssertEqual(outside.map(\.area), ["Shoulders", "Arms"])
+        XCTAssertEqual(outside.map(\.muscles), [["Front Delts"], ["Biceps", "Triceps"]])
+        XCTAssertEqual(data.muscles(outside: "Shoulders").first { $0.area == "Back" }?.muscles, ["Lats", "Upper Back", "Rear Delts"])
+        // Adding one moves it: it leaves the list and counts in the area it was added to.
+        data.moveMuscle("Biceps", to: "Back")
+        XCTAssertEqual(data.muscles(outside: "Back").map(\.muscles), [["Front Delts"], ["Triceps"]])
+        // Rear delts put back with the shoulders is a move of its own, kept with the data.
+        data.moveMuscle("Rear Delts", to: "Shoulders")
+        XCTAssertEqual(data.settings.muscleAreas?["rear delts"], "Shoulders")
+        XCTAssertEqual(data.muscles(outside: "Back").first.map { Set($0.muscles) }, ["Front Delts", "Rear Delts"])
+        // A muscle logged with an exercise no longer in the library is offered too.
+        let shrug = Exercise(name: "Shrug", muscle: "Traps")
+        let logged = SessionExercise(variant: Variant(exerciseID: shrug.id, label: "Shrug"), exercise: shrug)
+        let date = Date(timeIntervalSince1970: 1_792_000_000)
+        data.sessions = [Session(routineID: UUID(), name: "Pull", startedAt: date, endedAt: date.addingTimeInterval(60), exercises: [logged])]
+        XCTAssertTrue(data.muscles(outside: "Arms").contains { $0.area == "Back" && $0.muscles.contains("Traps") })
     }
 
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {

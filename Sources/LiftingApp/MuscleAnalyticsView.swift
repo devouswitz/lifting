@@ -41,6 +41,7 @@ struct MuscleAnalyticsView: View {
     @State private var liftToOpen: UUID?
     /// The muscle whose area is being changed, from a swipe on its row.
     @State private var moving: MovingMuscle?
+    /// Where that muscle, or one added from an area's hold, goes once its sheet has gone.
     @State private var destination: MovingMuscle?
     /// The muscle being renamed, from the same swipe, and the name typed for it.
     @State private var renaming: String?
@@ -101,11 +102,20 @@ struct MuscleAnalyticsView: View {
             Button("Cancel", role: .cancel) {}
         }
         .sheet(item: $lifts, onDismiss: {
+            if let added = destination {
+                // An added muscle lands in its new area in view, with Undo, once the sheet has gone.
+                destination = nil
+                if folded.contains(added.area) { toggleFold(added.area) }
+                move(added.name, to: added.area)
+            }
             guard let id = liftToOpen else { return }
             liftToOpen = nil
             openLift(id)
         }) { list in
-            MuscleLiftsSheet(list: list) { liftToOpen = $0 }.environmentObject(store)
+            MuscleLiftsSheet(list: list, color: areaColor, open: { liftToOpen = $0 }) { name in
+                if let area = list.area { destination = MovingMuscle(name: name, area: area) }
+            }
+            .environmentObject(store)
         }
     }
 
@@ -122,7 +132,9 @@ struct MuscleAnalyticsView: View {
         // An area that is one muscle of its own name sets that muscle's target, so the row has one target, not two.
         var owner = selection
         if case .area(let name) = selection, board.alone.contains(name) { owner = .muscle(name) }
-        lifts = MuscleLifts(id: selection.saved, title: selection.name, target: owner, volume: volume,
+        var area: String?
+        if case .area(let name) = selection { area = name }
+        lifts = MuscleLifts(id: selection.saved, title: selection.name, target: owner, area: area, volume: volume,
                             period: board.picked.map { periodCaption(board.periods, index: $0) } ?? "Average", lifts: rows)
     }
 
@@ -659,6 +671,8 @@ private struct MuscleLifts: Identifiable {
     let title: String
     /// The muscle or area whose weekly target the sheet sets.
     let target: MuscleSelection
+    /// The area held, which Add Muscle puts muscles in; nil for a muscle's hold.
+    let area: String?
     /// Whether that target is of volume rather than sets, as the screen shows.
     let volume: Bool
     /// "Average", or the picked week or month.
@@ -668,15 +682,18 @@ private struct MuscleLifts: Identifiable {
 }
 
 /// A held muscle's or area's weekly target in the measure shown, sets or volume, then each lift with its sets or
-/// volume, the most first. A tap on a lift opens its own Progress screen.
+/// volume, the most first. A tap on a lift opens its own Progress screen. An area's ends with Add Muscle, which
+/// lists the muscles lifts name in other areas; the one tapped moves into this area.
 private struct MuscleLiftsSheet: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     /// Settings > Weekly Targets. Setting a target turns the bands on, so it shows.
     @AppStorage("muscles.targets") private var showsTargets = false
     let list: MuscleLifts
+    let color: (String) -> Color
     private var unit: WeightUnit { store.data.settings.unit }
     let open: (UUID) -> Void
+    let add: (String) -> Void
     var body: some View {
         NavigationStack {
             ThemedForm {
@@ -695,6 +712,19 @@ private struct MuscleLiftsSheet: View {
                         }
                         .accessibilityHint("Opens its progress")
                         .accessibilityIdentifier("muscles.lift.\(lift.name)")
+                    }
+                }
+                if let area = list.area {
+                    Section {
+                        NavigationLink {
+                            MuscleAddList(area: area, color: color) { name in
+                                add(name)
+                                dismiss()
+                            }
+                        } label: {
+                            Label("Add Muscle", systemImage: "plus").foregroundStyle(.tint)
+                        }
+                        .accessibilityIdentifier("muscles.addMuscle")
                     }
                 }
             }
@@ -857,6 +887,39 @@ private struct MovingMuscle: Identifiable {
     let name: String
     let area: String
     var id: String { name }
+}
+
+/// The muscles lifts name in areas other than `area`, under the area each is in now and in its color. A tap moves
+/// one into `area`.
+private struct MuscleAddList: View {
+    @EnvironmentObject private var store: AppStore
+    let area: String
+    let color: (String) -> Color
+    let add: (String) -> Void
+    var body: some View {
+        let groups = store.data.muscles(outside: area)
+        ThemedForm {
+            if groups.isEmpty { Text("Every muscle your lifts name is in \(area).").foregroundStyle(.secondary) }
+            ForEach(groups, id: \.area) { group in
+                Section(group.area) {
+                    ForEach(group.muscles, id: \.self) { muscle in
+                        Button { add(muscle) } label: {
+                            HStack(spacing: 10) {
+                                Circle().fill(color(group.area)).frame(width: 10, height: 10)
+                                Text(muscle).foregroundStyle(Color.primary)
+                                Spacer(minLength: 8)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("\(muscle), in \(group.area)")
+                        .accessibilityHint("Moves it to \(area)")
+                        .accessibilityIdentifier("muscles.add.\(muscle)")
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped).navigationTitle("Add to \(area)").inlineTitle()
+    }
 }
 
 /// The areas a muscle can be counted in, each in its color, the one it is in now checked. A tap moves it there.
