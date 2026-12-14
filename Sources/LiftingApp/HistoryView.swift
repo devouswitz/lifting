@@ -274,10 +274,10 @@ struct SessionDetail: View {
             }
         }
         .disabled(store.pendingSave == .delete)
+        // A workout deleted here or on another tab closes its page, wherever it is open.
+        .onChange(of: session == nil, initial: true) { _, gone in if gone { dismiss() } }
         .alert("Delete this workout?", isPresented: $deleting) {
-            Button("Delete Workout", role: .destructive) {
-                Task { if await store.deleteSession(sessionID) { dismiss() } }
-            }
+            Button("Delete Workout", role: .destructive) { Task { await store.deleteSession(sessionID) } }
             Button("Cancel", role: .cancel) {}
         }
         .alert("Remove \(removing?.name ?? "exercise") from this workout?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
