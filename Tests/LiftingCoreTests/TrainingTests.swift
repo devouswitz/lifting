@@ -6715,6 +6715,35 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(failure { try externalImport([header, ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5"], ["2026-01-02T10:00:00Z", "1", "Push", "Press", "50", "5"]]) }, "Conflicting workout times on row 3.")
     }
 
+    func testOneFileImportedOnBuild46AndOnALaterBuildSyncsAsOneWorkout() throws {
+        let header = ["date", "workout_id", "workout", "exercise", "weight", "reps"]
+        let bundle = try externalImport([header, ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5"]])
+        let original = TrainingData.starter()
+        var phone = original, pad = original
+        var phoneSync = DeviceSyncState(), padSync = DeviceSyncState()
+        try phoneSync.capture(original); _ = try padSync.merge([phoneSync], into: original)
+        // Before either has the other's copy, the phone imports the file on Build 46, which keyed the workout by its
+        // number alone, and the pad on this build.
+        XCTAssertEqual(try phone.importHistory(bundle), 1); XCTAssertEqual(try pad.importHistory(bundle), 1)
+        let earlier = ExternalHistoryCSV.stableID("csv|session|1"), later = pad.sessions[0].id
+        phone.sessions[0].id = earlier
+        XCTAssertEqual(ExternalHistoryCSV.earlierImportCopies(in: phone.sessions + pad.sessions), [earlier])
+        // Another app's workout 1, on another day, is not a copy.
+        var legs = TrainingData()
+        try legs.importHistory(externalImport([header, ["2026-02-02T10:00:00Z", "1", "Legs", "Squat", "90", "5"]]))
+        legs.sessions[0].id = earlier
+        XCTAssertEqual(ExternalHistoryCSV.earlierImportCopies(in: legs.sessions + pad.sessions), [])
+        try phoneSync.capture(phone); try padSync.capture(pad)
+        pad = try padSync.merge([phoneSync], into: pad)
+        XCTAssertEqual(pad.sessions.map(\.id), [later])
+        // The pad records the Build 46 copy as deleted, newer than the phone's copy, so a Build 46 phone drops it too.
+        let key = "session/\(earlier.uuidString)"
+        XCTAssertNil(try XCTUnwrap(padSync.records[key]).payload)
+        XCTAssertGreaterThan(try XCTUnwrap(padSync.records[key]).revision, try XCTUnwrap(phoneSync.records[key]).revision)
+        phone = try phoneSync.merge([padSync], into: phone)
+        XCTAssertEqual(phone.sessions.map(\.id), [later])
+    }
+
     func testAWorkoutBuild46KeyedByItsNumberAloneIsOnlyTheWorkoutOfItsDate() throws {
         let header = ["date", "workout_id", "workout", "exercise", "weight", "reps"]
         let push = try externalImport([header, ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5"]])
