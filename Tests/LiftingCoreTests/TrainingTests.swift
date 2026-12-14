@@ -688,7 +688,7 @@ final class TrainingTests: XCTestCase {
         }
         let first = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
         data.variants[first].sets.insert(SetPlan(kind: .warmup, reps: 5, repCeiling: nil), at: 0)
-        data.variants[first].sets.insert(SetPlan(kind: .drop, reps: 8, repCeiling: nil, restSeconds: 0), at: 2)
+        data.variants[first].sets.insert(SetPlan(kind: .drop, reps: 8, repCeiling: nil), at: 2)
         data.variants[first].sets.append(SetPlan(reps: 8, repCeiling: nil))
         try data.start(routineID: day.id)
         let a = data.activeSession!.exercises[0], b = data.activeSession!.exercises[1], now = Date(timeIntervalSince1970: 1000)
@@ -805,6 +805,22 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try linkedOrder([[i, i], [i, i], [i, o]]), ["A1 5", "B1 5", "C1 90", "A2 5", "B2 90", "C2 100"])
         // Every set of the middle exercise out: the rounds pass over it, and its sets follow them.
         XCTAssertEqual(try linkedOrder([[i, i], [o, o], [i, i]]), ["A1 5", "C1 90", "A2 5", "C2 90", "B1 150", "B2 150"])
+    }
+
+    func testASetsOwnRestInTheRoundsIsTheRestThatRuns() throws {
+        let i = false, plain = SetPlan(reps: 8, repCeiling: nil)
+        // The rest shown under a set takes the place of the transition after it and of the round's rest; No rest starts none.
+        let a = [SetPlan(reps: 8, repCeiling: nil, restSeconds: 45), plain], b = [SetPlan(reps: 8, repCeiling: nil, restSeconds: 30), plain]
+        XCTAssertEqual(try linkedOrder([[i, i], [i, i]], plans: [a, b]), ["A1 45", "B1 30", "A2 5", "B2 90"])
+        XCTAssertEqual(try linkedOrder([[i, i], [i, i]], plans: [a, [SetPlan(reps: 8, repCeiling: nil, restSeconds: 0), plain]]), ["A1 45", "B1 0", "A2 5", "B2 90"])
+        // A miss does not lengthen it.
+        var (data, day) = linkedDay([[i, i], [i, i]], plans: [a, b])
+        data.settings.failRest = 240
+        try data.start(routineID: day.id)
+        let first = data.activeSession!.exercises[0], now = Date(timeIntervalSince1970: 1_000_000)
+        data.activeSession!.exercises[0].sets[0].reps = 6
+        try data.toggleSet(exerciseID: first.id, setID: first.sets[0].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(45))
     }
 
     func testSetsOutOfASupersetKeepTheirRestsSkipsAndUnevenCounts() throws {
