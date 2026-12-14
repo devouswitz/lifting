@@ -18,11 +18,13 @@ struct SettingsView: View {
     @State private var importingCSV = false
     @State private var document = BackupDocument()
     @State private var contentType = UTType.json
-    /// A picked backup waiting to be confirmed, and for a sync replica the library it was merged onto.
-    private struct PendingRestore: Sendable { let library: TrainingData; let base: TrainingData? }
+    /// A picked backup waiting to be confirmed, for a sync replica the library it was merged onto, and the workouts
+    /// it deletes from the other devices with Sync Between Devices on.
+    private struct PendingRestore: Sendable { let library: TrainingData; let base: TrainingData?; var lost = 0 }
     @State private var importPreview: PendingRestore?
     @State private var confirmingImport = false
-    @State private var confirmingDeviceSync = false
+    /// The workouts turning on Sync Between Devices deletes from the other devices, while that waits to be confirmed.
+    @State private var deviceSyncLoss: Int?
     @State private var exportName = "Setform-backup"
     /// True while an export's bytes are made or a picked backup is read, which can take a moment with years of history.
     @State private var preparingFile = false
@@ -201,7 +203,7 @@ struct SettingsView: View {
         } message: {
             Text(restoreMessage)
         }
-        .alert("Turn on Sync Between Devices?", isPresented: $confirmingDeviceSync) {
+        .alert("Turn on Sync Between Devices?", isPresented: Binding(get: { deviceSyncLoss != nil }, set: { if !$0 { deviceSyncLoss = nil } })) {
             Button("Turn On", role: .destructive) { setDeviceSync(true) }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -234,13 +236,18 @@ struct SettingsView: View {
         Task {
             defer { preparingFile = false }
             do {
-                importPreview = try await Task.detached(priority: .userInitiated) {
+                var preview = try await Task.detached(priority: .userInitiated) {
                     let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
                     let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                     guard size <= 100_000_000 else { throw TrainingError.invalid("The backup is too large.") }
                     let bytes = try Data(contentsOf: url)
                     return PendingRestore(library: try LocalRepository.restoring(bytes, onto: local), base: LocalRepository.isReplica(bytes) ? local : nil)
                 }.value
+                if store.syncConfiguration.deviceSync {
+                    await store.resumeSyncReplica()
+                    preview.lost = store.syncedWorkoutsMissing(from: preview.library)
+                }
+                importPreview = preview
                 confirmingImport = true
             } catch { store.error = "Import failed. \(error.localizedDescription)" }
         }
@@ -250,21 +257,25 @@ struct SettingsView: View {
     /// device last synced that the backup lacks. The sync state is read even when the library here could not be;
     /// before the first sync there is none, and that sync deletes nothing.
     private var restoreMessage: String {
-        let preview = importPreview?.library ?? TrainingData()
+        let preview = importPreview?.library ?? TrainingData(), lost = importPreview?.lost ?? 0
         let counts = [counted(preview.sessions.count, "workout"), counted(preview.programs.count, "program"), counted(preview.routines.count, "day"), counted(preview.exercises.count, "exercise")].joined(separator: ", ")
         guard store.syncConfiguration.deviceSync else { return counts }
-        let lost = store.syncedWorkoutsMissing(from: preview)
         return counts + "\n\nSync Between Devices is on, so this replaces the data on your other devices too."
             + (lost > 0 ? " \(counted(lost, "workout")) not in this backup will be deleted from them." : "")
     }
     /// Turning Sync Between Devices on deletes the workouts this device last synced that the library lacks, as after
     /// a restore with it off, from the other devices. It asks first, as a restore with it on does.
     private func requestDeviceSync(_ on: Bool) {
-        if on, store.syncedWorkoutsMissing(from: store.data) > 0 { confirmingDeviceSync = true } else { setDeviceSync(on) }
+        guard on else { setDeviceSync(false); return }
+        Task {
+            await store.resumeSyncReplica()
+            let lost = store.syncedWorkoutsMissing(from: store.data)
+            if lost > 0 { deviceSyncLoss = lost } else { setDeviceSync(true) }
+        }
     }
     private func setDeviceSync(_ on: Bool) { withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.deviceSync = on } } }
     private var deviceSyncMessage: String {
-        let lost = store.syncedWorkoutsMissing(from: store.data)
+        let lost = deviceSyncLoss ?? 0
         return "\(counted(lost, "workout")) this device synced before \(lost == 1 ? "is" : "are") not in this library and will be deleted from your other devices."
     }
 

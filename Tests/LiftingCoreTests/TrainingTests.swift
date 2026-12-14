@@ -8124,6 +8124,29 @@ extension TrainingTests {
         XCTAssertEqual(try other.merge([fresh], into: data).routine(dayID)?.notes, "new after reset")
     }
 
+    func testAReplicaThatStartsOverKeepsTheWorkoutsInThisDevicesCopyThatTheLibraryLacks() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000), deviceID = UUID()
+        var data = TrainingData.starter(unit: .kg), backup = data
+        let workout = try finishSession(&data, day: 0, at: start, minutes: 30)
+        var phone = DeviceSyncState(deviceID: deviceID)
+        data = try phone.synchronize(data, with: [])
+        let published = try DeviceSyncState.decode(phone.encoded())
+        // With sync off, a backup from before the workout is restored and edited, and the replica file is lost. The
+        // replica starts over from this device's copy in the folder, whose workout the lifter never confirmed deleting.
+        backup.routines[0].notes = "Restored"
+        var fresh = DeviceSyncState(deviceID: deviceID)
+        let merged = try fresh.synchronize(backup, with: [published])
+        XCTAssertEqual(merged.sessions.map(\.id), [workout])
+        XCTAssertEqual(merged.routines[0].notes, "Restored")
+        XCTAssertEqual(fresh.sessionIDs, [workout])
+        var other = DeviceSyncState()
+        XCTAssertEqual(try other.merge([fresh], into: .starter(unit: .kg)).sessions.map(\.id), [workout])
+        // A replica this device held records the deletion, which the lifter confirmed when it was counted.
+        var held = phone
+        XCTAssertEqual(held.sessionIDs.subtracting(backup.sessions.map(\.id)), [workout])
+        XCTAssertTrue(try held.synchronize(backup, with: [published]).sessions.isEmpty)
+    }
+
     func testSyncMovesToANewIdentityWhenAnotherInstallWritesAheadUnderItsOwn() throws {
         // A phone and a copy restored from its backup share one identity. The old phone syncs a change past the backup.
         let deviceID = UUID(), data = TrainingData.starter(), program = try XCTUnwrap(data.activeProgram)

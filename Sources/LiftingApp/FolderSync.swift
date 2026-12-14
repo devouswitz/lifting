@@ -175,7 +175,18 @@ extension AppStore {
     /// The workouts this device last synced that `library` lacks. Device sync records a deletion of each, which the
     /// other devices apply; before the first sync there are none.
     func syncedWorkoutsMissing(from library: TrainingData) -> Int {
-        (syncState?.sessionIDs ?? []).subtracting(library.sessions.map(\.id)).count
+        syncState?.workoutsMissing(from: library).count ?? 0
+    }
+    /// A replica that starts over, because its file was lost or could not be read, takes up this device's own copy in
+    /// the folder, as the next sync would, so that `syncedWorkoutsMissing` counts the workouts that sync deletes. A copy
+    /// that can't be read now leaves the replica as it is; that sync then keeps the copy's workouts.
+    func resumeSyncReplica() async {
+        let configuration = syncConfiguration
+        guard syncState?.records.isEmpty ?? true,
+              let own = try? await Task.detached(priority: .userInitiated, operation: { try SyncFolderIO.own(configuration) }).value,
+              syncState?.records.isEmpty ?? true, configuration.deviceID == syncConfiguration.deviceID else { return }
+        var state = DeviceSyncState(deviceID: configuration.deviceID)
+        if state.resume(from: own) { syncState = state }
     }
     func loadSyncConfiguration() {
         guard let url = syncConfigURL else { return }
@@ -367,20 +378,21 @@ extension AppStore {
             // the backup is written.
             if !syncing { syncing = true }
             let configuration = syncConfiguration, snapshot = data, stateURL = syncStateURL, saved = syncMemory.savedState, resumed = syncMemory.resumed
-            let state = syncState ?? DeviceSyncState(deviceID: configuration.deviceID)
+            var state = syncState ?? DeviceSyncState(deviceID: configuration.deviceID), resumedNow = false
             do {
-                var own: [DeviceSyncState]?
-                if configuration.deviceSync && !resumed { own = try? await Task.detached(priority: .utility) { try SyncFolderIO.own(configuration) }.value }
-                let pass = try? await Task.detached(priority: .utility) {
-                    var state = state
-                    if let own { state.resume(from: own) }
-                    return try SyncPass(snapshot: snapshot, state: state, remote: nil, resumed: resumed || own != nil, backup: backup, beforeSync: nil)
+                if configuration.deviceSync && !resumed, let own = try? await Task.detached(priority: .utility, operation: { try SyncFolderIO.own(configuration) }).value {
+                    var resuming = state
+                    // A copy that holds workouts the library lacks waits for a pass that merges it, which brings them back.
+                    if !resuming.resume(from: own) || resuming.workoutsMissing(from: snapshot).isEmpty { state = resuming; resumedNow = true }
+                }
+                let pass = try? await Task.detached(priority: .utility) { [state, resumedNow] in
+                    try SyncPass(snapshot: snapshot, state: state, remote: nil, resumed: resumed || resumedNow, backup: backup, beforeSync: nil)
                 }.value
                 guard generation == syncGeneration else { return }
                 if let pass {
                     if pass.state.deviceID != syncConfiguration.deviceID { var next = syncConfiguration; next.deviceID = pass.state.deviceID; try saveSyncConfiguration(next) }
                     syncState = pass.state
-                    if own != nil { syncMemory.resumed = true }
+                    if resumedNow { syncMemory.resumed = true }
                 }
                 let target = syncConfiguration, saver = self.saver
                 let written = try await Task.detached(priority: .utility) {
