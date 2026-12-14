@@ -262,6 +262,13 @@ public extension TrainingData {
         let removed = activeSession!.exercises[e].sets.remove(at: s)
         activeSession!.exercises[e].forgetCluster(after: setID)
         if removed.plan.kind == .drop { activeSession!.exercises[e].giveBackRest(before: s) }
+        reworkPercentages(e)
+    }
+
+    /// A set taken out or moved can change which working set a percentage after it is of.
+    private mutating func reworkPercentages(_ e: Int) {
+        let item = activeSession!.exercises[e]
+        activeSession!.exercises[e].resolvePendingPercentages(fallback: variant(item.variantID)?.workingWeight ?? 0, plates: plateSet(for: item.exerciseID))
     }
 
     private mutating func cancelRest(forRemovedSets ids: Set<UUID>) {
@@ -377,6 +384,7 @@ public extension TrainingData {
         guard let to = sets.firstIndex(where: { $0.id == targetID }) else { return }
         sets.insert(set, at: to + (after ? 1 : 0))
         activeSession!.exercises[e].sets = sets
+        reworkPercentages(e)
     }
 
     /// Moves a set up or down past the next set of its group, warm-ups or work.

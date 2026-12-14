@@ -11300,6 +11300,21 @@ extension TrainingTests {
         XCTAssertEqual(data.variant(plan.id)?.rounding, 5)
     }
 
+    func testDeletingOrMovingAWorkingSetReworksThePercentageAfterIt() throws {
+        let press = Exercise(name: "Machine press", equipment: "Machine")
+        let plan = Variant(exerciseID: press.id, label: "Push", workingWeight: 100, rounding: 2.5, sets: [SetPlan(), SetPlan(), SetPlan(load: .percent, percent: 50)])
+        var (data, day) = oneDayLibrary([press], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.setLoggedWeight(120, exerciseID: item.id, setID: item.sets[1].id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[2].weight, 60)
+        var moved = data
+        moved.moveSessionSet(exerciseID: item.id, setID: item.sets[2].id, relativeTo: item.sets[1].id, after: false)
+        XCTAssertEqual(moved.activeSession!.exercises[0].sets.map(\.weight), [100, 50, 120])
+        data.removeSessionSet(exerciseID: item.id, setID: item.sets[1].id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [100, 50])
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)
