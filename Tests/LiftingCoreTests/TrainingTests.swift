@@ -10924,7 +10924,8 @@ extension TrainingTests {
             XCTAssertEqual(data.routine(day.id)?.slots.map(\.variantID), [plan.id])
             XCTAssertEqual(data.variants.filter { $0.exerciseID == bench.id }.map(\.id), [plan.id])
             XCTAssertEqual(data.activeSession!.exercises.map(\.variantID), [plan.id, plan.id])
-            XCTAssertEqual(data.variant(plan.id)?.resolvedWeights.first, 105)
+            // The set done before the swap stays in the plan, ahead of the two done after it.
+            XCTAssertEqual(data.variant(plan.id)?.resolvedWeights, [100, 105, 105])
             XCTAssertNoThrow(try data.validated())
         }
     }
@@ -11098,6 +11099,31 @@ extension TrainingTests {
         XCTAssertEqual(unweighed.sets(includeSecondary: false), 3)
         XCTAssertNil(unweighed.volume)
         XCTAssertNil(data.plannedWork(day: UUID(), now: now))
+    }
+
+    func testSaveToPlanAfterSwappingAwayAndBackKeepsEverySetInOrder() throws {
+        for saveFrom in [0, 1, nil] as [Int?] {
+            let bench = Exercise(name: "Bench press")
+            let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")
+            var plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100, sets: [SetPlan(reps: 5), SetPlan(reps: 6), SetPlan(reps: 7)])
+            plan.sets[1].weightOverride = 110
+            var (data, day) = oneDayLibrary([bench, dumbbell], [plan])
+            try data.start(routineID: day.id)
+            let planned = data.activeSession!.exercises[0]
+            try data.toggleSet(exerciseID: planned.id, setID: planned.sets[0].id)
+            try data.substitute(sessionExerciseID: planned.id, with: dumbbell.id, future: false)
+            try data.substitute(sessionExerciseID: data.activeSession!.exercises[1].id, with: bench.id, future: false)
+            // Back on the bench, the sets still to do are the plan's second and third, the second at its own weight.
+            let back = data.activeSession!.exercises[1]
+            XCTAssertEqual(back.sets.map(\.plan.id), plan.sets.suffix(2).map(\.id))
+            XCTAssertEqual(back.sets.map(\.weight), [110, 110])
+            if let saveFrom { try data.saveSessionPlan(data.activeSession!.exercises[saveFrom].id) } else { try data.saveSessionPlans() }
+            let saved = try XCTUnwrap(data.variant(plan.id))
+            XCTAssertEqual(saved.sets.map(\.id), plan.sets.map(\.id))
+            XCTAssertEqual(saved.sets.map(\.reps), [5, 6, 7])
+            XCTAssertEqual(saved.resolvedWeights, [100, 110, 110])
+            XCTAssertNoThrow(try data.validated())
+        }
     }
 
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.

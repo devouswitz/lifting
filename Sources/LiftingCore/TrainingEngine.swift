@@ -240,9 +240,11 @@ public extension TrainingData {
         if exercise.mode == old.mode {
             // Preserve today's structure, including edited targets, drop sets, and MYO mini-sets.
             // Match each kind by its position in the full exercise, including sets already
-            // done. Finish uses the replacement's plan IDs to carry each weight forward.
+            // done, here and on the cards above that hold the sets done before an earlier swap.
+            // Finish and Save to Plan use the replacement's plan IDs to carry each weight forward.
             let replacementSets = Dictionary(grouping: item.sets, by: { $0.plan.kind })
-            var counts: [SetKind: Int] = [:]
+            let doneBefore = activeSession!.slotParts(of: index).filter { $0 < index }.flatMap { activeSession!.exercises[$0].sets }
+            var counts = Dictionary(doneBefore.map { ($0.plan.kind, 1) }, uniquingKeysWith: +)
             item.sets = old.sets.compactMap { logged in
                 let kind = logged.plan.kind
                 let position = counts[kind, default: 0]
@@ -564,5 +566,12 @@ extension SessionExercise {
             return set
         }
         sets.insert(contentsOf: added, at: s + 1)
+    }
+
+    /// The sets as planned: a cluster a missed mini-set ended today has the mini-sets the miss took out.
+    var setsAsPlanned: [LoggedSet] {
+        var planned = self
+        for key in removedMiniSets?.keys.sorted() ?? [] { if let id = UUID(uuidString: key) { planned.restoreMiniSets(removedBy: id) } }
+        return planned.sets
     }
 }

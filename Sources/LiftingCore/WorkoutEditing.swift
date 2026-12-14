@@ -564,4 +564,11 @@ extension Session {
         }
         return parts
     }
+
+    /// The cards a planned exercise is on, in workout order: its own, and when it was swapped with sets done, the
+    /// ones holding the sets done before each swap. An exercise added today has only its own.
+    func slotParts(of index: Int) -> [Int] {
+        guard let slotID = exercises[index].slotID else { return [index] }
+        return exercises.indices.filter { exercises[$0].slotID == slotID }
+    }
 }
