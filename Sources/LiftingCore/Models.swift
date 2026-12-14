@@ -488,6 +488,7 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
     public var startedAt: Date
     public var endedAt: Date?
     public var pausedAt: Date?
+    /// Read through `PauseInterval`, so a negative duration in an edited file is refused instead of stopping the app.
     public var pauses: [DateInterval]?
     public var lastActivityAt: Date?
     /// A second check can interrupt a live countdown. Keep just that one rest for an undo,
@@ -534,6 +535,26 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
             exercise.sets.filter { $0.completedAt != nil && ($0.plan.kind == .warmup) == warmups }
                 .reduce(total) { $0 + (exercise.load(of: $1, bodyWeight: bodyWeight) ?? 0) * ($1.repCount ?? 0) }
         }
+    }
+}
+
+/// A workout pause as `DateInterval` codes it, by its start and duration. `DateInterval` can stop the app on a
+/// negative duration, which only an edited file holds, so one is refused here as invalid.
+struct PauseInterval: Decodable {
+    let interval: DateInterval
+    private enum CodingKeys: String, CodingKey { case start, duration }
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let start = try container.decode(Date.self, forKey: .start), duration = try container.decode(TimeInterval.self, forKey: .duration)
+        guard duration >= 0 else { throw TrainingError.invalid("Invalid workout pauses.") }
+        interval = DateInterval(start: start, duration: duration)
+    }
+}
+
+fileprivate extension KeyedDecodingContainer {
+    /// The decoding Swift writes for `Session.pauses` calls this rather than the generic method.
+    func decodeIfPresent(_ type: [DateInterval].Type, forKey key: Key) throws -> [DateInterval]? {
+        try decodeIfPresent([PauseInterval].self, forKey: key)?.map(\.interval)
     }
 }
 

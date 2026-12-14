@@ -644,6 +644,30 @@ final class TrainingTests: XCTestCase {
         XCTAssertThrowsError(try LocalRepository.decode(encoder.encode(data)))
     }
 
+    func testAPauseWithANegativeDurationIsRefusedWhenRead() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var data = TrainingData.starter()
+        _ = try finishSession(&data, day: 0, at: start, minutes: 30)
+        data.sessions[0].pauses = [DateInterval(start: start + 60, duration: 120)]
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        encoder.outputFormatting = [.sortedKeys]; encoder.dateEncodingStrategy = .millisecondsSince1970
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        // The pause's duration as JSON writes it, and as a CSV cell quotes it.
+        func negative(_ bytes: Data) -> Data {
+            Data(String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: #"duration":120"#, with: #"duration":-120"#)
+                .replacingOccurrences(of: #"duration"":120"#, with: #"duration"":-120"#).utf8)
+        }
+        // A backup, a device's sync record of the workout, and a logged-set CSV read as before.
+        let backup = try LocalRepository.encode(data), record = try encoder.encode(data.sessions[0]), csv = HistoryCSV.export(data)
+        XCTAssertEqual(try LocalRepository.decode(backup).sessions[0].pauses, data.sessions[0].pauses)
+        XCTAssertEqual(try decoder.decode(Session.self, from: record), data.sessions[0])
+        XCTAssertEqual(try HistoryCSV.decode(csv).content.sessions[0].pauses, data.sessions[0].pauses)
+        // Edited to a negative duration, each is refused.
+        XCTAssertEqual(failure { try LocalRepository.decode(negative(backup)) }, "Invalid workout pauses.")
+        XCTAssertEqual(failure { try decoder.decode(Session.self, from: negative(record)) }, "Invalid workout pauses.")
+        XCTAssertEqual(failure { try HistoryCSV.decode(negative(csv)) }, "Invalid workout pauses.")
+    }
+
     func testJSONConversionEnforcesLimitsOnTheExpandedTable() throws {
         let sparse = (0...CSVCodec.columnLimit).map { ["field\($0)": $0] }
         let wide = try JSONSerialization.data(withJSONObject: sparse)
