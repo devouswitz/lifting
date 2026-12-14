@@ -2,6 +2,16 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Sets and Volume, volume targets, a smooth fold, typed bars and greens, build 46 for Spencer only (December 13, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/gestures` at `02f2ce8`.
+
+- Added: Sets and Volume, from the program's toolbar, a day's ··· menu and the workout's ··· menu: each day's sets per muscle, grouped by area as Progress > Muscles groups them, and its planned volume, with All Days first in a program. Sets count as Progress will count them once done; volume is weight times the low end of each rep target at the weights a workout started now would fill in. Weekly volume targets: with Volume chosen on Progress > Muscles, a hold sets a muscle's or an area's weekly volume, kept in kilograms apart from set targets and drawn as a band behind the volume bars; the Settings switch is now Weekly Targets. App Icon gains Original Green (the first icon's color), Forest, Olive and Sage, one more full row. The Plate Calculator's bar can be typed, and it is the Settings bar; the keypad's bar choice opens on a tap as well as a hold and adds Other… to type a lift's bar.
+- Fixed: folding an area on Progress > Muscles now animates (the fold changed only an `@AppStorage` value, so the rows appeared in one frame; a recording showed 1 changed frame before and about 24 over 0.4 s after). An equipment menu no longer lists Dumbbell twice: a seated press is no longer joined to the overhead press, and two versions on one equipment are listed by name.
+- `./scripts/check.sh`: 444 core tests passed. `swift test`: 17 app tests passed. The full UI suite passed, 104 of 104. Typecheck against the iOS simulator SDK was clean.
+- Seen on screen with the sample library: the Sets and Volume sheet for Push Pull Legs (All Days 50 sets, 61,489 lb; Push 17 sets, 12,090 lb) at standard, xxxLarge and accessibility sizes and in dark mode; the Arms volume target sheet in lb and its band on the chart; the fold's in-between frames; the icon grid's six full rows; the calculator with a 35 lb bar reading 45 + 5 for 135; the bar choice ending in Other…; an equipment menu naming Dumbbell bench press and Bench Press (Dumbbell).
+- Not checked: on a device; a kg library on screen (kg math is covered by core tests); Reduce Motion's fade on the fold; a Home Screen switch to the new greens; iPad. The double Dumbbell's cause in Spencer's own library is inferred from the code, since no backup of it is on this Mac.
+
 ## Set supersets, swap and drop fixes, part reps and hints, build 45 for Spencer only (December 13, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/gestures` at `b9f27e1`.
