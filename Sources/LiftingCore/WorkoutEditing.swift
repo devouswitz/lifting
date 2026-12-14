@@ -178,7 +178,8 @@ public extension TrainingData {
     mutating func undoSessionChange(from before: Session, to after: Session) {
         guard var session = activeSession, session.id == before.id else { return }
         if session == after { activeSession = before; return }
-        if session.interruptedRest == after.interruptedRest { session.interruptedRest = before.interruptedRest }
+        // The rest a newer set interrupted comes back as the rest timer does: not after a pause, which ends it.
+        if session.interruptedRest == after.interruptedRest, !session.pausedSince(after) { session.interruptedRest = before.interruptedRest }
         session.exercises = Self.takingBack(session.exercises, before: before.exercises, after: after.exercises) { current, was, became in
             // A swap can reuse the row identity. Never copy the old exercise's sets onto its replacement.
             guard current.exerciseID == became.exerciseID else { return current }
@@ -216,7 +217,7 @@ public extension TrainingData {
         guard altered.allSatisfy({ item in activeSession?.exercises.contains { $0.id == item.id } == true }) else {
             throw TrainingError.invalid("The exercise has been swapped or removed since, so this can't be undone.")
         }
-        let timerAsLeft = restDeadline == restAfter && activeSession?.pausedAt == after.pausedAt && activeSession?.pauses == after.pauses
+        let timerAsLeft = restDeadline == restAfter && activeSession?.pausedSince(after) == false
         undoSessionChange(from: before, to: after)
         if restBefore != restAfter, timerAsLeft { restDeadline = restBefore }
     }
@@ -598,6 +599,9 @@ public struct PreviousSets {
 }
 
 extension Session {
+    /// Whether the workout was paused or resumed since it stood as `earlier`. A pause ends any rest.
+    func pausedSince(_ earlier: Session) -> Bool { pausedAt != earlier.pausedAt || pauses != earlier.pauses }
+
     /// The cards right above an exercise that hold the sets done before it was swapped in: settled, in the same
     /// place in the day, for the same planned exercise. They open and close with it.
     func swapParts(above index: Int) -> [Int] {

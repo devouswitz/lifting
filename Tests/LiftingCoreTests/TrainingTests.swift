@@ -12002,6 +12002,27 @@ extension TrainingTests {
         XCTAssertNil(data.restDeadline)
     }
 
+    func testUndoDoesNotBringBackARestAPauseEndedUnderANewerSet() throws {
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        let bench = Exercise(name: "Bench press")
+        var (data, day) = oneDayLibrary([bench], [Variant(exerciseID: bench.id, label: "Push", workingWeight: 100, restSeconds: 180)])
+        try data.start(routineID: day.id, now: start)
+        let item = data.activeSession!.exercises[0]
+        // The second set, logged during the first one's rest, holds that rest under it.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: start.addingTimeInterval(60))
+        let before = data.activeSession!, restBefore = data.restDeadline
+        data.removeSessionSet(exerciseID: item.id, setID: item.sets[1].id)
+        let after = data.activeSession!
+        data.setWorkoutPaused(true, now: start.addingTimeInterval(70))
+        data.setWorkoutPaused(false, now: start.addingTimeInterval(80))
+        try data.undoSessionChange(from: before, to: after, restBefore: restBefore, restAfter: data.restDeadline)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.count, item.sets.count)
+        // The pause ended the first set's rest, so unchecking the second does not bring it back.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: start.addingTimeInterval(90))
+        XCTAssertNil(data.restDeadline)
+    }
+
     func testAnExerciseSwappedAwayAndBackIsNotJudgedOnTheSetsAfterTheSwap() throws {
         let bench = Exercise(name: "Bench press")
         let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")
