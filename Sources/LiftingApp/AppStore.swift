@@ -457,7 +457,7 @@ final class AppStore: ObservableObject {
         guard let id = data.activeSession?.id else { return false }
         let saved = await saveAndPublish(.discard) { library -> Session? in
             guard let session = library.activeSession, session.id == id else { return nil }
-            library.activeSession = nil; library.restDeadline = nil
+            library.discardWorkout()
             return session
         }
         guard let ending = saved else { return false }

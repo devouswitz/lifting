@@ -11368,6 +11368,24 @@ extension TrainingTests {
         XCTAssertEqual(rest.text, "2:15")
     }
 
+    func testCancellingAWorkoutDropsThePlansMadeForItAlone() throws {
+        let bench = Exercise(name: "Bench press"), fly = Exercise(name: "Cable fly", equipment: "Cable")
+        let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell"), row = Exercise(name: "Cable row", equipment: "Cable")
+        var (data, day) = oneDayLibrary([bench, fly, dumbbell, row], [Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)])
+        let kept = data.variants
+        try data.start(routineID: day.id)
+        try data.addExerciseToSession(fly.id)
+        try data.addExerciseToSession(row.id)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[0].id, with: dumbbell.id, future: false)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[1].id, with: bench.id, future: false)
+        try data.saveSessionPlan(data.activeSession!.exercises[2].id)
+        let saved = data.activeSession!.exercises[2].variantID
+        data.discardWorkout()
+        XCTAssertNil(data.activeSession)
+        XCTAssertEqual(Set(data.variants.map(\.id)), Set(kept.map(\.id) + [saved]))
+        XCTAssertNoThrow(try data.validated())
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)

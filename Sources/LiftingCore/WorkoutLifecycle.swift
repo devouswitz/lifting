@@ -105,6 +105,19 @@ public extension TrainingData {
         try finish(now: activeSession?.forgottenSince(at: now) ?? now)
     }
 
+    /// Throws the running workout away, with the plans made for it that nothing else uses, such as one for an
+    /// exercise added, or swapped in or out: no day, workout in History, import, or plan swapped in for it refers to
+    /// it.
+    mutating func discardWorkout() {
+        guard let session = activeSession else { return }
+        activeSession = nil; restDeadline = nil
+        let plans = session.exercises.compactMap { variant($0.variantID) }
+        let used = Set(routines.flatMap { $0.slots.map(\.variantID) } + sessions.flatMap { $0.exercises.map(\.variantID) } + historyImports.map(\.variantID))
+        let unused = Set(plans.map(\.id) + plans.compactMap(\.substitutionSourceID)).subtracting(used)
+        let sources = Set(variants.filter { !unused.contains($0.id) }.compactMap(\.substitutionSourceID))
+        variants.removeAll { unused.contains($0.id) && !sources.contains($0.id) }
+    }
+
     mutating func setWorkoutPaused(_ paused: Bool, now: Date = Date()) {
         guard var session = activeSession else { return }
         if paused, session.pausedAt == nil {
