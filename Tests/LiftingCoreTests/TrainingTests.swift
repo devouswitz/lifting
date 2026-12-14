@@ -4508,6 +4508,25 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.activeSession!.exercises.prefix(3).map(\.id), [items[1].id, items[2].id, items[0].id])
     }
 
+    func testMoveUpAndDownStepPastAnExerciseBetweenASupersetsMembers() throws {
+        var data = TrainingData.starter()
+        let day = data.routines[0].id
+        let variant = data.routines[0].slots[0].variantID
+        let a = RoutineSlot(variantID: variant, group: "g"), b = RoutineSlot(variantID: variant), c = RoutineSlot(variantID: variant, group: "g")
+        let d = RoutineSlot(variantID: variant)
+        let order = { data.routines[0].slots.map(\.id) }
+        // Each member steps past the exercise beside it, and the superset gathers there.
+        data.routines[0].slots = [a, b, c]
+        data.moveSlot(a.id, routineID: day, offset: 1)
+        XCTAssertEqual(order(), [b.id, a.id, c.id])
+        data.routines[0].slots = [a, b, c]
+        data.moveSlot(c.id, routineID: day, offset: -1)
+        XCTAssertEqual(order(), [a.id, c.id, b.id])
+        data.routines[0].slots = [a, b, c, d]
+        data.moveSlot(a.id, routineID: day, offset: 1)
+        XCTAssertEqual(order(), [b.id, a.id, c.id, d.id])
+    }
+
     func testLiftBestsRepRecordsAndWeeklyTotalsAgreeWithRecords() throws {
         var data = TrainingData.starter()
         data.settings.autoOrder = false

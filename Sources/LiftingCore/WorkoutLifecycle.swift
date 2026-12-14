@@ -159,13 +159,14 @@ extension Array where Element: Identifiable, Element.ID == UUID {
         return result
     }
 
-    /// Moves an item, with its group, past the neighbouring item or group.
+    /// Moves an item, with its group, past the nearest item or group on that side of it. A member is passed by
+    /// whatever sits beside it, even an exercise between it and a partner that drifted apart from it.
     func movingLinked(_ id: UUID, by offset: Int, group: (Element) -> String?) -> [Element] {
         let keys = map { group($0).flatMap { $0.isEmpty ? nil : $0 } }
         guard let source = firstIndex(where: { $0.id == id }) else { return self }
         let members = indices.filter { $0 == source || (keys[source] != nil && keys[$0] == keys[source]) }
-        let neighbour = offset < 0 ? members.first! - 1 : members.last! + 1
-        guard indices.contains(neighbour) else { return self }
+        let others = indices.filter { !members.contains($0) }
+        guard let neighbour = offset < 0 ? others.last(where: { $0 < source }) : others.first(where: { $0 > source }) else { return self }
         return movingLinked(id, relativeTo: self[neighbour].id, after: offset > 0, group: group)
     }
 
