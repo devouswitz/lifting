@@ -144,9 +144,11 @@ public extension TrainingData {
         // A percentage can become a working load here. Keeping the entry also preserves
         // an intentional clear without sending it down the original chain of working sets.
         try replaceSetPlan(exerciseID: exerciseID, setID: setID, plan: result.set, keepEnteredWeight: true)
+        // A warm-up made a drop or MYO set has moved to the work (`settled`), so its neighbours are read from there.
+        let placed = activeSession!.exercises[e].sets, p = placed.firstIndex { $0.id == setID }!
         // A set that continues a cluster puts the cluster's rest on the mini-set before it, as Add Set does.
-        if technique == .myo, s > 0, [.myoActivation, .myoMini].contains(item.sets[s - 1].plan.kind), item.sets[s - 1].plan.restSeconds == nil {
-            activeSession!.exercises[e].sets[s - 1].plan.restSeconds = item.sets.prefix(s).last(where: { $0.plan.kind == .myoActivation })?.plan.restSeconds ?? defaults.myoRest
+        if technique == .myo, p > 0, [.myoActivation, .myoMini].contains(placed[p - 1].plan.kind), placed[p - 1].plan.restSeconds == nil {
+            activeSession!.exercises[e].sets[p - 1].plan.restSeconds = placed.prefix(p).last(where: { $0.plan.kind == .myoActivation })?.plan.restSeconds ?? defaults.myoRest
         }
         if technique == .drop {
             // An activation turned into a drop leaves its pending mini-sets behind.
@@ -154,9 +156,9 @@ public extension TrainingData {
                 let ids = Set(item.sets.dropFirst(s + 1).prefix { $0.plan.kind == .myoMini && $0.completedAt == nil }.map(\.id))
                 activeSession!.exercises[e].sets.removeAll { ids.contains($0.id) }
             }
-            if s > 0, item.sets[s - 1].completedAt == nil, item.sets[s - 1].plan.kind != .warmup { activeSession!.exercises[e].sets[s - 1].plan.restSeconds = 0 }
+            if p > 0, placed[p - 1].completedAt == nil, placed[p - 1].plan.kind != .warmup { activeSession!.exercises[e].sets[p - 1].plan.restSeconds = 0 }
         }
-        let activation = activeSession!.exercises[e].sets[s]
+        let activation = activeSession!.exercises[e].sets[p]
         var live = variant
         live.workingWeight = activation.weight ?? (activation.weightIsEdited == true ? 0 : item.workingLoad(fallback: variant.workingWeight))
         live.rounding = item.roundingIncrement ?? variant.rounding
@@ -170,7 +172,8 @@ public extension TrainingData {
             }
             return mini
         }
-        activeSession!.exercises[e].sets.insert(contentsOf: following, at: s + 1)
+        activeSession!.exercises[e].sets.insert(contentsOf: following, at: p + 1)
+        settleSets(e, since: item.sets)
     }
 
     mutating func applyTechnique(to exerciseID: UUID, plans: [SetPlan], isDrop: Bool, replaceRemaining: Bool, saveFuture: Bool) throws {
@@ -204,6 +207,7 @@ public extension TrainingData {
             }
         }
         activeSession!.exercises[e].sets.append(contentsOf: added)
+        settleSets(e, since: old.sets)
         if saveFuture {
             if replaceRemaining { variants[v].sets.removeAll { replaced.contains($0.id) } }
             if isDrop, let last = variants[v].sets.indices.last { variants[v].sets[last].restSeconds = 0 }
@@ -253,6 +257,7 @@ public extension TrainingData {
         if set.plan.initialReps == nil { set.reps = nil }
         let position = warmup ? item.sets.lastIndex { $0.plan.kind == .warmup }.map { $0 + 1 } ?? 0 : item.sets.count
         activeSession!.exercises[e].sets.insert(set, at: position)
+        settleSets(e, since: item.sets)
         return set.id
     }
 }
@@ -275,18 +280,20 @@ public extension Variant {
             sets.removeAll { ids.contains($0.id) }
         }
         replaceSet(result.set)
-        if technique == .drop, index > 0, sets[index - 1].kind != .warmup { sets[index - 1].restSeconds = 0 }
-        if technique == .myo, index > 0, [.myoActivation, .myoMini].contains(sets[index - 1].kind), sets[index - 1].restSeconds == nil {
-            sets[index - 1].restSeconds = sets.prefix(index).last(where: { $0.kind == .myoActivation })?.restSeconds ?? defaults.myoRest
+        // A warm-up made a drop or MYO set has moved to the work (`settled`), so its neighbours are read from there.
+        let placed = sets.firstIndex { $0.id == id }!
+        if technique == .drop, placed > 0, sets[placed - 1].kind != .warmup { sets[placed - 1].restSeconds = 0 }
+        if technique == .myo, placed > 0, [.myoActivation, .myoMini].contains(sets[placed - 1].kind), sets[placed - 1].restSeconds == nil {
+            sets[placed - 1].restSeconds = sets.prefix(placed).last(where: { $0.kind == .myoActivation })?.restSeconds ?? defaults.myoRest
         }
-        sets.insert(contentsOf: result.following, at: index + 1)
+        sets.insert(contentsOf: result.following, at: placed + 1)
     }
 
-    /// Puts an edited set in place of the saved one. A drop that becomes another type gives the set before it back
-    /// the rest it gave up to lead into the drop, as in a workout.
+    /// Puts an edited set in place of the saved one, laid out as in a workout (`settled`): a set made a warm-up
+    /// joins the warm-ups, and a drop that becomes another type gives the set before it back the rest it gave up.
     mutating func replaceSet(_ plan: SetPlan) {
         guard let index = sets.firstIndex(where: { $0.id == plan.id }) else { return }
-        if sets[index].kind == .drop, plan.kind != .drop, index > 0, sets[index - 1].restSeconds == 0 { sets[index - 1].restSeconds = nil }
-        sets[index] = plan
+        var edited = sets; edited[index] = plan
+        sets = edited.settled(since: sets, plan: \.self)
     }
 }

@@ -465,12 +465,6 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
         guard set.plan.restSeconds == nil, set.plan.kind != .warmup, let index = sets.firstIndex(where: { $0.id == set.id }) else { return false }
         return sets[(index + 1)...].prefix { $0.plan.kind == .drop }.contains { !$0.isSkipped }
     }
-    /// The set before `index` gave up its rest to lead straight into a drop there. With no drop there any more, it
-    /// rests as usual again.
-    mutating func giveBackRest(before index: Int) {
-        guard index > 0, sets[index - 1].plan.restSeconds == 0, sets.dropFirst(index).first?.plan.kind != .drop else { return }
-        sets[index - 1].plan.restSeconds = nil
-    }
     /// The sets of a kind straight after a set were all skipped. False when none follow it.
     private func onlySkipped(_ kind: SetKind, after set: LoggedSet) -> Bool {
         guard let index = sets.firstIndex(where: { $0.id == set.id }) else { return false }

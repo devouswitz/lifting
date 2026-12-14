@@ -135,7 +135,6 @@ public extension TrainingData {
         if previous.plan.kind == .myoMini && plan.kind != .myoMini {
             activeSession!.exercises[e].forgetCluster(after: setID)
         }
-        if previous.plan.kind == .drop { activeSession!.exercises[e].giveBackRest(before: s) }
         // A weight typed for a drop stays with the set when it becomes a set at the working load.
         let keepsEntry = keepEnteredWeight || (previous.plan.isReduction && !plan.isReduction && plan.load == .working)
         if previous.completedAt == nil {
@@ -151,6 +150,8 @@ public extension TrainingData {
             if previous.seconds == previous.plan.seconds { activeSession!.exercises[e].sets[s].seconds = plan.seconds }
             if previous.meters == previous.plan.meters { activeSession!.exercises[e].sets[s].meters = plan.meters }
         }
+        // A set made a warm-up, or work, moves to its group, where the table shows it and Next Set finds it.
+        settleSets(e, since: item.sets)
     }
 
     /// Changes a set's rep target. Later sets still to do, of the same type, that shared the old target follow it,
@@ -268,9 +269,17 @@ public extension TrainingData {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
               let s = activeSession!.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { return }
         cancelRest(forRemovedSets: [setID])
-        let removed = activeSession!.exercises[e].sets.remove(at: s)
+        let before = activeSession!.exercises[e].sets
+        activeSession!.exercises[e].sets.remove(at: s)
         activeSession!.exercises[e].forgetCluster(after: setID)
-        if removed.plan.kind == .drop { activeSession!.exercises[e].giveBackRest(before: s) }
+        settleSets(e, since: before)
+    }
+
+    /// Every change to the sets of a card in the workout ends here: the sets are laid out as a saved day's are
+    /// (`settled`), and the percentage loads still to do are worked out again from the sets now before them
+    /// (`reworkPercentages`). `before` is the card's sets before the change.
+    internal mutating func settleSets(_ e: Int, since before: [LoggedSet]) {
+        activeSession!.exercises[e].sets = activeSession!.exercises[e].sets.settled(since: before, plan: \.plan)
         reworkPercentages(e)
     }
 
@@ -287,8 +296,10 @@ public extension TrainingData {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
               let s = activeSession!.exercises[e].sets.firstIndex(where: { $0.id == setID }),
               activeSession!.exercises[e].sets[s].isPending else { return }
+        let before = activeSession!.exercises[e].sets
         activeSession!.exercises[e].sets[s].skipped = true
         activeSession!.exercises[e].keepExpanded = nil
+        settleSets(e, since: before)
     }
 
     /// Makes a skipped set one still to do again.
@@ -296,7 +307,9 @@ public extension TrainingData {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
               let s = activeSession!.exercises[e].sets.firstIndex(where: { $0.id == setID }),
               activeSession!.exercises[e].sets[s].skipped != nil else { return }
+        let before = activeSession!.exercises[e].sets
         activeSession!.exercises[e].sets[s].skipped = nil
+        settleSets(e, since: before)
     }
 
     /// Skips every set of an exercise still to do and keeps the logged ones. The card closes; if it was the open
@@ -304,7 +317,8 @@ public extension TrainingData {
     mutating func skipSessionExercise(_ exerciseID: UUID) {
         guard var session = activeSession, let index = session.exercises.firstIndex(where: { $0.id == exerciseID }),
               session.exercises[index].sets.contains(where: \.isPending) else { return }
-        for s in session.exercises[index].sets.indices where session.exercises[index].sets[s].isPending { session.exercises[index].sets[s].skipped = true }
+        let before = session.exercises[index].sets
+        for s in before.indices where before[s].isPending { session.exercises[index].sets[s].skipped = true }
         let wasOpen = session.exercises[index].collapsed != true
         session.exercises[index].collapsed = true; session.exercises[index].keepExpanded = nil
         if wasOpen, !session.exercises.contains(where: { $0.collapsed != true }) {
@@ -312,12 +326,15 @@ public extension TrainingData {
             if let next = pending.first(where: { $0 > index }) ?? pending.first { session.exercises[next].collapsed = false }
         }
         activeSession = session
+        settleSets(index, since: before)
     }
 
     /// Makes every skipped set of an exercise one still to do again.
     mutating func restoreSessionExercise(_ exerciseID: UUID) {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
-        for s in activeSession!.exercises[e].sets.indices where activeSession!.exercises[e].sets[s].skipped != nil { activeSession!.exercises[e].sets[s].skipped = nil }
+        let before = activeSession!.exercises[e].sets
+        for s in before.indices where before[s].skipped != nil { activeSession!.exercises[e].sets[s].skipped = nil }
+        settleSets(e, since: before)
     }
 
     /// Copies last time's set into a set still to do: its weight, as typing it would, and its reps, time, distance
@@ -367,12 +384,11 @@ public extension TrainingData {
             // The last mini-set of a cluster has no rest of its own; with a copy after it, it rests as the others do.
             activeSession!.exercises[e].sets[s].plan.restSeconds = sets.prefix(s).last(where: { $0.plan.kind == .myoActivation || $0.plan.kind == .myoMini })?.plan.restSeconds ?? 20
         default:
-            // A set with no rest before its drop: the copy now comes before the drop, and the set rests as usual.
-            if source.plan.kind != .drop, source.plan.restSeconds == 0, sets.indices.contains(s + 1), sets[s + 1].plan.kind == .drop {
-                activeSession!.exercises[e].sets[s].plan.restSeconds = nil
-            }
+            break
         }
         activeSession!.exercises[e].sets.insert(copy, at: place)
+        // A set with no rest before its drop: the copy now comes before the drop, and the set rests as usual.
+        settleSets(e, since: sets)
         return copy.id
     }
 
@@ -380,15 +396,17 @@ public extension TrainingData {
     /// work among the work (`movingSet`).
     mutating func moveSessionSet(exerciseID: UUID, setID: UUID, relativeTo targetID: UUID, after: Bool) {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
-        activeSession!.exercises[e].sets = activeSession!.exercises[e].sets.movingSet(setID, relativeTo: targetID, after: after) { $0.plan.kind == .warmup }
-        reworkPercentages(e)
+        let before = activeSession!.exercises[e].sets
+        activeSession!.exercises[e].sets = before.movingSet(setID, relativeTo: targetID, after: after) { $0.plan.kind == .warmup }
+        settleSets(e, since: before)
     }
 
     /// Moves a set up or down past the next set of its group, warm-ups or work.
     mutating func moveSessionSet(exerciseID: UUID, setID: UUID, offset: Int) {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
-        activeSession!.exercises[e].sets = activeSession!.exercises[e].sets.movingSet(setID, by: offset) { $0.plan.kind == .warmup }
-        reworkPercentages(e)
+        let before = activeSession!.exercises[e].sets
+        activeSession!.exercises[e].sets = before.movingSet(setID, by: offset) { $0.plan.kind == .warmup }
+        settleSets(e, since: before)
     }
 }
 
@@ -534,12 +552,25 @@ public extension Variant {
 
     /// Moves a set as a workout does, warm-ups among the warm-ups and the work among the work (`movingSet`).
     mutating func moveSet(_ id: UUID, relativeTo targetID: UUID, after: Bool) {
-        sets = sets.movingSet(id, relativeTo: targetID, after: after) { $0.kind == .warmup }
+        sets = sets.movingSet(id, relativeTo: targetID, after: after) { $0.kind == .warmup }.settled(since: sets, plan: \.self)
     }
 
     /// Moves a set up or down past the next set of its group, warm-ups or work.
     mutating func moveSet(_ id: UUID, by offset: Int) {
-        sets = sets.movingSet(id, by: offset) { $0.kind == .warmup }
+        sets = sets.movingSet(id, by: offset) { $0.kind == .warmup }.settled(since: sets, plan: \.self)
+    }
+
+    /// Takes a set out of the plan (`settled`).
+    mutating func removeSet(_ id: UUID) {
+        sets = sets.filter { $0.id != id }.settled(since: sets, plan: \.self)
+    }
+
+    /// Adds a copy of a set right below it (`settled`).
+    mutating func duplicateSet(_ id: UUID) {
+        guard let index = sets.firstIndex(where: { $0.id == id }) else { return }
+        var copy = sets[index]; copy.id = UUID()
+        var copied = sets; copied.insert(copy, at: index + 1)
+        sets = copied.settled(since: sets, plan: \.self)
     }
 
     /// A new exercise's plan, rounding and progressing in the exercise's unit.

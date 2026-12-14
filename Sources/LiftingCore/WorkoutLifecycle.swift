@@ -217,6 +217,22 @@ extension Array where Element: Identifiable, Element.ID == UUID {
     func warmupsFirst(_ isWarmup: (Element) -> Bool) -> [Element] {
         filter(isWarmup) + filter { !isWarmup($0) }
     }
+
+    /// An exercise's sets after one was taken out, moved, copied or given another type, laid out by the rules a
+    /// workout and a saved day share: warm-ups ahead of the work (`warmupsFirst`), and a set that gave up its rest to
+    /// lead straight into a drop (a rest of 0), with no drop after it any more, rests as usual again. A rest given to
+    /// a set that led into no drop stays. `before` is the sets before the change; `plan` reads a set's plan.
+    func settled(since before: [Element], plan: WritableKeyPath<Element, SetPlan>) -> [Element] {
+        func leadingIntoDrops(_ sets: [Element]) -> Set<UUID> {
+            Set(zip(sets, sets.dropFirst()).filter { $0.1[keyPath: plan].kind == .drop }.map { $0.0.id })
+        }
+        var sets = warmupsFirst { $0[keyPath: plan].kind == .warmup }
+        let ledIntoDrops = leadingIntoDrops(before).subtracting(leadingIntoDrops(sets))
+        for s in sets.indices where ledIntoDrops.contains(sets[s].id) && sets[s][keyPath: plan].restSeconds == 0 {
+            sets[s][keyPath: plan].restSeconds = nil
+        }
+        return sets
+    }
 }
 
 public enum WorkoutReminder {

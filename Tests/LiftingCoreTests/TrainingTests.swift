@@ -11981,6 +11981,73 @@ extension TrainingTests {
         XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.restSeconds), before.exercises[0].sets.map(\.plan.restSeconds))
     }
 
+    func testTheSetBeforeADropRestsAgainOnceNoDropFollowsItInADayAndInAWorkout() throws {
+        let press = Exercise(name: "Press")
+        var given = SetPlan(); given.restSeconds = 75
+        var plan = Variant(exerciseID: press.id, label: "Day", workingWeight: 50, restSeconds: 90, sets: [given, SetPlan()])
+        plan.addTechnique(.drop, plans: [SetPlan(kind: .drop, load: .percent, percent: 80)], replacing: false)
+        let drop = plan.sets[2].id, second = plan.sets[1].id
+        XCTAssertEqual(plan.sets.map(\.restSeconds), [75, 0, nil])
+        // Moved up, the drop follows the first set, which keeps the rest given to it; the second rests again.
+        var moved = plan
+        moved.moveSet(drop, by: -1)
+        XCTAssertEqual(moved.sets.map(\.restSeconds), [75, nil, nil])
+        // Deleted, or with a copy of the second set between them, the same.
+        var removed = plan
+        removed.removeSet(drop)
+        XCTAssertEqual(removed.sets.map(\.restSeconds), [75, nil])
+        var copied = plan
+        copied.duplicateSet(second)
+        XCTAssertEqual(copied.sets.map(\.restSeconds), [75, nil, 0, nil])
+        // A workout moving its drop works the same way.
+        var (data, day) = oneDayLibrary([press], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        data.moveSessionSet(exerciseID: item.id, setID: item.sets[2].id, offset: -1)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.restSeconds), [75, nil, nil])
+        let live = data.activeSession!.exercises[0]
+        XCTAssertEqual(live.rest(after: live.sets[2], settings: data.settings), 90)
+    }
+
+    func testASetMadeAWarmupJoinsTheWarmupsInADayAndInAWorkout() throws {
+        let press = Exercise(name: "Press")
+        let plan = Variant(exerciseID: press.id, label: "Day", workingWeight: 50, sets: [SetPlan(reps: 5), SetPlan(reps: 6), SetPlan(reps: 7)])
+        var warmup = plan.sets[1]; warmup.kind = .warmup
+        var saved = plan
+        saved.replaceSet(warmup)
+        XCTAssertEqual(saved.sets.map(\.reps), [6, 5, 7])
+        var (data, day) = oneDayLibrary([press], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        warmup = item.sets[1].plan; warmup.kind = .warmup
+        try data.replaceSetPlan(exerciseID: item.id, setID: item.sets[1].id, plan: warmup)
+        // Stored as the table shows it, so Next Set and the Lock Screen offer the warm-up first.
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.id), [item.sets[1].id, item.sets[0].id, item.sets[2].id])
+    }
+
+    func testSkippingRestoringOrRetypingASetWorksTheDropAfterItAgain() throws {
+        let press = Exercise(name: "Press")
+        let plan = Variant(exerciseID: press.id, label: "Day", workingWeight: 100, rounding: 2.5,
+                           sets: [SetPlan(), SetPlan(), SetPlan(kind: .drop, load: .percent, percent: 80)])
+        var (data, day) = oneDayLibrary([press], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0], second = item.sets[1].id
+        func drop() -> Double? { data.activeSession!.exercises[0].sets[2].weight }
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.setLoggedWeight(120, exerciseID: item.id, setID: second)
+        XCTAssertEqual(drop(), 95)
+        // Skipped, the second set no longer leads the drop: the first, done at 100, does.
+        data.skipSessionSet(exerciseID: item.id, setID: second)
+        XCTAssertEqual(drop(), 80)
+        data.restoreSessionSet(exerciseID: item.id, setID: second)
+        XCTAssertEqual(drop(), 95)
+        // Made a fixed load, it no longer leads it either.
+        var fixed = data.activeSession!.exercises[0].sets[1].plan
+        fixed.load = .fixed; fixed.fixedWeight = 120; fixed.clearWeightEntry()
+        try data.replaceSetPlan(exerciseID: item.id, setID: second, plan: fixed)
+        XCTAssertEqual(drop(), 80)
+    }
+
     func testUndoBringsASkippedRestBackOnlyIfTheWorkoutWasNotPausedSince() throws {
         let start = Date(timeIntervalSince1970: 1_790_000_000), rest = start.addingTimeInterval(180)
         var data = TrainingData.starter()

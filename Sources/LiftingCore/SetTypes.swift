@@ -251,6 +251,7 @@ public extension TrainingData {
         let position = plans.first?.kind == .warmup ? item.sets.lastIndex { $0.plan.kind == .warmup }.map { $0 + 1 } ?? 0 : item.sets.count
         if type.noRestBefore == true, position > 0 { activeSession!.exercises[e].sets[position - 1].plan.restSeconds = 0 }
         activeSession!.exercises[e].sets.insert(contentsOf: added, at: position)
+        settleSets(e, since: item.sets)
     }
 
     /// Copies custom types referenced by imported records, matching existing types by name,
