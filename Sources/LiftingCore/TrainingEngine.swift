@@ -272,6 +272,8 @@ public extension TrainingData {
                 if replacementSet.weight == 0 { replacementSet.weight = nil }
                 return replacementSet
             }
+            // A percentage is of the working set before it, as when the exercise starts, not of the working weight.
+            item.resolvePendingPercentages(fallback: replacement.workingWeight, plates: plates)
             item.restSeconds = old.restSeconds
         }
         if !completed.isEmpty {

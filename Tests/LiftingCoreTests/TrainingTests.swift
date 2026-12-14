@@ -11126,6 +11126,21 @@ extension TrainingTests {
         }
     }
 
+    func testSwappingAwayAndBackWorksADropOutFromTheSetBeforeIt() throws {
+        let bench = Exercise(name: "Bench press")
+        let machine = Exercise(name: "Machine press", equipment: "Machine")
+        var held = SetPlan(); held.weightOverride = 125
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100, rounding: 2.5,
+                           sets: [SetPlan(), held, SetPlan(kind: .drop, load: .percent, percent: 80)])
+        var (data, day) = oneDayLibrary([bench, machine], [plan])
+        try data.start(routineID: day.id)
+        let started = data.activeSession!.exercises[0]
+        XCTAssertEqual(started.sets.map(\.weight), [100, 125, 100])
+        try data.substitute(sessionExerciseID: started.id, with: machine.id, future: false)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[0].id, with: bench.id, future: false)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [100, 125, 100])
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)

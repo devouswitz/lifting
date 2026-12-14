@@ -318,7 +318,7 @@ public extension SessionExercise {
     /// Percentage loads still to do that nobody typed, worked out again after the rounding, plates, or bar changed:
     /// other sets from the working set before them, or from the plan's working weight (`fallback`) with none before,
     /// as the plan works them out, then warm-ups from the working load those give.
-    fileprivate mutating func resolvePendingPercentages(fallback: Double, plates: PlateSet?) {
+    mutating func resolvePendingPercentages(fallback: Double, plates: PlateSet?) {
         let pending = sets.indices.filter { sets[$0].completedAt == nil && sets[$0].plan.load == .percent && sets[$0].weightIsEdited != true }
         for index in pending.filter({ sets[$0].plan.kind != .warmup }) + pending.filter({ sets[$0].plan.kind == .warmup }) {
             let plan = sets[index].plan
