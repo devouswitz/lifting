@@ -189,7 +189,7 @@ struct NextDayCard: View {
             store?.perform { data in
                 data.sessions.removeAll { added.contains($0.id) }
                 if let index = data.programs.firstIndex(where: { $0.id == programID }), data.programs[index].dayIDs.indices.contains(place) { data.programs[index].nextDayIndex = place }
-            }
+            } ?? false
         }
     }
     /// When this day was last trained: "Last done today", "3 days ago", or its date once it is two weeks back,

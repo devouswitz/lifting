@@ -243,7 +243,7 @@ final class AppStore: ObservableObject {
 
     /// Shows a short confirmation at the top of the screen and clears it after a moment. Given a way to take the
     /// change back, it is offered as the undo pill at the bottom instead (`offerUndo`).
-    func announce(_ text: String, symbol: String = "checkmark.circle.fill", role: ColorRole = .completed, undo: (() -> Void)? = nil) {
+    func announce(_ text: String, symbol: String = "checkmark.circle.fill", role: ColorRole = .completed, undo: (() -> Bool)? = nil) {
         if let undo { offerUndo(text, workout: false, run: undo); return }
         let notice = Notice(text: text, symbol: symbol, role: role)
         self.notice = notice
@@ -254,8 +254,9 @@ final class AppStore: ObservableObject {
     }
 
     /// Offers one change to take back, in place of any offered before. `workout` is true for a change to the
-    /// running workout, whose pill shows on the workout screen; the rest show on the app's other screens.
-    func offerUndo(_ text: String, workout: Bool, run: @escaping () -> Void) {
+    /// running workout, whose pill shows on the workout screen; the rest show on the app's other screens. `run`
+    /// returns false when the change could not be taken back, having shown why.
+    func offerUndo(_ text: String, workout: Bool, run: @escaping () -> Bool) {
         undoStep = UndoStep(text: text, workout: workout, run: run)
         AccessibilityNotification.Announcement("\(text). Undo available.").post()
     }
@@ -263,7 +264,7 @@ final class AppStore: ObservableObject {
     func undo() {
         guard let step = undoStep else { return }
         undoStep = nil
-        withAnimation(.snappy) { step.run() }
+        guard withAnimation(.snappy, { step.run() }) else { return }
         Haptic.light.play()
         AccessibilityNotification.Announcement("Undone").post()
     }
@@ -290,14 +291,14 @@ final class AppStore: ObservableObject {
         let restAfter = data.restDeadline
         feel?.play()
         offerUndo(text, workout: true) { [weak self] in
-            guard let self else { return }
-            self.perform { $0.undoSessionChange(from: before, to: after, restBefore: restBefore, restAfter: restAfter) }
+            guard let self, self.perform({ try $0.undoSessionChange(from: before, to: after, restBefore: restBefore, restAfter: restAfter) }) else { return false }
             if restBefore != restAfter, self.data.restDeadline == restBefore { self.restStartedAt = startBefore }
             // An exercise that returns is scrolled to, so the undo is seen.
             if let back = before.exercises.first(where: { item in !after.exercises.contains { $0.id == item.id } }) {
                 self.autoFocusedExerciseID = back.id; self.autoFocusRevision += 1
             }
             undone?()
+            return true
         }
         return true
     }
@@ -364,7 +365,7 @@ final class AppStore: ObservableObject {
         guard changed, pinned != old || data.activeSession?.exercises.first(where: { $0.id == exerciseID })?.notes != today else { return }
         Haptic.light.play()
         offerUndo("Pinned note", workout: true) { [weak self] in
-            self?.perform { $0.undoPin(variantID: variantID, before: old, pinned: pinned, today: text == nil ? today : nil, exerciseID: exerciseID) }
+            self?.perform { $0.undoPin(variantID: variantID, before: old, pinned: pinned, today: text == nil ? today : nil, exerciseID: exerciseID) } ?? false
         }
     }
     /// Passes over a set still to do: it stays in its place, struck through, and leaves the counts. No rest starts
@@ -758,7 +759,7 @@ struct UndoStep: Identifiable, Equatable {
     let text: String
     /// A change to the running workout, shown on the workout screen.
     let workout: Bool
-    let run: () -> Void
+    let run: () -> Bool
     static func == (a: UndoStep, b: UndoStep) -> Bool { a.id == b.id }
 }
 

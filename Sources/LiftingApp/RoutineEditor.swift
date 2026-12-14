@@ -99,7 +99,7 @@ struct RoutineEditor: View {
         return count > 1 ? (count > 2 ? "Circuit" : "Superset") : nil
     }
 
-    private func update(_ change: (inout Routine) -> Void) {
+    @discardableResult private func update(_ change: (inout Routine) -> Void) -> Bool {
         store.perform { data in
             guard let index = data.routines.firstIndex(where: { $0.id == routineID }) else { return }
             change(&data.routines[index])

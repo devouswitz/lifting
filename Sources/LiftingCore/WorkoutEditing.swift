@@ -201,8 +201,13 @@ public extension TrainingData {
 
     /// Takes back one change, as above, and the rest it ended or moved from `restBefore` to `restAfter`. The rest
     /// comes back only while the timer is as the change left it: no newer rest has started, and the workout has not
-    /// been paused since, as a pause ends any rest.
-    mutating func undoSessionChange(from before: Session, to after: Session, restBefore: Date?, restAfter: Date?) {
+    /// been paused since, as a pause ends any rest. A change to an exercise swapped or taken out since cannot be taken
+    /// back: it throws, and nothing changes.
+    mutating func undoSessionChange(from before: Session, to after: Session, restBefore: Date?, restAfter: Date?) throws {
+        let altered = after.exercises.filter { item in before.exercises.first { $0.id == item.id } != item }
+        guard altered.allSatisfy({ item in activeSession?.exercises.contains { $0.id == item.id } == true }) else {
+            throw TrainingError.invalid("The exercise has been swapped or removed since, so this can't be undone.")
+        }
         let timerAsLeft = restDeadline == restAfter && activeSession?.pausedAt == after.pausedAt && activeSession?.pauses == after.pauses
         undoSessionChange(from: before, to: after)
         if restBefore != restAfter, timerAsLeft { restDeadline = restBefore }

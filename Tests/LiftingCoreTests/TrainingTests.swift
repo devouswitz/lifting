@@ -11241,15 +11241,15 @@ extension TrainingTests {
         data.restDeadline = nil
         let after = data.activeSession!
         var undone = data
-        undone.undoSessionChange(from: before, to: after, restBefore: rest, restAfter: nil)
+        try undone.undoSessionChange(from: before, to: after, restBefore: rest, restAfter: nil)
         XCTAssertEqual(undone.restDeadline, rest)
         // A pause ends any rest, so the skipped one stays ended, paused or resumed.
         data.setWorkoutPaused(true, now: start.addingTimeInterval(10))
         var paused = data
-        paused.undoSessionChange(from: before, to: after, restBefore: rest, restAfter: nil)
+        try paused.undoSessionChange(from: before, to: after, restBefore: rest, restAfter: nil)
         XCTAssertNil(paused.restDeadline)
         data.setWorkoutPaused(false, now: start.addingTimeInterval(20))
-        data.undoSessionChange(from: before, to: after, restBefore: rest, restAfter: nil)
+        try data.undoSessionChange(from: before, to: after, restBefore: rest, restAfter: nil)
         XCTAssertNil(data.restDeadline)
     }
 
@@ -11269,6 +11269,23 @@ extension TrainingTests {
         for set in back.sets { try data.toggleSet(exerciseID: back.id, setID: set.id) }
         try data.finish()
         XCTAssertEqual(data.variant(plan.id)?.workingWeight, 100)
+    }
+
+    func testUndoOfADeletedSetChangesNothingOnceItsExerciseWasSwapped() throws {
+        let bench = Exercise(name: "Bench press")
+        let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100, sets: [SetPlan(), SetPlan()])
+        var (data, day) = oneDayLibrary([bench, dumbbell], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        let before = data.activeSession!, restBefore = data.restDeadline
+        data.removeSessionSet(exerciseID: item.id, setID: item.sets[0].id)
+        let after = data.activeSession!, restAfter = data.restDeadline
+        try data.substitute(sessionExerciseID: item.id, with: dumbbell.id, future: false)
+        let swapped = data
+        XCTAssertThrowsError(try data.undoSessionChange(from: before, to: after, restBefore: restBefore, restAfter: restAfter))
+        XCTAssertEqual(data, swapped)
     }
 
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
