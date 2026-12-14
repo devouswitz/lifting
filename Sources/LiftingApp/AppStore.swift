@@ -333,11 +333,14 @@ final class AppStore: ObservableObject {
         let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
         withAnimation(.snappy) { _ = undoable("Duplicated set \(label)", feel: .light) { _ = try $0.duplicateSessionSet(exerciseID: exerciseID, setID: setID) } }
     }
-    /// Deletes a set from the workout at once; the undo pill puts it back.
+    /// Deletes a set from the workout at once; the undo pill puts it back, and reopens its exercise if deleting its
+    /// last set to do closed it.
     func removeSet(_ exerciseID: UUID, _ setID: UUID) {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
         let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
-        withAnimation(.snappy) { _ = undoable("Deleted set \(label)") { $0.removeSessionSet(exerciseID: exerciseID, setID: setID) } }
+        withAnimation(.snappy) {
+            _ = undoable("Deleted set \(label)", undone: { [weak self] in self?.reopen(exerciseID) }) { $0.removeSessionSet(exerciseID: exerciseID, setID: setID) }
+        }
     }
     /// Copies last time's note into today's note for an exercise, under anything already written; the undo pill
     /// takes it back out.
