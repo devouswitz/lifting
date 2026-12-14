@@ -385,6 +385,32 @@ final class WorkoutEntryTests: XCTestCase {
         }
     }
 
+    @MainActor func testEveryMeasureALiftCardOffersHasItsPlans() throws {
+        var data = TrainingData()
+        try data.saveBodyWeight(BodyWeightEntry(date: Date(timeIntervalSince1970: 1_600_000_000), kilograms: 80))
+        for mode in [ExerciseMode.bodyweight, .strength] {
+            let lift = Exercise(name: mode.title, mode: mode)
+            let plans = ["Day A", "Day B"].map { Variant(exerciseID: lift.id, label: $0) }
+            data.exercises.append(lift)
+            data.variants += plans
+            for (index, plan) in plans.enumerated() {
+                let date = Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 86400)
+                var item = SessionExercise(variant: plan, exercise: lift)
+                var set = LoggedSet(plan: SetPlan(), variant: plan)
+                set.weight = mode == .strength ? 100 : nil; set.reps = 8; set.completedAt = date
+                item.sets = [set]
+                data.sessions.append(Session(name: plan.label, startedAt: date, endedAt: date.addingTimeInterval(600), exercises: [item]))
+            }
+        }
+        let history = ProgressHistory.current(data)
+        for lift in history.lifts {
+            for measure in history.measures(for: lift) {
+                XCTAssertEqual(history.tracks(exerciseID: lift.id, metric: measure).count, 2)
+            }
+        }
+        XCTAssertEqual(Set(history.lifts.flatMap(history.measures(for:))), [.estimatedMax, .weight, .volume, .topReps, .bodyWeightRatio])
+    }
+
     @MainActor func testARunningRecordFollowsTheTypeTheWorkoutNowJudgesTheLiftAs() async throws {
         let store = AppStore(arguments: ["--demo"])
         var lift = Exercise(name: "Dip", mode: .strength)

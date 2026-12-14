@@ -1099,6 +1099,7 @@ struct ExerciseProgress: View {
             validateTrack()
         }
         .onChange(of: metric) { _, _ in validateTrack() }
+        .onChange(of: savedMeasures) { _, _ in validateTrack() }
         .toolbar {
             Menu {
                 Button { editingExercise = true } label: { Label("Edit Exercise", systemImage: "pencil") }
@@ -1255,9 +1256,18 @@ struct ExerciseProgress: View {
         }
     }
 
+    /// Drops a picked plan that has nothing to chart in the screen's measure, so Results never keep to a plan the
+    /// chart and its picker leave out.
     private func validateTrack() {
         guard let id = selectedVariant else { return }
-        if ProgressHistory.current(store.data, programID: programID).tracks(exerciseID: exerciseID, variantID: id, metric: metric).isEmpty { selectedVariant = nil }
+        let history = ProgressHistory.current(store.data, programID: programID)
+        if history.tracks(exerciseID: exerciseID, variantID: id, metric: chartedMetric(in: history)).isEmpty { selectedVariant = nil }
+    }
+
+    /// The card's measure for a lift, the picked metric for cardio.
+    private func chartedMetric(in history: ProgressHistory) -> Metric {
+        guard isLift, let exercise else { return metric }
+        return liftMeasure(exercise, in: history)
     }
 
     /// A workout with something written for this lift, or for the workout as a whole: what its row shows.
@@ -1857,7 +1867,7 @@ private struct ProgressStatistics: View {
     }
 
     static func metrics(for mode: ExerciseMode) -> [Metric] {
-        mode == .cardio ? [.duration, .distance, .pace, .rpe] : [.weight, .volume, .estimatedMax, .reps, .duration, .distance, .rpe]
+        mode == .cardio ? [.duration, .distance, .pace, .rpe] : [.weight, .volume, .estimatedMax, .reps, .topReps, .bodyWeightRatio, .duration, .distance, .rpe]
     }
 
     func trackLabel(_ id: UUID, fallback: String) -> String {
