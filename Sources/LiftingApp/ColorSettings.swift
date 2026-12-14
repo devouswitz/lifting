@@ -95,6 +95,9 @@ private struct ColorPreview: View {
             }
         }
         .foregroundStyle(.primary)
+        // A sample of the colors, read to VoiceOver as one element: its lines shrink rather than break, and its text
+        // stops growing at the first accessibility size, as other decorative rows' does.
+        .lineLimit(1).minimumScaleFactor(0.6).dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(14).background(palette.card, in: RoundedRectangle(cornerRadius: cardRadius - 8, style: .continuous))
         .padding(10).background(palette.background, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
         .accessibilityElement(children: .ignore).accessibilityLabel("Color preview")
