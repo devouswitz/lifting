@@ -649,6 +649,20 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNil(scoped.shownPlan(light.id, exerciseID: lift.id))
     }
 
+    @MainActor func testTheExercisesListShowsALiftsLatestSetAsItWasLogged() {
+        var data = TrainingData()
+        var lift = Exercise(name: "Dip", mode: .strength)
+        let plan = Variant(exerciseID: lift.id, label: "Day")
+        data.exercises = [lift]
+        data.variants = [plan]
+        data.sessions = [loggedSession(lift, plan, weight: 110, on: Date(timeIntervalSince1970: 1_700_000_000))]
+        // Logged as a strength lift, the 110 is the weight moved, not weight added to the body.
+        lift.mode = .bodyweight
+        data.updateExercise(lift)
+        let text = ProgressView.latestSet(lift, history: ProgressHistory.current(data), unit: .kg)
+        XCTAssertTrue(text.hasPrefix("110 × 5 · "), text)
+    }
+
     /// A finished workout of one plan of a lift: one set of 5 at the weight.
     private func loggedSession(_ lift: Exercise, _ plan: Variant, weight: Double, on date: Date) -> Session {
         var item = SessionExercise(variant: plan, exercise: lift)

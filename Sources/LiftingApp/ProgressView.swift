@@ -175,7 +175,7 @@ extension ProgressView {
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(lift.name).foregroundStyle(Color.primary)
-                Text(latestSet(lift, history: history, unit: unit)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Text(Self.latestSet(lift, history: history, unit: unit)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(change.map { changeText($0, metric: measure, unit: unit) ?? "same" } ?? "–")
@@ -189,14 +189,14 @@ extension ProgressView {
     }
 
     /// The heaviest set of the lift's latest workout and its date, as entered: "190 × 8 · Dec 3", "BW × 12 · Dec 3".
-    private func latestSet(_ lift: Exercise, history: ProgressHistory, unit: WeightUnit) -> String {
+    static func latestSet(_ lift: Exercise, history: ProgressHistory, unit: WeightUnit) -> String {
         guard let session = history.latestSession(lift.id) else { return "" }
         // Drop and MYO mini-sets are done fatigued; they are the top set only when nothing else has reps.
         let main = session.sets.filter { $0.kind != .drop && $0.kind != .myoMini }
         guard let top = (main.isEmpty ? session.sets : main).max(by: { outlifts(($1.weight ?? 0, $1.reps), ($0.weight ?? 0, $0.reps)) }) else {
             return shortDate(session.date)
         }
-        let set = loadText(top.weight, mode: lift.mode, unit: unit).map { "\($0) × \(repsText(top.reps))" } ?? "\(repsText(top.reps)) \(top.reps == 1 ? "rep" : "reps")"
+        let set = loadText(top.weight, mode: top.mode, unit: unit).map { "\($0) × \(repsText(top.reps))" } ?? "\(repsText(top.reps)) \(top.reps == 1 ? "rep" : "reps")"
         return "\(set) · \(shortDate(session.date))"
     }
 
