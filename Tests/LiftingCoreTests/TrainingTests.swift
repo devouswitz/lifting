@@ -6290,6 +6290,25 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try set(options).meters, 1)
     }
 
+    func testNestedJSONSetsTakeTheirExercisesTypeEquipmentAndMuscle() throws {
+        let json = Data("""
+        {"workouts":[{"title":"Rings","start_time":"2026-12-01T09:00:00Z","exercises":[
+          {"title":"Ring reach","exercise_type":"bodyweight","equipment":"Rings","muscle":"Lats","sets":[{"weight_kg":10,"reps":5}]},
+          {"title":"Ring row","equipment":"Rings","sets":[{"equipment":"Straps","weight_kg":0,"reps":8}]}]}]}
+        """.utf8)
+        let bytes = try ExternalHistoryJSON.csv(json)
+        let bundle = try ExternalHistoryCSV.decode(bytes, options: ExternalHistoryCSV.detect(try CSVCodec.header(bytes)))
+        let reach = try XCTUnwrap(bundle.content.exercises.first { $0.name == "Ring reach" })
+        XCTAssertEqual(reach.mode, .bodyweight); XCTAssertEqual(reach.equipment, "Rings"); XCTAssertEqual(reach.muscle, "Lats")
+        // A set's own value stays.
+        XCTAssertEqual(bundle.content.exercises.first { $0.name == "Ring row" }?.equipment, "Straps")
+        // With an 80 kg weigh-in, 10 kg added over 5 reps moves 450 kg.
+        var session = bundle.content.sessions[0]
+        session.exercises.removeAll { $0.name != "Ring reach" }
+        session.bodyWeight = 80
+        XCTAssertEqual(session.volume, 450)
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")
