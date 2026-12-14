@@ -252,11 +252,22 @@ public extension TrainingData {
         session.endedAt != nil && session.skipped != true && session.startedAt >= now.addingTimeInterval(-HealthMatching.lookback)
     }
 
-    /// The time span to read from Apple Health, or nil when no session can use it.
+    /// The time span to read from Apple Health: the whole lookback, so that a copy Lifting saved is read even after its
+    /// session was moved away from it, as far as before the lookback. Nil when no session can use Health and none lists
+    /// a copy.
     func healthRange(now: Date) -> DateInterval? {
-        guard let earliest = sessions.filter({ healthEligible($0, now: now) }).map(\.startedAt).min() else { return nil }
-        let start = earliest.addingTimeInterval(-HealthMatching.margin)
-        return start < now ? DateInterval(start: start, end: now) : nil
+        guard sessions.contains(where: { healthEligible($0, now: now) || $0.health?.savedWorkoutIDs != nil }) else { return nil }
+        return DateInterval(start: now.addingTimeInterval(-HealthMatching.lookback - HealthMatching.margin), end: now)
+    }
+
+    /// The copies Lifting saved, or queued for deletion, that a read of `healthRange` did not return, as when a busy
+    /// history passes the read's limit. They are looked up by id and reconciled with the rest, so a copy is never
+    /// judged by its absence.
+    func healthCopiesToLookUp(among returned: [HealthWorkout], now: Date) -> [UUID] {
+        let read = Set(returned.map(\.id))
+        let saved = sessions.filter { healthEligible($0, now: now) }.flatMap { $0.health?.savedWorkoutIDs ?? [] }
+        var seen = Set<UUID>()
+        return (saved + (healthCopiesToDelete ?? [])).filter { !read.contains($0) && seen.insert($0).inserted }
     }
 
     /// The windows around recent sessions where Apple Health workouts can match.
@@ -287,7 +298,6 @@ public extension TrainingData {
             return copy.start >= session.startedAt.addingTimeInterval(-HealthMatching.tolerance) && copy.end <= end.addingTimeInterval(HealthMatching.tolerance)
         }
         var handled = Set<UUID>()
-        let returned = Set(own.map(\.id))
         for index in sessions.indices where healthEligible(sessions[index], now: now) {
             let session = sessions[index]
             guard let end = session.endedAt else { continue }
@@ -311,13 +321,10 @@ public extension TrainingData {
                 link.parts = parts
             }
             if link.unlinked == true { link.clearValues() }
-            // Lifting's own workouts for this session.
+            // Lifting's own workouts for this session. A copy saved here that neither the read nor a lookup by its id
+            // returned is gone from Health, so it is forgotten.
             let copies = own.filter { $0.sessionID == session.id }
             handled.formUnion(copies.map(\.id))
-            // A copy that still fits its session lies in the range read. One saved here that the read did not return
-            // was deleted in Health or left outside the session's time, as when the session was moved later, so it is
-            // queued until Health has deleted it rather than forgotten.
-            queueHealthCopiesForDeletion((link.savedWorkoutIDs ?? []).filter { !returned.contains($0) })
             let canSave = health.write && session.completedSets > 0 && !lost
                 && (health.writeSince.map { end >= $0 } ?? false) && end <= now.addingTimeInterval(-saveDelay)
             var kept: [UUID] = []
@@ -372,12 +379,17 @@ public extension TrainingData {
                 sessions[index].health = link == HealthLink() ? nil : link
             }
         }
-        // Queued copies stay queued until Apple Health has deleted them, so a failed deletion is tried again.
+        // A copy a session keeps is not deleted, even if an earlier pass queued it. The rest stay queued until a deletion
+        // succeeds, so a failed one is tried again.
+        let kept = Set(sessions.flatMap { $0.health?.savedWorkoutIDs ?? [] })
+        healthCopiesToDelete?.removeAll { kept.contains($0) }
+        if healthCopiesToDelete?.isEmpty == true { healthCopiesToDelete = nil }
         for id in healthCopiesToDelete ?? [] where !plan.deletions.contains(id) { plan.deletions.append(id) }
         return plan
     }
 
-    /// Queues copies Lifting saved for deletion. Each stays queued until Apple Health has deleted it.
+    /// Queues copies Lifting saved for deletion. Each stays queued until a deletion in Apple Health succeeds, which it
+    /// also does for a copy Health no longer has.
     private mutating func queueHealthCopiesForDeletion(_ ids: [UUID]) {
         let queued = healthCopiesToDelete ?? []
         let added = ids.filter { !queued.contains($0) }

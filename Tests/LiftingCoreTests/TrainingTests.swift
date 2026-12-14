@@ -835,19 +835,69 @@ final class TrainingTests: XCTestCase {
         let copy = HealthWorkout(start: start, end: end, sourceName: "Setform", isOwn: true, sessionID: id, activityName: "Strength training")
         data.recordSavedHealthWorkout(copy.id, for: id)
         XCTAssertEqual(data.reconcileHealth([copy], now: end.addingTimeInterval(20 * 60)), HealthPlan())
-        // The only workout is moved four hours later, so Health is read from its new start and the copy is not returned.
+        // The only workout is moved four hours later. Health is still read over the whole lookback, so the copy of its
+        // old time is returned and deleted, and the new time is saved.
         let index = try XCTUnwrap(data.sessions.firstIndex { $0.id == id })
         data.sessions[index].startedAt += later
         data.sessions[index].endedAt! += later
         let now = end.addingTimeInterval(later + 20 * 60)
-        XCTAssertLessThan(copy.end, try XCTUnwrap(data.healthRange(now: now)).start)
-        let plan = data.reconcileHealth([], now: now)
+        XCTAssertTrue(try XCTUnwrap(data.healthRange(now: now)).contains(copy.start))
+        let plan = data.reconcileHealth([copy], now: now)
         XCTAssertEqual(plan.deletions, [copy.id])
         XCTAssertEqual(plan.saves.map(\.start), [start + later])
-        // It stays queued until Health has deleted it.
-        XCTAssertEqual(data.healthCopiesToDelete, [copy.id])
-        XCTAssertEqual(data.reconcileHealth([], now: now).deletions, [copy.id])
-        data.forgetDeletedHealthCopies([copy.id])
+        XCTAssertNil(data.sessions[index].health?.savedWorkoutIDs)
+        // While Health still has it, each pass deletes it again; once it is gone, nothing is left to do.
+        XCTAssertEqual(data.reconcileHealth([copy], now: now).deletions, [copy.id])
+        XCTAssertEqual(data.reconcileHealth([], now: now).deletions, [])
+    }
+
+    func testMovingAWorkoutBeforeTheHealthLookbackDeletesTheCopyOfItsOldTime() throws {
+        var (data, id, start) = try healthLibrary()
+        let end = start.addingTimeInterval(70 * 60)
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        let copy = HealthWorkout(start: start, end: end, sourceName: "Setform", isOwn: true, sessionID: id, activityName: "Strength training")
+        data.recordSavedHealthWorkout(copy.id, for: id)
+        // The only recent workout is moved to before the lookback. No session can match Health any more, but the copy
+        // of its old time is still read and deleted.
+        let index = try XCTUnwrap(data.sessions.firstIndex { $0.id == id })
+        let earlier = HealthMatching.lookback + 86_400 * 2
+        data.sessions[index].startedAt -= earlier
+        data.sessions[index].endedAt! -= earlier
+        let now = end.addingTimeInterval(3600)
+        XCTAssertTrue(try XCTUnwrap(data.healthRange(now: now)).contains(copy.start))
+        XCTAssertEqual(data.reconcileHealth([copy], now: now).deletions, [copy.id])
+        XCTAssertNil(data.sessions[index].health?.savedWorkoutIDs)
+        // With no copy listed and no recent workout, Health is not read.
+        XCTAssertNil(data.healthRange(now: now))
+    }
+
+    func testHealthKeepsACopyTheReadDidNotReturnAndLooksItUp() throws {
+        var (data, id, start) = try healthLibrary()
+        let end = start.addingTimeInterval(70 * 60), now = end.addingTimeInterval(3600)
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        let copy = HealthWorkout(start: start, end: end, sourceName: "Setform", isOwn: true, sessionID: id, activityName: "Strength training")
+        data.recordSavedHealthWorkout(copy.id, for: id)
+        // A busy Health history can leave the copy out of what one read returns. It is looked up by its id, and never
+        // deleted or queued because the read missed it.
+        XCTAssertEqual(data.healthCopiesToLookUp(among: [], now: now), [copy.id])
+        XCTAssertEqual(data.healthCopiesToLookUp(among: [copy], now: now), [])
+        var missed = data
+        XCTAssertEqual(missed.reconcileHealth([], now: now).deletions, [])
+        XCTAssertNil(missed.healthCopiesToDelete)
+        XCTAssertEqual(data.reconcileHealth([copy], now: now), HealthPlan())
+        XCTAssertEqual(data.sessions.last!.health?.savedWorkoutIDs, [copy.id])
+        // A copy an earlier pass queued in error is looked up too, and kept rather than deleted when it still fits.
+        data.sessions[data.sessions.count - 1].health?.savedWorkoutIDs = nil
+        data.healthCopiesToDelete = [copy.id]
+        XCTAssertEqual(data.healthCopiesToLookUp(among: [], now: now), [copy.id])
+        XCTAssertEqual(data.reconcileHealth([copy], now: now), HealthPlan())
+        XCTAssertNil(data.healthCopiesToDelete)
+        XCTAssertEqual(data.sessions.last!.health?.savedWorkoutIDs, [copy.id])
+        // With saving off, a copy that still fits is kept the same way.
+        data.settings.health?.write = false
+        data.sessions[data.sessions.count - 1].health?.savedWorkoutIDs = nil
+        data.healthCopiesToDelete = [copy.id]
+        XCTAssertEqual(data.reconcileHealth([copy], now: now), HealthPlan())
         XCTAssertNil(data.healthCopiesToDelete)
     }
 
