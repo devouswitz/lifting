@@ -5,6 +5,7 @@ struct ExternalImportSetup: View {
     @Environment(\.dismiss) private var dismiss
     let bytes: Data
     let headers: [String]
+    let unit: WeightUnit
     @State private var options: ExternalCSVOptions
     @State private var preview: HistoryBundle?
     @State private var error: String?
@@ -12,11 +13,9 @@ struct ExternalImportSetup: View {
     init(bytes: Data, headers: [String], unit: WeightUnit) {
         self.bytes = bytes
         self.headers = headers
+        self.unit = unit
         var options = ExternalHistoryCSV.detect(headers)
-        if let column = options.columns[.weight] {
-            let name = ExternalHistoryCSV.normalized(column)
-            if !name.contains("kg"), !name.contains("lb") { options.weightUnit = unit }
-        }
+        if let column = options.columns[.weight], ExternalCSVOptions.weightUnit(named: column) == nil { options.weightUnit = unit }
         _options = State(initialValue: options)
     }
     var body: some View {
@@ -67,7 +66,7 @@ struct ExternalImportSetup: View {
         }
     }
     private func column(_ field: ImportField) -> some View {
-        Picker(field.title, selection: Binding(get: { options.columns[field] ?? "" }, set: { options.columns[field] = $0.isEmpty ? nil : $0 })) {
+        Picker(field.title, selection: Binding(get: { options.columns[field] ?? "" }, set: { options.map(field, to: $0.isEmpty ? nil : $0, appUnit: unit) })) {
             Text("Not included").tag("")
             ForEach(headers, id: \.self) { Text($0).tag($0) }
         }

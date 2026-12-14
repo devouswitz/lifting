@@ -25,7 +25,12 @@ public enum CSVCodec {
         // Bytes 0x80 to 0x9F are accented letters such as é in Mac Roman. In Windows Latin 1 most are rare letters
         // and signs; these are its € … ‘ ’ “ ” • – — ™, which a Windows file may well have.
         let punctuation: Set<UInt8> = [0x80, 0x85, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x99]
+        // Inside a lowercase word these are Mac Roman's ë ì î ï ñ ó ô and ’ far more often than Windows Latin 1's
+        // quotes, dashes, ™ and Õ. Its apostrophe, 0x92, is left out: that sits inside words too.
+        let insideWord: Set<UInt8> = [0x91, 0x93, 0x94, 0x95, 0x96, 0x97, 0x99, 0xD5]
+        func lowercase(_ byte: UInt8) -> Bool { (0x61...0x7A).contains(byte) }
         let macRoman = data.contains { $0 >= 0x80 && $0 <= 0x9F && !punctuation.contains($0) }
+            || zip(data, zip(data.dropFirst(), data.dropFirst(2))).contains { lowercase($0) && insideWord.contains($1.0) && lowercase($1.1) }
         return String(data: data, encoding: macRoman ? .macOSRoman : .windowsCP1252)
     }
 
@@ -127,23 +132,32 @@ public enum CSVImport: Sendable {
     case routines(RoutineBundle), history(HistoryBundle), external(Data)
 
     public static func read(_ bytes: Data) throws -> CSVImport {
-        let raw = try CSVCodec.header(bytes)
-        let header = Set(raw.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "_") })
-        // A day file from this app has these columns; a hand-made one has days and exercises and no dates. A dated
-        // log with a Day column is history: its date column is one the mapper finds, or one named like Workout Date.
-        let dated = ExternalHistoryCSV.detect(raw).columns[.date] != nil || header.contains { $0.hasPrefix("date") || $0.hasSuffix("date") }
-        if !header.isDisjoint(with: ["format", "record_type", "exercise_order"]) || header.isSuperset(of: ["day", "exercise"]) && !dated {
+        let raw = try CSVCodec.header(bytes), detected = ExternalHistoryCSV.detect(raw)
+        let header = Set(raw.map(columnKey))
+        // A day file from this app has these columns; a hand-made one has days and exercises. Neither has dates: a
+        // dated log is history, its date column one the mapper finds or one named like Workout Date.
+        let dated = detected.columns[.date] != nil || header.contains { $0.hasPrefix("date") || $0.hasSuffix("date") }
+        if !dated && (!header.isDisjoint(with: ["format", "record_type", "exercise_order"]) || header.isSuperset(of: ["day", "exercise"])) {
             return .routines(try RoutineCSV.decode(bytes))
         }
-        if header.isSuperset(of: ["date", "workout", "exercise", "weight_kg"]) {
+        // This app's own logged-set CSV says what is wrong with it; read by the mapper, its workouts would come in a
+        // second time under new ids.
+        let own = header.contains("session_exercise_id")
+        if header.isSuperset(of: ["date", "workout", "exercise", "weight_kg"]), own || !mapperReadsMore(detected) {
             do { return .history(try HistoryCSV.decode(bytes)) }
-            catch {
-                // This app's own logged-set CSV says what is wrong with it; read by the mapper, its workouts would
-                // come in a second time under new ids.
-                if header.contains("session_exercise_id") { throw error }
-            }
+            catch { if own { throw error } }
         }
         return .external(bytes)
+    }
+
+    /// Whether the mapper reads a column the logged-set reader passes over, such as set_type or distance_km: such a
+    /// file is another app's log, and the logged-set reader would lose what that column says.
+    private static func mapperReadsMore(_ detected: ExternalCSVOptions) -> Bool {
+        detected.columns.values.contains { !HistoryCSV.headers.contains(columnKey($0)) }
+    }
+
+    private static func columnKey(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "_")
     }
 }
 

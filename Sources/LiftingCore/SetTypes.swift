@@ -162,6 +162,7 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
 
 public extension TrainingData {
     func setType(_ id: UUID?) -> CustomSetType? { id.flatMap { id in customSetTypes.first { $0.id == id } } }
+    func setType(named name: String) -> CustomSetType? { customSetTypes.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
 
     /// Display name for a set: its custom type when one is assigned, otherwise the built-in kind.
     func setTypeTitle(_ plan: SetPlan) -> String { setType(plan.customTypeID)?.name ?? plan.kind.title }
@@ -255,11 +256,8 @@ public extension TrainingData {
     /// Copies custom types referenced by imported records, matching existing types by name,
     /// and points the newly added prescriptions and sessions at the local types.
     mutating func adoptSetTypes(from source: TrainingData, existingVariants: Set<UUID>, existingSessions: Set<UUID>) {
-        var map: [UUID: UUID] = [:]
-        for type in source.customSetTypes {
-            if let match = customSetTypes.first(where: { $0.name.caseInsensitiveCompare(type.name) == .orderedSame }) { map[type.id] = match.id }
-            else { var copy = type; copy.id = UUID(); customSetTypes.append(copy); map[type.id] = copy.id }
-        }
+        for type in source.customSetTypes where setType(named: type.name) == nil { var copy = type; copy.id = UUID(); customSetTypes.append(copy) }
+        let map = localSetTypes(for: source)
         guard !map.isEmpty else { return }
         for v in variants.indices where !existingVariants.contains(variants[v].id) {
             for s in variants[v].sets.indices { if let id = variants[v].sets[s].customTypeID { variants[v].sets[s].customTypeID = map[id] } }
@@ -271,14 +269,20 @@ public extension TrainingData {
         }
     }
 
+    /// This library's type for each of `source`'s custom types, matched by name as imports match them.
+    func localSetTypes(for source: TrainingData) -> [UUID: UUID] {
+        Dictionary(source.customSetTypes.compactMap { type in setType(named: type.name).map { (type.id, $0.id) } }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// Finds or creates a custom type for a CSV row's set type name.
     mutating func csvSetType(name: String, badge: String, color: String, countsAs kind: SetKind) -> UUID? {
-        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A type's name is kept to 40 characters, so a longer one is matched as it is kept.
+        let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         // A built-in name is that kind, never a custom type, as when a type is saved.
         guard !clean.isEmpty, !SetKind.allCases.contains(where: { $0.title.caseInsensitiveCompare(clean) == .orderedSame }) else { return nil }
-        if let match = customSetTypes.first(where: { $0.name.caseInsensitiveCompare(clean) == .orderedSame }) { return match.id }
+        if let match = setType(named: clean) { return match.id }
         let mark = badge.trimmingCharacters(in: .whitespacesAndNewlines)
-        let type = CustomSetType(name: String(clean.prefix(40)), badge: mark.isEmpty ? CustomSetType.suggestedBadge(for: clean) : String(mark.prefix(3)).uppercased(),
+        let type = CustomSetType(name: clean, badge: mark.isEmpty ? CustomSetType.suggestedBadge(for: clean) : String(mark.prefix(3)).uppercased(),
                                  color: ColorTheme.parse(color) == nil ? nil : color, countsAs: CustomSetType.baseKinds.contains(kind) ? kind : .working)
         customSetTypes.append(type)
         return type.id

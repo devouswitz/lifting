@@ -40,6 +40,10 @@ public enum ExternalHistoryJSON {
         return csv
     }
 
+    /// An exercise's type, equipment and muscle, under any name the mapper reads, which each of its sets takes
+    /// unless the set gives its own.
+    private static let exerciseKeys = Set([ImportField.mode, .equipment, .muscle].flatMap { ExternalHistoryCSV.aliases[$0] ?? [] }.map(ExternalHistoryCSV.normalized))
+
     private static func forEachSet(in records: [[String: Any]], _ visit: ([String: Any]) throws -> Void) throws {
         // The first of a field's names that has a value: JSON null arrives as NSNull, which `??` would keep.
         func pick(_ object: [String: Any], _ keys: String...) -> Any? { keys.lazy.compactMap { object[$0] }.first { !($0 is NSNull) } }
@@ -58,6 +62,7 @@ public enum ExternalHistoryJSON {
                         row["exercise_title"] = pick(exercise, "title", "name")
                         row["exercise_notes"] = exercise["notes"]
                         row["superset_id"] = exercise["superset_id"]
+                        for (key, value) in exercise where exerciseKeys.contains(ExternalHistoryCSV.normalized(key)) && pick(set, key) == nil { row[key] = value }
                         row["set_index"] = pick(set, "index") ?? index
                         row["set_type"] = pick(set, "type", "set_type")
                         try visit(row)

@@ -10,7 +10,7 @@ enum ImportedMeasurements: Int {
     mutating func include(weight: Double?, reps: Double?, seconds: Double?, meters: Double?) {
         let row: Self
         if let weight, weight < 0 { row = .assisted }
-        else if (weight ?? 0) > 0 || (reps ?? 0) > 0 && weight != nil { row = .weighted }
+        else if (weight ?? 0) > 0 { row = .weighted }
         else if (reps ?? 0) > 0 { row = .repsOnly }
         else if (seconds ?? 0) > 0 || (meters ?? 0) > 0 { row = .timed }
         else { row = weight == nil ? .empty : .zeroWeight }
@@ -43,9 +43,10 @@ public struct HistoryBundle: Sendable {
 }
 
 public enum HistoryCSV {
-    public static let headers = ["date", "workout", "exercise", "variant", "variant_id", "kind", "weight_kg", "reps", "seconds", "meters", "rpe", "notes", "session_id", "ended_at", "workout_notes", "exercise_id", "mode", "muscle", "equipment", "session_exercise_id", "set_id", "recurring_notes", "rest_seconds", "exercise_rest_seconds", "completed_at", "program_id", "program_name", "target_reps", "target_rep_ceiling", "group", "group_rest_seconds", "transition_seconds", "secondary_muscles", "source_fields", "set_type_name", "set_type_badge", "active_kcal", "average_heart_rate", "health_source", "pause_intervals", "target_amrap", "weight_unit", "out_of_group"]
+    public static let headers = ["date", "workout", "exercise", "variant", "variant_id", "kind", "weight_kg", "reps", "seconds", "meters", "rpe", "notes", "session_id", "ended_at", "workout_notes", "exercise_id", "mode", "muscle", "equipment", "session_exercise_id", "set_id", "recurring_notes", "rest_seconds", "exercise_rest_seconds", "completed_at", "program_id", "program_name", "target_reps", "target_rep_ceiling", "group", "group_rest_seconds", "transition_seconds", "secondary_muscles", "source_fields", "set_type_name", "set_type_badge", "active_kcal", "average_heart_rate", "health_source", "pause_intervals", "target_amrap", "weight_unit", "out_of_group", "target_rpe"]
     public static func export(_ data: TrainingData) -> Data {
-        let format = ISO8601DateFormatter(); format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        // Times are written with this device's offset, so a spreadsheet shows the day a workout was done on.
+        let format = ISO8601DateFormatter(); format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; format.timeZone = .current
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970
         var rows = [headers]
         for session in data.sessions.sorted(by: { $0.startedAt < $1.startedAt }) {
@@ -72,6 +73,7 @@ public enum HistoryCSV {
                     row.append(String(set.plan.amrap))
                     row.append(data.exercise(exercise.exerciseID)?.unit?.rawValue ?? "")
                     row.append(set.plan.outOfGroup == true ? "true" : "")
+                    row.append(set.plan.rpe.map { String($0) } ?? "")
                     rows.append(row)
                 }
             }
@@ -130,7 +132,7 @@ public enum HistoryCSV {
             if let index = exerciseIndices[exerciseID] {
                 lift = index
             } else {
-                let exercise = Exercise(id: exerciseID, name: name, muscle: r.text("muscle", default: "Other"), equipment: r.text("equipment"), mode: mode)
+                let exercise = Exercise(id: exerciseID, name: name, muscle: r.choice("muscle", default: "Other"), equipment: r.text("equipment"), mode: mode)
                 // Files from builds 27 and 28 may name a lift's own unit; every lift now reads in the app's.
                 _ = try r.weightUnit("weight_unit")
                 lift = data.exercises.count
@@ -179,14 +181,16 @@ public enum HistoryCSV {
                 item.id = sessionExerciseID; item.name = name; item.mode = mode; item.label = label; item.notes = r.text("notes"); item.sets = []
                 item.recurringNotes = recurring; item.restSeconds = rest
                 item.group = r.text("group").isEmpty ? nil : r.text("group"); item.groupRestSeconds = try r.int("group_rest_seconds"); item.transitionSeconds = try r.int("transition_seconds")
-                item.muscle = r.text("muscle", default: "Other"); item.secondaryMuscles = r.list("secondary_muscles")
+                item.muscle = r.choice("muscle", default: "Other"); item.secondaryMuscles = r.list("secondary_muscles")
                 e = data.sessions[s].exercises.count
                 data.sessions[s].exercises.append(item)
             }
             guard let kind = SetKind(rawValue: r.choice("kind", default: "working")) else { throw TrainingError.invalid("Invalid kind on row \(r.number).") }
             let weight = try r.double("weight_kg", minimum: -10_000_000), reps = try r.double("reps")
             let targetReps = columns["target_reps"] != nil ? try r.int("target_reps") : reps.map { Int($0.rounded(.down)) }
-            let plan = SetPlan(kind: kind, load: weight == nil ? .none : .fixed, fixedWeight: weight ?? 0, reps: targetReps, repCeiling: try r.int("target_rep_ceiling"), seconds: try r.double("seconds"), meters: try r.double("meters"), rpe: try r.double("rpe", maximum: 10), restSeconds: try r.int("rest_seconds"))
+            // Files from earlier builds have one RPE column, read as both the target and the RPE logged.
+            let rpe = try r.double("rpe", maximum: 10), targetRPE = columns["target_rpe"] != nil ? try r.double("target_rpe", maximum: 10) : rpe
+            let plan = SetPlan(kind: kind, load: weight == nil ? .none : .fixed, fixedWeight: weight ?? 0, reps: targetReps, repCeiling: try r.int("target_rep_ceiling"), seconds: try r.double("seconds"), meters: try r.double("meters"), rpe: targetRPE, restSeconds: try r.int("rest_seconds"))
             var typedPlan = plan
             // AMRAP and Failure goals ("5+", "8+"); files from earlier builds have no column and read as plain targets.
             typedPlan.amrap = try r.bool("target_amrap")
@@ -194,7 +198,7 @@ public enum HistoryCSV {
             if try r.bool("out_of_group") { typedPlan.outOfGroup = true }
             typedPlan.customTypeID = data.csvSetType(name: r.text("set_type_name"), badge: r.text("set_type_badge"), color: "", countsAs: kind)
             var logged = LoggedSet(plan: typedPlan, variant: data.variants[v])
-            logged.repCount = reps; logged.rpe = plan.rpe
+            logged.repCount = reps; logged.rpe = rpe
             if !r.text("source_fields").isEmpty {
                 logged.sourceFields = try decoder.decode([String: String].self, from: Data(r.text("source_fields").utf8))
             }
@@ -205,7 +209,7 @@ public enum HistoryCSV {
         // History keeps the snapshot from each workout. A new library or program starts
         // from the latest settings, even when the file was sorted oldest first.
         var latestLifts: [UUID: Date] = [:]
-        var latestTracks: [UUID: (date: Date, mode: ExerciseMode)] = [:]
+        var latestTracks: [UUID: Date] = [:]
         for session in data.sessions {
             for item in session.exercises {
                 if let lift = exerciseIndices[item.exerciseID], session.startedAt > latestLifts[item.exerciseID] ?? .distantPast {
@@ -215,14 +219,12 @@ public enum HistoryCSV {
                     data.exercises[lift].muscle = item.muscle ?? "Other"
                     data.exercises[lift].secondaryMuscles = item.secondaryMuscles
                 }
-                let prior = latestTracks[item.variantID]
-                if let v = variantIndices[item.variantID], session.startedAt > prior?.date ?? .distantPast {
-                    latestTracks[item.variantID] = (session.startedAt, item.mode)
+                if let v = variantIndices[item.variantID], session.startedAt > latestTracks[item.variantID] ?? .distantPast {
+                    latestTracks[item.variantID] = session.startedAt
                     data.variants[v].label = item.label
                     data.variants[v].notes = item.recurringNotes
                     data.variants[v].restSeconds = item.restSeconds
-                    // Keep the first prescription unless the exercise changed type.
-                    if prior?.mode != item.mode { data.variants[v].sets = item.sets.map(\.plan) }
+                    data.variants[v].sets = item.sets.map(\.plan)
                 }
             }
         }
@@ -237,16 +239,24 @@ public enum HistoryCSV {
     }
 }
 
+extension SessionExercise {
+    /// The working weight an imported workout gives its track: its first working, failure or MYO activation set's
+    /// weight, not a back-off or drop after it, else its first weighted set that is not a warm-up.
+    var loggedWorkingWeight: Double? {
+        sets.first { [.working, .failure, .myoActivation].contains($0.plan.kind) }?.weight ?? sets.first { $0.plan.kind != .warmup && $0.weight != nil }?.weight
+    }
+}
+
 private extension Variant {
     /// Keep the logged load if a percentage would round to a different weight with this
-    /// library's units, increment or plates. A drop is a percentage of the working weight.
-    mutating func takeImportedSets(_ item: SessionExercise, plates: PlateSet?) {
+    /// library's units, increment or plates. A drop is a percentage of the working weight. `setTypes` gives this
+    /// library's custom type for each of the file's.
+    mutating func takeImportedSets(_ item: SessionExercise, plates: PlateSet?, setTypes: [UUID: UUID]) {
         let first = item.sets.first { $0.plan.kind != .warmup && $0.weight != nil }?.weight
-        let work = item.sets.first { [.working, .failure, .myoActivation].contains($0.plan.kind) }?.weight
-        workingWeight = item.mode == .bodyweight ? 0 : max(0, work ?? first ?? 0)
+        workingWeight = item.mode == .bodyweight ? 0 : max(0, item.loggedWorkingWeight ?? 0)
         sets = item.sets.map { logged in
             var plan = logged.plan
-            plan.id = UUID()
+            plan.id = UUID(); plan.customTypeID = plan.customTypeID.flatMap { setTypes[$0] }
             if let weight = logged.weight, plan.load == .fixed, workingWeight > 0 {
                 if plan.kind == .warmup || plan.kind == .drop {
                     let base = plan.kind == .warmup ? first ?? workingWeight : workingWeight
@@ -272,6 +282,7 @@ public extension TrainingData {
         var dayMap: [String: UUID] = [:], dayNames = Set<String>()
         let links = Dictionary(historyImports.map { ($0.sourceVariantID, $0.variantID) }, uniquingKeysWith: { first, _ in first })
         let tracks = Dictionary(variants.indices.map { (variants[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+        let setTypes = localSetTypes(for: bundle.content)
         var used = Set(routines.flatMap(\.slots).map(\.variantID))
         for session in latest {
             let dayID = try addDay(to: programID, name: Self.reserveName(session.name, in: &dayNames))
@@ -290,7 +301,7 @@ public extension TrainingData {
                     copyPlan(variants[original], label: [program(programID)?.name, routines[r].name].compactMap { $0 }.joined(separator: " · "))
                 }
                 let plates = plateSet(for: variants[index].exerciseID)
-                variants[index].takeImportedSets(item, plates: plates)
+                variants[index].takeImportedSets(item, plates: plates, setTypes: setTypes)
                 var slot = RoutineSlot(variantID: variants[index].id, group: item.group ?? "")
                 slot.groupRestSeconds = item.groupRestSeconds; slot.transitionSeconds = item.transitionSeconds
                 routines[r].slots.append(slot)

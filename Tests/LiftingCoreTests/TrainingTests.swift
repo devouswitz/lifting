@@ -1837,7 +1837,7 @@ final class TrainingTests: XCTestCase {
         XCTAssertNoThrow(try target.validated())
     }
 
-    func testHistoryCSVInterleavedWorkoutsKeepTheirOrderAndFirstPlan() throws {
+    func testHistoryCSVInterleavedWorkoutsKeepTheirOrderAndLatestPlan() throws {
         let a = UUID(), b = UUID()
         let rows = [
             "date,workout,session_id,exercise,weight_kg,reps,notes",
@@ -1853,8 +1853,8 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(first.map(\.name), ["Press", "Row"])
         XCTAssertEqual(first[0].sets.map(\.reps), [8, 7])
         XCTAssertEqual(first[1].notes, "")
-        XCTAssertEqual(read.variant(first[0].variantID)?.sets.map(\.reps), [8, 7])
-        XCTAssertEqual(read.variant(first[1].variantID)?.sets.map(\.reps), [10])
+        XCTAssertEqual(read.variant(first[0].variantID)?.sets.map(\.reps), [11])
+        XCTAssertEqual(read.variant(first[1].variantID)?.sets.map(\.reps), [12])
         XCTAssertEqual(read.sessions[1].exercises.map(\.name), ["Row", "Press"])
         XCTAssertEqual(read.sessions[1].exercises.last?.sets.first?.weight, 55.625)
         let conflict = rows + ["2026-10-18T12:00:00Z,Lower,\(a),Press,45,7,First"]
@@ -6411,6 +6411,287 @@ final class TrainingTests: XCTestCase {
         let date = Date(timeIntervalSince1970: 1_792_000_000)
         data.sessions = [Session(routineID: UUID(), name: "Pull", startedAt: date, endedAt: date.addingTimeInterval(60), exercises: [logged])]
         XCTAssertTrue(data.muscles(outside: "Arms").contains { $0.area == "Back" && $0.muscles.contains("Traps") })
+    }
+
+    func testImportRefusesColumnNamesTooLongToKeepWithEverySet() throws {
+        // Every set keeps its row by column name: a 100,000-character name over 1,001 sets would be 100 MB of names.
+        let long = String(repeating: "x", count: 100_000)
+        let rows = Array(repeating: ["2026-10-18", "Curl", "10", "8", ""], count: 1_001)
+        XCTAssertEqual(failure { try externalImport([["Date", "Exercise", "Weight", "Reps", long]] + rows) }, "The CSV's column names are too long for this many rows. Remove unused columns and try again.")
+        // The same name over a few sets imports.
+        XCTAssertEqual(try externalImport([["Date", "Exercise", "Weight", "Reps", long]] + rows.prefix(10)).content.sessions[0].exercises[0].sets.count, 10)
+    }
+
+    func testDatedLogsWithOtherAppsColumnsGoToTheColumnMapper() throws {
+        func reader(_ rows: [[String]]) throws -> String {
+            switch try CSVImport.read(CSVCodec.render(rows)) { case .routines: return "routines"; case .history: return "history"; case .external: return "external" }
+        }
+        // An exercise_order column does not make a dated log a saved day.
+        XCTAssertEqual(try reader([["date", "day", "exercise", "exercise_order", "weight_kg", "reps"], ["2026-12-01", "Push", "Bench press", "1", "100", "8"]]), "external")
+        XCTAssertEqual(try reader([["day", "exercise", "exercise_order"], ["Push", "Bench press", "1"]]), "routines")
+        // Nor does a Format column, as a CrossFit log's AMRAP or EMOM.
+        XCTAssertEqual(try reader([["Date", "Format", "Exercise", "Weight", "Reps"], ["2026-12-01", "AMRAP", "Thruster", "43", "21"]]), "external")
+        // The logged-set reader has no set_type column; the mapper reads it, so a warm-up stays out of working volume.
+        let warmup = [["date", "workout", "exercise", "weight_kg", "reps", "set_type"], ["2026-12-01T12:00:00Z", "Push", "Bench press", "40", "10", "warmup"]]
+        XCTAssertEqual(try reader(warmup), "external")
+        let session = try externalImport(warmup).content.sessions[0]
+        XCTAssertEqual(session.exercises[0].sets[0].plan.kind, .warmup)
+        XCTAssertEqual(session.volume, 0)
+        // Logged-set columns alone still read as before.
+        XCTAssertEqual(try reader([["date", "workout", "exercise", "weight_kg", "reps", "kind"], ["2026-12-01T12:00:00Z", "Push", "Bench press", "40", "10", "warmup"]]), "history")
+    }
+
+    func testRemappingAWeightOrDistanceColumnReadsTheUnitItsNameGives() throws {
+        let bytes = CSVCodec.render([["date", "exercise", "weight_kg", "weight_lb", "Weight", "reps", "distance_km", "Distance"],
+                                     ["2026-12-01", "Sled push", "45.359", "100", "100", "5", "1", "1"]])
+        func set(_ options: ExternalCSVOptions) throws -> LoggedSet { try ExternalHistoryCSV.decode(bytes, options: options).content.sessions[0].exercises[0].sets[0] }
+        var options = ExternalHistoryCSV.detect(try CSVCodec.header(bytes))
+        options.map(.weight, to: "weight_lb", appUnit: .kg)
+        XCTAssertEqual(options.weightUnit, .lb)
+        XCTAssertEqual(try XCTUnwrap(set(options).weight), 45.359, accuracy: 0.001)
+        // A column whose name gives no unit is read in the app's unit, as when the file opens.
+        options.map(.weight, to: "Weight", appUnit: .kg)
+        XCTAssertEqual(try set(options).weight, 100)
+        // A unit chosen for such a column stays when another one is picked.
+        options.weightUnit = .lb
+        options.map(.weight, to: nil, appUnit: .kg); options.map(.weight, to: "Weight", appUnit: .kg)
+        XCTAssertEqual(options.weightUnit, .lb)
+        XCTAssertEqual(options.distanceUnit, "km")
+        options.map(.distance, to: "Distance", appUnit: .kg)
+        XCTAssertEqual(try set(options).meters, 1)
+    }
+
+    func testNestedJSONSetsTakeTheirExercisesTypeEquipmentAndMuscle() throws {
+        let json = Data("""
+        {"workouts":[{"title":"Rings","start_time":"2026-12-01T09:00:00Z","exercises":[
+          {"title":"Ring reach","exercise_type":"bodyweight","equipment":"Rings","muscle":"Lats","sets":[{"weight_kg":10,"reps":5}]},
+          {"title":"Ring row","equipment":"Rings","sets":[{"equipment":"Straps","weight_kg":0,"reps":8}]}]}]}
+        """.utf8)
+        let bytes = try ExternalHistoryJSON.csv(json)
+        let bundle = try ExternalHistoryCSV.decode(bytes, options: ExternalHistoryCSV.detect(try CSVCodec.header(bytes)))
+        let reach = try XCTUnwrap(bundle.content.exercises.first { $0.name == "Ring reach" })
+        XCTAssertEqual(reach.mode, .bodyweight); XCTAssertEqual(reach.equipment, "Rings"); XCTAssertEqual(reach.muscle, "Lats")
+        // A set's own value stays.
+        XCTAssertEqual(bundle.content.exercises.first { $0.name == "Ring row" }?.equipment, "Straps")
+        // With an 80 kg weigh-in, 10 kg added over 5 reps moves 450 kg.
+        var session = bundle.content.sessions[0]
+        session.exercises.removeAll { $0.name != "Ring reach" }
+        session.bodyWeight = 80
+        XCTAssertEqual(session.volume, 450)
+    }
+
+    func testStrongZerosInColumnsASetDoesNotUseAreNotLogged() throws {
+        let header = ["Date", "Workout Name", "Duration", "Exercise Name", "Set Order", "Weight", "Reps", "Distance", "Seconds", "Notes", "Workout Notes", "RPE"]
+        let bundle = try externalImport([header,
+            ["2026-12-01 09:00:00", "Mixed", "1h", "Bench Press (Barbell)", "1", "100", "5", "0", "0", "", "", ""],
+            ["2026-12-01 09:00:00", "Mixed", "1h", "Track run", "1", "0", "0", "5000", "1800", "", "", ""],
+            ["2026-12-01 09:00:00", "Mixed", "1h", "Track run", "2", "0", "0", "0", "0", "", "", ""]])
+        let items = bundle.content.sessions[0].exercises
+        let bench = try XCTUnwrap(items.first { $0.name == "Bench Press (Barbell)" }?.sets.first)
+        XCTAssertEqual(bench.weight, 100); XCTAssertEqual(bench.reps, 5)
+        XCTAssertNil(bench.seconds); XCTAssertNil(bench.meters)
+        XCTAssertNil(bundle.content.variants.first { $0.exerciseID == items[0].exerciseID }?.sets.first?.seconds)
+        // A cardio set has no weight or reps, and a row of zeros is nothing logged.
+        let run = try XCTUnwrap(items.first { $0.name == "Track run" })
+        XCTAssertEqual(run.mode, .cardio); XCTAssertEqual(run.sets.count, 1)
+        XCTAssertNil(run.sets[0].weight); XCTAssertNil(run.sets[0].repCount)
+        XCTAssertEqual(run.sets[0].meters, 5000); XCTAssertEqual(run.sets[0].seconds, 1800)
+        XCTAssertTrue(bundle.warnings.contains("1 row with no values was left out."))
+    }
+
+    func testStrongRestTimerAndNoteRowsAreNotSets() throws {
+        let header = ["Date", "Workout Name", "Duration", "Exercise Name", "Set Order", "Weight", "Reps", "Distance", "Seconds", "Notes", "Workout Notes", "RPE"]
+        func row(_ exercise: String, _ order: String, _ weight: String, _ reps: String, seconds: String = "0", notes: String = "") -> [String] {
+            ["2026-12-01 09:00:00", "Legs", "1h", exercise, order, weight, reps, "0", seconds, notes, "", ""]
+        }
+        let bundle = try externalImport([header,
+            row("Bench Press (Barbell)", "Note", "0", "0", notes: "Elbows in"),
+            row("Bench Press (Barbell)", "1", "100", "5"),
+            row("Bench Press (Barbell)", "Rest Timer", "0", "0", seconds: "120"),
+            row("Bench Press (Barbell)", "2", "100", "5"),
+            row("Squat (Barbell)", "1", "140", "3", notes: "belt"),
+            row("Squat (Barbell)", "Note", "0", "0", notes: "Depth")])
+        let items = bundle.content.sessions[0].exercises
+        XCTAssertEqual(items.map { $0.sets.count }, [2, 1])
+        XCTAssertEqual(items.flatMap(\.sets).map(\.plan.kind), [.working, .working, .working])
+        // A note's text stays with its exercise, wherever its row is.
+        XCTAssertEqual(items.map(\.notes), ["Elbows in", "Depth\nbelt"])
+        XCTAssertFalse(bundle.warnings.contains { $0.hasPrefix("Unrecognized set types") })
+    }
+
+    func testWeightAndDurationColumnsNamedWithAUnitAreFound() throws {
+        let options = ExternalHistoryCSV.detect(["Date", "Exercise", "Weight (kgs)", "Reps", "Duration (sec)"])
+        XCTAssertEqual(options.columns[.weight], "Weight (kgs)"); XCTAssertEqual(options.weightUnit, .kg)
+        XCTAssertEqual(options.columns[.seconds], "Duration (sec)")
+        XCTAssertEqual(ExternalHistoryCSV.detect(["Date", "Exercise", "Weight (pounds)"]).weightUnit, .lb)
+        let set = try externalImport([["Date", "Exercise", "Weight (lbs)", "Reps", "Duration (sec)"], ["2026-12-01", "Farmer carry", "100", "1", "40"]]).content.sessions[0].exercises[0].sets[0]
+        XCTAssertEqual(try XCTUnwrap(set.weight), 45.359, accuracy: 0.001); XCTAssertEqual(set.seconds, 40)
+        // A file with no weight column says so in the preview.
+        XCTAssertTrue(try externalImport([["Date", "Exercise", "Reps"], ["2026-12-01", "Curl", "10"]]).warnings.contains("No column is mapped to Weight, so the sets have no weights."))
+    }
+
+    func testProgramBuiltFromLoggedSetsKeepsTheirCustomSetTypes() throws {
+        let csv = CSVCodec.render([["date", "workout", "exercise", "weight_kg", "reps", "set_type_name"], ["2026-12-01T09:00:00Z", "Push", "Bench", "60", "5", "Tempo"]])
+        let bundle = try HistoryCSV.decode(csv)
+        var data = TrainingData()
+        try data.importHistory(bundle)
+        try data.createProgramFromHistory(bundle, name: "Imported")
+        let tempo = try XCTUnwrap(data.setType(named: "Tempo"))
+        XCTAssertEqual(data.sessions[0].exercises[0].sets[0].plan.customTypeID, tempo.id)
+        let day = try XCTUnwrap(data.routines.first { !$0.slots.isEmpty })
+        XCTAssertEqual(data.variant(day.slots[0].variantID)?.sets.map(\.customTypeID), [tempo.id])
+    }
+
+    func testANegativeLoadOnAStrengthLiftAddsNoVolume() throws {
+        // The catalog keeps Lat Pulldown a strength lift, so its -10 kg row is no assisted bodyweight set.
+        let header = ["Date", "Workout Name", "Exercise Name", "Set Order", "Weight", "Reps"]
+        let bundle = try externalImport([header, ["2026-11-01 18:02:11", "Pull", "Lat Pulldown (Cable)", "1", "-10", "8"],
+                                                 ["2026-11-01 18:02:11", "Pull", "Lat Pulldown (Cable)", "2", "50", "8"]])
+        let session = bundle.content.sessions[0], item = session.exercises[0]
+        XCTAssertEqual(item.mode, .strength)
+        XCTAssertEqual(session.volume, 400)
+        XCTAssertNil(item.load(of: item.sets[0], bodyWeight: 80))
+        XCTAssertEqual(bundle.content.liftSessions(exerciseID: item.exerciseID).first?.volume, 400)
+    }
+
+    func testWorkoutIDsFromTwoAppsThatBothCountFromOneAreDifferentWorkouts() throws {
+        let header = ["date", "workout_id", "workout", "exercise", "weight", "reps"]
+        let push = try externalImport([header, ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5"]])
+        let legs = try externalImport([header, ["2026-02-02T10:00:00Z", "1", "Legs", "Squat", "90", "5"]])
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(push), 1)
+        XCTAssertEqual(data.newSessions(in: legs).count, 1)
+        // The same export again is still found.
+        XCTAssertEqual(data.newSessions(in: push).count, 0)
+        // As is a workout an earlier build keyed by its workout id alone.
+        data.sessions[0].id = ExternalHistoryCSV.stableID("csv|session|1")
+        XCTAssertEqual(data.newSessions(in: push).count, 0)
+        // Rows of one workout id with another date still conflict.
+        XCTAssertEqual(failure { try externalImport([header, ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5"], ["2026-01-02T10:00:00Z", "1", "Push", "Press", "50", "5"]]) }, "Conflicting workout times on row 3.")
+    }
+
+    func testAnRPEOnlySetLoggedWithoutAnRPESurvivesItsOwnHistoryCSV() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = try XCTUnwrap(data.variants.firstIndex { $0.id == day.slots[0].variantID })
+        data.variants[v].sets = [SetPlan(load: .none, reps: nil, repCeiling: nil, rpe: 7)]
+        try data.start(routineID: day.id)
+        let item = try XCTUnwrap(data.activeSession?.exercises.first)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.finish()
+        let set = try XCTUnwrap(HistoryCSV.decode(HistoryCSV.export(data)).content.sessions.first?.exercises.first?.sets.first)
+        XCTAssertEqual(set.plan.rpe, 7)
+        XCTAssertNil(set.rpe)
+        // A file from an earlier build has one RPE column, the target and the RPE logged.
+        let legacy = try HistoryCSV.decode(CSVCodec.render([["date", "workout", "exercise", "weight_kg", "reps", "rpe"], ["2026-12-01T09:00:00Z", "Push", "Bench", "60", "5", "8"]]))
+        let old = try XCTUnwrap(legacy.content.sessions.first?.exercises.first?.sets.first)
+        XCTAssertEqual(old.plan.rpe, 8)
+        XCTAssertEqual(old.rpe, 8)
+    }
+
+    func testATrackImportedFromLoggedSetsPlansItsLatestWorkoutInEitherFileOrder() throws {
+        let header = ["date", "workout", "exercise", "weight_kg", "reps"]
+        let earlier = ["2026-10-18T09:30:00Z", "Push", "Bench", "80", "5"], later = ["2026-10-25T09:30:00Z", "Push", "Bench", "85", "3"]
+        for rows in [[earlier, later], [later, earlier]] {
+            let track = try XCTUnwrap(HistoryCSV.decode(CSVCodec.render([header] + rows)).content.variants.first)
+            XCTAssertEqual(track.sets.map(\.fixedWeight), [85])
+            XCTAssertEqual(track.sets.map(\.reps), [3])
+        }
+    }
+
+    func testAnExternalTracksWorkingWeightIsItsFirstWorkingSetNotABackOff() throws {
+        let header = ["Date", "Workout Name", "Exercise Name", "Set Order", "Weight", "Reps"]
+        let rows = [["W", "60", "8"], ["1", "100", "5"], ["2", "100", "5"], ["3", "80", "10"]].map { ["2026-11-01 18:02:11", "Push", "Bench Press (Barbell)"] + $0 }
+        let track = try XCTUnwrap(externalImport([header] + rows).content.variants.first)
+        XCTAssertEqual(track.workingWeight, 100)
+    }
+
+    func testMacRomanLettersAndApostrophesInsideWordsReadAsMacRoman() throws {
+        func read(_ bytes: [UInt8]) -> String? { CSVCodec.text(Data(bytes)) }
+        let ascii = { (text: String) in Array(text.utf8) }
+        // Mac Roman ñ, ó and ’ are Windows Latin 1's en dash, em dash and Õ.
+        XCTAssertEqual(read(ascii("Se") + [0x96] + ascii("or")), "Se\u{F1}or")
+        XCTAssertEqual(read(ascii("Extensi") + [0x97] + ascii("n")), "Extensi\u{F3}n")
+        XCTAssertEqual(read(ascii("Farmer") + [0xD5] + ascii("s walk")), "Farmer\u{2019}s walk")
+        // Windows Latin 1's apostrophe, and its dashes between numbers or words, stay as they were read.
+        XCTAssertEqual(read(ascii("Farmer") + [0x92] + ascii("s walk")), "Farmer\u{2019}s walk")
+        XCTAssertEqual(read(ascii("8") + [0x96] + ascii("12 reps, slow ") + [0x97] + ascii(" pause")), "8\u{2013}12 reps, slow \u{2014} pause")
+    }
+
+    func testImportFindsALibraryExerciseWithNoEquipmentByItsName() throws {
+        let csv = CSVCodec.render([["date", "workout", "exercise", "equipment", "weight_kg", "reps"], ["2026-12-01T09:00:00Z", "Push", "Bench press", "Barbell", "60", "5"]])
+        let mine = Exercise(id: UUID(), name: "Bench press", muscle: "Chest", equipment: "", mode: .strength)
+        var data = TrainingData()
+        data.exercises = [mine]
+        XCTAssertEqual(try data.importHistory(HistoryCSV.decode(csv)), 1)
+        XCTAssertEqual(data.exercises.map(\.id), [mine.id])
+        XCTAssertEqual(data.sessions[0].exercises[0].exerciseID, mine.id)
+        // With a Barbell one beside it, the Barbell one is still found.
+        let barbell = Exercise(id: UUID(), name: "Bench press", muscle: "Chest", equipment: "Barbell", mode: .strength)
+        var both = TrainingData()
+        both.exercises = [mine, barbell]
+        XCTAssertEqual(try both.importHistory(HistoryCSV.decode(csv)), 1)
+        XCTAssertEqual(both.sessions[0].exercises[0].exerciseID, barbell.id)
+    }
+
+    func testALiftLoggedOnlyAtWeightZeroWithRepsIsBodyweight() throws {
+        // Strong writes 0 in Weight for a bodyweight set; Ring Muscle-Up Hold is not in the catalog.
+        let header = ["Date", "Workout Name", "Exercise Name", "Set Order", "Weight", "Reps"]
+        let rows = [["1", "0", "12"], ["2", "0", "10"]].map { ["2026-11-01 18:02:11", "Pull", "Ring Muscle-Up Hold"] + $0 }
+        XCTAssertEqual(try externalImport([header] + rows).content.sessions[0].exercises[0].mode, .bodyweight)
+        // One set with weight still makes it a strength lift.
+        XCTAssertEqual(try externalImport([header] + rows + [["2026-11-01 18:02:11", "Pull", "Ring Muscle-Up Hold", "3", "5", "8"]]).content.sessions[0].exercises[0].mode, .strength)
+    }
+
+    func testABlankDurationOnSomeOfAWorkoutsRowsIsUnknownNotAConflict() throws {
+        let header = ["Date", "Workout Name", "Duration", "Exercise Name", "Weight", "Reps"]
+        let start = "2026-11-01 18:00:00"
+        for durations in [["1h", ""], ["", "1h"]] {
+            let rows = durations.map { [start, "Push", $0, "Bench Press (Barbell)", "100", "5"] }
+            let session = try externalImport([header] + rows).content.sessions[0]
+            XCTAssertEqual(session.endedAt?.timeIntervalSince(session.startedAt), 3600)
+            XCTAssertEqual(session.exercises[0].sets.count, 2)
+        }
+        // Two durations that disagree still conflict.
+        XCTAssertEqual(failure { try externalImport([header, [start, "Push", "1h", "Bench Press (Barbell)", "100", "5"], [start, "Push", "2h", "Bench Press (Barbell)", "100", "5"]]) }, "Conflicting workout times on row 3.")
+    }
+
+    func testABlankMuscleCellInSetformsOwnCSVsReadsAsOther() throws {
+        let history = try HistoryCSV.decode(CSVCodec.render([["date", "workout", "exercise", "muscle", "weight_kg", "reps"], ["2026-12-01T09:00:00Z", "Push", "Bench", " ", "60", "5"]])).content
+        XCTAssertEqual(history.exercises[0].muscle, "Other")
+        XCTAssertEqual(history.sessions[0].exercises[0].muscle, "Other")
+        let day = try RoutineCSV.decode(CSVCodec.render([["day", "exercise", "muscle"], ["Push", "Bench", ""]])).content
+        XCTAssertEqual(day.exercises[0].muscle, "Other")
+    }
+
+    func testASetTypeNameOverFortyCharactersMakesOneTypeOnEveryImport() throws {
+        let long = String(repeating: "Paused tempo ", count: 5)
+        let csv = CSVCodec.render([["date", "workout", "exercise", "weight_kg", "reps", "set_type_name"],
+                                   ["2026-12-01T09:00:00Z", "Push", "Bench", "60", "5", long], ["2026-12-01T09:00:00Z", "Push", "Bench", "60", "5", long]])
+        let bundle = try HistoryCSV.decode(csv)
+        XCTAssertEqual(bundle.content.customSetTypes.map(\.name), [String(long.prefix(40))])
+        var data = TrainingData()
+        try data.importHistory(bundle)
+        XCTAssertNotNil(data.csvSetType(name: long, badge: "", color: "", countsAs: .working))
+        XCTAssertEqual(data.customSetTypes.count, 1)
+    }
+
+    func testLoggedSetCSVWritesTimesOnTheDayTheyHappenedHere() throws {
+        let zone = NSTimeZone.default
+        NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        defer { NSTimeZone.default = zone }
+        var data = TrainingData.starter()
+        // 9 PM on 13 December in New York is 2 AM on the 14th in UTC.
+        let start = Date(timeIntervalSince1970: 1_797_213_600)
+        try data.start(routineID: data.dayTemplates[0].id, now: start)
+        let item = try XCTUnwrap(data.activeSession?.exercises.first)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.finish(now: start.addingTimeInterval(3600))
+        let csv = HistoryCSV.export(data)
+        XCTAssertEqual(try CSVCodec.parse(csv)[1][0], "2026-12-13T21:00:00.000-05:00")
+        let session = try XCTUnwrap(HistoryCSV.decode(csv).content.sessions.first)
+        XCTAssertEqual(session.startedAt, start)
+        XCTAssertEqual(session.endedAt, start.addingTimeInterval(3600))
     }
 
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {

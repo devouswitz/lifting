@@ -38,6 +38,35 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertThrowsError(try CSVPreview(url: csv))
     }
 
+    @MainActor func testUndoOfAHistoryImportPutsTheLibraryBackUnlessItChangedSince() async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        let csv = CSVCodec.render([["Date", "Exercise", "Weight", "Reps"], ["2026-10-18", "Curl", "20", "12"]])
+        let bundle = try ExternalHistoryCSV.decode(csv, options: ExternalHistoryCSV.detect(CSVCodec.header(csv)))
+        func importCurl() async -> Bool { await store.importHistory { data in try data.importHistory(bundle) > 0 ? "1 workout" : nil } }
+        let before = store.data
+        let imported = await importCurl()
+        XCTAssertTrue(imported)
+        XCTAssertEqual(store.undoStep?.text, "Added 1 workout")
+        store.undo()
+        // Workouts take their body weight from the log whenever the workouts change, the import's undo too.
+        var expected = before
+        expected.refreshSessionBodyWeights()
+        XCTAssertEqual(store.data, expected)
+        // A library changed since the import keeps it, and says so.
+        let again = await importCurl()
+        XCTAssertTrue(again)
+        let withImport = store.data.sessions.count
+        store.perform { $0.settings.haptics.toggle() }
+        store.undo()
+        XCTAssertEqual(store.data.sessions.count, withImport)
+        XCTAssertNotNil(store.error)
+    }
+
     @MainActor func testAnUnreadableLibraryKeepsRecoveryReachableUntilRestore() async throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

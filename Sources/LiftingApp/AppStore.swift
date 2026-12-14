@@ -446,6 +446,24 @@ final class AppStore: ObservableObject {
         Haptic.success.play()
         return true
     }
+    /// Saves an import of workout history, whose change returns what it added, and offers Undo on its notice.
+    /// Workouts imported with the wrong options read as already imported if the file is imported again, so Undo
+    /// puts back the library as it was before the import, as long as nothing has changed it since.
+    @discardableResult func importHistory(_ change: @escaping @Sendable (inout TrainingData) throws -> String?) async -> Bool {
+        let saved = await saveAndPublish(.importCSV) { library -> (added: String, before: TrainingData)? in
+            let before = library
+            return try change(&library).map { ($0, before) }
+        }
+        guard let saved else { return false }
+        let after = data
+        announce("Added \(saved.added)") { [weak self] in
+            self?.perform { library in
+                guard library == after else { throw TrainingError.invalid("The library has changed since the import, so the import stays. Delete its workouts in History.") }
+                library = saved.before
+            }
+        }
+        return true
+    }
     /// Deletes a workout from history, and the copy Lifting saved to Apple Health for it.
     @discardableResult func deleteSession(_ id: UUID) async -> Bool {
         let saved = await saveAndPublish(.delete) { library -> [UUID]? in
