@@ -36,6 +36,32 @@ public struct ExternalCSVOptions: Sendable {
     public var dateFormat: String = ""
     public var programName: String = ""
     public init(source: String = "CSV", columns: [ImportField: String] = [:]) { self.source = source; self.columns = columns }
+
+    /// Maps a field to a column. A weight or distance unit read from a column's name follows the column when it
+    /// changes, as it was read when the file opened; a unit chosen for a column whose name gives none stays.
+    public mutating func map(_ field: ImportField, to column: String?, appUnit: WeightUnit) {
+        let previous = columns[field]
+        columns[field] = column
+        switch field {
+        case .weight:
+            if let unit = Self.weightUnit(named: column) { weightUnit = unit }
+            else if Self.weightUnit(named: previous) != nil { weightUnit = appUnit }
+        case .distance:
+            if let unit = Self.distanceUnit(named: column) { distanceUnit = unit }
+            else if Self.distanceUnit(named: previous) != nil { distanceUnit = "m" }
+        default: break
+        }
+    }
+
+    /// The unit a column's name gives, as in Weight (lb); nil when it gives none.
+    public static func weightUnit(named column: String?) -> WeightUnit? {
+        let name = ExternalHistoryCSV.normalized(column ?? "")
+        return name.contains("lb") ? .lb : name.contains("kg") ? .kg : nil
+    }
+    static func distanceUnit(named column: String?) -> String? {
+        let name = ExternalHistoryCSV.normalized(column ?? "")
+        return name.contains("km") ? "km" : name.contains("mile") ? "mi" : nil
+    }
 }
 
 public enum ExternalHistoryCSV {
@@ -69,9 +95,8 @@ public enum ExternalHistoryCSV {
             .muscle: ["muscle", "muscle_group", "category"], .equipment: ["equipment"], .group: ["superset_id", "superset", "group", "circuit"], .sessionID: ["workout_id", "session_id"]
         ]
         for (field, names) in aliases { options.columns[field] = names.compactMap { lookup[normalized($0)] }.first }
-        if normalized(options.columns[.weight] ?? "").contains("lb") { options.weightUnit = .lb }
-        let distance = normalized(options.columns[.distance] ?? "")
-        if distance.contains("km") { options.distanceUnit = "km" } else if distance.contains("mile") { options.distanceUnit = "mi" }
+        if let unit = ExternalCSVOptions.weightUnit(named: options.columns[.weight]) { options.weightUnit = unit }
+        if let unit = ExternalCSVOptions.distanceUnit(named: options.columns[.distance]) { options.distanceUnit = unit }
         return options
     }
     public static func stableID(_ value: String) -> UUID {

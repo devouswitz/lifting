@@ -6270,6 +6270,26 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try reader([["date", "workout", "exercise", "weight_kg", "reps", "kind"], ["2026-12-01T12:00:00Z", "Push", "Bench press", "40", "10", "warmup"]]), "history")
     }
 
+    func testRemappingAWeightOrDistanceColumnReadsTheUnitItsNameGives() throws {
+        let bytes = CSVCodec.render([["date", "exercise", "weight_kg", "weight_lb", "Weight", "reps", "distance_km", "Distance"],
+                                     ["2026-12-01", "Sled push", "45.359", "100", "100", "5", "1", "1"]])
+        func set(_ options: ExternalCSVOptions) throws -> LoggedSet { try ExternalHistoryCSV.decode(bytes, options: options).content.sessions[0].exercises[0].sets[0] }
+        var options = ExternalHistoryCSV.detect(try CSVCodec.header(bytes))
+        options.map(.weight, to: "weight_lb", appUnit: .kg)
+        XCTAssertEqual(options.weightUnit, .lb)
+        XCTAssertEqual(try XCTUnwrap(set(options).weight), 45.359, accuracy: 0.001)
+        // A column whose name gives no unit is read in the app's unit, as when the file opens.
+        options.map(.weight, to: "Weight", appUnit: .kg)
+        XCTAssertEqual(try set(options).weight, 100)
+        // A unit chosen for such a column stays when another one is picked.
+        options.weightUnit = .lb
+        options.map(.weight, to: nil, appUnit: .kg); options.map(.weight, to: "Weight", appUnit: .kg)
+        XCTAssertEqual(options.weightUnit, .lb)
+        XCTAssertEqual(options.distanceUnit, "km")
+        options.map(.distance, to: "Distance", appUnit: .kg)
+        XCTAssertEqual(try set(options).meters, 1)
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")
