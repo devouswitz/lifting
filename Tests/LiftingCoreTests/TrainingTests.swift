@@ -11231,6 +11231,27 @@ extension TrainingTests {
         XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.restSeconds), before.exercises[0].sets.map(\.plan.restSeconds))
     }
 
+    func testUndoBringsASkippedRestBackOnlyIfTheWorkoutWasNotPausedSince() throws {
+        let start = Date(timeIntervalSince1970: 1_790_000_000), rest = start.addingTimeInterval(180)
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id, now: start)
+        data.restDeadline = rest
+        let before = data.activeSession!
+        data.restDeadline = nil
+        let after = data.activeSession!
+        var undone = data
+        undone.undoSessionChange(from: before, to: after, restBefore: rest, restAfter: nil)
+        XCTAssertEqual(undone.restDeadline, rest)
+        // A pause ends any rest, so the skipped one stays ended, paused or resumed.
+        data.setWorkoutPaused(true, now: start.addingTimeInterval(10))
+        var paused = data
+        paused.undoSessionChange(from: before, to: after, restBefore: rest, restAfter: nil)
+        XCTAssertNil(paused.restDeadline)
+        data.setWorkoutPaused(false, now: start.addingTimeInterval(20))
+        data.undoSessionChange(from: before, to: after, restBefore: rest, restAfter: nil)
+        XCTAssertNil(data.restDeadline)
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)

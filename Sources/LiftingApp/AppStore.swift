@@ -291,11 +291,7 @@ final class AppStore: ObservableObject {
         feel?.play()
         offerUndo(text, workout: true) { [weak self] in
             guard let self else { return }
-            self.perform { data in
-                data.undoSessionChange(from: before, to: after)
-                // The rest comes back only if the change ended or moved it and no newer rest has started since.
-                if restBefore != restAfter, data.restDeadline == restAfter { data.restDeadline = restBefore }
-            }
+            self.perform { $0.undoSessionChange(from: before, to: after, restBefore: restBefore, restAfter: restAfter) }
             if restBefore != restAfter, self.data.restDeadline == restBefore { self.restStartedAt = startBefore }
             // An exercise that returns is scrolled to, so the undo is seen.
             if let back = before.exercises.first(where: { item in !after.exercises.contains { $0.id == item.id } }) {

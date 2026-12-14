@@ -199,6 +199,15 @@ public extension TrainingData {
         activeSession = session
     }
 
+    /// Takes back one change, as above, and the rest it ended or moved from `restBefore` to `restAfter`. The rest
+    /// comes back only while the timer is as the change left it: no newer rest has started, and the workout has not
+    /// been paused since, as a pause ends any rest.
+    mutating func undoSessionChange(from before: Session, to after: Session, restBefore: Date?, restAfter: Date?) {
+        let timerAsLeft = restDeadline == restAfter && activeSession?.pausedAt == after.pausedAt && activeSession?.pauses == after.pauses
+        undoSessionChange(from: before, to: after)
+        if restBefore != restAfter, timerAsLeft { restDeadline = restBefore }
+    }
+
     /// A fill or skip can be undone after the lifter has already corrected another value on that same set.
     private static func undoSetChange(_ current: LoggedSet, _ was: LoggedSet, _ became: LoggedSet) -> LoggedSet {
         if current == became { return was }
