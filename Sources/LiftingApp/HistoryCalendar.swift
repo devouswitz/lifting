@@ -191,7 +191,8 @@ private struct MonthPager: View {
             VStack(spacing: 8) {
                 LazyVGrid(columns: columns, spacing: 8) {
                     ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, day in
-                        Text(day).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.bottom, 2)
+                        // Shrinks rather than wraps in its seventh of the width, as the day numbers under it do.
+                        Text(day).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity).padding(.bottom, 2)
                     }
                 }
                 ZStack(alignment: .top) {
