@@ -27,6 +27,9 @@ struct MuscleAnalyticsView: View {
     @State private var chosen = UserDefaults.standard.string(forKey: "muscles.muscle") ?? ""
     /// Areas folded to their own row: names joined by newlines.
     @AppStorage("muscles.folded") private var foldedAreas = ""
+    /// The same, as state: a fold written to `@AppStorage` alone turned the chevron but put the rows in place without
+    /// animating them.
+    @State private var foldedNow = UserDefaults.standard.string(forKey: "muscles.folded") ?? ""
     /// Settings > Weekly Set Targets: a band for each muscle's target behind its sets.
     @AppStorage("muscles.targets") private var showsTargets = false
     /// A date inside the week or month picked on the chart. It stays picked until a tap on the chart or the
@@ -76,6 +79,7 @@ struct MuscleAnalyticsView: View {
         .preference(key: GestureHintsKey.self, value: board.muscles.isEmpty ? [] : first == nil ? [.target] : [.target, .muscleSwipe])
         .onChange(of: since) { _, _ in selectedDate = nil }
         .onChange(of: savedSelection) { _, saved in if saved != chosen { chosen = saved } }
+        .onChange(of: foldedAreas) { _, saved in if saved != foldedNow { foldedNow = saved } }
         .sheet(item: $moving, onDismiss: {
             // Start the row animation and present Undo outside the sheet's dismissal
             // transaction. On a compact tab bar that transaction can hide the overlay.
@@ -428,11 +432,13 @@ struct MuscleAnalyticsView: View {
     /// Lets a muscle's row travel from one area to another when it is moved.
     @Namespace private var rows
 
-    private var folded: Set<String> { Set(foldedAreas.split(separator: "\n").map(String.init)) }
+    private var folded: Set<String> { Set(foldedNow.split(separator: "\n").map(String.init)) }
     private func toggleFold(_ area: String) {
         var names = folded
         if names.contains(area) { names.remove(area) } else { names.insert(area) }
-        withAnimation(.snappy) { foldedAreas = names.sorted().joined(separator: "\n") }
+        let saved = names.sorted().joined(separator: "\n")
+        withAnimation(.smooth(duration: 0.3)) { foldedNow = saved }
+        foldedAreas = saved
     }
 
     /// Shows a muscle or an area alone in the chart; the one already showing goes back to every muscle.
@@ -494,7 +500,7 @@ struct MuscleAnalyticsView: View {
                         ForEach(members) { member in muscleRow(member, board: board, total: total, color: tint, first: member.name == first) }
                     }
                     .padding(.leading, 17).padding(.bottom, 8)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? AnyTransition.opacity : AnyTransition(Unfold()))
                 }
                 if area.id != board.areas.last?.id { Divider().padding(.horizontal, rowInset) }
             }
@@ -771,6 +777,24 @@ extension AppStore {
         guard !storageBlocked, data.exercises.contains(where: { $0.unit != nil }) else { return }
         perform { $0.clearExerciseUnits() }
     }
+}
+
+/// An area's muscles unfolding: they slide down from under the area's row as they fade in, and fold back up under it.
+/// They are clipped to their own place only while they move, so a muscle moved to another area still travels over the list.
+private struct Unfold: Transition {
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content
+            .visualEffect { effect, geometry in effect.offset(y: phase.isIdentity ? 0 : -geometry.size.height) }
+            .opacity(phase.isIdentity ? 1 : 0)
+            .clipShape(Reveal(moving: phase.isIdentity ? 0 : 1))
+    }
+}
+
+/// Its own rectangle while `moving` is above zero, and unclipped once it is back at zero.
+private struct Reveal: Shape {
+    var moving: Double
+    var animatableData: Double { get { moving } set { moving = newValue } }
+    func path(in rect: CGRect) -> Path { Path(moving > 0.001 ? rect : rect.insetBy(dx: -10_000, dy: -10_000)) }
 }
 
 /// Reports whether a row is on screen in its scroll view.
