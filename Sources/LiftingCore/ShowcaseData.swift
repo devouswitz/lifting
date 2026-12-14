@@ -167,10 +167,10 @@ public extension TrainingData {
             }
         }
 
-        // Push Pull Legs: Monday, Tuesday, Wednesday, Friday, Saturday, ending before today.
+        // Push Pull Legs: Monday, Tuesday, Wednesday, Friday, Saturday, the last 39 of those days before today. A fixed
+        // count makes the same workouts, weights and progression whatever day of the week the library is made.
         try? data.loadProgram(ppl.id)
-        var dates = (0...7).reversed().flatMap { weeks in [0, 1, 2, 4, 5].map { day(weeksAgo: weeks, offset: $0) } }.filter { $0 < today }
-        dates.removeFirst(dates.count % 3)
+        let dates = Array((0...8).reversed().flatMap { weeks in [0, 1, 2, 4, 5].map { day(weeksAgo: weeks, offset: $0) } }.filter { $0 < today }.suffix(39))
         let skip = dates.count - 9
         for (index, date) in dates.enumerated() {
             if index == skip { _ = try? data.skipNextDay(in: ppl.id, now: date.addingTimeInterval(18 * 3600)); continue }
