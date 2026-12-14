@@ -85,6 +85,7 @@ struct PlanSummarySheet: View {
                         }
                     }
                     .padding(16).readableWidth()
+                    .onPreferenceChange(NameWidthKey.self) { nameWidth = $0 }
                 }
                 .background(palette.background)
                 .onAppear {
@@ -223,12 +224,16 @@ struct PlanSummarySheet: View {
         }
     }
 
-    /// A name in the grid's first column, as wide as the widest in any card.
+    /// A name in the grid's first column, as wide as the widest in any card. Each name gives its own width, so the
+    /// column narrows again when a wide name is folded away, secondary muscles are left out, or the text gets smaller.
     private func nameCell(_ name: some View) -> some View {
-        name.frame(minWidth: nameWidth, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                if width > nameWidth + 0.5 { nameWidth = width }
-            }
+        name.background(GeometryReader { Color.clear.preference(key: NameWidthKey.self, value: $0.size.width) })
+            .frame(minWidth: nameWidth, alignment: .leading)
+    }
+
+    private struct NameWidthKey: PreferenceKey {
+        static let defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
     }
 
     /// The chevron's column, which other rows leave clear.
