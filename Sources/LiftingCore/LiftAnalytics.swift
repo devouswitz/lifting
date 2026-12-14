@@ -16,6 +16,8 @@ public struct LiftSet: Equatable, Sendable {
     public var load: Double?
     public var reps: Double
     public var kind: SetKind
+    /// The type the lift was logged as, which says what `weight` is after the exercise's type changes.
+    public var mode: ExerciseMode
 }
 
 /// One workout's sets of a lift and the figures drawn from them.
@@ -100,7 +102,7 @@ public struct LiftBest: Equatable, Sendable {
 public struct LiftBests: Equatable, Sendable {
     /// Highest estimated 1RM from a set of 12 reps or fewer.
     public var estimatedMax: LiftBest?
-    /// Heaviest entered weight; for a bodyweight lift, the most weight added.
+    /// Heaviest entered weight: the weight added when its set was logged as bodyweight (`LiftSet.mode`).
     public var weight: LiftBest?
     /// Most volume in one workout.
     public var volume: LiftBest?
@@ -124,7 +126,7 @@ public extension TrainingData {
                     // Volume counts a half rep, as the workout's total and the volume chart do.
                     if let load, let reps = set.repCount { lift.volume += load * reps }
                     guard let reps = set.repCount, reps >= 1 else { lift.setsWithoutReps += 1; continue }
-                    lift.sets.append(LiftSet(setID: set.id, weight: set.weight, load: load, reps: reps, kind: set.plan.kind))
+                    lift.sets.append(LiftSet(setID: set.id, weight: set.weight, load: load, reps: reps, kind: set.plan.kind, mode: item.mode))
                 }
             }
             guard lift.setCount > 0 else { return nil }

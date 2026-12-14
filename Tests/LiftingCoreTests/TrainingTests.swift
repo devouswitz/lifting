@@ -519,6 +519,18 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(sessions[0].sets.count, 1)
         XCTAssertEqual(sessions[0].setsWithoutReps, 1)
     }
+    func testAWeightBestFromBeforeATypeChangeKeepsTheTypeItWasLoggedAs() throws {
+        // Two workouts as Strength, then the exercise becomes Bodyweight and two more are logged with added weight.
+        var (data, id) = liftHistory([[(100, 8, .working)], [(110, 8, .working)], [(5, 8, .working)], [(10, 8, .working)]])
+        let index = try XCTUnwrap(data.exercises.firstIndex { $0.id == id })
+        data.exercises[index].mode = .bodyweight
+        for s in 2...3 { data.sessions[s].exercises[0].mode = .bodyweight }
+        let sessions = data.liftSessions(exerciseID: id)
+        XCTAssertEqual(sessions.flatMap(\.sets).map(\.mode), [.strength, .strength, .bodyweight, .bodyweight])
+        let best = try XCTUnwrap(TrainingData.liftBests(sessions, mode: .bodyweight).weight)
+        XCTAssertEqual(best.value, 110)
+        XCTAssertEqual(best.set?.mode, .strength)
+    }
     func testAdHocWarmupsKeepScopeAndDoNotCreateLibraryRecords() throws {
         var data = TrainingData.starter()
         let day = data.dayTemplates[0], variantID = day.slots[0].variantID

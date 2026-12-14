@@ -1143,11 +1143,11 @@ struct ExerciseProgress: View {
         // The best estimated 1RM over body weight, once there is a weigh-in.
         let ratio = lift.mode == .strength ? allPrograms.series(exerciseID, metric: .bodyWeightRatio).points.max { $0.value < $1.value } : nil
         let rows: [(title: String, value: String, detail: String, sessionID: UUID)] = [
-            bests.estimatedMax.map { ("Est. 1RM", measureText(unit.display($0.value), metric: .estimatedMax, unit: unit), setDetail($0, lift), $0.sessionID) },
+            bests.estimatedMax.map { ("Est. 1RM", measureText(unit.display($0.value), metric: .estimatedMax, unit: unit), setDetail($0), $0.sessionID) },
             ratio.map { ("Body weight ratio", measureText($0.value, metric: .bodyWeightRatio, unit: unit), ratioDetail($0), $0.id) },
-            bests.weight.map { (lift.mode == .bodyweight ? "Added weight" : "Top weight", "\(weightNumber(unit.display($0.value))) \(unit.rawValue)", setDetail($0, lift), $0.sessionID) },
+            bests.weight.map { ($0.set?.mode == .bodyweight ? "Added weight" : "Top weight", "\(weightNumber(unit.display($0.value))) \(unit.rawValue)", setDetail($0), $0.sessionID) },
             bests.volume.map { ("Volume", "\(grouped(unit.display($0.value))) \(unit.rawValue)", "\($0.setCount) set\($0.setCount == 1 ? "" : "s") · \(shortDate($0.date))", $0.sessionID) },
-            bests.reps.map { ("Most reps", repsText($0.value), setDetail($0, lift), $0.sessionID) },
+            bests.reps.map { ("Most reps", repsText($0.value), setDetail($0), $0.sessionID) },
         ].compactMap { $0 }
         if !rows.isEmpty {
             SectionTitle(title: "Records")
@@ -1169,9 +1169,10 @@ struct ExerciseProgress: View {
         return "At \(number(unit.display(body))) \(unit.rawValue) · \(shortDate(point.date))"
     }
 
-    private func setDetail(_ best: LiftBest, _ lift: Exercise) -> String {
+    /// The best's set as it was logged, so a weight from before the exercise's type changed reads as that type.
+    private func setDetail(_ best: LiftBest) -> String {
         guard let set = best.set else { return shortDate(best.date) }
-        return "\(setText(weight: set.weight, reps: set.reps, mode: lift.mode, unit: unit)) · \(shortDate(best.date))"
+        return "\(setText(weight: set.weight, reps: set.reps, mode: set.mode, unit: unit)) · \(shortDate(best.date))"
     }
 
     private func recordRow(_ title: String, value: String, detail: String, sessionID: UUID, best: Bool = false) -> some View {
