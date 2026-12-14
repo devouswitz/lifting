@@ -6474,6 +6474,19 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try externalImport([header] + rows + [["2026-11-01 18:02:11", "Pull", "Ring Muscle-Up Hold", "3", "5", "8"]]).content.sessions[0].exercises[0].mode, .strength)
     }
 
+    func testABlankDurationOnSomeOfAWorkoutsRowsIsUnknownNotAConflict() throws {
+        let header = ["Date", "Workout Name", "Duration", "Exercise Name", "Weight", "Reps"]
+        let start = "2026-11-01 18:00:00"
+        for durations in [["1h", ""], ["", "1h"]] {
+            let rows = durations.map { [start, "Push", $0, "Bench Press (Barbell)", "100", "5"] }
+            let session = try externalImport([header] + rows).content.sessions[0]
+            XCTAssertEqual(session.endedAt?.timeIntervalSince(session.startedAt), 3600)
+            XCTAssertEqual(session.exercises[0].sets.count, 2)
+        }
+        // Two durations that disagree still conflict.
+        XCTAssertEqual(failure { try externalImport([header, [start, "Push", "1h", "Bench Press (Barbell)", "100", "5"], [start, "Push", "2h", "Bench Press (Barbell)", "100", "5"]]) }, "Conflicting workout times on row 3.")
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")

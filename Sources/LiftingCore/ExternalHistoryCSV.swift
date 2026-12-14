@@ -116,6 +116,8 @@ public enum ExternalHistoryCSV {
         let catalog = ExerciseCatalog.exercises.map { (identity: ExerciseMatching.identity($0), exercise: $0) }
         let durationPattern = try NSRegularExpression(pattern: "([0-9]+(?:[.,][0-9]+)?)\\s*([hms])", options: .caseInsensitive)
         var sessionIndex: [UUID: Int] = [:], parsedDates: [String: Date] = [:], workoutIDDates: [String: String] = [:]
+        // Workouts whose rows so far leave the end time and duration blank: an end another of their rows gives is kept.
+        var unknownEnds: Set<UUID> = []
         var warnings: Set<String> = ["Workout history only. Exported files may not contain saved routines or progression rules."]
         let formatter = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -210,7 +212,7 @@ public enum ExternalHistoryCSV {
             guard !name.isEmpty else { throw TrainingError.invalid("Missing exercise on row \(row).") }
             let started = try parseDate(text(.date), row: row)
             let workout = text(.workout).isEmpty ? "Imported workout" : text(.workout)
-            let ended = try text(.endedAt).isEmpty ? started.addingTimeInterval(try duration(.workoutDuration, unit: "s") ?? 0) : parseDate(text(.endedAt), row: row)
+            let ended = try text(.endedAt).isEmpty ? try duration(.workoutDuration, unit: "s").map(started.addingTimeInterval) : parseDate(text(.endedAt), row: row)
             // The typed program name labels workouts from a file without one; it is not part of their identity, so
             // importing the file again with another name, or none, still finds them.
             let fileProgram = text(.program), program = fileProgram.isEmpty ? options.programName : fileProgram
@@ -261,7 +263,8 @@ public enum ExternalHistoryCSV {
                 data.variants.append(Variant(id: variantID, exerciseID: exerciseID, label: [program, workout].filter { !$0.isEmpty }.joined(separator: " · ")))
             }
             if sessionIndex[sessionID] == nil {
-                var session = Session(id: sessionID, name: workout, startedAt: started, endedAt: ended)
+                var session = Session(id: sessionID, name: workout, startedAt: started, endedAt: ended ?? started)
+                if ended == nil { unknownEnds.insert(sessionID) }
                 session.notes = text(.workoutNotes); session.programName = program.isEmpty ? nil : program
                 session.programID = program.isEmpty ? nil : stableID("\(namespace)|program|\(program)")
                 sessionIndex[sessionID] = data.sessions.count; data.sessions.append(session)
@@ -278,7 +281,8 @@ public enum ExternalHistoryCSV {
             }
             if program != fileProgram { previousVariants[variantID] = [stableID("\(namespace)|variant|\(exerciseID)|\(workout)|\(program)")] }
             let s = sessionIndex[sessionID]!
-            guard data.sessions[s].startedAt == started, data.sessions[s].endedAt == ended else { throw TrainingError.invalid("Conflicting workout times on row \(row).") }
+            if let ended, unknownEnds.remove(sessionID) != nil { data.sessions[s].endedAt = ended }
+            guard data.sessions[s].startedAt == started, ended == nil || data.sessions[s].endedAt == ended else { throw TrainingError.invalid("Conflicting workout times on row \(row).") }
             let e: Int
             if let index = data.sessions[s].exercises.firstIndex(where: { $0.variantID == variantID && $0.group == (text(.group).isEmpty ? nil : text(.group)) }) { e = index }
             else {
