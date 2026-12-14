@@ -146,6 +146,7 @@ struct ProgramEditor: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
     @Environment(\.dismiss) var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     #if os(iOS)
     @State private var editMode = EditMode.inactive
     #endif
@@ -170,12 +171,16 @@ struct ProgramEditor: View {
                             NavigationLink { RoutineEditor(routineID: id) } label: {
                                 HStack(spacing: 12) {
                                     Text("\(index + 1)").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).frame(width: 20)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(day.name)
-                                        Text(counted(day.slots.count, "exercise")).font(.caption).foregroundStyle(.secondary)
+                                    // At accessibility text sizes Next goes under the day, so the day keeps the row's width.
+                                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+                                    layout {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(day.name)
+                                            Text(counted(day.slots.count, "exercise")).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        if !typeSize.isAccessibilitySize { Spacer() }
+                                        if program.nextDayID == id { Chip(title: "Next", accent: true) }
                                     }
-                                    Spacer()
-                                    if program.nextDayID == id { Chip(title: "Next", accent: true) }
                                 }
                             }
                             .modifier(ReorderActions(canMoveUp: index > 0, canMoveDown: index + 1 < program.dayIDs.count) { move(id, by: $0) })
