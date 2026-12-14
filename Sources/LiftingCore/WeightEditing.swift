@@ -480,7 +480,6 @@ public extension TrainingData {
                 variants[index].fixWeight(weight, at: offset)
             }
         }
-        variants[index].rounding = item.roundingIncrement ?? variants[index].rounding
         variants[index].restSeconds = item.restSeconds
         variants[index].warmupRestSeconds = item.warmupRestSeconds
         variants[index].failRestSeconds = item.failRestSeconds

@@ -11288,6 +11288,18 @@ extension TrainingTests {
         XCTAssertEqual(data, swapped)
     }
 
+    func testSaveToPlanKeepsRoundingChangedInPlanSettingsDuringTheWorkout() throws {
+        let press = Exercise(name: "Machine press", equipment: "Machine")
+        let plan = Variant(exerciseID: press.id, label: "Push", workingWeight: 50, rounding: 2.5, sets: [SetPlan(), SetPlan(load: .percent, percent: 75)])
+        var (data, day) = oneDayLibrary([press], [plan])
+        try data.start(routineID: day.id)
+        var settings = data.variant(plan.id)!
+        settings.rounding = 5
+        data.variants[0] = settings
+        try data.saveSessionPlan(data.activeSession!.exercises[0].id)
+        XCTAssertEqual(data.variant(plan.id)?.rounding, 5)
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)
