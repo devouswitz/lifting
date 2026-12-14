@@ -146,6 +146,26 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(copies.last?.settings.unit, WeightUnit.kg)
     }
 
+    @MainActor func testAFailedSaveIsTriedAgainAndSaysWhenItStillFails() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        let file = try XCTUnwrap(store.repository?.url)
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let workout = try XCTUnwrap(store.data.activeSession)
+        store.error = nil
+        store.retryFailedSave()
+        XCTAssertEqual(store.error?.hasPrefix("Could not save."), true)
+        XCTAssertFalse(files.fileExists(atPath: file.path))
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        store.retryFailedSave()
+        XCTAssertEqual(try store.repository?.load()?.data.activeSession?.id, workout.id)
+    }
+
     /// The libraries restores kept beside `file`, oldest first.
     private func preImportCopies(of file: URL) throws -> [Data] {
         try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil)

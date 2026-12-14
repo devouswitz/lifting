@@ -317,7 +317,7 @@ extension AppStore {
             if let merged = pass.merged {
                 // Saved off the main thread like an edit; the replica that holds the merge is written after it.
                 data = merged; watchForForgottenWorkout()
-                saver?.schedule(merged) { [weak self] error in Task { @MainActor in self?.error = "Could not save. \(error.localizedDescription)" } }
+                saver?.schedule(merged) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
             }
             syncState = pass.state
             if pull, remote != nil { syncMemory.resumed = true }

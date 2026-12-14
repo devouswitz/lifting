@@ -129,7 +129,7 @@ final class AppStore: ObservableObject {
             // A library left waiting while device sync is off is saved without the wait, so a relaunch after sync is
             // turned on finds nothing waiting.
             if loaded?.endedSyncRecovery == true {
-                saver?.schedule(data) { [weak self] error in Task { @MainActor in self?.error = "Could not save. \(error.localizedDescription)" } }
+                saver?.schedule(data) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
             }
             if loaded?.recoveredBackup == true { error = "Recovered the previous local save. Export a backup now." }
         } catch {
@@ -167,13 +167,19 @@ final class AppStore: ObservableObject {
         scheduleFolderSync()
     }
 
+    func saveFailed(_ error: Error) { self.error = "Could not save. \(error.localizedDescription)" }
+    /// Writes the newest edit a failed background save left unwritten, and says so when it still cannot be written.
+    func retryFailedSave() {
+        do { try saver?.flush() } catch { saveFailed(error) }
+    }
+
     @discardableResult func perform(saveBeforePublishing: Bool = false, _ change: (inout TrainingData) throws -> Void) -> Bool {
         do {
             guard let next = try Self.edit(editableLibrary(), change)?.library else { return true }
             if saveBeforePublishing {
                 try saver?.write(next)
             } else {
-                saver?.schedule(next) { [weak self] error in Task { @MainActor in self?.error = "Could not save. \(error.localizedDescription)" } }
+                saver?.schedule(next) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
             }
             publish(next)
             return true
