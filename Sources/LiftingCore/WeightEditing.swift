@@ -315,10 +315,10 @@ public extension SessionExercise {
         }
     }
 
-    /// Percentage loads still to do that nobody typed, worked out again after the rounding, plates, or bar changed:
-    /// other sets from the working set before them, or from the plan's working weight (`fallback`) with none before,
-    /// as the plan works them out, then warm-ups from the working load those give.
-    fileprivate mutating func resolvePendingPercentages(fallback: Double, plates: PlateSet?) {
+    /// Percentage loads still to do that nobody typed, worked out again after the rounding, plates, bar, or the sets
+    /// before them changed: other sets from the working set before them, or from the plan's working weight
+    /// (`fallback`) with none before, as the plan works them out, then warm-ups from the working load those give.
+    mutating func resolvePendingPercentages(fallback: Double, plates: PlateSet?) {
         let pending = sets.indices.filter { sets[$0].completedAt == nil && sets[$0].plan.load == .percent && sets[$0].weightIsEdited != true }
         for index in pending.filter({ sets[$0].plan.kind != .warmup }) + pending.filter({ sets[$0].plan.kind == .warmup }) {
             let plan = sets[index].plan
@@ -420,9 +420,10 @@ public extension TrainingData {
         // Rows in the same slot are one exercise, split where it was swapped away and back.
         let uses = activeSession!.exercises.filter { $0.variantID == item.variantID }
         let owner = uses.first { $0.slotID != nil } ?? uses.first
+        let parts = activeSession!.slotParts(of: position).filter { activeSession!.exercises[$0].variantID == item.variantID }
         if let owner, owner.id != item.id, item.slotID == nil || item.slotID != owner.slotID {
             item.variantID = copyPlan(source, label: source.label)
-            activeSession!.exercises[position].variantID = item.variantID
+            for part in parts { activeSession!.exercises[part].variantID = item.variantID }
         }
         if let routineID = activeSession!.routineID, let r = routines.firstIndex(where: { $0.id == routineID }) {
             if let slotID = item.slotID {
@@ -450,9 +451,9 @@ public extension TrainingData {
         guard let index = variants.firstIndex(where: { $0.id == item.variantID }) else {
             throw TrainingError.invalid("Exercise unavailable.")
         }
-        // A cluster a missed mini-set ended today is saved as planned, with the mini-sets the miss took out.
+        // An exercise split where it was swapped away and back is saved whole: the sets of every part, in order.
         var today = item
-        for key in item.removedMiniSets?.keys.sorted() ?? [] { if let id = UUID(uuidString: key) { today.restoreMiniSets(removedBy: id) } }
+        today.sets = parts.flatMap { activeSession!.exercises[$0].setsAsPlanned }
         variants[index].sets = today.sets.map { set in
             if item.mode == .bodyweight { return set.plan }
             var plan = set.plan
@@ -469,7 +470,7 @@ public extension TrainingData {
         // percentages keeps the weight they are worked out from.
         if item.mode == .bodyweight {
             variants[index].workingWeight = item.workingLoad(fallback: variants[index].workingWeight)
-        } else if let lead = item.sets.first(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.weight {
+        } else if let lead = today.sets.first(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.weight {
             variants[index].workingWeight = lead
         }
         // Only an explicitly typed load replaces a percentage. A logged
@@ -479,7 +480,6 @@ public extension TrainingData {
                 variants[index].fixWeight(weight, at: offset)
             }
         }
-        variants[index].rounding = item.roundingIncrement ?? variants[index].rounding
         variants[index].restSeconds = item.restSeconds
         variants[index].warmupRestSeconds = item.warmupRestSeconds
         variants[index].failRestSeconds = item.failRestSeconds

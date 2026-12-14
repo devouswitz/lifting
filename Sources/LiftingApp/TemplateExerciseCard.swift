@@ -51,7 +51,7 @@ struct TemplateExerciseCard: View {
         let plates = store.data.plateSet(for: variant.exerciseID)
         let weights = variant.resolvedWeights(plates: plates)
         let badgeWidth = setBadgeWidth(hasPercentage: variant.sets.contains { $0.load == .percent }, roomy: sizeClass == .regular)
-        ExerciseCard(name: exercise?.name ?? "Exercise", link: groupTitle, summary: planSummary(variant, unit: unit, plates: plates), expanded: expanded, toggle: toggle,
+        ExerciseCard(name: exercise?.name ?? "Exercise", link: groupTitle, summary: planSummary(variant, mode: mode, unit: unit, plates: plates), expanded: expanded, toggle: toggle,
                      order: CardOrder(id: slotID, canMoveUp: canMoveUp, canMoveDown: canMoveDown, reordering: reordering, move: move), remove: remove, swap: substitute,
                      linking: link.map { SwipeAction(title: "Superset or circuit with \(exercise?.name ?? "exercise")", symbol: "link", label: "Link", role: .technique, run: $0) }) {
             EmptyView()
@@ -203,7 +203,8 @@ struct TemplateExerciseCard: View {
             }
             return update(id) { plan in
                 switch field {
-                case .weight:
+                // A percentage's weight is worked out, not entered, so Clear leaves it as it is.
+                case .weight where plan.load != .percent:
                     plan.load = plan.kind == .warmup || mode == .bodyweight ? .none : .working
                     plan.clearWeightEntry()
                     if mode == .bodyweight { plan.bodyweightEntry = true }

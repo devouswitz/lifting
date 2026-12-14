@@ -192,7 +192,7 @@ final class AppStore: ObservableObject {
     /// for side effects (dismissal, Health changes or success feedback).
     func saveAndPublish<Value: Sendable>(_ action: SaveAction,
                                          _ change: @escaping @Sendable (inout TrainingData) throws -> Value?) async -> Value? {
-        guard pendingSave == nil else { return nil }
+        guard pendingSave == nil else { error = "Still saving. Try again in a moment."; return nil }
         pendingSave = action
         do {
             // Re-enable the form before publishing a failure. A system alert
@@ -252,7 +252,7 @@ final class AppStore: ObservableObject {
 
     /// Shows a short confirmation at the top of the screen and clears it after a moment. Given a way to take the
     /// change back, it is offered as the undo pill at the bottom instead (`offerUndo`).
-    func announce(_ text: String, symbol: String = "checkmark.circle.fill", role: ColorRole = .completed, undo: (() -> Void)? = nil) {
+    func announce(_ text: String, symbol: String = "checkmark.circle.fill", role: ColorRole = .completed, undo: (() -> Bool)? = nil) {
         if let undo { offerUndo(text, workout: false, run: undo); return }
         let notice = Notice(text: text, symbol: symbol, role: role)
         self.notice = notice
@@ -263,8 +263,9 @@ final class AppStore: ObservableObject {
     }
 
     /// Offers one change to take back, in place of any offered before. `workout` is true for a change to the
-    /// running workout, whose pill shows on the workout screen; the rest show on the app's other screens.
-    func offerUndo(_ text: String, workout: Bool, run: @escaping () -> Void) {
+    /// running workout, whose pill shows on the workout screen; the rest show on the app's other screens. `run`
+    /// returns false when the change could not be taken back, having shown why.
+    func offerUndo(_ text: String, workout: Bool, run: @escaping () -> Bool) {
         undoStep = UndoStep(text: text, workout: workout, run: run)
         AccessibilityNotification.Announcement("\(text). Undo available.").post()
     }
@@ -272,7 +273,7 @@ final class AppStore: ObservableObject {
     func undo() {
         guard let step = undoStep else { return }
         undoStep = nil
-        withAnimation(.snappy) { step.run() }
+        guard withAnimation(.snappy, { step.run() }) else { return }
         Haptic.light.play()
         AccessibilityNotification.Announcement("Undone").post()
     }
@@ -299,18 +300,14 @@ final class AppStore: ObservableObject {
         let restAfter = data.restDeadline
         feel?.play()
         offerUndo(text, workout: true) { [weak self] in
-            guard let self else { return }
-            self.perform { data in
-                data.undoSessionChange(from: before, to: after)
-                // The rest comes back only if the change ended or moved it and no newer rest has started since.
-                if restBefore != restAfter, data.restDeadline == restAfter { data.restDeadline = restBefore }
-            }
+            guard let self, self.perform({ try $0.undoSessionChange(from: before, to: after, restBefore: restBefore, restAfter: restAfter) }) else { return false }
             if restBefore != restAfter, self.data.restDeadline == restBefore { self.restStartedAt = startBefore }
             // An exercise that returns is scrolled to, so the undo is seen.
             if let back = before.exercises.first(where: { item in !after.exercises.contains { $0.id == item.id } }) {
                 self.autoFocusedExerciseID = back.id; self.autoFocusRevision += 1
             }
             undone?()
+            return true
         }
         return true
     }
@@ -346,11 +343,14 @@ final class AppStore: ObservableObject {
         let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
         withAnimation(.snappy) { _ = undoable("Duplicated set \(label)", feel: .light) { _ = try $0.duplicateSessionSet(exerciseID: exerciseID, setID: setID) } }
     }
-    /// Deletes a set from the workout at once; the undo pill puts it back.
+    /// Deletes a set from the workout at once; the undo pill puts it back, and reopens its exercise if deleting its
+    /// last set to do closed it.
     func removeSet(_ exerciseID: UUID, _ setID: UUID) {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
         let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
-        withAnimation(.snappy) { _ = undoable("Deleted set \(label)") { $0.removeSessionSet(exerciseID: exerciseID, setID: setID) } }
+        withAnimation(.snappy) {
+            _ = undoable("Deleted set \(label)", undone: { [weak self] in self?.reopen(exerciseID) }) { $0.removeSessionSet(exerciseID: exerciseID, setID: setID) }
+        }
     }
     /// Copies last time's note into today's note for an exercise, under anything already written; the undo pill
     /// takes it back out.
@@ -369,15 +369,12 @@ final class AppStore: ObservableObject {
         withAnimation(.snappy) {
             changed = perform { data in if let text { data.pinNote(text, variantID: variantID) } else { data.pinSessionNote(exerciseID) } }
         }
+        let pinned = data.variant(variantID)?.notes ?? old
         // Text the pinned note already says adds no line, but today's note still leaves its field.
-        guard changed, data.variant(variantID)?.notes != old || data.activeSession?.exercises.first(where: { $0.id == exerciseID })?.notes != today else { return }
+        guard changed, pinned != old || data.activeSession?.exercises.first(where: { $0.id == exerciseID })?.notes != today else { return }
         Haptic.light.play()
         offerUndo("Pinned note", workout: true) { [weak self] in
-            self?.perform { data in
-                data.setPinnedNote(old, variantID: variantID)
-                guard text == nil, let e = data.activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }), data.activeSession!.exercises[e].notes.isEmpty else { return }
-                data.activeSession!.exercises[e].notes = today
-            }
+            self?.perform { $0.undoPin(variantID: variantID, before: old, pinned: pinned, today: text == nil ? today : nil, exerciseID: exerciseID) } ?? false
         }
     }
     /// Passes over a set still to do: it stays in its place, struck through, and leaves the counts. No rest starts
@@ -487,7 +484,7 @@ final class AppStore: ObservableObject {
         guard let id = data.activeSession?.id else { return false }
         let saved = await saveAndPublish(.discard) { library -> Session? in
             guard let session = library.activeSession, session.id == id else { return nil }
-            library.activeSession = nil; library.restDeadline = nil
+            library.discardWorkout()
             return session
         }
         guard let ending = saved else { return false }
@@ -792,7 +789,7 @@ struct UndoStep: Identifiable, Equatable {
     let text: String
     /// A change to the running workout, shown on the workout screen.
     let workout: Bool
-    let run: () -> Void
+    let run: () -> Bool
     static func == (a: UndoStep, b: UndoStep) -> Bool { a.id == b.id }
 }
 
@@ -871,6 +868,8 @@ extension LiftingCore.Settings {
 }
 
 func counted(_ count: Int, _ noun: String, plural: String? = nil) -> String { "\(count) \(count == 1 ? noun : plural ?? noun + "s")" }
+/// The summary of an exercise with no work: its warm-ups, or no sets at all.
+func warmupsOnly(_ count: Int) -> String { count == 0 ? "No sets" : counted(count, "warm-up") }
 /// A whole number with thousands grouping, for totals such as volume: "39,360".
 func grouped(_ value: Double) -> String { value.rounded().formatted(.number.precision(.fractionLength(0))) }
 /// A change from an earlier period or workout: "+320", "−2", or "same".
@@ -898,13 +897,13 @@ func workTarget(_ work: [SetPlan]) -> String? {
 }
 
 /// One-line prescription in the app's standard form, for example "3 × 5 · 95 lb · RPE 8".
-func planSummary(_ variant: Variant, unit: WeightUnit, plates: PlateSet? = nil) -> String {
+func planSummary(_ variant: Variant, mode: ExerciseMode, unit: WeightUnit, plates: PlateSet? = nil) -> String {
     let work = prescribedWork(variant.sets)
-    guard let first = work.first, let target = workTarget(work) else { return counted(variant.sets.count, "warm-up") }
+    guard let first = work.first, let target = workTarget(work) else { return warmupsOnly(variant.sets.count) }
     var parts = [target]
     // The working sets' weight, as the exercise's other summaries give it. An unset working weight resolves to zero;
     // that is unknown, so it is left out.
-    if let load = workingLoadSummary(variant.sets, weights: variant.resolvedWeights(plates: plates), mode: .strength, unit: unit) { parts.append(load) }
+    if let load = workingLoadSummary(variant.sets, weights: variant.resolvedWeights(plates: plates), mode: mode, unit: unit) { parts.append(load) }
     if first.repTarget != nil, let seconds = first.seconds { parts.append(clockText(seconds)) }
     if let rpe = first.rpe { parts.append("RPE \(number(rpe))") }
     return parts.joined(separator: " · ")

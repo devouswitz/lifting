@@ -171,7 +171,7 @@ struct CSVImportPreview: View {
             if day.slots.isEmpty { Text("No exercises").foregroundStyle(.secondary) }
             ForEach(day.slots) { slot in
                 if let variant = data.variant(slot.variantID), let exercise = data.exercise(variant.exerciseID) {
-                    VStack(alignment: .leading, spacing: 4) { Text(exercise.name); Text(planSummary(variant, unit: exercise.unit ?? store.data.settings.unit)).font(.caption).foregroundStyle(.secondary) }
+                    VStack(alignment: .leading, spacing: 4) { Text(exercise.name); Text(planSummary(variant, mode: exercise.mode, unit: exercise.unit ?? store.data.settings.unit)).font(.caption).foregroundStyle(.secondary) }
                 }
             }
         } label: { HStack { Text(day.name); Spacer(); Text(counted(day.slots.count, "exercise")).foregroundStyle(.secondary) } }

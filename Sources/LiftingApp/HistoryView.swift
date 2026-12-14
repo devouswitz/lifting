@@ -256,9 +256,7 @@ struct SessionDetail: View {
     private var session: Session? { store.data.sessions.first { $0.id == sessionID } }
 
     private func update(_ change: (inout Session) -> Void) {
-        store.perform { data in
-            if let index = data.sessions.firstIndex(where: { $0.id == sessionID }) { change(&data.sessions[index]) }
-        }
+        store.perform { $0.editSavedSession(sessionID, change) }
     }
 
     var body: some View {
@@ -277,10 +275,10 @@ struct SessionDetail: View {
             }
         }
         .disabled(store.pendingSave == .delete)
+        // A workout deleted here or on another tab closes its page, wherever it is open.
+        .onChange(of: session == nil, initial: true) { _, gone in if gone { dismiss() } }
         .alert("Delete this workout?", isPresented: $deleting) {
-            Button("Delete Workout", role: .destructive) {
-                Task { if await store.deleteSession(sessionID) { dismiss() } }
-            }
+            Button("Delete Workout", role: .destructive) { Task { await store.deleteSession(sessionID) } }
             Button("Cancel", role: .cancel) {}
         }
         .alert("Remove \(removing?.name ?? "exercise") from this workout?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
@@ -414,14 +412,17 @@ struct SessionDetail: View {
     }
 
     private func editForm(_ session: Session) -> some View {
-        ThemedForm {
+        // A new date or duration keeps the workout's end at or before now: moving the start moves the end with it.
+        let end = session.endedAt ?? session.startedAt
+        let longest = session.duration() + Date.now.timeIntervalSince(end)
+        return ThemedForm {
             Section {
                 DatePicker("Date", selection: Binding(get: { self.session?.startedAt ?? .now }, set: { date in
                     update { $0.changeStart(to: date) }
-                }), in: ...Date.now)
+                }), in: ...Date.now.addingTimeInterval(-end.timeIntervalSince(session.startedAt)))
                 DurationRow(title: "Duration", seconds: Binding(get: { self.session?.duration() }, set: { value in
                     if let value { update { $0.changeDuration(to: value) } }
-                }))
+                }), maximum: min(86400, max(0, longest)))
                 DeferredTextField(title: "Name", value: session.name, accepts: isValidName) { value in update { $0.name = value } }
                 DeferredTextField(title: "Workout note", value: session.notes, axis: .vertical) { value in update { $0.notes = value } }
             }

@@ -470,7 +470,7 @@ struct MuscleAnalyticsView: View {
         withAnimation(.smooth(duration: 0.35)) {
             guard store.perform({ $0.moveMuscle(muscle, to: area) }) else { return }
             store.offerUndo("Moved \(muscle) to \(area)", workout: false) { [weak store] in
-                store?.perform { $0.moveMuscle(muscle, to: before) }
+                store?.perform { $0.moveMuscle(muscle, to: before) } ?? false
             }
             Haptic.light.play()
         }
@@ -488,8 +488,9 @@ struct MuscleAnalyticsView: View {
             if selected { chosen = new; savedSelection = new }
             let selection = $savedSelection
             store.offerUndo(result.merged ? "Merged \(result.old) into \(result.new)" : "Renamed \(result.old) to \(result.new)", workout: false) { [weak store] in
-                guard store?.perform({ $0.undoRename(result) }) == true else { return }
+                guard store?.perform({ $0.undoRename(result) }) == true else { return false }
                 if selected, selection.wrappedValue == new { selection.wrappedValue = old }
+                return true
             }
             Haptic.light.play()
         }

@@ -240,9 +240,11 @@ public extension TrainingData {
         if exercise.mode == old.mode {
             // Preserve today's structure, including edited targets, drop sets, and MYO mini-sets.
             // Match each kind by its position in the full exercise, including sets already
-            // done. Finish uses the replacement's plan IDs to carry each weight forward.
+            // done, here and on the cards above that hold the sets done before an earlier swap.
+            // Finish and Save to Plan use the replacement's plan IDs to carry each weight forward.
             let replacementSets = Dictionary(grouping: item.sets, by: { $0.plan.kind })
-            var counts: [SetKind: Int] = [:]
+            let doneBefore = activeSession!.slotParts(of: index).filter { $0 < index }.flatMap { activeSession!.exercises[$0].sets }
+            var counts = Dictionary(doneBefore.map { ($0.plan.kind, 1) }, uniquingKeysWith: +)
             item.sets = old.sets.compactMap { logged in
                 let kind = logged.plan.kind
                 let position = counts[kind, default: 0]
@@ -270,22 +272,37 @@ public extension TrainingData {
                 if replacementSet.weight == 0 { replacementSet.weight = nil }
                 return replacementSet
             }
+            // A percentage is of the working set before it, as when the exercise starts, not of the working weight.
+            item.resolvePendingPercentages(fallback: replacement.workingWeight, plates: plates)
             item.restSeconds = old.restSeconds
+            item.continueTimer(of: old)
         }
+        // An exercise split by a swap is not judged for progression in any of its parts, swapped back or not.
+        item.progressionEligible = old.progressionEligible && completed.isEmpty
         if !completed.isEmpty {
             activeSession!.exercises[index].sets = completed
             activeSession!.exercises[index].progressionEligible = false
-            item.progressionEligible = false
+            // With no set left to do, the card has nothing to time.
+            activeSession!.exercises[index].resetTimer()
             activeSession!.exercises.insert(item, at: index + 1)
         } else { activeSession!.exercises[index] = item }
         // The exercise swapped in arrives open, and as when a card is opened, the others close. The sets already
         // done stay open right above it, where they were, until the exercise swapped in is finished.
         setExerciseExpanded(item.id, expanded: true, focus: true)
-        if future, let routineID = activeSession!.routineID,
-           let r = routines.firstIndex(where: { $0.id == routineID }),
-           let s = routines[r].slots.firstIndex(where: { $0.id == old.slotID }) {
-            routines[r].slots[s].variantID = replacement.id
-        }
+        if future, let place = daySlot(of: old) { routines[place.routine].slots[place.slot].variantID = replacement.id }
+    }
+
+    /// A swap of the workout's exercise can change future sessions: it has a place in the workout's saved day. An
+    /// exercise added today and not saved to the plan, or one in a workout started empty, has none.
+    func swapsForFuture(_ sessionExerciseID: UUID) -> Bool {
+        activeSession?.exercises.first { $0.id == sessionExerciseID }.flatMap(daySlot(of:)) != nil
+    }
+
+    /// The routine and slot a workout's exercise stands for in the workout's day.
+    private func daySlot(of item: SessionExercise) -> (routine: Int, slot: Int)? {
+        guard let routineID = activeSession?.routineID, let r = routines.firstIndex(where: { $0.id == routineID }),
+              let s = routines[r].slots.firstIndex(where: { $0.id == item.slotID }) else { return nil }
+        return (r, s)
     }
 
     /// The track an exercise uses when it stands in for another. Returning to an exercise resumes
@@ -567,5 +584,12 @@ extension SessionExercise {
             return set
         }
         sets.insert(contentsOf: added, at: s + 1)
+    }
+
+    /// The sets as planned: a cluster a missed mini-set ended today has the mini-sets the miss took out.
+    var setsAsPlanned: [LoggedSet] {
+        var planned = self
+        for key in removedMiniSets?.keys.sorted() ?? [] { if let id = UUID(uuidString: key) { planned.restoreMiniSets(removedBy: id) } }
+        return planned.sets
     }
 }

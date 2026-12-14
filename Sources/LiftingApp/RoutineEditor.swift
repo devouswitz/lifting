@@ -99,7 +99,7 @@ struct RoutineEditor: View {
         return count > 1 ? (count > 2 ? "Circuit" : "Superset") : nil
     }
 
-    private func update(_ change: (inout Routine) -> Void) {
+    @discardableResult private func update(_ change: (inout Routine) -> Void) -> Bool {
         store.perform { data in
             guard let index = data.routines.firstIndex(where: { $0.id == routineID }) else { return }
             change(&data.routines[index])
@@ -128,6 +128,8 @@ struct ExercisePicker: View {
     /// Exercises left out of the list, such as the one being swapped and the others already in the day or workout.
     var excluded: Set<UUID> = []
     var substitution = false
+    /// The swap can also change the saved day, so Future sessions is offered.
+    var swapsForFuture = false
     var onSelect: (Exercise) -> Void = { _ in }
     var onSubstitute: ((Exercise, Bool) -> Void)? = nil
     var onAdd: (([Exercise]) -> Bool)? = nil
@@ -184,7 +186,7 @@ struct ExercisePicker: View {
                 Picker("Type", selection: typeChoice.animatedSet()) { Text("All").tag("All"); ForEach(ExerciseMode.allCases) { Text($0.title).tag($0.title) } }
                     .pickerStyle(.segmented).padding(.horizontal, 16).padding(.vertical, 10).accessibilityIdentifier("exercise.type")
             List {
-                if substitution {
+                if substitution, swapsForFuture {
                     Picker("Scope", selection: $future) { Text("Today only").tag(false); Text("Future sessions").tag(true) }.pickerStyle(.segmented)
                         .accessibilityIdentifier("exercise.scope").listRowBackground(Color.clear)
                 }

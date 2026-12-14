@@ -30,6 +30,14 @@ public extension TrainingData {
         sessions[index].exercises.append(item)
     }
 
+    /// Changes a finished workout, as History's editor does. A skipped day with a set logged on it was trained after
+    /// all, so it counts as a workout from then on. Its program stays where the skip moved it.
+    mutating func editSavedSession(_ sessionID: UUID, _ change: (inout Session) -> Void) {
+        guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+        change(&sessions[index])
+        if sessions[index].skipped == true, sessions[index].completedSets > 0 { sessions[index].skipped = nil }
+    }
+
     /// The plan an exercise added to a workout is done with: its plan already in the workout, the day's, the one it
     /// had the last time the day (or a workout of the same name) was done, or a new plan for the day.
     private func plan(adding exercise: Exercise, to session: Session) -> Variant {
@@ -46,7 +54,7 @@ public extension TrainingData {
     /// The other day's pinned note stays with that day.
     func newVariant(for exercise: Exercise, label: String) -> Variant {
         let lastDone = sessions.filter { $0.skipped != true }.sorted { $0.startedAt > $1.startedAt }.lazy.flatMap(\.exercises)
-            .first { $0.exerciseID == exercise.id && $0.mode == exercise.mode }.flatMap { variant($0.variantID) }
+            .first { $0.exerciseID == exercise.id && $0.mode == exercise.mode && $0.sets.contains { $0.completedAt != nil } }.flatMap { variant($0.variantID) }
         guard var plan = lastDone ?? variants.last(where: { $0.exerciseID == exercise.id }) else { return .standard(for: exercise, label: label, unit: settings.unit) }
         plan.id = UUID(); plan.label = label; plan.substitutionSourceID = nil; plan.progression.failures = 0; plan.notes = ""
         plan.sets = plan.sets.map { set in var copy = set; copy.id = UUID(); return copy }
@@ -120,10 +128,7 @@ public extension TrainingData {
         if previous.plan.kind == .myoMini && plan.kind != .myoMini {
             activeSession!.exercises[e].forgetCluster(after: setID)
         }
-        // A drop that becomes another type gives the set before it back the rest it gave up to lead into the drop.
-        if previous.plan.kind == .drop, plan.kind != .drop, s > 0, item.sets[s - 1].plan.restSeconds == 0 {
-            activeSession!.exercises[e].sets[s - 1].plan.restSeconds = nil
-        }
+        if previous.plan.kind == .drop { activeSession!.exercises[e].giveBackRest(before: s) }
         // A weight typed for a drop stays with the set when it becomes a set at the working load.
         let keepsEntry = keepEnteredWeight || (previous.plan.isReduction && !plan.isReduction && plan.load == .working)
         if previous.completedAt == nil {
@@ -194,6 +199,20 @@ public extension TrainingData {
         activeSession = session
     }
 
+    /// Takes back one change, as above, and the rest it ended or moved from `restBefore` to `restAfter`. The rest
+    /// comes back only while the timer is as the change left it: no newer rest has started, and the workout has not
+    /// been paused since, as a pause ends any rest. A change to an exercise swapped or taken out since cannot be taken
+    /// back: it throws, and nothing changes.
+    mutating func undoSessionChange(from before: Session, to after: Session, restBefore: Date?, restAfter: Date?) throws {
+        let altered = after.exercises.filter { item in before.exercises.first { $0.id == item.id } != item }
+        guard altered.allSatisfy({ item in activeSession?.exercises.contains { $0.id == item.id } == true }) else {
+            throw TrainingError.invalid("The exercise has been swapped or removed since, so this can't be undone.")
+        }
+        let timerAsLeft = restDeadline == restAfter && activeSession?.pausedAt == after.pausedAt && activeSession?.pauses == after.pauses
+        undoSessionChange(from: before, to: after)
+        if restBefore != restAfter, timerAsLeft { restDeadline = restBefore }
+    }
+
     /// A fill or skip can be undone after the lifter has already corrected another value on that same set.
     private static func undoSetChange(_ current: LoggedSet, _ was: LoggedSet, _ became: LoggedSet) -> LoggedSet {
         if current == became { return was }
@@ -240,8 +259,16 @@ public extension TrainingData {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
               let s = activeSession!.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { return }
         cancelRest(forRemovedSets: [setID])
-        activeSession!.exercises[e].sets.remove(at: s)
+        let removed = activeSession!.exercises[e].sets.remove(at: s)
         activeSession!.exercises[e].forgetCluster(after: setID)
+        if removed.plan.kind == .drop { activeSession!.exercises[e].giveBackRest(before: s) }
+        reworkPercentages(e)
+    }
+
+    /// A set taken out or moved can change which working set a percentage after it is of.
+    private mutating func reworkPercentages(_ e: Int) {
+        let item = activeSession!.exercises[e]
+        activeSession!.exercises[e].resolvePendingPercentages(fallback: variant(item.variantID)?.workingWeight ?? 0, plates: plateSet(for: item.exerciseID))
     }
 
     private mutating func cancelRest(forRemovedSets ids: Set<UUID>) {
@@ -351,12 +378,14 @@ public extension TrainingData {
     mutating func moveSessionSet(exerciseID: UUID, setID: UUID, relativeTo targetID: UUID, after: Bool) {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
         activeSession!.exercises[e].sets = activeSession!.exercises[e].sets.movingSet(setID, relativeTo: targetID, after: after) { $0.plan.kind == .warmup }
+        reworkPercentages(e)
     }
 
     /// Moves a set up or down past the next set of its group, warm-ups or work.
     mutating func moveSessionSet(exerciseID: UUID, setID: UUID, offset: Int) {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
         activeSession!.exercises[e].sets = activeSession!.exercises[e].sets.movingSet(setID, by: offset) { $0.plan.kind == .warmup }
+        reworkPercentages(e)
     }
 }
 
@@ -401,6 +430,15 @@ public extension TrainingData {
         guard !item.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, variant(item.variantID) != nil else { return }
         pinNote(item.notes, variantID: item.variantID)
         activeSession!.exercises[e].notes = ""
+    }
+
+    /// Takes back a pin. The plan's pinned note goes back from `pinned`, what the pin made it, to `before`; one
+    /// edited since, such as in the day editor, keeps that edit. `today`, the note a pin took from today's field,
+    /// goes back into it, above anything written there since.
+    mutating func undoPin(variantID: UUID, before: String, pinned: String, today: String?, exerciseID: UUID) {
+        if variant(variantID)?.notes == pinned { setPinnedNote(before, variantID: variantID) }
+        guard let today, let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        activeSession!.exercises[e].notes = Self.adding(activeSession!.exercises[e].notes, to: today)
     }
 
     /// Copies a note, such as last time's, into today's note on an exercise of the running workout, on a new
@@ -565,5 +603,12 @@ extension Session {
             parts.append(above)
         }
         return parts
+    }
+
+    /// The cards a planned exercise is on, in workout order: its own, and when it was swapped with sets done, the
+    /// ones holding the sets done before each swap. An exercise added today has only its own.
+    func slotParts(of index: Int) -> [Int] {
+        guard let slotID = exercises[index].slotID else { return [index] }
+        return exercises.indices.filter { exercises[$0].slotID == slotID }
     }
 }

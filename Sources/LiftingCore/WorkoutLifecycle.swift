@@ -20,6 +20,13 @@ public extension SessionExercise {
         timerElapsed = 0
     }
 
+    /// Carries on another card's clock, for the sets it was timing that moved here.
+    internal mutating func continueTimer(of other: SessionExercise) {
+        timerOrigin = other.timerOrigin
+        timerStartedAt = other.timerStartedAt
+        timerElapsed = other.timerElapsed
+    }
+
     /// Capture Log time once, including when its weight still needs to be entered.
     mutating func takeTimer(at now: Date) -> UUID? {
         guard hasTimer, let index = sets.firstIndex(where: \.isPending) else { return nil }
@@ -96,6 +103,19 @@ public extension TrainingData {
     /// Finishes a forgotten workout at the moment it was last touched.
     mutating func finishForgotten(now: Date = Date()) throws {
         try finish(now: activeSession?.forgottenSince(at: now) ?? now)
+    }
+
+    /// Throws the running workout away, with the plans made for it that nothing else uses, such as one for an
+    /// exercise added, or swapped in or out: no day, workout in History, import, or plan swapped in for it refers to
+    /// it.
+    mutating func discardWorkout() {
+        guard let session = activeSession else { return }
+        activeSession = nil; restDeadline = nil
+        let plans = session.exercises.compactMap { variant($0.variantID) }
+        let used = Set(routines.flatMap { $0.slots.map(\.variantID) } + sessions.flatMap { $0.exercises.map(\.variantID) } + historyImports.map(\.variantID))
+        let unused = Set(plans.map(\.id) + plans.compactMap(\.substitutionSourceID)).subtracting(used)
+        let sources = Set(variants.filter { !unused.contains($0.id) }.compactMap(\.substitutionSourceID))
+        variants.removeAll { unused.contains($0.id) && !sources.contains($0.id) }
     }
 
     mutating func setWorkoutPaused(_ paused: Bool, now: Date = Date()) {

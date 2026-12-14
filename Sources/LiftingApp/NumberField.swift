@@ -169,8 +169,10 @@ struct NativeNumberInput: NSViewRepresentable {
 }
 #endif
 
-/// Digits, one decimal separator unless whole numbers, and for a signed field one leading minus.
+/// Digits, one decimal separator unless whole numbers, and for a signed field one leading minus. A comma is a decimal
+/// separator only where the region writes decimals with one; elsewhere a pasted 1,000 is refused, not read as 1.
 private func validNumericText(_ text: String, integer: Bool, signed: Bool = false) -> Bool {
+    if text.contains(","), Locale.current.decimalSeparator != "," { return false }
     let text = NumericEntry.normalized(text)
     let digits = signed && text.hasPrefix("-") ? String(text.dropFirst()) : text
     return text.count <= 14 && digits.allSatisfy { "0123456789".contains($0) || (!integer && ".,".contains($0)) }

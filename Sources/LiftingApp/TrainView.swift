@@ -189,7 +189,7 @@ struct NextDayCard: View {
         withAnimation(.snappy(duration: 0.35)) { _ = store.perform { skipped = try $0.skipNextDay(in: programID) } }
         guard let skipped else { return }
         store.announce("Skipped \(day.name)", symbol: "forward.fill", role: .rest) { [weak store] in
-            store?.perform { $0.undoSkip(skipped) }
+            store?.perform { $0.undoSkip(skipped) } ?? false
         }
     }
     /// When this day was last trained: "Last done today", "3 days ago", or its date once it is two weeks back,

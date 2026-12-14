@@ -645,7 +645,8 @@ struct WorkoutExerciseCard: View {
         case .substitute:
             // The exercise being replaced and the others already in the workout are left out.
             ExercisePicker(title: "Swap Exercise", similarMuscle: store.data.exercise(item.exerciseID)?.muscle,
-                           excluded: Set(store.data.activeSession?.exercises.map(\.exerciseID) ?? []), substitution: true, onSubstitute: { exercise, future in
+                           excluded: Set(store.data.activeSession?.exercises.map(\.exerciseID) ?? []), substitution: true,
+                           swapsForFuture: store.data.swapsForFuture(exerciseID), onSubstitute: { exercise, future in
                 store.substitute(exerciseID, with: exercise.id, future: future)
             }).sheetSize()
         case .technique(let technique):
@@ -765,7 +766,7 @@ struct WorkoutExerciseCard: View {
     func compactSummary(_ item: SessionExercise) -> String {
         let main = Set(prescribedWork(item.sets.map(\.plan)).map(\.id))
         let work = item.sets.filter { main.contains($0.plan.id) }
-        guard let first = work.first else { return counted(item.sets.count, "warm-up") }
+        guard let first = work.first else { return warmupsOnly(item.sets.count) }
         var parts: [String] = []
         if let target = first.plan.repTarget { parts.append("\(work.count) × \(displayTarget(target))") }
         else if let seconds = first.plan.seconds { parts.append(work.count > 1 ? "\(work.count) × \(clockText(seconds))" : clockText(seconds)) }

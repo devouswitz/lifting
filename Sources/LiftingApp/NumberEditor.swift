@@ -14,7 +14,7 @@ struct NumericEdit: Identifiable {
     var base: Double? = nil
     /// When the grey count would be logged, Clear declines that count for this set.
     var canClearSuggestion = false
-    /// A check or correction on a weighted lift needs a value before saving.
+    /// A value is needed before saving: for a check or correction on a weighted lift, or a percentage.
     var requiresValue = false
     let step: Double
     let maximum: Double
@@ -110,7 +110,7 @@ enum KeypadValue: Equatable {
     mutating func nudge(by delta: Double, base: Double?) {
         switch self {
         case .number(var e): e.adjust(by: delta, base: base); self = .number(e)
-        case .duration(var e): e.adjust(by: delta); self = .duration(e)
+        case .duration(var e): e.adjust(by: delta, base: base); self = .duration(e)
         }
     }
 }
@@ -165,7 +165,7 @@ struct NumberEditor: View {
                              next: edit.next.map { destination in { advance(destination, confirming: true) } }).disabled(!canSave)
                 }
             } value: {
-                NumericDisplay(entry: $entry, title: edit.title, placeholder: base.map(weightNumber), step: edit.step, base: base,
+                NumericDisplay(entry: $entry, title: edit.title, placeholder: base.map(edit.format == .duration ? clockText : weightNumber), step: edit.step, base: base,
                                canClearSuggestion: edit.canClearSuggestion && base != nil)
                     .id(edit.id)
                     .accessibilityHint(edit.context ?? "")

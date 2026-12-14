@@ -62,9 +62,7 @@ struct LiveSetRow: View {
                         check(set, item: item, large: false)
                     }
                 }
-                // A set's own rest, or none before a drop, which follows straight on. A set out of a superset or
-                // circuit shows the rest that runs after it: its own, or the exercise's.
-                if let rest = isOut(item) ? item.rest(after: set, settings: store.data.settings) : item.setRest(after: set) {
+                if let rest = store.workoutSession?.shownRest(after: set, in: item, settings: store.data.settings) {
                     // The hit area runs to the row's edge and 6 points above and below the label, behind the values so they keep their taps.
                     Button { open(.rest) } label: {
                         Label(rest == 0 ? "No rest" : "\(clockText(Double(rest))) rest", systemImage: "timer")
@@ -259,8 +257,10 @@ extension AppStore {
                 self?.perform { $0.setExerciseBar(kilograms, exerciseID: liftID) }
                 return self?.data.activeSession?.exercises.first { $0.id == exerciseID }?.sets.first { $0.id == id }?.weight.map(unit.display)
             } : nil,
-            // Grey on the keypad: the target RPE, or the count a range or AMRAP set will be logged with.
-            base: field == .rpe ? set.plan.rpe : field == .reps ? fillCount(set, in: item) : nil
+            // Grey on the keypad: the target RPE, the count a range or AMRAP set will be logged with, or the rest the
+            // row shows while the set has none of its own.
+            base: field == .rpe ? set.plan.rpe : field == .reps ? fillCount(set, in: item)
+                : field == .rest ? data.activeSession?.shownRest(after: set, in: item, settings: data.settings).map(Double.init) : nil
         ) { newValue in
             self.perform { data in
                 switch field {
@@ -283,7 +283,7 @@ extension AppStore {
                 }
             }
         }
-        edit.requiresValue = field == .weight && set.completedAt != nil && item.requiresWeight(set)
+        if field == .weight, set.completedAt != nil, item.requiresWeight(set) { edit.requiresValue = true }
         return edit
     }
     /// The weight keypad for a pending set of a weighted lift that has no weight, which its check would otherwise log
@@ -383,8 +383,9 @@ enum SetField: String {
         case .rest: title = "Rest After Set"; step = 15; maximum = 86400; format = .duration
         case .percent: title = "Percent of Working Set"; step = 5; maximum = 1000
         }
+        // A percentage set always has a percentage, so its keypad cannot be confirmed empty.
         return NumericEdit(title: title, context: context, bar: bar, value: value, base: base, canClearSuggestion: self == .reps,
-                           step: step, maximum: maximum, decimals: self == .reps ? 2 : nil, format: format,
+                           requiresValue: self == .percent, step: step, maximum: maximum, decimals: self == .reps ? 2 : nil, format: format,
                            presets: self == .rest ? restPresets : [], previous: previous, next: next, confirm: confirm, onSave: save)
     }
 }
