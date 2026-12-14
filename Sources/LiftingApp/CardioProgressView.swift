@@ -34,11 +34,14 @@ struct CardioProgressView: View {
         var meters: Double { efforts.reduce(0) { $0 + $1.meters } }
     }
 
-    /// Cardio exercises logged in the range, most recent first.
-    private func summaries(_ history: ProgressHistory) -> [Summary] {
-        history.exercises.compactMap { exercise in
+    /// Cardio exercises logged in the range, most recent first. The range starts with the week or month holding
+    /// `since`, as its chart's first bar does, so the rows and the bars count the same workouts and a new one never
+    /// changes an older bar.
+    private func summaries(_ history: ProgressHistory, monthly: Bool) -> [Summary] {
+        let start = Calendar.current.period(holding: since, monthly: monthly)?.start ?? since
+        return history.exercises.compactMap { exercise in
             guard let color = history.cardioColor(exercise.id) else { return nil }
-            let efforts = history.cardioEfforts(exercise.id).filter { $0.date >= since }
+            let efforts = history.cardioEfforts(exercise.id).filter { $0.date >= start }
             return efforts.isEmpty ? nil : Summary(exercise: exercise, efforts: efforts, colorIndex: color)
         }.sorted { $0.latest.date > $1.latest.date }
     }
@@ -55,7 +58,7 @@ struct CardioProgressView: View {
     var body: some View {
         let history = ProgressHistory.current(store.data, programID: programID)
         let monthly = days == 0 || days > 120
-        let all = summaries(history)
+        let all = summaries(history, monthly: monthly)
         // An exercise chosen in another range that has nothing here would leave the card empty.
         let exerciseID = all.contains { $0.id == self.exerciseID } ? self.exerciseID : nil
         let shown = all.filter { exerciseID == nil || $0.id == exerciseID }

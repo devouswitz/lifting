@@ -105,9 +105,10 @@ public extension TrainingData {
     }
 
     /// The running workout's records so far, judged as `records(in:)` will judge them once it is saved, so the star
-    /// on a set while lifting is the one History shows. `history` gives a lift's saved workouts, oldest first
-    /// (`liftSessions(exerciseID:)`), which a caller can keep from one logged set to the next.
-    func records(inRunning session: Session, now: Date = Date(), history: (UUID) -> [LiftSession]) -> [RecordSet] {
+    /// on a set while lifting is the one History shows. `history` gives a lift's saved workouts logged as the type
+    /// the workout judges it as, oldest first (`liftSessions(exerciseID:mode:)`), which a caller can keep from one
+    /// logged set to the next.
+    func records(inRunning session: Session, now: Date = Date(), history: (UUID, ExerciseMode) -> [LiftSession]) -> [RecordSet] {
         var running = session
         // Saved, it takes the weigh-in in effect when it ends, as `sessionBodyWeight` gives it.
         running.bodyWeight = running.bodyWeight ?? sessionBodyWeight(at: now)
@@ -117,7 +118,7 @@ public extension TrainingData {
         for id in Self.liftOrder(session) {
             guard let mode = session.exercises.first(where: { $0.exerciseID == id && $0.mode != .cardio })?.mode,
                   let now = alone.liftSessions(exerciseID: id, mode: mode).first else { continue }
-            let earlier = history(id).filter { $0.id != session.id && $0.date < session.startedAt }
+            let earlier = history(id, mode).filter { $0.id != session.id && $0.date < session.startedAt }
             records += Self.liftRecords(earlier + [now], exerciseID: id, mode: mode).filter { $0.sessionID == session.id }
         }
         return Self.recordSets(records, in: session)

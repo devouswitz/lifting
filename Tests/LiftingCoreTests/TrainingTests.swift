@@ -507,6 +507,100 @@ final class TrainingTests: XCTestCase {
             XCTAssertEqual(data.variants[v].workingWeight, reps == 5 ? 100 + data.variants[v].progression.increment : 100)
         }
     }
+    func testAHalfRepCountsTowardALiftsVolumeBestAsOnTheChart() {
+        var (data, id) = liftHistory([[(100, 5, .working), (100, 0, .working)]])
+        data.sessions[0].exercises[0].sets[1].repCount = 0.5
+        let sessions = data.liftSessions(exerciseID: id)
+        XCTAssertEqual(data.sessions[0].volume, 550)
+        XCTAssertEqual(data.points(exerciseID: id, metric: .volume).map(\.value), [550])
+        XCTAssertEqual(sessions.map(\.volume), [550])
+        XCTAssertEqual(TrainingData.liftBests(sessions, mode: .strength).volume?.value, 550)
+        // Under one rep is still no set for the top weight, estimate or records.
+        XCTAssertEqual(sessions[0].sets.count, 1)
+        XCTAssertEqual(sessions[0].setsWithoutReps, 1)
+    }
+    func testAWeightBestFromBeforeATypeChangeKeepsTheTypeItWasLoggedAs() throws {
+        // Two workouts as Strength, then the exercise becomes Bodyweight and two more are logged with added weight.
+        var (data, id) = liftHistory([[(100, 8, .working)], [(110, 8, .working)], [(5, 8, .working)], [(10, 8, .working)]])
+        let index = try XCTUnwrap(data.exercises.firstIndex { $0.id == id })
+        data.exercises[index].mode = .bodyweight
+        for s in 2...3 { data.sessions[s].exercises[0].mode = .bodyweight }
+        let sessions = data.liftSessions(exerciseID: id)
+        XCTAssertEqual(sessions.flatMap(\.sets).map(\.mode), [.strength, .strength, .bodyweight, .bodyweight])
+        let best = try XCTUnwrap(TrainingData.liftBests(sessions, mode: .bodyweight).weight)
+        XCTAssertEqual(best.value, 110)
+        XCTAssertEqual(best.set?.mode, .strength)
+    }
+    func testChangingOneEndOfAVolumeTargetKeepsTheOtherAsKept() {
+        // 100 to 200 kg reads 220 to 441 lb. Raising High to 500 lb leaves Low at 100 kg, not at 220 lb's 99.79.
+        let kept = MuscleTarget(low: 100, high: 200)
+        XCTAssertEqual(kept.shown(in: .lb), MuscleTarget(low: 220, high: 441))
+        let raised = MuscleTarget(low: 220, high: 500).kilograms(from: .lb, keeping: kept)
+        XCTAssertEqual(raised.low, 100)
+        XCTAssertEqual(raised.high, WeightUnit.lb.kilograms(500), accuracy: 0.000001)
+        XCTAssertEqual(MuscleTarget(low: 300, high: 441).kilograms(from: .lb, keeping: kept), MuscleTarget(low: WeightUnit.lb.kilograms(300), high: 200))
+        // Both ends changed convert as typed, and an end lowered to the other's shown value never leaves Low above High.
+        XCTAssertEqual(MuscleTarget(low: 300, high: 500).kilograms(from: .lb, keeping: kept), MuscleTarget(low: 300, high: 500).kilograms(from: .lb))
+        let met = MuscleTarget(low: 220, high: 220).kilograms(from: .lb, keeping: kept)
+        XCTAssertEqual(met.low, met.high)
+        XCTAssertEqual(met.high, WeightUnit.lb.kilograms(220), accuracy: 0.000001)
+    }
+    func testAllHistoryChartsPastTheirCapKeepTheLatestPeriods() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!; calendar.firstWeekday = 2
+        func day(_ year: Int, _ month: Int, _ day: Int) -> Date { calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 10))! }
+        let now = day(2026, 12, 14), thisMonth = calendar.dateInterval(of: .month, for: now)!.start
+        // A workout in January 1980 and one this month, more than 520 months apart: the latest 520 months are drawn.
+        let credits = [day(1980, 1, 15), day(2026, 12, 7)].map {
+            MuscleCredit(date: $0, sessionID: UUID(), exerciseID: UUID(), primary: "Chest", secondary: [], sets: 5, reps: 0, volume: 500)
+        }
+        let months = credits.periods(since: .distantPast, until: now, monthly: true, calendar: calendar)
+        XCTAssertEqual(months.count, 520)
+        XCTAssertEqual(months.last?.start, thisMonth); XCTAssertEqual(months.last?.inProgress, true)
+        XCTAssertEqual(months.last?.muscles["Chest"]?.direct, 5)
+        let buckets = credits.buckets(muscle: nil, since: .distantPast, until: now, monthly: true, calendar: calendar)
+        XCTAssertEqual(buckets.map(\.start), months.map(\.start)); XCTAssertEqual(buckets.last?.direct, 5)
+        var data = TrainingData.starter()
+        let run = try XCTUnwrap(data.exercises.first { $0.mode == .cardio })
+        let variant = Variant(exerciseID: run.id, label: "Run")
+        data.variants.append(variant)
+        for date in [day(1980, 1, 15), day(2026, 12, 7)] {
+            var item = SessionExercise(variant: variant, exercise: run)
+            var set = LoggedSet(plan: SetPlan(), variant: variant)
+            set.meters = 5000; set.completedAt = date
+            item.sets = [set]
+            data.sessions.append(Session(name: "Run", startedAt: date, endedAt: date.addingTimeInterval(1800), exercises: [item]))
+        }
+        let cardio = data.cardioBuckets(since: .distantPast, until: now, distance: true, monthly: true, calendar: calendar)
+        XCTAssertEqual(cardio.count, 520)
+        XCTAssertEqual(cardio.last?.start, thisMonth); XCTAssertEqual(cardio.last?.volume, 5000)
+        // Under the cap the periods run from the first one's month to the one in progress; one starting at `until` has
+        // not begun.
+        XCTAssertEqual(calendar.periods(from: day(2026, 10, 3), until: now, monthly: true).map(\.start),
+                       [calendar.dateInterval(of: .month, for: day(2026, 10, 3))!.start, calendar.dateInterval(of: .month, for: day(2026, 11, 3))!.start, thisMonth])
+        XCTAssertEqual(calendar.periods(from: day(2026, 10, 3), until: thisMonth, monthly: true).count, 2)
+    }
+    func testACardioRangeStartingMidweekCountsThatWeekWholeFromItsFirstDay() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!; calendar.firstWeekday = 2
+        func day(_ month: Int, _ day: Int) -> Date { calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 10))! }
+        var data = TrainingData.starter()
+        let run = try XCTUnwrap(data.exercises.first { $0.mode == .cardio })
+        let variant = Variant(exerciseID: run.id, label: "Run")
+        data.variants.append(variant)
+        // A 5 km run on Monday, November 9, before a range starting Wednesday the 11th.
+        var item = SessionExercise(variant: variant, exercise: run)
+        var set = LoggedSet(plan: SetPlan(), variant: variant)
+        set.meters = 5000; set.completedAt = day(11, 9)
+        item.sets = [set]
+        data.sessions.append(Session(name: "Run", startedAt: day(11, 9), endedAt: day(11, 9).addingTimeInterval(1800), exercises: [item]))
+        let since = day(11, 11), week = try XCTUnwrap(calendar.period(holding: since, monthly: false))
+        XCTAssertEqual(week.start, calendar.startOfDay(for: day(11, 9)))
+        // The first bar is that week from Monday, the day the range's exercises are taken from, so the run is in both.
+        let buckets = data.cardioBuckets(since: since, until: day(12, 9), exerciseID: run.id, distance: true, monthly: false, calendar: calendar)
+        XCTAssertEqual(buckets.first?.start, week.start); XCTAssertEqual(buckets.first?.volume, 5000)
+        XCTAssertEqual(data.cardioEfforts(exerciseID: run.id).filter { $0.date >= week.start }.count, 1)
+    }
     func testAdHocWarmupsKeepScopeAndDoNotCreateLibraryRecords() throws {
         var data = TrainingData.starter()
         let day = data.dayTemplates[0], variantID = day.slots[0].variantID
@@ -8315,7 +8409,7 @@ extension TrainingTests {
         // Heavier: a weight record. The same weight for more reps than before at it: a reps record.
         try log(1, [(105, 3), (90, 9), (100, 5)])
         let session = data.activeSession!
-        let running = data.records(inRunning: session) { data.liftSessions(exerciseID: $0) }
+        let running = data.records(inRunning: session) { data.liftSessions(exerciseID: $0, mode: $1) }
         XCTAssertEqual(running.map(\.kind), [.weight, .reps])
         XCTAssertEqual(running.map(\.setID), [session.exercises[0].sets[2].id, session.exercises[0].sets[3].id])
         try data.finish(now: start.addingTimeInterval(606_000))
@@ -8325,7 +8419,7 @@ extension TrainingTests {
         let squat = data.activeSession!.exercises[0]
         data.activeSession!.exercises[0].sets[2].weight = lb.kilograms(200); data.activeSession!.exercises[0].sets[2].reps = 5
         try data.toggleSet(exerciseID: squat.id, setID: squat.sets[2].id)
-        XCTAssertTrue(data.records(inRunning: data.activeSession!) { data.liftSessions(exerciseID: $0) }.isEmpty)
+        XCTAssertTrue(data.records(inRunning: data.activeSession!) { data.liftSessions(exerciseID: $0, mode: $1) }.isEmpty)
     }
 
     func testRunningBodyweightRecordsUseTheFirstWeighInBeforeAny() throws {
@@ -8345,7 +8439,7 @@ extension TrainingTests {
         XCTAssertEqual(data.sessions[0].bodyWeight, 80)
         // More reps at body weight beat the estimated 1RM while lifting, as they will once the workout is saved.
         try log(at: now.addingTimeInterval(-600), reps: 10)
-        let running = data.records(inRunning: data.activeSession!, now: now) { data.liftSessions(exerciseID: $0) }
+        let running = data.records(inRunning: data.activeSession!, now: now) { data.liftSessions(exerciseID: $0, mode: $1) }
         XCTAssertEqual(running.map(\.kind), [.estimatedMax])
         try data.finish(now: now)
         XCTAssertEqual(data.records(in: data.sessions.last!), running)

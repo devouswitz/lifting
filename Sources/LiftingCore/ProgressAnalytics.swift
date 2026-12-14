@@ -42,6 +42,29 @@ public extension Array where Element == VolumeBucket {
     }
 }
 
+public extension Calendar {
+    /// The calendar week, or month when `monthly`, that holds `date`: a period of the Muscles and Cardio charts.
+    func period(holding date: Date, monthly: Bool) -> DateInterval? {
+        dateInterval(of: monthly ? .month : .weekOfYear, for: date)
+    }
+
+    /// The calendar weeks, or months when `monthly`, from the one holding `first` to the one in progress at `until`.
+    /// Past `limit` only the latest are kept, so a history reaching back decades still ends at the current period.
+    func periods(from first: Date, until: Date, monthly: Bool, limit: Int = 520) -> [DateInterval] {
+        let unit: Calendar.Component = monthly ? .month : .weekOfYear
+        guard let earliest = period(holding: first, monthly: monthly)?.start, var start = period(holding: until, monthly: monthly)?.start else { return [] }
+        // A period starting at `until` has not begun.
+        if start == until, let earlier = date(byAdding: unit, value: -1, to: start) { start = earlier }
+        var periods: [DateInterval] = []
+        while start >= earliest, periods.count < limit, let end = date(byAdding: unit, value: 1, to: start) {
+            periods.append(DateInterval(start: start, end: end))
+            guard let earlier = date(byAdding: unit, value: -1, to: start) else { break }
+            start = earlier
+        }
+        return periods.reversed()
+    }
+}
+
 /// Body weight smoothed over the seven days up to each weigh-in.
 /// One session's cardio for an exercise: its completed, non-warm-up sets' time and distance added up.
 public struct CardioEffort: Equatable, Sendable {
@@ -169,18 +192,12 @@ public extension TrainingData {
         // whichever muscle is shown.
         let first = max(since, cardio.map(\.date).min() ?? until)
         let origin = calendar.startOfDay(for: cardio.map(\.date).min() ?? until)
-        let unit: Calendar.Component = monthly ? .month : .weekOfYear
-        guard var start = calendar.dateInterval(of: unit, for: first)?.start else { return [] }
-        var buckets: [VolumeBucket] = []
-        while start < until, buckets.count < 520 {
-            guard let end = calendar.date(byAdding: unit, value: 1, to: start) else { break }
-            let amount = cardio.filter { $0.date >= start && $0.date < end }.reduce(0) { $0 + $1.amount }
-            let length = max(1, calendar.dateComponents([.day], from: start, to: end).day ?? 7)
-            let days = max(7, calendar.dateComponents([.day], from: max(start, origin), to: min(end, until)).day ?? length)
-            buckets.append(VolumeBucket(start: start, volume: amount, share: min(1, Double(days) / Double(length))))
-            start = end
+        return calendar.periods(from: first, until: until, monthly: monthly).map { period in
+            let amount = cardio.filter { $0.date >= period.start && $0.date < period.end }.reduce(0) { $0 + $1.amount }
+            let length = max(1, calendar.dateComponents([.day], from: period.start, to: period.end).day ?? 7)
+            let days = max(7, calendar.dateComponents([.day], from: max(period.start, origin), to: min(period.end, until)).day ?? length)
+            return VolumeBucket(start: period.start, volume: amount, share: min(1, Double(days) / Double(length)))
         }
-        return buckets
     }
 
     /// The seven-day average at each weigh-in from `since`, so one heavy morning doesn't swing the trend.

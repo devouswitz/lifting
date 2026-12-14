@@ -769,7 +769,7 @@ private struct MuscleLiftsSheet: View {
         return Section("Weekly Volume Target") {
             TargetRows(target: target?.shown(in: unit), low: "Low (\(unit.rawValue))", high: "High (\(unit.rawValue))",
                        limit: unit.display(MuscleTarget.volumeLimit).rounded(.down), identifier: "muscles.target") { typed in
-                setVolume(typed?.kilograms(from: unit), for: owner)
+                setVolume(typed?.kilograms(from: unit, keeping: target), for: owner)
             }
             if target != nil {
                 Button("No Target") { setVolume(nil, for: owner) }.accessibilityIdentifier("muscles.target.none")

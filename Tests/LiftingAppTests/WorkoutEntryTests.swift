@@ -385,6 +385,106 @@ final class WorkoutEntryTests: XCTestCase {
         }
     }
 
+    @MainActor func testALiftScreenOffersEveryPlanInEveryMeasure() throws {
+        var data = TrainingData()
+        try data.saveBodyWeight(BodyWeightEntry(date: Date(timeIntervalSince1970: 1_600_000_000), kilograms: 80))
+        for mode in [ExerciseMode.bodyweight, .strength] {
+            let lift = Exercise(name: mode.title, mode: mode)
+            let plans = ["Day A", "Day B"].map { Variant(exerciseID: lift.id, label: $0) }
+            data.exercises.append(lift)
+            data.variants += plans
+            for (index, plan) in plans.enumerated() {
+                let date = Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 86400)
+                var item = SessionExercise(variant: plan, exercise: lift)
+                var set = LoggedSet(plan: SetPlan(), variant: plan)
+                set.weight = mode == .strength ? 100 : nil; set.reps = 8; set.completedAt = date
+                item.sets = [set]
+                data.sessions.append(Session(name: plan.label, startedAt: date, endedAt: date.addingTimeInterval(600), exercises: [item]))
+            }
+        }
+        let history = ProgressHistory.current(data)
+        for lift in history.lifts {
+            let plans = history.plans(exerciseID: lift.id)
+            XCTAssertEqual(plans.map(\.label), ["Day A", "Day B"])
+            for measure in history.measures(for: lift) {
+                for plan in plans { XCTAssertEqual(history.series(lift.id, variantID: plan.id, metric: measure).points.count, 1) }
+            }
+        }
+        XCTAssertEqual(Set(history.lifts.flatMap(history.measures(for:))), [.estimatedMax, .weight, .volume, .topReps, .bodyWeightRatio])
+    }
+
+    @MainActor func testPlansOfOneNameAreNumberedAndEachChartsItsOwnWorkouts() {
+        var data = TrainingData()
+        data.settings.unit = .kg
+        let lift = Exercise(name: "Squat", mode: .strength)
+        data.exercises = [lift]
+        for (index, label) in ["Day", "Other", "Day"].enumerated() {
+            let plan = Variant(exerciseID: lift.id, label: label)
+            data.variants.append(plan)
+            let date = Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 86400)
+            var item = SessionExercise(variant: plan, exercise: lift)
+            var set = LoggedSet(plan: SetPlan(), variant: plan)
+            set.weight = 100 + Double(index) * 10; set.reps = 5; set.completedAt = date
+            item.sets = [set]
+            data.sessions.append(Session(name: label, startedAt: date, endedAt: date.addingTimeInterval(600), exercises: [item]))
+        }
+        let history = ProgressHistory.current(data)
+        let plans = history.plans(exerciseID: lift.id)
+        XCTAssertEqual(plans.map(\.label), ["Day (1)", "Day (2)", "Other"])
+        for plan in plans {
+            XCTAssertEqual(history.trackLabel(plan.id, fallback: ""), plan.label)
+            XCTAssertEqual(history.series(lift.id, variantID: plan.id, metric: .weight).points.map(\.value),
+                           data.points(exerciseID: lift.id, variantID: plan.id, metric: .weight).map(\.value))
+        }
+        XCTAssertEqual(history.trackLabel(UUID(), fallback: "Gone"), "Gone")
+    }
+
+    @MainActor func testARunningRecordFollowsTheTypeTheWorkoutNowJudgesTheLiftAs() async throws {
+        let store = AppStore(arguments: ["--demo"])
+        var lift = Exercise(name: "Dip", mode: .strength)
+        let plan = Variant(exerciseID: lift.id, label: "Day", sets: [SetPlan(reps: 8, repCeiling: nil)])
+        var day = Routine(name: "Day")
+        day.slots = [RoutineSlot(variantID: plan.id)]
+        var data = TrainingData()
+        data.exercises = [lift]
+        data.variants = [plan]
+        data.routines = [day]
+        // Saved: Strength at 100 and 110, then Bodyweight with 5 added.
+        for (index, weight) in [100.0, 110, 5].enumerated() {
+            let start = Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 86400)
+            if index == 2 {
+                lift.mode = .bodyweight
+                data.updateExercise(lift)
+            }
+            try data.start(routineID: day.id, now: start)
+            let item = try XCTUnwrap(data.activeSession?.exercises.first)
+            try data.setLoggedWeight(weight, exerciseID: item.id, setID: item.sets[0].id)
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(5))
+            try data.finish(now: start.addingTimeInterval(20))
+        }
+        // Today starts as Strength: 120 beats 110.
+        lift.mode = .strength
+        data.updateExercise(lift)
+        let start = Date(timeIntervalSince1970: 1_700_000_000 + 3 * 86400)
+        try data.start(routineID: day.id, now: start)
+        let strength = try XCTUnwrap(data.activeSession?.exercises.first)
+        try data.setLoggedWeight(120, exerciseID: strength.id, setID: strength.sets[0].id)
+        try data.toggleSet(exerciseID: strength.id, setID: strength.sets[0].id, now: start.addingTimeInterval(5))
+        store.data = data
+        XCTAssertEqual(store.recordKind(try XCTUnwrap(data.activeSession?.exercises.first?.sets.first)), .weight)
+        // The lift becomes Bodyweight, is added again and the Strength entry is taken out: 7 added beats 5.
+        lift.mode = .bodyweight
+        data.updateExercise(lift)
+        try data.addExerciseToSession(lift.id)
+        let bodyweight = try XCTUnwrap(data.activeSession?.exercises.last)
+        XCTAssertEqual(bodyweight.mode, .bodyweight)
+        try data.setLoggedWeight(7, exerciseID: bodyweight.id, setID: bodyweight.sets[0].id)
+        try data.toggleSet(exerciseID: bodyweight.id, setID: bodyweight.sets[0].id, now: start.addingTimeInterval(60))
+        data.removeSessionExercise(strength.id)
+        store.data = data
+        XCTAssertEqual(store.recordKind(try XCTUnwrap(data.activeSession?.exercises.first?.sets.first)), .weight)
+    }
+
     @MainActor func testAWeighInWhileLiftingRefreshesTheRecordStar() async throws {
         let store = AppStore(arguments: ["--showcase"])
         let lift = Exercise(name: "Pull-up", mode: .bodyweight)

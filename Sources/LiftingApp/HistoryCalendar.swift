@@ -96,15 +96,17 @@ struct HistoryCalendar: View {
                 let top = max(current.values.max() ?? 0, 1)
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
                     ForEach(names, id: \.self) { name in
+                        let volume = current[name] ?? 0
                         GridRow {
                             Text(name).font(.subheadline).lineLimit(1)
-                            // Share of the busiest muscle, for scanning the split at a glance.
+                            // Share of the busiest muscle, for scanning the split at a glance. A muscle with none this
+                            // period, listed against the last one, has no bar.
                             GeometryReader { proxy in
-                                Capsule().fill(palette.action.opacity(0.35)).frame(width: max(2, proxy.size.width * (current[name] ?? 0) / top), height: 6)
+                                Capsule().fill(palette.action.opacity(0.35)).frame(width: volume > 0 ? max(2, proxy.size.width * volume / top) : 0, height: 6)
                                     .frame(maxHeight: .infinity, alignment: .center)
                             }.frame(height: 18).accessibilityHidden(true)
-                            Text(grouped(unit.display(current[name] ?? 0))).font(.figure(15)).contentTransition(.numericText()).gridColumnAlignment(.trailing)
-                            Text(delta(unit.display((current[name] ?? 0) - (previous[name] ?? 0)))).font(.caption.weight(.medium).monospacedDigit()).foregroundStyle(.secondary).contentTransition(.numericText())
+                            Text(grouped(unit.display(volume))).font(.figure(15)).contentTransition(.numericText()).gridColumnAlignment(.trailing)
+                            Text(delta(unit.display(volume - (previous[name] ?? 0)))).font(.caption.weight(.medium).monospacedDigit()).foregroundStyle(.secondary).contentTransition(.numericText())
                                 .frame(minWidth: changeWidth, alignment: .leading)
                         }.accessibilityElement(children: .combine)
                     }

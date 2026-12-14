@@ -35,9 +35,10 @@ final class AppStore: ObservableObject {
     private var previous: PreviousSets?
     /// The note on each plan's exercise in its last workout (`TrainingData.lastExerciseNotes`), built on first use.
     private var lastNotes: [UUID: String]?
-    /// Each lift's saved workouts, built when first needed, and the running workout's records for the workout as
-    /// it was when they were worked out.
-    private var liftHistory: [UUID: [LiftSession]] = [:]
+    private struct LiftHistoryKey: Hashable { let exerciseID: UUID, mode: ExerciseMode }
+    /// Each lift's saved workouts of the type the running workout judges it as, built when first needed, and the
+    /// running workout's records for the workout as it was when they were worked out.
+    private var liftHistory: [LiftHistoryKey: [LiftSession]] = [:]
     private var runningRecords: (session: Session, records: [UUID: RecordKind])?
     /// A short confirmation shown at the top of the screen, then cleared.
     @Published var notice: Notice?
@@ -223,11 +224,11 @@ final class AppStore: ObservableObject {
     func recordKind(_ set: LoggedSet) -> RecordKind? {
         guard set.completedAt != nil, let session = data.activeSession else { return nil }
         if runningRecords?.session != session {
-            let records = data.records(inRunning: session) { id in
-                if let saved = liftHistory[id] { return saved }
-                let mode = session.exercises.first { $0.exerciseID == id && $0.mode != .cardio }?.mode
+            let records = data.records(inRunning: session) { id, mode in
+                let key = LiftHistoryKey(exerciseID: id, mode: mode)
+                if let saved = liftHistory[key] { return saved }
                 let saved = data.liftSessions(exerciseID: id, mode: mode)
-                liftHistory[id] = saved
+                liftHistory[key] = saved
                 return saved
             }
             runningRecords = (session, Dictionary(records.map { ($0.setID, $0.kind) }, uniquingKeysWith: { first, _ in first }))
