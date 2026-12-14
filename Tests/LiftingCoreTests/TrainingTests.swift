@@ -11141,6 +11141,30 @@ extension TrainingTests {
         XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [100, 125, 100])
     }
 
+    func testUndoingAPinPutsTodaysNoteBackAndKeepsEditsMadeSince() throws {
+        var data = TrainingData.starter()
+        let variantID = data.routines[0].slots[0].variantID
+        try data.start(routineID: data.routines[0].id)
+        let item = data.activeSession!.exercises[0]
+        let before = try XCTUnwrap(data.variant(variantID)?.notes)
+        data.activeSession!.exercises[0].notes = "Seat 4"
+        data.pinSessionNote(item.id)
+        let pinned = try XCTUnwrap(data.variant(variantID)?.notes)
+        // A note written after the pin stays, under the one the undo puts back.
+        data.activeSession!.exercises[0].notes = "Elbow sore"
+        data.undoPin(variantID: variantID, before: before, pinned: pinned, today: "Seat 4", exerciseID: item.id)
+        XCTAssertEqual(data.variant(variantID)?.notes, before)
+        XCTAssertEqual(data.activeSession!.exercises[0].recurringNotes, before)
+        XCTAssertEqual(data.activeSession!.exercises[0].notes, "Seat 4\nElbow sore")
+        // A pinned note edited since the pin, as in the day editor, keeps the edit.
+        data.pinSessionNote(item.id)
+        let again = try XCTUnwrap(data.variant(variantID)?.notes)
+        data.setPinnedNote("Pause at the bottom", variantID: variantID)
+        data.undoPin(variantID: variantID, before: before, pinned: again, today: "Seat 4\nElbow sore", exerciseID: item.id)
+        XCTAssertEqual(data.variant(variantID)?.notes, "Pause at the bottom")
+        XCTAssertEqual(data.activeSession!.exercises[0].notes, "Seat 4\nElbow sore")
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)

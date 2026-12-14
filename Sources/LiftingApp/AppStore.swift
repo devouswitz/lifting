@@ -360,15 +360,12 @@ final class AppStore: ObservableObject {
         withAnimation(.snappy) {
             changed = perform { data in if let text { data.pinNote(text, variantID: variantID) } else { data.pinSessionNote(exerciseID) } }
         }
+        let pinned = data.variant(variantID)?.notes ?? old
         // Text the pinned note already says adds no line, but today's note still leaves its field.
-        guard changed, data.variant(variantID)?.notes != old || data.activeSession?.exercises.first(where: { $0.id == exerciseID })?.notes != today else { return }
+        guard changed, pinned != old || data.activeSession?.exercises.first(where: { $0.id == exerciseID })?.notes != today else { return }
         Haptic.light.play()
         offerUndo("Pinned note", workout: true) { [weak self] in
-            self?.perform { data in
-                data.setPinnedNote(old, variantID: variantID)
-                guard text == nil, let e = data.activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }), data.activeSession!.exercises[e].notes.isEmpty else { return }
-                data.activeSession!.exercises[e].notes = today
-            }
+            self?.perform { $0.undoPin(variantID: variantID, before: old, pinned: pinned, today: text == nil ? today : nil, exerciseID: exerciseID) }
         }
     }
     /// Passes over a set still to do: it stays in its place, struck through, and leaves the counts. No rest starts
