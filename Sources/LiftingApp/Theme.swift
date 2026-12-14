@@ -516,13 +516,14 @@ struct PinnedNote: View {
     }
 }
 
-/// A screen's name shown as its large title. Tap it to rename.
+/// A screen's name shown as its large title. Tap it to rename; the name is saved without the spaces around it, as a
+/// new one is.
 struct EditableTitle: View {
     var name: String
     var onSave: (String) -> Void
     var body: some View {
         Section {
-            DeferredTextField(title: "Name", value: name, accepts: isValidName, save: onSave)
+            DeferredTextField(title: "Name", value: name, accepts: isValidName) { onSave($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 .font(.largeTitle.bold()).submitLabel(.done)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
