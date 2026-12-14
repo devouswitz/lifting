@@ -181,12 +181,27 @@ extension AppStore {
         guard let url = syncConfigURL else { return }
         do {
             let saved = FileManager.default.fileExists(atPath: url.path)
-            if saved { syncConfiguration = try JSONDecoder().decode(FolderSyncConfiguration.self, from: Data(contentsOf: url)) }
+            let read = saved ? savedSyncConfiguration(at: url) : nil
+            if let read { syncConfiguration = read }
+            let unreadable = saved && read == nil
             if let stateURL = syncStateURL, FileManager.default.fileExists(atPath: stateURL.path) { syncState = try DeviceSyncState.decode(Data(contentsOf: stateURL)) }
+            // A configuration that can't be read starts over without a folder, but keeps the replica's identity, so
+            // choosing the folder again continues this device's replica and its clock rather than starting another.
+            if unreadable, let syncState { syncConfiguration.deviceID = syncState.deviceID }
             if saved { try checkInstall() }
             if let syncState { guard syncState.deviceID == syncConfiguration.deviceID else { throw TrainingError.invalid("Sync device identity mismatch.") } }
             syncMemory.savedState = syncState
+            if unreadable { syncStatus = "Sync paused: its settings could not be read. Choose the folder again." }
         } catch { syncConfiguration.automaticBackup = false; syncConfiguration.deviceSync = false; syncStatus = "Sync paused: \(error.localizedDescription)" }
+    }
+    /// The saved configuration, or nil when it can't be read; that file is then kept beside it as
+    /// `folder-sync.json.unreadable-<time>`.
+    private func savedSyncConfiguration(at url: URL) -> FolderSyncConfiguration? {
+        guard let saved = try? JSONDecoder().decode(FolderSyncConfiguration.self, from: Data(contentsOf: url)) else {
+            LocalRepository.keepUnreadable(url)
+            return nil
+        }
+        return saved
     }
     /// A configuration restored from a device backup, or moved to a new device, would give this device the identity
     /// of the one it came from, and both would write one replica. Its marker is left out of backups, so such a copy

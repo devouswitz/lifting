@@ -49,7 +49,7 @@ public struct LocalRepository {
         guard FileManager.default.fileExists(atPath: url.path) else {
             guard FileManager.default.fileExists(atPath: backupURL.path) else { return nil }
             do { return recovered(try Self.decode(Data(contentsOf: backupURL)), deviceSync: deviceSync) }
-            catch { keepUnreadable(backupURL); throw Self.unreadable }
+            catch { Self.keepUnreadable(backupURL); throw Self.unreadable }
         }
         do {
             let data = try Self.decode(Data(contentsOf: url))
@@ -58,18 +58,18 @@ public struct LocalRepository {
         }
         catch {
             // The next save or restore writes over the file this build refused; a copy stays for a build that reads it.
-            keepUnreadable(url)
+            Self.keepUnreadable(url)
             guard let backup = try? Self.decode(Data(contentsOf: backupURL)) else {
-                keepUnreadable(backupURL)
+                Self.keepUnreadable(backupURL)
                 throw Self.unreadable
             }
             return recovered(backup, deviceSync: deviceSync)
         }
     }
     private static let unreadable = TrainingError.invalid("Local data could not be read. Your files were preserved. Use Restore Backup in Settings to recover.")
-    /// Copies a file `load` refused next to it, under a name no save or restore writes: its own name and its
-    /// modification time, so a file refused at every launch is kept once and a copy is never written over.
-    private func keepUnreadable(_ file: URL) {
+    /// Copies a file that was refused when read next to it, under a name no save or restore writes: its own name and
+    /// its modification time, so a file refused at every launch is kept once and a copy is never written over.
+    public static func keepUnreadable(_ file: URL) {
         guard let modified = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date else { return }
         try? FileManager.default.copyItem(at: file, to: file.appendingPathExtension("unreadable-\(Int64(modified.timeIntervalSince1970 * 1000))"))
     }

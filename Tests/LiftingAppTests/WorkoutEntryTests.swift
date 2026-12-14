@@ -166,6 +166,30 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(try store.repository?.load()?.data.activeSession?.id, workout.id)
     }
 
+    @MainActor func testAnUnreadableSyncConfigurationKeepsTheReplicasIdentity() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        let config = try XCTUnwrap(store.syncConfigURL), stateURL = try XCTUnwrap(store.syncStateURL)
+        let replica = DeviceSyncState(deviceID: UUID())
+        try replica.encoded().write(to: stateURL)
+        let damaged = Data("{\"deviceSync\":".utf8)
+        try damaged.write(to: config)
+        store.loadSyncConfiguration()
+        XCTAssertEqual(store.syncConfiguration.deviceID, replica.deviceID)
+        XCTAssertEqual(store.syncState?.deviceID, replica.deviceID)
+        XCTAssertNil(store.syncConfiguration.bookmark)
+        XCTAssertEqual(store.syncStatus, "Sync paused: its settings could not be read. Choose the folder again.")
+        let saved = try JSONDecoder().decode(FolderSyncConfiguration.self, from: Data(contentsOf: config))
+        XCTAssertEqual(saved.deviceID, replica.deviceID)
+        let kept = try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix(FolderSyncConfiguration.fileName + ".unreadable-") }
+        XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [damaged])
+    }
+
     /// The libraries restores kept beside `file`, oldest first.
     private func preImportCopies(of file: URL) throws -> [Data] {
         try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil)
