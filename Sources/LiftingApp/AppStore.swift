@@ -465,7 +465,7 @@ final class AppStore: ObservableObject {
             self?.perform { library in
                 guard library == after else { throw TrainingError.invalid("The library has changed since the import, so the import stays. Delete its workouts in History.") }
                 library = saved.before
-            }
+            } ?? false
         }
         return true
     }
