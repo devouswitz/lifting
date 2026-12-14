@@ -1038,7 +1038,6 @@ struct ExerciseProgress: View {
     var body: some View {
         let history = ProgressHistory.current(store.data, programID: programID)
         let plans = history.plans(exerciseID: exerciseID)
-        let tracks = history.tracks(exerciseID: exerciseID, variantID: selectedVariant, metric: metric, range: range)
         let logged = resultSessions(history)
         let noted = logged.filter(hasNote)
         let sessions = notesOnly ? noted : logged
@@ -1048,6 +1047,7 @@ struct ExerciseProgress: View {
                     liftCard(exercise, history: history, plans: plans)
                     records(exercise)
                 } else {
+                let tracks = history.tracks(exerciseID: exerciseID, variantID: selectedVariant, metric: metric, range: range)
                 VStack(alignment: .leading, spacing: 16) {
                     if plans.count > 1 {
                         trackPicker(plans)
@@ -1749,8 +1749,12 @@ private struct ProgressStatistics: View {
     let data: TrainingData
     let exercises: [Exercise]
     private let descriptors: [Descriptor]
+    /// Each plan's name in a picker, numbered when an exercise has two plans of one name (`trackLabel`).
+    private let trackLabels: [UUID: String]
     /// Each exercise's own sessions, so its charts and records never scan the rest of history.
     private let scoped: [UUID: TrainingData]
+    /// Each plan's own sessions, so an exercise with many plans charts each without scanning the others.
+    private let scopedPlans: [UUID: TrainingData]
     // Results are kept, so an unchanged screen is handed the same values and redraws nothing.
     private var trackCache: [TrackKey: [ProgressTrack]] = [:]
     private var seriesCache: [SeriesKey: LiftSeries] = [:]
@@ -1809,14 +1813,16 @@ private struct ProgressStatistics: View {
         data.sessions = data.sessions(inProgram: programID)
         self.data = data
         var observed: [UUID: SessionExercise] = [:]
-        var sessions: [UUID: [Session]] = [:]
+        var sessions: [UUID: [Session]] = [:], planSessions: [UUID: [Session]] = [:]
         for session in data.sessions {
             for id in Set(session.exercises.map(\.exerciseID)) { sessions[id, default: []].append(session) }
+            for id in Set(session.exercises.map(\.variantID)) { planSessions[id, default: []].append(session) }
             for item in session.exercises where item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
                 observed[item.variantID] = item
             }
         }
         scoped = sessions.mapValues { list in var copy = data; copy.sessions = list; return copy }
+        scopedPlans = planSessions.mapValues { list in var copy = data; copy.sessions = list; return copy }
         let loggedIDs = Set(observed.values.map(\.exerciseID))
         exercises = data.exercises.filter { loggedIDs.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         descriptors = observed.values.compactMap { item in
@@ -1827,6 +1833,13 @@ private struct ProgressStatistics: View {
             if $0.label != $1.label { return $0.label.localizedStandardCompare($1.label) == .orderedAscending }
             return $0.id.uuidString < $1.id.uuidString
         }
+        var labels: [UUID: String] = [:]
+        for namesakes in Dictionary(grouping: descriptors, by: { [$0.exercise.id.uuidString, $0.label] }).values {
+            for (index, descriptor) in namesakes.enumerated() {
+                labels[descriptor.id] = namesakes.count > 1 ? "\(descriptor.label) (\(index + 1))" : descriptor.label
+            }
+        }
+        trackLabels = labels
     }
 
     /// Logged strength and bodyweight exercises, A to Z.
@@ -1860,9 +1873,10 @@ private struct ProgressStatistics: View {
     /// A lift's latest workout in scope.
     func latestSession(_ exerciseID: UUID) -> LiftSession? { liftSessions(exerciseID).last }
 
-    /// The library with only the sessions that include an exercise.
-    func data(for exerciseID: UUID) -> TrainingData {
-        if let found = scoped[exerciseID] { return found }
+    /// The library with only the sessions that include an exercise, or one plan of it.
+    func data(for exerciseID: UUID, variantID: UUID? = nil) -> TrainingData {
+        if let variantID, let found = scopedPlans[variantID] { return found }
+        if variantID == nil, let found = scoped[exerciseID] { return found }
         var empty = data; empty.sessions = []
         return empty
     }
@@ -1871,12 +1885,7 @@ private struct ProgressStatistics: View {
         mode == .cardio ? [.duration, .distance, .pace, .rpe] : [.weight, .volume, .estimatedMax, .reps, .duration, .distance, .rpe]
     }
 
-    func trackLabel(_ id: UUID, fallback: String) -> String {
-        guard let descriptor = descriptors.first(where: { $0.id == id }) else { return fallback }
-        let matches = descriptors.filter { $0.exercise.id == descriptor.exercise.id && $0.label == descriptor.label }
-        guard matches.count > 1, let index = matches.firstIndex(where: { $0.id == id }) else { return descriptor.label }
-        return "\(descriptor.label) (\(index + 1))"
-    }
+    func trackLabel(_ id: UUID, fallback: String) -> String { trackLabels[id] ?? fallback }
 
     /// The plans an exercise was logged with, in track order: what its plan picker offers, whatever is charted.
     func plans(exerciseID: UUID) -> [ProgressPlan] {
@@ -1952,7 +1961,7 @@ private struct ProgressStatistics: View {
 
     /// An exercise's points, across all its tracks or for one, in the unit shown.
     private func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date, unit: WeightUnit) -> [ProgressPoint] {
-        data(for: exerciseID).points(exerciseID: exerciseID, variantID: variantID, metric: metric, since: since).map { point in
+        data(for: exerciseID, variantID: variantID).points(exerciseID: exerciseID, variantID: variantID, metric: metric, since: since).map { point in
             var shown = point
             shown.value = displayed(point.value, metric: metric, unit: unit)
             return shown
@@ -1967,7 +1976,7 @@ private struct ProgressStatistics: View {
         let estimates = metric == .estimatedMax || metric == .bodyWeightRatio
         let key = LightKey(exerciseID: exerciseID, variantID: variantID, estimates: estimates)
         if let cached = lightCache[key] { return cached }
-        let own = data(for: exerciseID)
+        let own = data(for: exerciseID, variantID: variantID)
         let light = estimates
             ? TrainingData.lightSessions(values: own.points(exerciseID: exerciseID, variantID: variantID, metric: .estimatedMax).map { ($0.id, $0.date, $0.value) })
             : TrainingData.lightSessions(own.topSets(exerciseID: exerciseID, variantID: variantID))

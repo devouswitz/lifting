@@ -413,6 +413,32 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(Set(history.lifts.flatMap(history.measures(for:))), [.estimatedMax, .weight, .volume, .topReps, .bodyWeightRatio])
     }
 
+    @MainActor func testPlansOfOneNameAreNumberedAndEachChartsItsOwnWorkouts() {
+        var data = TrainingData()
+        data.settings.unit = .kg
+        let lift = Exercise(name: "Squat", mode: .strength)
+        data.exercises = [lift]
+        for (index, label) in ["Day", "Other", "Day"].enumerated() {
+            let plan = Variant(exerciseID: lift.id, label: label)
+            data.variants.append(plan)
+            let date = Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 86400)
+            var item = SessionExercise(variant: plan, exercise: lift)
+            var set = LoggedSet(plan: SetPlan(), variant: plan)
+            set.weight = 100 + Double(index) * 10; set.reps = 5; set.completedAt = date
+            item.sets = [set]
+            data.sessions.append(Session(name: label, startedAt: date, endedAt: date.addingTimeInterval(600), exercises: [item]))
+        }
+        let history = ProgressHistory.current(data)
+        let plans = history.plans(exerciseID: lift.id)
+        XCTAssertEqual(plans.map(\.label), ["Day (1)", "Day (2)", "Other"])
+        for plan in plans {
+            XCTAssertEqual(history.trackLabel(plan.id, fallback: ""), plan.label)
+            XCTAssertEqual(history.series(lift.id, variantID: plan.id, metric: .weight).points.map(\.value),
+                           data.points(exerciseID: lift.id, variantID: plan.id, metric: .weight).map(\.value))
+        }
+        XCTAssertEqual(history.trackLabel(UUID(), fallback: "Gone"), "Gone")
+    }
+
     @MainActor func testARunningRecordFollowsTheTypeTheWorkoutNowJudgesTheLiftAs() async throws {
         let store = AppStore(arguments: ["--demo"])
         var lift = Exercise(name: "Dip", mode: .strength)
