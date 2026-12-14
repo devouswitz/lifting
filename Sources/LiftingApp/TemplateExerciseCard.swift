@@ -200,7 +200,8 @@ struct TemplateExerciseCard: View {
             }
             return update(id) { plan in
                 switch field {
-                case .weight:
+                // A percentage's weight is worked out, not entered, so Clear leaves it as it is.
+                case .weight where plan.load != .percent:
                     plan.load = plan.kind == .warmup || mode == .bodyweight ? .none : .working
                     plan.clearWeightEntry()
                     if mode == .bodyweight { plan.bodyweightEntry = true }
