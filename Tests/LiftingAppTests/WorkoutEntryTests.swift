@@ -175,7 +175,7 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(copies.last?.settings.unit, WeightUnit.kg)
     }
 
-    @MainActor func testAFailedSaveIsTriedAgainAndSaysWhenItStillFails() throws {
+    @MainActor func testAFailedSaveIsTriedAgainAndSaysWhenItStillFails() async throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -187,12 +187,22 @@ final class WorkoutEntryTests: XCTestCase {
         store.start(try XCTUnwrap(store.data.routines.first))
         let workout = try XCTUnwrap(store.data.activeSession)
         store.error = nil
-        store.retryFailedSave()
+        await store.retryFailedSave()
         XCTAssertEqual(store.error?.hasPrefix("Could not save."), true)
         XCTAssertFalse(files.fileExists(atPath: file.path))
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
-        store.retryFailedSave()
+        await store.retryFailedSave()
         XCTAssertEqual(try store.repository?.load()?.data.activeSession?.id, workout.id)
+        // A library that could not be encoded has nothing to write again. Its failure is said when it happens, and
+        // coming back to the app does not say it again.
+        var invalid = store.data
+        invalid.bodyWeights.append(BodyWeightEntry(date: Date(), kilograms: -1))
+        let failed = expectation(description: "save failed")
+        store.saver?.schedule(invalid) { _ in failed.fulfill() }
+        await fulfillment(of: [failed], timeout: 5)
+        store.error = nil
+        await store.retryFailedSave()
+        XCTAssertNil(store.error)
     }
 
     @MainActor func testAnUnreadableSyncConfigurationKeepsTheReplicasIdentity() throws {

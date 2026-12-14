@@ -226,12 +226,24 @@ public final class SaveQueue: @unchecked Sendable {
             lastFailure = nil
         }
     }
+    /// Waits for pending edits and writes the newest one whose write failed. Throws when it still fails, or when that
+    /// edit could not be encoded.
     public func flush() throws {
         try queue.sync {
-            guard let failure = lastFailure else { return }
-            guard let bytes = failure.encoded else { throw failure.error }
-            try repository.save(encoded: bytes)
-            lastFailure = nil
+            if let failure = lastFailure, failure.encoded == nil { throw failure.error }
+            try writeFailedEdit()
         }
+    }
+    /// Writes the newest edit whose write failed, as on a full disk, without blocking the caller. Throws when it still
+    /// fails. An edit that could not be encoded has nothing to write, and its failure was reported when it happened.
+    public func retryFailedWrite() async throws {
+        try await withCheckedThrowingContinuation { (result: CheckedContinuation<Void, Error>) in
+            queue.async { result.resume(with: Result { try self.writeFailedEdit() }) }
+        }
+    }
+    private func writeFailedEdit() throws {
+        guard let bytes = lastFailure?.encoded else { return }
+        try repository.save(encoded: bytes)
+        lastFailure = nil
     }
 }

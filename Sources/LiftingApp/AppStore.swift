@@ -170,8 +170,8 @@ final class AppStore: ObservableObject {
 
     func saveFailed(_ error: Error) { self.error = "Could not save. \(error.localizedDescription)" }
     /// Writes the newest edit a failed background save left unwritten, and says so when it still cannot be written.
-    func retryFailedSave() {
-        do { try saver?.flush() } catch { saveFailed(error) }
+    func retryFailedSave() async {
+        do { try await saver?.retryFailedWrite() } catch { saveFailed(error) }
     }
 
     @discardableResult func perform(saveBeforePublishing: Bool = false, _ change: (inout TrainingData) throws -> Void) -> Bool {
