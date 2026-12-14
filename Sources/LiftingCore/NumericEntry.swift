@@ -167,8 +167,8 @@ public struct DurationEntry: Equatable {
         digits = ""; replacing = true; changed = true
     }
     public mutating func set(_ seconds: Double) { digits = Self.digits(min(maximum, max(0, seconds))); replacing = true; changed = true }
-    public mutating func adjust(by delta: Double) {
-        let current = seconds ?? 0
+    public mutating func adjust(by delta: Double, base: Double? = nil) {
+        let current = seconds ?? base ?? 0
         let adjusted = min(maximum, max(0, current + delta))
         if adjusted != current { set(adjusted) }
     }

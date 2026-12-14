@@ -62,9 +62,7 @@ struct LiveSetRow: View {
                         check(set, item: item, large: false)
                     }
                 }
-                // A set's own rest, or none before a drop, which follows straight on. A set out of a superset or
-                // circuit shows the rest that runs after it: its own, or the exercise's.
-                if let rest = isOut(item) ? item.rest(after: set, settings: store.data.settings) : item.setRest(after: set) {
+                if let rest = store.workoutSession?.shownRest(after: set, in: item, settings: store.data.settings) {
                     // The hit area runs to the row's edge and 6 points above and below the label, behind the values so they keep their taps.
                     Button { open(.rest) } label: {
                         Label(rest == 0 ? "No rest" : "\(clockText(Double(rest))) rest", systemImage: "timer")
@@ -253,8 +251,10 @@ extension AppStore {
                 self?.perform { $0.setExerciseBar(kilograms, exerciseID: liftID) }
                 return self?.data.activeSession?.exercises.first { $0.id == exerciseID }?.sets.first { $0.id == id }?.weight.map(unit.display)
             } : nil,
-            // Grey on the keypad: the target RPE, or the count a range or AMRAP set will be logged with.
-            base: field == .rpe ? set.plan.rpe : field == .reps ? fillCount(set, in: item) : nil
+            // Grey on the keypad: the target RPE, the count a range or AMRAP set will be logged with, or the rest the
+            // row shows while the set has none of its own.
+            base: field == .rpe ? set.plan.rpe : field == .reps ? fillCount(set, in: item)
+                : field == .rest ? data.activeSession?.shownRest(after: set, in: item, settings: data.settings).map(Double.init) : nil
         ) { newValue in
             self.perform { data in
                 switch field {

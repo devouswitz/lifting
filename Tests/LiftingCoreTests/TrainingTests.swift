@@ -11354,6 +11354,20 @@ extension TrainingTests {
         XCTAssertFalse(empty.swapsForFuture(empty.activeSession!.exercises[0].id))
     }
 
+    func testTheRestShownUnderASetIsTheOneItsKeypadStartsFrom() throws {
+        let bench = Exercise(name: "Bench press"), row = Exercise(name: "Cable row", equipment: "Cable")
+        var out = SetPlan(); out.outOfGroup = true
+        let first = Variant(exerciseID: bench.id, label: "Day", workingWeight: 100, restSeconds: 120, sets: [out, SetPlan(), SetPlan(kind: .drop, load: .percent, percent: 80)])
+        let second = Variant(exerciseID: row.id, label: "Day", workingWeight: 50)
+        var (data, day) = oneDayLibrary([bench, row], [first, second], group: "A")
+        try data.start(routineID: day.id)
+        let session = data.activeSession!, item = session.exercises[0]
+        XCTAssertEqual(item.sets.map { session.shownRest(after: $0, in: item, settings: data.settings) }, [120, 0, nil])
+        var rest = DurationEntry(seconds: nil)
+        rest.adjust(by: 15, base: 120)
+        XCTAssertEqual(rest.text, "2:15")
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)

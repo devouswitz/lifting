@@ -110,7 +110,7 @@ enum KeypadValue: Equatable {
     mutating func nudge(by delta: Double, base: Double?) {
         switch self {
         case .number(var e): e.adjust(by: delta, base: base); self = .number(e)
-        case .duration(var e): e.adjust(by: delta); self = .duration(e)
+        case .duration(var e): e.adjust(by: delta, base: base); self = .duration(e)
         }
     }
 }
@@ -165,7 +165,7 @@ struct NumberEditor: View {
                              next: edit.next.map { destination in { advance(destination, confirming: true) } }).disabled(!canSave)
                 }
             } value: {
-                NumericDisplay(entry: $entry, title: edit.title, placeholder: base.map(weightNumber), step: edit.step, base: base,
+                NumericDisplay(entry: $entry, title: edit.title, placeholder: base.map(edit.format == .duration ? clockText : weightNumber), step: edit.step, base: base,
                                canClearSuggestion: edit.canClearSuggestion && base != nil)
                     .id(edit.id)
                     .accessibilityHint(edit.context ?? "")
