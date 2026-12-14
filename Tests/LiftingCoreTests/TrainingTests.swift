@@ -12043,6 +12043,23 @@ extension TrainingTests {
         }
     }
 
+    func testASwapLeavesBehindAClockWhoseTimeASetCheckedByHandTook() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let run = Exercise(name: "Run", mode: .cardio), bike = Exercise(name: "Bike", mode: .cardio)
+        let plan = Variant(exerciseID: run.id, label: "Intervals", sets: [.standard(for: .cardio), .standard(for: .cardio)])
+        var (data, day) = oneDayLibrary([run, bike], [plan])
+        try data.start(routineID: day.id, now: start)
+        data.activeSession!.exercises[0].timerStartedAt = start
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(600))
+        try data.substitute(sessionExerciseID: item.id, with: bike.id, future: false)
+        XCTAssertFalse(data.activeSession!.exercises.contains(where: \.hasTimer))
+        // The bike's interval was not timed, so Finish leaves it skipped.
+        try data.finish(now: start.addingTimeInterval(900))
+        XCTAssertEqual(data.sessions[0].completedSets, 1)
+        XCTAssertEqual(data.sessions[0].exercises.last?.sets.first?.skipped, true)
+    }
+
     func testOnlyAnExerciseWithAPlaceInTheDayCanBeSwappedForFutureSessions() throws {
         let bench = Exercise(name: "Bench press"), fly = Exercise(name: "Cable fly", equipment: "Cable")
         let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")

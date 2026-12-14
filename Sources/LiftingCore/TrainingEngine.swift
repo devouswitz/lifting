@@ -270,7 +270,8 @@ public extension TrainingData {
                 return replacementSet
             }
             item.restSeconds = old.restSeconds
-            item.continueTimer(of: old)
+            // A clock whose time a set checked by hand already took stays with that set.
+            if !old.timerIsAccountedFor { item.continueTimer(of: old) }
         }
         // An exercise split by a swap is not judged for progression in any of its parts, swapped back or not.
         item.progressionEligible = old.progressionEligible && completed.isEmpty

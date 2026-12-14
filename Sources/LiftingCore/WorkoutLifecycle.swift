@@ -35,12 +35,16 @@ public extension SessionExercise {
         return sets[index].id
     }
 
+    /// A set checked by hand since the clock started has taken its time. The clock may have stopped and started
+    /// again since that check.
+    var timerIsAccountedFor: Bool {
+        guard let start = timerOrigin ?? timerStartedAt else { return false }
+        return sets.contains { $0.completedAt.map { $0 >= start } == true }
+    }
+
     /// Finish takes the time only if no manual check has already accounted for it.
-    /// The clock may have stopped and started again since that check.
     func timedSet(at end: Date) -> LoggedSet? {
-        guard hasTimer, var set = sets.first(where: \.isPending) else { return nil }
-        if let start = timerOrigin ?? timerStartedAt,
-           sets.contains(where: { $0.completedAt.map { $0 >= start } == true }) { return nil }
+        guard hasTimer, !timerIsAccountedFor, var set = sets.first(where: \.isPending) else { return nil }
         let elapsed = timerDuration(at: end)
         guard elapsed > 0 else { return nil }
         set.seconds = elapsed
