@@ -50,4 +50,21 @@ final class SetEditingTests: XCTestCase {
         drop.value = 120
         XCTAssertEqual(percent, 95)
     }
+
+    func testWeightAndRepsStayOnOneLineAt320PointsWide() throws {
+        var data = TrainingData.starter(unit: .lb)
+        try data.start(routineID: data.routines[0].id)
+        var item = try XCTUnwrap(data.activeSession?.exercises.first)
+        var settings = data.settings
+        settings.rpeOnlyWhenUsed = true
+        // The set table is the screen less 64 points of padding: 256 points at 320 wide, 311 at 375.
+        func columns(_ width: CGFloat) -> SetTableColumns { SetTableColumns(item: item, settings: settings, typeSize: .large, roomy: false, width: width) }
+        XCTAssertTrue(columns(256).weight && columns(256).reps && !columns(256).rpe)
+        XCTAssertFalse(columns(256).wraps(at: .large))
+        XCTAssertTrue(columns(250).wraps(at: .large))
+        // With RPE as well, the row wraps at 320 and stays on one line at 375.
+        item.sets[0].plan.rpe = 8
+        XCTAssertTrue(columns(256).wraps(at: .large))
+        XCTAssertFalse(columns(311).wraps(at: .large))
+    }
 }

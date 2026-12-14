@@ -435,6 +435,9 @@ struct SetTableColumns {
     /// Keep fractional weights such as 155.625 readable without shifting
     /// the other targets when the lifter types or checks a set.
     static let minimumWeightWidth: CGFloat = 60
+    /// How far a row's cells may run past the set table, into the card's padding, and stay side by side, so weight
+    /// and reps keep to one line at 320 points wide.
+    static let overhang: CGFloat = 4
     let badgeWidth: CGFloat
     let weight: Bool
     let reps: Bool
@@ -462,7 +465,7 @@ struct SetTableColumns {
     }
     /// Each set's values go under its badge at large text sizes, with more than two measurements, or in a table too
     /// narrow for them side by side, such as a narrow iPad window.
-    func wraps(at size: DynamicTypeSize) -> Bool { size >= .xxLarge || measurementCount > 2 || (width ?? .infinity) < sideBySideWidth }
+    func wraps(at size: DynamicTypeSize) -> Bool { size >= .xxLarge || measurementCount > 2 || (width ?? .infinity) + Self.overhang < sideBySideWidth }
     func gridWidth(at size: DynamicTypeSize) -> Int {
         let fields = measurementCount + (rpe ? 1 : 0)
         if size >= .accessibility3 || fields == 1 { return 1 }
