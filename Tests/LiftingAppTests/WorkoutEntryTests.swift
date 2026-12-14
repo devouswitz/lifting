@@ -888,6 +888,38 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(saved.sessions[0].exercises[0].sets[0].seconds, 120)
     }
 
+    @MainActor func testTheRestKeypadOpensOnTheRestTheRowShowsAndSuggestsTheOneWithoutIt() throws {
+        let store = AppStore(arguments: ["--showcase"])
+        let press = Exercise(name: "Press"), row = Exercise(name: "Row")
+        var given = SetPlan(); given.restSeconds = 120
+        var leading = SetPlan(); leading.restSeconds = 0
+        let plan = Variant(exerciseID: press.id, label: "Day", workingWeight: 50, restSeconds: 180,
+                           sets: [given, leading, SetPlan(kind: .drop, load: .percent, percent: 80)])
+        let rows = Variant(exerciseID: row.id, label: "Day", workingWeight: 40)
+        var data = TrainingData()
+        data.exercises = [press, row]; data.variants = [plan, rows]
+        var day = Routine(name: "Day")
+        day.slots = [RoutineSlot(variantID: plan.id, group: "A"), RoutineSlot(variantID: rows.id, group: "A")]
+        day.slots[0].groupRestSeconds = 90; day.slots[1].groupRestSeconds = 90
+        data.routines = [day]
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        // The second set is done on its own, and the drop it led into is skipped: the row shows the exercise's rest.
+        try data.setSessionSetOutOfGroup(true, exerciseID: item.id, setID: item.sets[1].id)
+        data.skipSessionSet(exerciseID: item.id, setID: item.sets[2].id)
+        store.data = data
+        let out = try XCTUnwrap(store.liveEdit(exerciseID: item.id, setID: item.sets[1].id, field: .rest))
+        XCTAssertNil(out.value)
+        XCTAssertEqual(out.base, 180)
+        // A set given its own rest opens on it; cleared, the row shows what the grey suggests.
+        let own = try XCTUnwrap(store.liveEdit(exerciseID: item.id, setID: item.sets[0].id, field: .rest))
+        XCTAssertEqual(own.value, 120)
+        let session = try XCTUnwrap(store.data.activeSession)
+        var cleared = session.exercises[0].sets[0]; cleared.plan.restSeconds = nil
+        XCTAssertEqual(own.base, session.shownRest(after: cleared, in: session.exercises[0], settings: store.data.settings).map(Double.init))
+        XCTAssertNotEqual(own.base, 120)
+    }
+
     @MainActor func testAnUndoThatPutsNothingBackSaysSoInsteadOfUndone() throws {
         let store = AppStore(arguments: ["--showcase"])
         var data = TrainingData.starter(unit: .lb)

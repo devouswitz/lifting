@@ -459,6 +459,11 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
         if let own = set.plan.restSeconds, !((own == 0 || myo) && onlySkipped(myo ? .myoMini : .drop, after: set)) { return own }
         return dropFollows(set) ? 0 : nil
     }
+    /// The rest a set was given of its own that still holds: none when it only led into drops or MYO mini-sets
+    /// that were all skipped (`setRest`).
+    public func ownRest(after set: LoggedSet) -> Int? {
+        set.plan.restSeconds.flatMap { own in setRest(after: set) == own ? own : nil }
+    }
     /// A drop comes straight after the set before it, so that set has no rest unless it was given its own.
     /// Drops skipped today do not follow it.
     public func dropFollows(_ set: LoggedSet) -> Bool {

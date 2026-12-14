@@ -12,11 +12,23 @@ public extension Session {
         let count = Set(members.map { $0.slotID ?? $0.id }).count
         return count > 2 ? "Circuit" : "Superset"
     }
+    /// Whether a set of `item` is done on its own in a superset or circuit: one out of the rounds, or a drop or MYO
+    /// mini-set after one.
+    func isOutOfGroup(_ set: LoggedSet, in item: SessionExercise) -> Bool {
+        linkTitle(for: item.id) != nil && item.sets.firstIndex { $0.id == set.id }.map(item.isOutOfGroup(at:)) == true
+    }
+
     /// The rest shown under a set in the workout. A set done on its own in a superset or circuit has the rest that
     /// runs after it, its own or the exercise's; any other set its own, or none before a drop.
     func shownRest(after set: LoggedSet, in item: SessionExercise, settings: Settings) -> Int? {
-        let out = linkTitle(for: item.id) != nil && item.sets.firstIndex { $0.id == set.id }.map(item.isOutOfGroup(at:)) == true
-        return out ? item.rest(after: set, settings: settings) : item.setRest(after: set)
+        isOutOfGroup(set, in: item) ? item.rest(after: set, settings: settings) : item.setRest(after: set)
+    }
+
+    /// The rest shown under a set when it has none of its own: what its rest keypad suggests in grey.
+    func shownRestWithoutOwn(after set: LoggedSet, in item: SessionExercise, settings: Settings) -> Int? {
+        var plain = set
+        plain.plan.restSeconds = nil
+        return shownRest(after: plain, in: item, settings: settings)
     }
 }
 

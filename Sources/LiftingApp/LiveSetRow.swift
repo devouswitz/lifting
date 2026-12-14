@@ -91,7 +91,7 @@ struct LiveSetRow: View {
             }, details: { present(.details(setID)) }, duplicate: duplicate, delete: removeSet, spokenName: "\(palette.title(set.plan)), set \(setLabel(item))",
                 group: groupChoice(set),
                 reorder: reorder.map { (setID, $0.reordering, $0.canMoveUp || $0.canMoveDown) }) {
-                SetBadge(text: setLabel(item), plan: set.plan, out: set.plan.isOutOfGroup && isOut(item))
+                SetBadge(text: setLabel(item), plan: set.plan, out: set.plan.isOutOfGroup && store.workoutSession?.isOutOfGroup(set, in: item) == true)
             }
             .modifier(ReorderActions(canMoveUp: reorder?.canMoveUp ?? false, canMoveDown: reorder?.canMoveDown ?? false) { offset in
                 store.perform { $0.moveSessionSet(exerciseID: exerciseID, setID: setID, offset: offset) }
@@ -202,9 +202,6 @@ struct LiveSetRow: View {
         let out = set.plan.isOutOfGroup
         return (title, out, { store.setOutOfGroup(!out, exerciseID, setID) })
     }
-    /// In a superset or circuit, a set done on its own: one out of the rounds, or a drop or MYO mini-set after one.
-    /// Only the set taken out is marked.
-    private func isOut(_ item: SessionExercise) -> Bool { store.workoutSession?.linkTitle(for: exerciseID) != nil && item.isOutOfGroup(at: index) }
     func copy() { store.fillFromPrevious(exerciseID, setID: setID) }
     func removeSet() { store.removeSet(exerciseID, setID) }
     func duplicate() { store.duplicateSet(exerciseID, setID) }
@@ -232,7 +229,7 @@ extension AppStore {
         case .time: value = set.seconds
         case .distance: value = set.meters.map(DistanceDisplay.value)
         case .rpe: value = set.rpe
-        case .rest: value = set.plan.restSeconds.map(Double.init)
+        case .rest: value = item.ownRest(after: set).map(Double.init)
         }
         let liftID = item.exerciseID, barLift = field == .weight && data.plateSet(for: liftID) != nil
         let confirms = field == .reps && data.settings.completesSetOnReps
@@ -260,7 +257,7 @@ extension AppStore {
             // Grey on the keypad: the target RPE, the count a range or AMRAP set will be logged with, or the rest the
             // row shows while the set has none of its own.
             base: field == .rpe ? set.plan.rpe : field == .reps ? fillCount(set, in: item)
-                : field == .rest ? data.activeSession?.shownRest(after: set, in: item, settings: data.settings).map(Double.init) : nil
+                : field == .rest ? workoutSession?.shownRestWithoutOwn(after: set, in: item, settings: data.settings).map(Double.init) : nil
         ) { newValue in
             self.perform { data in
                 switch field {
