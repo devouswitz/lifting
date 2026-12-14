@@ -640,11 +640,12 @@ final class AppStore: ObservableObject {
         liveActivity.show(data, restStartedAt: restStartedAt, fill: next.flatMap { fillCount($0.set, in: $0.exercise) })
         #endif
     }
-    /// Waits until the Lock Screen and Dynamic Island show the newest state.
+    /// Waits until the Lock Screen and Dynamic Island show the newest state and the newest rest's alert is registered.
     func liveActivitySettled() async {
         #if os(iOS)
         await liveActivity.settled()
         #endif
+        await restAlerts.settled()
     }
     func refreshWorkoutReminders() {
         guard !demo else { return }
@@ -768,31 +769,46 @@ struct UndoStep: Identifiable, Equatable {
     static func == (a: UndoStep, b: UndoStep) -> Bool { a.id == b.id }
 }
 
-final class RestAlerts: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "rest-alerts")
-    private var generation = 0
+/// The "Rest complete" alert for the running rest. A call made while another is being registered runs once that
+/// one is done, with the newest deadline, so a call repeated after permission is granted is never dropped.
+@MainActor final class RestAlerts {
+    private var wanted: Date?
+    private var requests = 0
+    private var registering: Task<Void, Never>?
+
     func schedule(_ deadline: Date?) {
         #if os(iOS)
-        queue.async {
-            self.generation += 1
-            let current = self.generation
-            let center = UNUserNotificationCenter.current()
-            center.removePendingNotificationRequests(withIdentifiers: ["rest"])
-            // A rest that changed, ended, or gave way to the next set's rest makes a delivered alert stale.
-            center.removeDeliveredNotifications(withIdentifiers: ["rest"])
-            guard let deadline, deadline.timeIntervalSinceNow > 0 else { return }
-            center.getNotificationSettings { settings in
-                guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else { return }
-                self.queue.async {
-                    guard current == self.generation, deadline.timeIntervalSinceNow > 0 else { return }
-                    let content = UNMutableNotificationContent(); content.title = "Rest complete"; content.sound = .default
-                    let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, deadline.timeIntervalSinceNow), repeats: false)
-                    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "rest", content: content, trigger: trigger))
-                }
+        wanted = deadline; requests += 1
+        guard registering == nil else { return }
+        registering = Task {
+            while true {
+                let request = requests
+                await register(wanted)
+                if requests == request { break }
             }
+            registering = nil
         }
         #endif
     }
+
+    /// Waits until the alert for the newest rest is registered. A Lock Screen button runs in the background, and the
+    /// app can be suspended as soon as it returns.
+    func settled() async { await registering?.value }
+
+    #if os(iOS)
+    private func register(_ deadline: Date?) async {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["rest"])
+        // A rest that changed, ended, or gave way to the next set's rest makes a delivered alert stale.
+        center.removeDeliveredNotifications(withIdentifiers: ["rest"])
+        guard let deadline, deadline.timeIntervalSinceNow > 0 else { return }
+        let status = await center.notificationSettings().authorizationStatus
+        guard [.authorized, .provisional, .ephemeral].contains(status), deadline.timeIntervalSinceNow > 0 else { return }
+        let content = UNMutableNotificationContent(); content.title = "Rest complete"; content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, deadline.timeIntervalSinceNow), repeats: false)
+        try? await center.add(UNNotificationRequest(identifier: "rest", content: content, trigger: trigger))
+    }
+    #endif
 }
 
 struct BackupDocument: FileDocument {
