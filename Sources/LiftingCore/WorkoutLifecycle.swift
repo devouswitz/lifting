@@ -20,6 +20,13 @@ public extension SessionExercise {
         timerElapsed = 0
     }
 
+    /// Carries on another card's clock, for the sets it was timing that moved here.
+    internal mutating func continueTimer(of other: SessionExercise) {
+        timerOrigin = other.timerOrigin
+        timerStartedAt = other.timerStartedAt
+        timerElapsed = other.timerElapsed
+    }
+
     /// Capture Log time once, including when its weight still needs to be entered.
     mutating func takeTimer(at now: Date) -> UUID? {
         guard hasTimer, let index = sets.firstIndex(where: \.isPending) else { return nil }

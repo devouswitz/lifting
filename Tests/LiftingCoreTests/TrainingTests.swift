@@ -11315,6 +11315,26 @@ extension TrainingTests {
         XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [100, 50])
     }
 
+    func testSwappingATimedExerciseCarriesItsClockToTheExerciseSwappedIn() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let run = Exercise(name: "Run", mode: .cardio), bike = Exercise(name: "Bike", mode: .cardio)
+        var plan = Variant.standard(for: run, label: "Day")
+        var second = plan.sets[0]; second.id = UUID(); plan.sets.append(second)
+        for split in [false, true] {
+            var (data, day) = oneDayLibrary([run, bike], [plan])
+            try data.start(routineID: day.id, now: start)
+            let item = data.activeSession!.exercises[0]
+            if split { try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(60)) }
+            data.activeSession!.exercises[0].timerStartedAt = start.addingTimeInterval(100)
+            try data.substitute(sessionExerciseID: item.id, with: bike.id, future: false)
+            let exercises = data.activeSession!.exercises
+            XCTAssertEqual(exercises.last!.timerStartedAt, start.addingTimeInterval(100))
+            XCTAssertEqual(exercises.filter(\.hasTimer).count, 1)
+            try data.finish(now: start.addingTimeInterval(400))
+            XCTAssertEqual(data.sessions[0].exercises.last!.sets.first { $0.seconds == 300 }?.completedAt, start.addingTimeInterval(400))
+        }
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)

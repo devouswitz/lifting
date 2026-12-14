@@ -275,12 +275,15 @@ public extension TrainingData {
             // A percentage is of the working set before it, as when the exercise starts, not of the working weight.
             item.resolvePendingPercentages(fallback: replacement.workingWeight, plates: plates)
             item.restSeconds = old.restSeconds
+            item.continueTimer(of: old)
         }
         // An exercise split by a swap is not judged for progression in any of its parts, swapped back or not.
         item.progressionEligible = old.progressionEligible && completed.isEmpty
         if !completed.isEmpty {
             activeSession!.exercises[index].sets = completed
             activeSession!.exercises[index].progressionEligible = false
+            // With no set left to do, the card has nothing to time.
+            activeSession!.exercises[index].resetTimer()
             activeSession!.exercises.insert(item, at: index + 1)
         } else { activeSession!.exercises[index] = item }
         // The exercise swapped in arrives open, and as when a card is opened, the others close. The sets already
