@@ -163,6 +163,12 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         kind = .failure
         if reps != nil { amrap = true }
     }
+    /// Aims the set at as many reps as it can, with an optional goal. A set already aiming past a range, as a
+    /// failure set does, keeps the range while the goal is within it, so leaving failure still restores it.
+    public mutating func setAMRAPGoal(_ goal: Int?) {
+        if amrap, let goal, let ceiling = repCeiling, goal <= ceiling { reps = goal; return }
+        reps = goal; repCeiling = nil; amrap = true
+    }
     /// Changes the set's type. Moving between warm-up and work trades a working load for a percentage and back,
     /// and drops the set's own rest, which was chosen for the other kind, so the kind's rest applies. A drop's
     /// percentage is a share of the set before it, so a drop that becomes a working, failure or custom set takes

@@ -4365,6 +4365,27 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(failure.repTarget, "8-10")
     }
 
+    func testAFailureSetsGoalKeepsTheRangeItAimsPast() {
+        var failure = SetPlan(reps: 8, repCeiling: 12); failure.changeType(to: .failure)
+        // The rep keypad closed without a change leaves the set as it was.
+        var untouched = failure; untouched.setAMRAPGoal(8)
+        XCTAssertEqual(untouched, failure)
+        untouched.changeType(to: .working)
+        XCTAssertEqual(untouched.repTarget, "8-12")
+        // A goal within the range is its new minimum; a goal past it leaves no range.
+        var raised = failure; raised.setAMRAPGoal(10); raised.changeType(to: .working)
+        XCTAssertEqual(raised.repTarget, "10-12")
+        var past = failure; past.setAMRAPGoal(15)
+        XCTAssertTrue(past.isValid)
+        past.changeType(to: .working)
+        XCTAssertEqual(past.repTarget, "15")
+        var open = failure; open.setAMRAPGoal(nil)
+        XCTAssertEqual(open.repTarget, "AMRAP"); XCTAssertNil(open.repCeiling)
+        // A range set turned to AMRAP leaves its range behind, as before.
+        var range = SetPlan(reps: 8, repCeiling: 12); range.setAMRAPGoal(8)
+        XCTAssertEqual(range.repTarget, "8+"); XCTAssertNil(range.repCeiling)
+    }
+
     func testSavingAWorkoutExerciseToItsPlan() throws {
         var data = TrainingData.starter()
         try data.start(routineID: data.routines[0].id)
