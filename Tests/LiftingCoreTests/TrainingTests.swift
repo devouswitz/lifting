@@ -11335,6 +11335,25 @@ extension TrainingTests {
         }
     }
 
+    func testOnlyAnExerciseWithAPlaceInTheDayCanBeSwappedForFutureSessions() throws {
+        let bench = Exercise(name: "Bench press"), fly = Exercise(name: "Cable fly", equipment: "Cable")
+        let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")
+        var (data, day) = oneDayLibrary([bench, fly, dumbbell], [Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)])
+        try data.start(routineID: day.id)
+        try data.addExerciseToSession(fly.id)
+        let planned = data.activeSession!.exercises[0], added = data.activeSession!.exercises[1]
+        XCTAssertTrue(data.swapsForFuture(planned.id))
+        XCTAssertFalse(data.swapsForFuture(added.id))
+        try data.saveSessionPlan(added.id)
+        XCTAssertTrue(data.swapsForFuture(added.id))
+        try data.substitute(sessionExerciseID: added.id, with: dumbbell.id, future: true)
+        XCTAssertEqual(data.routine(day.id)?.slots.last.flatMap { data.variant($0.variantID)?.exerciseID }, dumbbell.id)
+        var empty = TrainingData(); empty.exercises = [bench]
+        empty.activeSession = Session(name: Session.unplannedName)
+        try empty.addExerciseToSession(bench.id)
+        XCTAssertFalse(empty.swapsForFuture(empty.activeSession!.exercises[0].id))
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)

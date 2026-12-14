@@ -643,7 +643,8 @@ struct WorkoutExerciseCard: View {
         case .substitute:
             // The exercise being replaced and the others already in the workout are left out.
             ExercisePicker(title: "Swap Exercise", similarMuscle: store.data.exercise(item.exerciseID)?.muscle,
-                           excluded: Set(store.data.activeSession?.exercises.map(\.exerciseID) ?? []), substitution: true, onSubstitute: { exercise, future in
+                           excluded: Set(store.data.activeSession?.exercises.map(\.exerciseID) ?? []), substitution: true,
+                           swapsForFuture: store.data.swapsForFuture(exerciseID), onSubstitute: { exercise, future in
                 store.substitute(exerciseID, with: exercise.id, future: future)
             }).sheetSize()
         case .technique(let technique):

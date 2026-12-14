@@ -289,11 +289,20 @@ public extension TrainingData {
         // The exercise swapped in arrives open, and as when a card is opened, the others close. The sets already
         // done stay open right above it, where they were, until the exercise swapped in is finished.
         setExerciseExpanded(item.id, expanded: true, focus: true)
-        if future, let routineID = activeSession!.routineID,
-           let r = routines.firstIndex(where: { $0.id == routineID }),
-           let s = routines[r].slots.firstIndex(where: { $0.id == old.slotID }) {
-            routines[r].slots[s].variantID = replacement.id
-        }
+        if future, let place = daySlot(of: old) { routines[place.routine].slots[place.slot].variantID = replacement.id }
+    }
+
+    /// A swap of the workout's exercise can change future sessions: it has a place in the workout's saved day. An
+    /// exercise added today and not saved to the plan, or one in a workout started empty, has none.
+    func swapsForFuture(_ sessionExerciseID: UUID) -> Bool {
+        activeSession?.exercises.first { $0.id == sessionExerciseID }.flatMap(daySlot(of:)) != nil
+    }
+
+    /// The routine and slot a workout's exercise stands for in the workout's day.
+    private func daySlot(of item: SessionExercise) -> (routine: Int, slot: Int)? {
+        guard let routineID = activeSession?.routineID, let r = routines.firstIndex(where: { $0.id == routineID }),
+              let s = routines[r].slots.firstIndex(where: { $0.id == item.slotID }) else { return nil }
+        return (r, s)
     }
 
     /// The track an exercise uses when it stands in for another. Returning to an exercise resumes
