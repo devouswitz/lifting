@@ -13,6 +13,28 @@ final class WorkoutEntryTests: XCTestCase {
         }
     }
 
+    func testAnEditorSavesOnlyTheFieldsTheUserChangedOntoTheLatestRecord() throws {
+        let opened = try XCTUnwrap(TrainingData.starter().variants.first)
+        var draft = EditedCopy(opened)
+        // Another device changes the rounding and a finished workout counts a miss while the editor is open.
+        var latest = opened
+        latest.rounding = opened.rounding + 2.5
+        latest.progression.failures += 1
+        XCTAssertFalse(draft.changed)
+        XCTAssertEqual(draft.applied(to: latest, \.rounding, \.label, \.progression.mode, \.progression.increment), latest)
+        draft.value.label = "Heavy"
+        draft.value.progression.increment += 1
+        XCTAssertTrue(draft.changed)
+        var expected = latest
+        expected.label = "Heavy"
+        expected.progression.increment += 1
+        XCTAssertEqual(draft.applied(to: latest, \.rounding, \.label, \.progression.mode, \.progression.increment), expected)
+        // Where both changed a field, the user's edit wins.
+        draft.value.rounding = opened.rounding + 5
+        expected.rounding = opened.rounding + 5
+        XCTAssertEqual(draft.applied(to: latest, \.rounding, \.label, \.progression.mode, \.progression.increment), expected)
+    }
+
     func testFilePreviewsKeepNativeRoutinesAndExternalMappingsSeparate() throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

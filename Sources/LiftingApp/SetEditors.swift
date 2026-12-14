@@ -4,7 +4,7 @@ import LiftingCore
 /// Only exercise-plan configuration lives here; sets are edited in the primary card.
 struct PlanSettingsEditor: View {
     @EnvironmentObject private var store: AppStore
-    @State var variant: Variant
+    @Draft var variant: Variant
     private var unit: WeightUnit { store.data.unit(for: variant.exerciseID) }
     /// Progression adds to a strength plan's working weight, so it needs a working or failure set at that weight.
     private var progresses: Bool {
@@ -18,10 +18,10 @@ struct PlanSettingsEditor: View {
             && (0...100).contains(variant.progression.deloadPercent)
     }
     var body: some View {
-        DraftEditor(valid: valid, changed: store.data.variant(variant.id) != variant, save: {
-            guard var current = store.data.variant(variant.id) else { return false }
-            current.rounding = variant.rounding; current.progression = variant.progression; current.label = variant.label
-            return store.saveVariant(current)
+        DraftEditor(valid: valid, changed: _variant.changed, save: {
+            guard let current = store.data.variant(variant.id) else { return false }
+            return store.saveVariant(_variant.applied(to: current, \.rounding, \.label, \.progression.mode, \.progression.increment,
+                                                      \.progression.deloadAfter, \.progression.deloadPercent))
         }) {
             ThemedForm {
                 if progresses {

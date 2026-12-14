@@ -107,15 +107,16 @@ struct SetTypeEditor: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) var dismiss
     @Environment(\.palette) var palette
-    @State var type: CustomSetType
+    @Draft var type: CustomSetType
     @State private var deleting = false
     @State private var deleted = false
-    init(type: CustomSetType) { _type = State(initialValue: type.withRules) }
+    init(type: CustomSetType) { _type = Draft(wrappedValue: type.withRules) }
     private var saved: CustomSetType? { store.data.customSetTypes.first { $0.id == type.id } }
     private var isNew: Bool { saved == nil }
     private var preview: Palette { var p = palette; p.setTypes = [type]; return p }
     var body: some View {
-        DraftEditor(valid: type.isValid && !deleted, changed: !deleted && saved?.withRules != type, confirmation: isNew ? "Create" : nil, save: { store.perform { try $0.saveSetType(type) } }) {
+        // A set type's rules depend on one another, so an edited type is saved whole.
+        DraftEditor(valid: type.isValid && !deleted, changed: !deleted && (isNew || _type.changed), confirmation: isNew ? "Create" : nil, save: { store.perform { try $0.saveSetType(type) } }) {
             ThemedForm {
                 Section {
                     LabeledContent("Name") {

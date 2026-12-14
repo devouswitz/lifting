@@ -54,6 +54,41 @@ struct DraftEditor<Content: View>: View {
     }
 }
 
+/// A record as an editor opened it, and the user's edit of it. Sync can change the record while its editor is open,
+/// so the edit is measured against the opening copy, and saving applies only the fields the user changed to the
+/// record as it is now. Where both changed a field, the user's edit wins.
+struct EditedCopy<Value: Equatable> {
+    let original: Value
+    var value: Value
+    init(_ value: Value) { original = value; self.value = value }
+    var changed: Bool { value != original }
+    /// `latest` with each of `fields` the user changed set to its edited value.
+    func applied<each Field: Equatable>(to latest: Value, _ fields: repeat WritableKeyPath<Value, each Field>) -> Value {
+        var result = latest
+        repeat apply(each fields, to: &result)
+        return result
+    }
+    private func apply<Field: Equatable>(_ field: WritableKeyPath<Value, Field>, to result: inout Value) {
+        if value[keyPath: field] != original[keyPath: field] { result[keyPath: field] = value[keyPath: field] }
+    }
+}
+
+/// An editor's copy of a record, held as view state like `@State`. `_name.changed` and `_name.applied(to:)` read it
+/// against the copy the editor opened with, which later changes to the record do not replace.
+@propertyWrapper struct Draft<Value: Equatable>: DynamicProperty {
+    @State private var copy: EditedCopy<Value>
+    init(wrappedValue: Value) { _copy = State(initialValue: EditedCopy(wrappedValue)) }
+    var wrappedValue: Value {
+        get { copy.value }
+        nonmutating set { copy.value = newValue }
+    }
+    var projectedValue: Binding<Value> { $copy.value }
+    var changed: Bool { copy.changed }
+    func applied<each Field: Equatable>(to latest: Value, _ fields: repeat WritableKeyPath<Value, each Field>) -> Value {
+        copy.applied(to: latest, repeat each fields)
+    }
+}
+
 extension View {
     /// Asks before unsaved choices in a sheet are thrown away.
     func discardAlert(isPresented: Binding<Bool>, discard: @escaping () -> Void) -> some View {
