@@ -25,7 +25,7 @@ enum GestureHint: String, CaseIterable {
         case .note: return "Hold a note to pin it to this day."
         case .setup: return lifts ? "Hold the working weight or the space beside Rest to write an exercise's setup." : "Hold the space beside Rest to write an exercise's setup."
         case .columns: return "Hold the column names to show RPE only where a set has one."
-        case .bar: return "Hold the plates line on a weight's keypad to choose the lift's bar."
+        case .bar: return "Tap or hold the plates line on a weight's keypad to choose or type the lift's bar."
         case .goal: return "Hold the latest value, the chart or a lift in the list to set a goal."
         case .bodyGoal: return "Hold the latest weight or the chart to set a goal weight."
         case .target: return "Hold an area or a muscle for its lifts and its weekly target."

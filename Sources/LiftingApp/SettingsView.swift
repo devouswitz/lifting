@@ -139,7 +139,7 @@ struct SettingsView: View {
             Section("Plates") {
                 NumberRow("Bar Weight (\(store.data.settings.unit.rawValue))", value: Binding(get: { store.data.settings.barWeight }, set: { value in store.perform { $0.settings.barWeight = value } }), factor: store.data.settings.unit.kilograms(1))
                 NavigationLink { PlateInventoryView() } label: { TileLabel(title: "Plate Sizes", symbol: "circle.circle.fill", color: .gray) }
-                NavigationLink { PlateCalculatorView() } label: { TileLabel(title: "Plate Calculator", symbol: "plus.forwardslash.minus", role: .action) }
+                NavigationLink { PlateCalculatorView() } label: { TileLabel(title: "Plate Calculator", symbol: "plus.forwardslash.minus", role: .action) }.accessibilityIdentifier("settings.plateCalculator")
             }
             #if canImport(HealthKit) && os(iOS)
             if store.health != nil { healthSection }
@@ -387,7 +387,14 @@ struct PlateCalculatorView: View {
         ThemedForm {
             Section {
                 NumberRow("Target (\(unit.rawValue))", value: $target)
-                LabeledContent("Bar", value: "\(weightNumber(unit.display(bar))) \(unit.rawValue)")
+                // The bar in Settings, typed here as in Bar Weight. A lift in the other unit uses that unit's
+                // standard bar (`Settings.bar(in:)`), which is not a setting.
+                if unit == store.data.settings.unit {
+                    NumberRow("Bar (\(unit.rawValue))", value: Binding(get: { store.data.settings.barWeight }, set: { value in store.perform { $0.settings.barWeight = value } }),
+                              factor: unit.kilograms(1))
+                } else {
+                    LabeledContent("Bar", value: "\(weightNumber(unit.display(bar))) \(unit.rawValue)")
+                }
             }
             Section("Per side") {
                 if let result {
@@ -401,7 +408,7 @@ struct PlateCalculatorView: View {
                             }
                         }.frame(minHeight: 130)
                     }
-                    Text(result.plates.isEmpty ? "Bar only" : result.plates.map { number($0, decimals: 3) }.joined(separator: " + "))
+                    Text(result.plates.isEmpty ? "Bar only" : result.plates.map { number($0, decimals: 3) }.joined(separator: " + ")).accessibilityIdentifier("plates.perSide")
                     if !result.exact { Text("Unloaded: \(number(result.short, decimals: 3)) \(unit.rawValue)").foregroundStyle(palette.warmup) }
                 } else if target < unit.display(bar) {
                     Text("Target is below the bar weight.").foregroundStyle(palette.failure)

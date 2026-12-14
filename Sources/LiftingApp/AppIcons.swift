@@ -33,15 +33,20 @@ struct AppIconStyle: Identifiable, Hashable {
         AppIconStyle(id: "Plum", title: "Plum", ground: 0x5A2A7A),
         AppIconStyle(id: "Indigo", title: "Indigo", ground: 0x3D3A9E),
         AppIconStyle(id: "Sand", title: "Sand", ground: 0xDCCFB4, bar: 0x24272C),
+        // The app's icon as it first shipped.
+        AppIconStyle(id: "OriginalGreen", title: "Original Green", ground: 0x22806F, bar: 0xFBF9F5),
+        AppIconStyle(id: "Forest", title: "Forest", ground: 0x184328),
+        AppIconStyle(id: "Olive", title: "Olive", ground: 0x6E7B2C),
+        AppIconStyle(id: "Sage", title: "Sage", ground: 0xA3C293, bar: 0x1F3326),
         AppIconStyle(id: "CreamBlue", title: "Cream, Blue Bar", ground: 0xF4F0E6, bar: 0x007AFF),
         AppIconStyle(id: "BlackBlue", title: "Black, Blue Bar", ground: 0x0B0B0C, bar: 0x0A84FF),
         AppIconStyle(id: "BlackOrange", title: "Black, Orange Bar", ground: 0x0B0B0C, bar: 0xFF9F0A),
         AppIconStyle(id: "NavyOrange", title: "Navy, Orange Plates", ground: 0x1F3B63, outerPlates: 0xFF9F0A),
     ]
-    /// The app's own icon.
-    static let standard = all[2]
+    /// The app's own icon. Found by id, so a color added to the list never changes it.
+    static let standard = all.first { $0.id == "DeepBlue" }!
     /// The app's own icon on a dark Home Screen.
-    static let standardDark = all[17]
+    static let standardDark = all.first { $0.id == "BlackBlue" }!
 
     static func named(_ alternateName: String?) -> AppIconStyle {
         all.first { $0.alternateName == alternateName } ?? standard

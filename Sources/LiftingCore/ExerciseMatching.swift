@@ -53,10 +53,12 @@ public enum EquipmentFamily {
         return nil
     }
 
-    /// Movements that go by two names: an incline bench press is the barbell incline press, and a shoulder press
-    /// or seated press is an overhead press. Each pair joins one equipment menu.
+    /// Movements that go by two names: an incline bench press is the barbell incline press, a shoulder press is an
+    /// overhead press, and a seated row is the cable row. Each pair joins one equipment menu. A seated press is not
+    /// one of them: lifters keep it beside the standing overhead press, often on the same equipment, so joining the
+    /// two listed Dumbbell twice in one menu.
     static let sameMovement = ["inclinebenchpress": "inclinepress", "declinebenchpress": "declinepress",
-                               "shoulderpress": "overheadpress", "seatedpress": "overheadpress", "seatedrow": "row"]
+                               "shoulderpress": "overheadpress", "seatedrow": "row"]
 
     /// "benchpress" for "Dumbbell Bench Press", "Bench Press (Barbell)", or "DB bench press".
     public static func movement(_ exercise: Exercise) -> String {
@@ -70,6 +72,25 @@ public enum EquipmentFamily {
         let field = ExerciseCategory.clean(exercise.equipment)
         if !field.isEmpty { return field }
         return equipmentWord(in: exercise.name)?.equipment ?? (exercise.mode == .bodyweight ? "Bodyweight" : "")
+    }
+
+    /// Each member's title in a family's equipment menu: its equipment, or its name where another member is on the
+    /// same equipment, such as a lifter's own version beside the catalog's, so no two read the same. Members that
+    /// share a name too are numbered in menu order.
+    public static func titles(_ family: [Exercise]) -> [String] {
+        let keys = family.map { ExerciseCategory.key(equipment($0)) }
+        var onEquipment: [String: Int] = [:]
+        for key in keys { onEquipment[key, default: 0] += 1 }
+        let named = zip(family, keys).map { member, key in
+            onEquipment[key, default: 0] > 1 ? member.name : equipment(member).isEmpty ? "Equipment" : equipment(member)
+        }
+        var seen: [String: Int] = [:]
+        let repeated = Set(named.filter { title in named.filter { $0 == title }.count > 1 })
+        return named.map { title in
+            guard repeated.contains(title) else { return title }
+            seen[title, default: 0] += 1
+            return "\(title) \(seen[title]!)"
+        }
     }
 
     /// The name for the same movement on other equipment, keeping the original's wording and case.

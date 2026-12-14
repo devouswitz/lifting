@@ -123,6 +123,8 @@ struct NumberEditor: View {
     @State private var entry: KeypadValue
     @State private var resolved = false
     @State private var choosingBar = false
+    /// The keypad for a bar weight not among the sizes.
+    @State private var typingBar: NumericEdit?
     /// Bumped when the bar changes, so the plates line is worked out again on it.
     @State private var barRevision = 0
     /// A swipe can confirm reps that need a weight after this sheet has gone away.
@@ -146,13 +148,17 @@ struct NumberEditor: View {
                         .lineLimit(2, reservesSpace: true).multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()).padding(.vertical, -6).id(barRevision)
                         .accessibilityIdentifier("number.plates")
+                        .modifier(BarLineTap { choosingBar = true })
                         .longPress("Bar", teaches: .bar) { choosingBar = true }
                         .confirmationDialog("Bar, \(current)", isPresented: $choosingBar, titleVisibility: .visible) {
                             Button("Settings Bar, \(bar.shown(bar.settingsBar))") { chooseBar(nil, for: bar) }
                             ForEach(bar.sizes, id: \.self) { size in
                                 Button(bar.shown(bar.unit.kilograms(size))) { chooseBar(bar.unit.kilograms(size), for: bar) }
                             }
+                            Button("Other…") { typingBar = barEdit(bar) }
                         }
+                        // Any bar weight, typed on a keypad of its own; this keypad keeps what is typed on it.
+                        .sheet(item: $typingBar) { NumberEditor(edit: $0) }
                 }
                 if edit.previous != nil || edit.next != nil {
                     SetSteps(previous: edit.previous.map { destination in { advance(destination, confirming: false) } },
@@ -190,6 +196,17 @@ struct NumberEditor: View {
         let refreshed = bar.set(kilograms)
         if !entry.changed { entry = KeypadValue(edit, value: .some(refreshed)) }
         barRevision += 1
+    }
+    /// The lift's bar as a value to type, saved as its own bar as a size from the list is.
+    private func barEdit(_ bar: BarChoice) -> NumericEdit {
+        var typed = NumericEdit(title: "Bar (\(bar.unit.rawValue))", context: edit.context, value: bar.unit.display(bar.own() ?? bar.settingsBar),
+                                step: bar.unit == .lb ? 5 : 2.5, maximum: bar.unit == .lb ? 1100 : 500) { value in
+            guard let value else { return false }
+            chooseBar(bar.unit.kilograms(value), for: bar)
+            return true
+        }
+        typed.requiresValue = true
+        return typed
     }
     private func commit() -> Bool {
         guard canSave else { return false }
@@ -668,6 +685,15 @@ private struct SetSteps: View {
         }.font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.68)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .buttonStyle(.borderless)
+    }
+}
+
+/// A tap on the plates line opens the bar choice its hold opens, and counts as learning that hold.
+private struct BarLineTap: ViewModifier {
+    @EnvironmentObject private var store: AppStore
+    let action: () -> Void
+    func body(content: Content) -> some View {
+        content.onTapGesture { store.learn(.bar); action() }.accessibilityAddTraits(.isButton)
     }
 }
 

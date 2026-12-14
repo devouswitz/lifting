@@ -4090,7 +4090,7 @@ final class TrainingTests: XCTestCase {
     func testEquipmentVersionsComeFromTheCatalogAndJoinOneMenu() throws {
         var data = TrainingData.starter(), other = TrainingData.starter()
         let press = try XCTUnwrap(data.exercises.first { $0.name == "Overhead press" })
-        XCTAssertEqual(data.equipmentFamily(of: press.id).map(\.name), ["Overhead press", "Seated dumbbell press"])
+        XCTAssertEqual(data.equipmentFamily(of: press.id).map(\.name), ["Overhead press"])
         let machine = try data.equipmentVersion(of: press.id, equipment: "Machine")
         XCTAssertEqual(machine.id, ExerciseCatalog.id(named: "Machine shoulder press"))
         XCTAssertEqual(try other.equipmentVersion(of: press.id, equipment: "Machine").id, machine.id)
@@ -4103,6 +4103,66 @@ final class TrainingTests: XCTestCase {
         let kettlebell = try data.equipmentVersion(of: row.id, equipment: "Kettlebell")
         XCTAssertEqual(kettlebell.name, "Kettlebell row"); XCTAssertNil(ExerciseCatalog.exercise(kettlebell.id))
         _ = try data.validated()
+    }
+
+    func testNoEquipmentMenuListsTheSameEquipmentTwice() throws {
+        // Families with an equipment twice, as "movement: name [equipment], …".
+        func repeated(_ data: TrainingData) -> [String] {
+            var seen = Set<String>(), found: [String] = []
+            for exercise in data.exercises where exercise.mode != .cardio && seen.insert(EquipmentFamily.movement(exercise)).inserted {
+                let family = data.equipmentFamily(of: exercise.id)
+                let keys = family.map { ExerciseCategory.key(EquipmentFamily.equipment($0)) }
+                guard Set(keys).count < keys.count else { continue }
+                found.append("\(EquipmentFamily.movement(exercise)): " + family.map { "\($0.name) [\(EquipmentFamily.equipment($0))]" }.joined(separator: ", "))
+            }
+            return found
+        }
+        // Every built-in exercise in one library.
+        var catalog = TrainingData()
+        catalog.exercises = ExerciseCatalog.exercises
+        XCTAssertEqual(repeated(catalog), [])
+        // A library from before the catalog: the starter exercises and every version New Version made of them then,
+        // named from the source and grouped only by the name with its equipment word taken out. Overhead press on
+        // Dumbbell made Dumbbell overhead press, which must not join Seated dumbbell press on Dumbbell.
+        var early = TrainingData.starter()
+        func earlyMovement(_ exercise: Exercise) -> String {
+            var name = exercise.name
+            while let word = EquipmentFamily.equipmentWord(in: name) { name.removeSubrange(word.range) }
+            return name.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        for source in early.exercises where source.mode != .cardio {
+            for equipment in EquipmentFamily.choices {
+                let family = early.exercises.filter { $0.mode != .cardio && earlyMovement($0) == earlyMovement(source) }
+                guard !family.contains(where: { ExerciseCategory.key(EquipmentFamily.equipment($0)) == ExerciseCategory.key(equipment) }) else { continue }
+                early.exercises.append(Exercise(name: EquipmentFamily.name(for: source, equipment: equipment), muscle: source.muscle, equipment: equipment,
+                                                mode: equipment == "Bodyweight" ? .bodyweight : source.mode == .bodyweight ? .strength : source.mode))
+            }
+        }
+        let press = try XCTUnwrap(early.exercises.first { $0.name == "Overhead press" })
+        XCTAssertEqual(early.equipmentFamily(of: press.id).filter { EquipmentFamily.equipment($0) == "Dumbbell" }.map(\.name), ["Dumbbell overhead press"])
+        // What is left is the row, where a seated row is the cable row: an early Seated cable row made Seated
+        // dumbbell row beside Barbell row's Dumbbell row. The menu tells such versions apart by name.
+        XCTAssertEqual(repeated(early).map { String($0.prefix { $0 != ":" }) }, ["row"])
+        let repeatedTitles = early.exercises.filter { $0.mode != .cardio }.filter { exercise in
+            let titles = EquipmentFamily.titles(early.equipmentFamily(of: exercise.id))
+            return Set(titles).count < titles.count
+        }.map(\.name)
+        XCTAssertEqual(repeatedTitles, [])
+        // A standing dumbbell press imported from another app is not the seated one.
+        XCTAssertNil(ExerciseMatching.match(Exercise(name: "Overhead Press (Dumbbell)"), among: TrainingData.starter().exercises))
+    }
+
+    func testEquipmentMenuTellsVersionsOnOneEquipmentApartByName() throws {
+        var data = TrainingData.starter()
+        let row = try XCTUnwrap(data.exercises.first { $0.name == "Barbell row" })
+        data.exercises.append(Exercise(name: "Cable row", muscle: "Upper Back", equipment: "Cable"))
+        let family = data.equipmentFamily(of: row.id)
+        XCTAssertEqual(family.map(\.name), ["Barbell row", "Seated cable row", "Cable row"])
+        XCTAssertEqual(EquipmentFamily.titles(family), ["Barbell", "Seated cable row", "Cable row"])
+        // Two of one name on one equipment, as two devices that each made the version can hold, are numbered.
+        data.exercises.append(Exercise(name: "Cable row", muscle: "Upper Back", equipment: "Cable"))
+        XCTAssertEqual(EquipmentFamily.titles(data.equipmentFamily(of: row.id)), ["Barbell", "Seated cable row", "Cable row 1", "Cable row 2"])
+        XCTAssertEqual(EquipmentFamily.titles([Exercise(name: "Sled push")]), ["Equipment"])
     }
 
     func testRecentExercisesComeFromTheNewestFinishedWorkouts() throws {
