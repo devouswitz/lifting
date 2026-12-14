@@ -507,6 +507,18 @@ final class TrainingTests: XCTestCase {
             XCTAssertEqual(data.variants[v].workingWeight, reps == 5 ? 100 + data.variants[v].progression.increment : 100)
         }
     }
+    func testAHalfRepCountsTowardALiftsVolumeBestAsOnTheChart() {
+        var (data, id) = liftHistory([[(100, 5, .working), (100, 0, .working)]])
+        data.sessions[0].exercises[0].sets[1].repCount = 0.5
+        let sessions = data.liftSessions(exerciseID: id)
+        XCTAssertEqual(data.sessions[0].volume, 550)
+        XCTAssertEqual(data.points(exerciseID: id, metric: .volume).map(\.value), [550])
+        XCTAssertEqual(sessions.map(\.volume), [550])
+        XCTAssertEqual(TrainingData.liftBests(sessions, mode: .strength).volume?.value, 550)
+        // Under one rep is still no set for the top weight, estimate or records.
+        XCTAssertEqual(sessions[0].sets.count, 1)
+        XCTAssertEqual(sessions[0].setsWithoutReps, 1)
+    }
     func testAdHocWarmupsKeepScopeAndDoNotCreateLibraryRecords() throws {
         var data = TrainingData.starter()
         let day = data.dayTemplates[0], variantID = day.slots[0].variantID

@@ -120,10 +120,11 @@ public extension TrainingData {
                 && (variantID == nil || item.variantID == variantID) {
                 for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup {
                     lift.setCount += 1
-                    guard let reps = set.repCount, reps >= 1 else { lift.setsWithoutReps += 1; continue }
                     let load = item.load(of: set, bodyWeight: session.bodyWeight)
+                    // Volume counts a half rep, as the workout's total and the volume chart do.
+                    if let load, let reps = set.repCount { lift.volume += load * reps }
+                    guard let reps = set.repCount, reps >= 1 else { lift.setsWithoutReps += 1; continue }
                     lift.sets.append(LiftSet(setID: set.id, weight: set.weight, load: load, reps: reps, kind: set.plan.kind))
-                    if let load { lift.volume += load * reps }
                 }
             }
             guard lift.setCount > 0 else { return nil }
