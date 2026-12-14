@@ -339,38 +339,21 @@ public extension TrainingData {
     func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date = .distantPast, repCap: Int = 12) -> [ProgressPoint] {
         let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms
         return sessions.filter { $0.startedAt >= since }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
-            let items = session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }
-            let completed = items.flatMap { item in item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.map { (set: $0, load: item.load(of: $0, bodyWeight: session.bodyWeight)) } }
-            let sets = completed.map(\.set)
-            guard !sets.isEmpty else { return nil }
-            let values: [Double]
-            switch metric {
-            // A top weight needs a rep, as records do, or a time or distance, as a carry or hold logs it: a missed
-            // attempt or a set checked without a count is not one.
-            case .weight: values = sets.filter { $0.reps.map { $0 >= 1 } ?? (($0.seconds ?? 0) > 0 || ($0.meters ?? 0) > 0) }.compactMap(\.weight)
-            case .volume: values = completed.compactMap { s in guard let w = s.load, let reps = s.set.repCount else { return nil }; return w * reps }
-            // Estimates and most reps leave out drop and MYO mini-sets, which are done fatigued.
-            case .estimatedMax, .bodyWeightRatio:
-                let estimates = completed.filter { ![.drop, .myoMini].contains($0.set.plan.kind) }.compactMap { s in s.load.flatMap { load in s.set.repCount.flatMap { estimatedMax(load: load, reps: $0, cap: repCap) } } }
-                if metric == .estimatedMax { values = estimates }
-                else if let body = session.bodyWeight ?? firstWeighIn, body > 0 { values = estimates.map { $0 / body } }
-                else { values = [] }
-            case .topReps: values = sets.filter { ![.drop, .myoMini].contains($0.plan.kind) }.compactMap(\.repCount)
-            case .reps: values = sets.compactMap(\.repCount)
-            // A zero time or distance is none, as the cardio efforts read it.
-            case .duration: values = sets.compactMap { s in s.seconds.flatMap { $0 > 0 ? $0 / 60 : nil } }
-            case .distance: values = sets.compactMap { s in s.meters.flatMap { $0 > 0 ? $0 / 1000 : nil } }
-            // Seconds per kilometer over the sets that logged both time and distance.
-            case .pace:
-                let timed = sets.filter { ($0.seconds ?? 0) > 0 && ($0.meters ?? 0) > 0 }
-                let meters = timed.reduce(0) { $0 + ($1.meters ?? 0) }
-                let seconds = timed.reduce(0) { $0 + ($1.seconds ?? 0) }
-                values = CardioEffort.pace(seconds: seconds, meters: meters).map { [$0] } ?? []
-            case .rpe: values = sets.compactMap(\.rpe)
-            }
+            let sets = metricSets(session, exerciseID: exerciseID, variantID: variantID, firstWeighIn: firstWeighIn)
+            let values = sets.compactMap { $0.value(metric, repCap: repCap) }
             guard !values.isEmpty else { return nil }
-            let sum: Bool = [.volume, .reps, .duration, .distance].contains(metric)
-            let value = sum ? values.reduce(0, +) : metric == .rpe || metric == .pace ? values.reduce(0, +) / Double(values.count) : values.max()!
+            let value: Double
+            switch metric {
+            case .volume, .reps, .duration, .distance: value = values.reduce(0, +)
+            case .rpe: value = values.reduce(0, +) / Double(values.count)
+            // Seconds per kilometer over the sets with a pace, rather than the average of their paces.
+            case .pace:
+                let timed = sets.filter { $0.value(.pace) != nil }
+                let seconds = timed.reduce(0) { $0 + ($1.set.seconds ?? 0) }, meters = timed.reduce(0) { $0 + ($1.set.meters ?? 0) }
+                guard let pace = CardioEffort.pace(seconds: seconds, meters: meters) else { return nil }
+                value = pace
+            default: value = values.max()!
+            }
             return ProgressPoint(id: session.id, date: session.startedAt, value: value)
         }
     }
@@ -381,30 +364,59 @@ public extension TrainingData {
         let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms
         var found: Set<Metric> = []
         for session in sessions {
-            for item in session.exercises where item.exerciseID == exerciseID && (variantID == nil || item.variantID == variantID) {
-                for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup {
-                    let load = item.load(of: set, bodyWeight: session.bodyWeight)
-                    let fatigued = set.plan.kind == .drop || set.plan.kind == .myoMini
-                    if set.weight != nil, set.reps.map({ $0 >= 1 }) ?? ((set.seconds ?? 0) > 0 || (set.meters ?? 0) > 0) {
-                        found.insert(.weight)
-                    }
-                    if let reps = set.repCount {
-                        found.insert(.reps)
-                        if load != nil { found.insert(.volume) }
-                        if !fatigued { found.insert(.topReps) }
-                        if !fatigued, let load, estimatedMax(load: load, reps: reps) != nil {
-                            found.insert(.estimatedMax)
-                            if let body = session.bodyWeight ?? firstWeighIn, body > 0 { found.insert(.bodyWeightRatio) }
-                        }
-                    }
-                    if (set.seconds ?? 0) > 0 { found.insert(.duration) }
-                    if (set.meters ?? 0) > 0 { found.insert(.distance) }
-                    if CardioEffort.pace(seconds: set.seconds ?? 0, meters: set.meters ?? 0) != nil { found.insert(.pace) }
-                    if set.rpe != nil { found.insert(.rpe) }
-                }
+            for set in metricSets(session, exerciseID: exerciseID, variantID: variantID, firstWeighIn: firstWeighIn) {
+                for metric in Metric.allCases where !found.contains(metric) && set.value(metric) != nil { found.insert(metric) }
             }
         }
         return found
+    }
+
+    /// A completed set past the warm-ups, as `points` and `loggedMetrics` read it.
+    private struct MetricSet {
+        let set: LoggedSet
+        /// What the set moved: `SessionExercise.load(of:bodyWeight:)`.
+        let load: Double?
+        /// The type the set was logged as.
+        let mode: ExerciseMode
+        /// The weigh-in a body weight ratio divides by.
+        let bodyWeight: Double?
+
+        /// The set's value in a metric, or nil when the metric leaves the set out.
+        func value(_ metric: Metric, repCap: Int = 12) -> Double? {
+            // Drop and MYO mini-sets are done fatigued, so estimates and most reps leave them out.
+            let fatigued = set.plan.kind == .drop || set.plan.kind == .myoMini
+            switch metric {
+            // A top weight needs a rep, as records do, or a time or distance, as a carry or hold logs it: a missed
+            // attempt or a set checked without a count is not one. A bodyweight lift's is the weight added or
+            // assisted; any other lift's is its load, which leaves out a negative weight.
+            case .weight:
+                guard set.reps.map({ $0 >= 1 }) ?? ((set.seconds ?? 0) > 0 || (set.meters ?? 0) > 0) else { return nil }
+                return mode == .bodyweight ? set.weight : load
+            case .volume: return load.flatMap { load in set.repCount.map { load * $0 } }
+            case .estimatedMax:
+                guard !fatigued, let load, let reps = set.repCount else { return nil }
+                return estimatedMax(load: load, reps: reps, cap: repCap)
+            case .bodyWeightRatio:
+                guard let bodyWeight, bodyWeight > 0 else { return nil }
+                return value(.estimatedMax, repCap: repCap).map { $0 / bodyWeight }
+            case .topReps: return fatigued ? nil : set.repCount
+            case .reps: return set.repCount
+            // A zero time or distance is none, as the cardio efforts read it.
+            case .duration: return set.seconds.flatMap { $0 > 0 ? $0 / 60 : nil }
+            case .distance: return set.meters.flatMap { $0 > 0 ? $0 / 1000 : nil }
+            case .pace: return CardioEffort.pace(seconds: set.seconds ?? 0, meters: set.meters ?? 0)
+            case .rpe: return set.rpe
+            }
+        }
+    }
+
+    /// An exercise's completed sets past the warm-ups in one workout, or those of one plan.
+    private func metricSets(_ session: Session, exerciseID: UUID, variantID: UUID?, firstWeighIn: Double?) -> [MetricSet] {
+        session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }.flatMap { item in
+            item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.map { set in
+                MetricSet(set: set, load: item.load(of: set, bodyWeight: session.bodyWeight), mode: item.mode, bodyWeight: session.bodyWeight ?? firstWeighIn)
+            }
+        }
     }
 
     /// A set about to be logged: its values are in range and something was entered or targeted.
