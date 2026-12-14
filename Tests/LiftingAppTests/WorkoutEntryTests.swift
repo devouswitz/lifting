@@ -261,6 +261,26 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNil(store.error)
     }
 
+    @MainActor func testFinishAndRestoreSayStillSavingWhileAnotherSaveRuns() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let backup = store.data
+        let running = Task { await store.saveAndPublish(.importCSV) { _ in true } }
+        while store.pendingSave == nil { await Task.yield() }
+        store.error = nil
+        let finished = await store.finish()
+        XCTAssertFalse(finished)
+        XCTAssertEqual(store.error, "Still saving. Try again in a moment.")
+        store.error = nil
+        let restored = await store.importBackup(backup)
+        XCTAssertFalse(restored)
+        XCTAssertEqual(store.error, "Still saving. Try again in a moment.")
+        _ = await running.value
+    }
+
     @MainActor func testAnUnreadableSyncConfigurationPausesSyncUntilTheFolderIsChosenAgain() throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

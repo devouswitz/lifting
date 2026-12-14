@@ -189,12 +189,18 @@ final class AppStore: ObservableObject {
         } catch { self.error = error.localizedDescription; return false }
     }
 
+    /// Whether a workout, import or restore can start saving. While another one saves, it says to try again.
+    private func readyToSave() -> Bool {
+        guard pendingSave == nil else { error = "Still saving. Try again in a moment."; return false }
+        return true
+    }
+
     /// Keep a workout or import available for retry until the write succeeds.
     /// The edit runs on a snapshot and may repeat. Only use its return value
     /// for side effects (dismissal, Health changes or success feedback).
     func saveAndPublish<Value: Sendable>(_ action: SaveAction,
                                          _ change: @escaping @Sendable (inout TrainingData) throws -> Value?) async -> Value? {
-        guard pendingSave == nil else { error = "Still saving. Try again in a moment."; return nil }
+        guard readyToSave() else { return nil }
         pendingSave = action
         do {
             // Re-enable the form before publishing a failure. A system alert
@@ -437,7 +443,7 @@ final class AppStore: ObservableObject {
     /// A forgotten workout ends when it was last touched instead of now. `end` is when Finish was tapped, so the
     /// time spent on the Finish sheet is not counted; a set logged after it moves the end to that set.
     @discardableResult func finish(forgotten: Bool = false, at end: Date? = nil) async -> Bool {
-        guard pendingSave == nil, let id = data.activeSession?.id else { return false }
+        guard readyToSave(), let id = data.activeSession?.id else { return false }
         commitPendingText()
         let requested = end ?? Date()
         let saved = await saveAndPublish(.finish) { library -> Session? in
@@ -704,7 +710,7 @@ final class AppStore: ObservableObject {
     /// Replaces the library with a confirmed backup. `base` is the library a sync replica was merged onto when it was
     /// picked; a change to the library since then is not in the restore, so the restore is refused.
     @discardableResult func importBackup(_ incoming: TrainingData, mergedOnto base: TrainingData? = nil) async -> Bool {
-        guard pendingSave == nil else { return false }
+        guard readyToSave() else { return false }
         commitPendingText()
         pendingSave = .restore
         let before = data
