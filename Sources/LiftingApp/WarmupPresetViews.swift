@@ -141,7 +141,7 @@ struct WarmupsSheet: View {
                 .buttonStyle(.plain).accessibilityLabel("Warm-up \(index + 1) details")
             switch plan.load {
             case .percent:
-                SetValueCell(title: "Percent", value: number(plan.percent)) { sheet = .keypad(percentEdit(plan)) }
+                SetValueCell(title: "Percent", value: number(plan.percent)) { sheet = .keypad(percentEdit(plan, unit: unit)) }
             case .fixed:
                 SetValueCell(title: "Weight", value: weightNumber(unit.display(plan.fixedWeight))) { sheet = .keypad(weightEdit(plan, unit: unit)) }
             case .working, .none:
@@ -354,9 +354,10 @@ struct WarmupsSheet: View {
         if store.perform({ try $0.saveWarmupPreset(WarmupPreset(id: presetID ?? UUID(), name: presetName, sets: rows)) }) { dismiss() }
     }
 
-    private func percentEdit(_ plan: SetPlan) -> NumericEdit {
-        NumericEdit(title: "Percent of Working Set", context: focus?.name, value: plan.percent, step: 5, maximum: 1000) { value in
-            var edited = plan; edited.percent = value ?? 0; replace(edited); return true
+    private func percentEdit(_ plan: SetPlan, unit: WeightUnit) -> NumericEdit {
+        SetField.percent.edit(value: plan.percent, context: focus?.name ?? "Warm-up", unit: unit, mode: .strength, previous: nil, next: nil) { percent in
+            guard let percent else { return false }
+            var edited = plan; edited.percent = percent; replace(edited); return true
         }
     }
     private func weightEdit(_ plan: SetPlan, unit: WeightUnit) -> NumericEdit {

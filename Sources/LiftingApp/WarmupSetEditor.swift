@@ -98,8 +98,12 @@ struct WarmupSetEditor: View {
         let weightCaption = weight.map { "\(weightNumber(unit.display($0))) \(unit.rawValue)" } ?? ""
         switch plan.load {
         case .percent:
-            return ("% of working", number(plan.percent), weightCaption,
-                    NumericEdit(title: "Percent of Working Set", context: name, value: plan.percent, step: 5, maximum: 1000) { plan.percent = $0 ?? 0; return true })
+            let edit = SetField.percent.edit(value: plan.percent, context: name ?? "Warm-up", unit: unit, mode: mode, previous: nil, next: nil) { percent in
+                guard let percent else { return false }
+                plan.percent = percent
+                return true
+            }
+            return ("% of working", number(plan.percent), weightCaption, edit)
         case .fixed, .working:
             let fixed = plan.load == .fixed
             let current = fixed ? plan.fixedWeight : plan.weightOverride
