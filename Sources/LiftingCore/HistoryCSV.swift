@@ -43,7 +43,7 @@ public struct HistoryBundle: Sendable {
 }
 
 public enum HistoryCSV {
-    public static let headers = ["date", "workout", "exercise", "variant", "variant_id", "kind", "weight_kg", "reps", "seconds", "meters", "rpe", "notes", "session_id", "ended_at", "workout_notes", "exercise_id", "mode", "muscle", "equipment", "session_exercise_id", "set_id", "recurring_notes", "rest_seconds", "exercise_rest_seconds", "completed_at", "program_id", "program_name", "target_reps", "target_rep_ceiling", "group", "group_rest_seconds", "transition_seconds", "secondary_muscles", "source_fields", "set_type_name", "set_type_badge", "active_kcal", "average_heart_rate", "health_source", "pause_intervals", "target_amrap", "weight_unit", "out_of_group"]
+    public static let headers = ["date", "workout", "exercise", "variant", "variant_id", "kind", "weight_kg", "reps", "seconds", "meters", "rpe", "notes", "session_id", "ended_at", "workout_notes", "exercise_id", "mode", "muscle", "equipment", "session_exercise_id", "set_id", "recurring_notes", "rest_seconds", "exercise_rest_seconds", "completed_at", "program_id", "program_name", "target_reps", "target_rep_ceiling", "group", "group_rest_seconds", "transition_seconds", "secondary_muscles", "source_fields", "set_type_name", "set_type_badge", "active_kcal", "average_heart_rate", "health_source", "pause_intervals", "target_amrap", "weight_unit", "out_of_group", "target_rpe"]
     public static func export(_ data: TrainingData) -> Data {
         let format = ISO8601DateFormatter(); format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970
@@ -72,6 +72,7 @@ public enum HistoryCSV {
                     row.append(String(set.plan.amrap))
                     row.append(data.exercise(exercise.exerciseID)?.unit?.rawValue ?? "")
                     row.append(set.plan.outOfGroup == true ? "true" : "")
+                    row.append(set.plan.rpe.map { String($0) } ?? "")
                     rows.append(row)
                 }
             }
@@ -186,7 +187,9 @@ public enum HistoryCSV {
             guard let kind = SetKind(rawValue: r.choice("kind", default: "working")) else { throw TrainingError.invalid("Invalid kind on row \(r.number).") }
             let weight = try r.double("weight_kg", minimum: -10_000_000), reps = try r.double("reps")
             let targetReps = columns["target_reps"] != nil ? try r.int("target_reps") : reps.map { Int($0.rounded(.down)) }
-            let plan = SetPlan(kind: kind, load: weight == nil ? .none : .fixed, fixedWeight: weight ?? 0, reps: targetReps, repCeiling: try r.int("target_rep_ceiling"), seconds: try r.double("seconds"), meters: try r.double("meters"), rpe: try r.double("rpe", maximum: 10), restSeconds: try r.int("rest_seconds"))
+            // Files from earlier builds have one RPE column, read as both the target and the RPE logged.
+            let rpe = try r.double("rpe", maximum: 10), targetRPE = columns["target_rpe"] != nil ? try r.double("target_rpe", maximum: 10) : rpe
+            let plan = SetPlan(kind: kind, load: weight == nil ? .none : .fixed, fixedWeight: weight ?? 0, reps: targetReps, repCeiling: try r.int("target_rep_ceiling"), seconds: try r.double("seconds"), meters: try r.double("meters"), rpe: targetRPE, restSeconds: try r.int("rest_seconds"))
             var typedPlan = plan
             // AMRAP and Failure goals ("5+", "8+"); files from earlier builds have no column and read as plain targets.
             typedPlan.amrap = try r.bool("target_amrap")
@@ -194,7 +197,7 @@ public enum HistoryCSV {
             if try r.bool("out_of_group") { typedPlan.outOfGroup = true }
             typedPlan.customTypeID = data.csvSetType(name: r.text("set_type_name"), badge: r.text("set_type_badge"), color: "", countsAs: kind)
             var logged = LoggedSet(plan: typedPlan, variant: data.variants[v])
-            logged.repCount = reps; logged.rpe = plan.rpe
+            logged.repCount = reps; logged.rpe = rpe
             if !r.text("source_fields").isEmpty {
                 logged.sourceFields = try decoder.decode([String: String].self, from: Data(r.text("source_fields").utf8))
             }

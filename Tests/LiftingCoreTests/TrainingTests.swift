@@ -6399,6 +6399,25 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(failure { try externalImport([header, ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5"], ["2026-01-02T10:00:00Z", "1", "Push", "Press", "50", "5"]]) }, "Conflicting workout times on row 3.")
     }
 
+    func testAnRPEOnlySetLoggedWithoutAnRPESurvivesItsOwnHistoryCSV() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        let v = try XCTUnwrap(data.variants.firstIndex { $0.id == day.slots[0].variantID })
+        data.variants[v].sets = [SetPlan(load: .none, reps: nil, repCeiling: nil, rpe: 7)]
+        try data.start(routineID: day.id)
+        let item = try XCTUnwrap(data.activeSession?.exercises.first)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.finish()
+        let set = try XCTUnwrap(HistoryCSV.decode(HistoryCSV.export(data)).content.sessions.first?.exercises.first?.sets.first)
+        XCTAssertEqual(set.plan.rpe, 7)
+        XCTAssertNil(set.rpe)
+        // A file from an earlier build has one RPE column, the target and the RPE logged.
+        let legacy = try HistoryCSV.decode(CSVCodec.render([["date", "workout", "exercise", "weight_kg", "reps", "rpe"], ["2026-12-01T09:00:00Z", "Push", "Bench", "60", "5", "8"]]))
+        let old = try XCTUnwrap(legacy.content.sessions.first?.exercises.first?.sets.first)
+        XCTAssertEqual(old.plan.rpe, 8)
+        XCTAssertEqual(old.rpe, 8)
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")
