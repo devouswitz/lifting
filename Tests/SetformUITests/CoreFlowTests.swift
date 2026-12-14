@@ -2572,6 +2572,51 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5))
     }
 
+    func testSetsAndVolumeOpensFromTheProgramAndFromADay() {
+        launch()
+        tap("train.program")
+        tap("Open Push Pull Legs")
+        tap("program.summary")
+        // Secondary muscles start off, as on the Muscles screen.
+        let secondary = app.switches["planSummary.secondary"].firstMatch
+        XCTAssertTrue(secondary.waitForExistence(timeout: 5))
+        if secondary.value as? String == "1" { tapSwitch(secondary) }
+        XCTAssertTrue((expect("planSummary.total").value as? String)?.hasPrefix("50 sets · ") == true)
+        XCTAssertEqual(expect("planSummary.Push.Chest").value as? String, "7 sets")
+        XCTAssertEqual(expect("planSummary.Push.area.Shoulders").value as? String, "7 sets")
+        XCTAssertEqual(expect("planSummary.Push.Side Delts").value as? String, "4 sets")
+        // With secondary muscles at half, Triceps adds half of the ten pressing sets.
+        func expectValue(_ value: String, of identifier: String) {
+            let found = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element(identifier))
+            XCTAssertEqual(XCTWaiter().wait(for: [found], timeout: 5), .completed, "Expected \(identifier) to read \(value)")
+        }
+        tapSwitch(secondary)
+        expectValue("8 sets", of: "planSummary.Push.Triceps")
+        tapSwitch(secondary)
+        expectValue("3 sets", of: "planSummary.Push.Triceps")
+        tap("planSummary.done")
+
+        // A day opens the program's sheet at that day.
+        app.staticTexts["Pull"].firstMatch.tap()
+        app.buttons["Options for Pull"].firstMatch.tap()
+        app.buttons["Sets and Volume"].firstMatch.tap()
+        let lats = expect("planSummary.Pull.Lats")
+        XCTAssertEqual(lats.value as? String, "6 sets")
+        XCTAssertTrue(lats.isHittable)
+        XCTAssertFalse(element("planSummary.total").isHittable, "Expected the sheet to open at Pull")
+    }
+
+    func testSetsAndVolumeInTheWorkoutCountsItsSets() {
+        launch()
+        startWorkout()
+        tap("workout.options")
+        tap("workout.summary")
+        let header = expect("planSummary.workout")
+        XCTAssertTrue(NSPredicate(format: "value MATCHES %@", "1[67] sets · [0-9,]+ lb").evaluate(with: header), "\(header.value ?? "")")
+        tap("planSummary.done")
+        expect("workout.finish")
+    }
+
     func testNewProgramAsksForANameAndItsDaysComeFromCopyDay() {
         launch()
         tap("train.program")
