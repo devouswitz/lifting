@@ -6359,6 +6359,18 @@ final class TrainingTests: XCTestCase {
         XCTAssertTrue(try externalImport([["Date", "Exercise", "Reps"], ["2026-12-01", "Curl", "10"]]).warnings.contains("No column is mapped to Weight, so the sets have no weights."))
     }
 
+    func testProgramBuiltFromLoggedSetsKeepsTheirCustomSetTypes() throws {
+        let csv = CSVCodec.render([["date", "workout", "exercise", "weight_kg", "reps", "set_type_name"], ["2026-12-01T09:00:00Z", "Push", "Bench", "60", "5", "Tempo"]])
+        let bundle = try HistoryCSV.decode(csv)
+        var data = TrainingData()
+        try data.importHistory(bundle)
+        try data.createProgramFromHistory(bundle, name: "Imported")
+        let tempo = try XCTUnwrap(data.setType(named: "Tempo"))
+        XCTAssertEqual(data.sessions[0].exercises[0].sets[0].plan.customTypeID, tempo.id)
+        let day = try XCTUnwrap(data.routines.first { !$0.slots.isEmpty })
+        XCTAssertEqual(data.variant(day.slots[0].variantID)?.sets.map(\.customTypeID), [tempo.id])
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")

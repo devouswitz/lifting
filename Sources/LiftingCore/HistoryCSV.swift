@@ -239,14 +239,15 @@ public enum HistoryCSV {
 
 private extension Variant {
     /// Keep the logged load if a percentage would round to a different weight with this
-    /// library's units, increment or plates. A drop is a percentage of the working weight.
-    mutating func takeImportedSets(_ item: SessionExercise, plates: PlateSet?) {
+    /// library's units, increment or plates. A drop is a percentage of the working weight. `setTypes` gives this
+    /// library's custom type for each of the file's.
+    mutating func takeImportedSets(_ item: SessionExercise, plates: PlateSet?, setTypes: [UUID: UUID]) {
         let first = item.sets.first { $0.plan.kind != .warmup && $0.weight != nil }?.weight
         let work = item.sets.first { [.working, .failure, .myoActivation].contains($0.plan.kind) }?.weight
         workingWeight = item.mode == .bodyweight ? 0 : max(0, work ?? first ?? 0)
         sets = item.sets.map { logged in
             var plan = logged.plan
-            plan.id = UUID()
+            plan.id = UUID(); plan.customTypeID = plan.customTypeID.flatMap { setTypes[$0] }
             if let weight = logged.weight, plan.load == .fixed, workingWeight > 0 {
                 if plan.kind == .warmup || plan.kind == .drop {
                     let base = plan.kind == .warmup ? first ?? workingWeight : workingWeight
@@ -272,6 +273,7 @@ public extension TrainingData {
         var dayMap: [String: UUID] = [:], dayNames = Set<String>()
         let links = Dictionary(historyImports.map { ($0.sourceVariantID, $0.variantID) }, uniquingKeysWith: { first, _ in first })
         let tracks = Dictionary(variants.indices.map { (variants[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+        let setTypes = localSetTypes(for: bundle.content)
         var used = Set(routines.flatMap(\.slots).map(\.variantID))
         for session in latest {
             let dayID = try addDay(to: programID, name: Self.reserveName(session.name, in: &dayNames))
@@ -290,7 +292,7 @@ public extension TrainingData {
                     copyPlan(variants[original], label: [program(programID)?.name, routines[r].name].compactMap { $0 }.joined(separator: " · "))
                 }
                 let plates = plateSet(for: variants[index].exerciseID)
-                variants[index].takeImportedSets(item, plates: plates)
+                variants[index].takeImportedSets(item, plates: plates, setTypes: setTypes)
                 var slot = RoutineSlot(variantID: variants[index].id, group: item.group ?? "")
                 slot.groupRestSeconds = item.groupRestSeconds; slot.transitionSeconds = item.transitionSeconds
                 routines[r].slots.append(slot)
