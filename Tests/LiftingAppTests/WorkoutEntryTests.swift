@@ -603,6 +603,34 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(Set(history.lifts.flatMap(history.measures(for:))), [.estimatedMax, .weight, .volume, .topReps, .bodyWeightRatio])
     }
 
+    @MainActor func testAPickedPlanChartsAllPlansWhileItHasNoWorkoutsAndComesBackWithThem() {
+        var data = TrainingData()
+        let lift = Exercise(name: "Squat", mode: .strength)
+        let plans = ["Day A", "Day B"].map { Variant(exerciseID: lift.id, label: $0) }
+        data.exercises = [lift]
+        data.variants = plans
+        for (index, plan) in plans.enumerated() {
+            let date = Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 86400)
+            var item = SessionExercise(variant: plan, exercise: lift)
+            var set = LoggedSet(plan: SetPlan(), variant: plan)
+            set.weight = 100; set.reps = 5; set.completedAt = date
+            item.sets = [set]
+            data.sessions.append(Session(name: plan.label, startedAt: date, endedAt: date.addingTimeInterval(600), exercises: [item]))
+        }
+        let (dayA, dayB) = (plans[0].id, plans[1].id)
+        XCTAssertEqual(ProgressHistory.current(data).shownPlan(dayA, exerciseID: lift.id), dayA)
+        // Deleting Day A's last workout leaves Day B alone, with no picker, so the screen charts all plans.
+        let workout = data.sessions[0]
+        data.deleteSession(workout.id)
+        let history = ProgressHistory.current(data)
+        XCTAssertNil(history.shownPlan(dayA, exerciseID: lift.id))
+        XCTAssertEqual(history.shownPlan(dayB, exerciseID: lift.id), dayB)
+        XCTAssertNil(history.shownPlan(nil, exerciseID: lift.id))
+        // The pick is remembered, so Day A is charted again once it has a workout.
+        data.sessions.insert(workout, at: 0)
+        XCTAssertEqual(ProgressHistory.current(data).shownPlan(dayA, exerciseID: lift.id), dayA)
+    }
+
     @MainActor func testPlansOfOneNameAreNumberedAndEachChartsItsOwnWorkouts() {
         var data = TrainingData()
         data.settings.unit = .kg
