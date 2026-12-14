@@ -56,7 +56,7 @@ public struct ExternalCSVOptions: Sendable {
     /// The unit a column's name gives, as in Weight (lb); nil when it gives none.
     public static func weightUnit(named column: String?) -> WeightUnit? {
         let name = ExternalHistoryCSV.normalized(column ?? "")
-        return name.contains("lb") ? .lb : name.contains("kg") ? .kg : nil
+        return name.contains("lb") || name.contains("pound") ? .lb : name.contains("kg") || name.contains("kilogram") ? .kg : nil
     }
     static func distanceUnit(named column: String?) -> String? {
         let name = ExternalHistoryCSV.normalized(column ?? "")
@@ -80,10 +80,10 @@ public enum ExternalHistoryCSV {
     /// The column names each field is found under, in order of preference.
     static let aliases: [ImportField: [String]] = [
         .date: ["start_time", "date", "started_at", "start", "timestamp"], .workout: ["title", "workout_name", "workout", "routine", "day"],
-        .exercise: ["exercise_title", "exercise_name", "exercise", "movement"], .weight: ["weight_kg", "weight_lb", "weight_lbs", "weight", "load"],
+        .exercise: ["exercise_title", "exercise_name", "exercise", "movement"], .weight: ["weight_kg", "weight_kgs", "weight_kilograms", "weight_lb", "weight_lbs", "weight_pounds", "weight", "load"],
         .mode: ["exercise_type", "exercise_mode", "mode"],
         .weightUnit: ["weight_unit", "weight_units", "unit"], .reps: ["reps", "repetitions", "rep_min", "min_reps"], .repMaximum: ["rep_max", "max_reps", "rep_ceiling"],
-        .seconds: ["duration_seconds", "seconds", "time", "set_duration"], .distance: ["distance_km", "distance_miles", "distance_meters", "distance_m", "distance", "meters"], .distanceUnit: ["distance_unit", "distance_units"],
+        .seconds: ["duration_seconds", "duration_sec", "duration_secs", "seconds", "time", "time_seconds", "time_sec", "set_duration"], .distance: ["distance_km", "distance_miles", "distance_meters", "distance_m", "distance", "meters"], .distanceUnit: ["distance_unit", "distance_units"],
         .rpe: ["rpe"], .kind: ["set_type", "kind", "type", "set_order"], .setIndex: ["set_index", "set_order", "set_number", "set"],
         .notes: ["exercise_notes", "notes", "comment"], .workoutNotes: ["description", "workout_notes", "session_notes"],
         .endedAt: ["end_time", "ended_at", "end"], .workoutDuration: ["workout_duration", "duration"], .program: ["program", "program_name", "plan"],
@@ -313,6 +313,7 @@ public enum ExternalHistoryCSV {
         }
         guard !data.sessions.isEmpty else { throw TrainingError.invalid("The file has no logged sets.") }
         if options.columns[.endedAt] == nil && options.columns[.workoutDuration] == nil { warnings.insert("Workout duration is unavailable in this export.") }
+        if options.columns[.weight] == nil { warnings.insert("No column is mapped to Weight, so the sets have no weights.") }
         if skipped > 0 { warnings.insert(skipped == 1 ? "1 row with no values was left out." : "\(skipped) rows with no values were left out.") }
         return HistoryBundle(content: try data.validated(), warnings: warnings.sorted(), previousSessionIDs: previousIDs, previousVariantIDs: previousVariants)
     }

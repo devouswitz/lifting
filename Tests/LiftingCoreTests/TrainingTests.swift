@@ -6348,6 +6348,17 @@ final class TrainingTests: XCTestCase {
         XCTAssertFalse(bundle.warnings.contains { $0.hasPrefix("Unrecognized set types") })
     }
 
+    func testWeightAndDurationColumnsNamedWithAUnitAreFound() throws {
+        let options = ExternalHistoryCSV.detect(["Date", "Exercise", "Weight (kgs)", "Reps", "Duration (sec)"])
+        XCTAssertEqual(options.columns[.weight], "Weight (kgs)"); XCTAssertEqual(options.weightUnit, .kg)
+        XCTAssertEqual(options.columns[.seconds], "Duration (sec)")
+        XCTAssertEqual(ExternalHistoryCSV.detect(["Date", "Exercise", "Weight (pounds)"]).weightUnit, .lb)
+        let set = try externalImport([["Date", "Exercise", "Weight (lbs)", "Reps", "Duration (sec)"], ["2026-12-01", "Farmer carry", "100", "1", "40"]]).content.sessions[0].exercises[0].sets[0]
+        XCTAssertEqual(try XCTUnwrap(set.weight), 45.359, accuracy: 0.001); XCTAssertEqual(set.seconds, 40)
+        // A file with no weight column says so in the preview.
+        XCTAssertTrue(try externalImport([["Date", "Exercise", "Reps"], ["2026-12-01", "Curl", "10"]]).warnings.contains("No column is mapped to Weight, so the sets have no weights."))
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")
