@@ -81,6 +81,7 @@ public enum ExternalHistoryCSV {
     public static func decode(_ bytes: Data, options: ExternalCSVOptions) throws -> HistoryBundle {
         let table = try CSVCodec.parse(bytes), headers = table[0]
         try CSVCodec.requireDistinctColumns(headers, titles: headers)
+        try requireColumnNamesFit(headers, rows: table.count - 1)
         guard options.columns[.date] != nil, options.columns[.exercise] != nil else { throw TrainingError.invalid("Map the date and exercise columns before importing.") }
         var data = TrainingData(), occurrences: [String: Int] = [:], previousIDs: [UUID: [UUID]] = [:], previousVariants: [UUID: [UUID]] = [:], skipped = 0
         // A title can be different for every workout, giving each lift thousands of tracks.
@@ -273,5 +274,12 @@ public enum ExternalHistoryCSV {
         if options.columns[.endedAt] == nil && options.columns[.workoutDuration] == nil { warnings.insert("Workout duration is unavailable in this export.") }
         if skipped > 0 { warnings.insert(skipped == 1 ? "1 row with no values was left out." : "\(skipped) rows with no values were left out.") }
         return HistoryBundle(content: try data.validated(), warnings: warnings.sorted(), previousSessionIDs: previousIDs, previousVariantIDs: previousVariants)
+    }
+
+    /// Each set keeps its row by column name, so the header is stored once per set. Rows whose column names alone
+    /// pass the library's size limit could never be saved, and are refused before they are built.
+    private static func requireColumnNamesFit(_ headers: [String], rows: Int) throws {
+        let names = headers.reduce(0) { $0 + $1.utf8.count }
+        guard names * rows <= LocalRepository.sizeLimit else { throw TrainingError.invalid("The CSV's column names are too long for this many rows. Remove unused columns and try again.") }
     }
 }

@@ -6244,6 +6244,15 @@ final class TrainingTests: XCTestCase {
         XCTAssertTrue(data.muscles(outside: "Arms").contains { $0.area == "Back" && $0.muscles.contains("Traps") })
     }
 
+    func testImportRefusesColumnNamesTooLongToKeepWithEverySet() throws {
+        // Every set keeps its row by column name: a 100,000-character name over 1,001 sets would be 100 MB of names.
+        let long = String(repeating: "x", count: 100_000)
+        let rows = Array(repeating: ["2026-10-18", "Curl", "10", "8", ""], count: 1_001)
+        XCTAssertEqual(failure { try externalImport([["Date", "Exercise", "Weight", "Reps", long]] + rows) }, "The CSV's column names are too long for this many rows. Remove unused columns and try again.")
+        // The same name over a few sets imports.
+        XCTAssertEqual(try externalImport([["Date", "Exercise", "Weight", "Reps", long]] + rows.prefix(10)).content.sessions[0].exercises[0].sets.count, 10)
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")
