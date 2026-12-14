@@ -277,7 +277,7 @@ extension AppStore {
                 }
             }
         }
-        edit.requiresValue = field == .weight && set.completedAt != nil && item.requiresWeight(set)
+        if field == .weight, set.completedAt != nil, item.requiresWeight(set) { edit.requiresValue = true }
         return edit
     }
     /// The weight keypad for a pending set of a weighted lift that has no weight, which its check would otherwise log
@@ -377,8 +377,9 @@ enum SetField: String {
         case .rest: title = "Rest After Set"; step = 15; maximum = 86400; format = .duration
         case .percent: title = "Percent of Working Set"; step = 5; maximum = 1000
         }
+        // A percentage set always has a percentage, so its keypad cannot be confirmed empty.
         return NumericEdit(title: title, context: context, bar: bar, value: value, base: base, canClearSuggestion: self == .reps,
-                           step: step, maximum: maximum, decimals: self == .reps ? 2 : nil, format: format,
+                           requiresValue: self == .percent, step: step, maximum: maximum, decimals: self == .reps ? 2 : nil, format: format,
                            presets: self == .rest ? restPresets : [], previous: previous, next: next, confirm: confirm, onSave: save)
     }
 }

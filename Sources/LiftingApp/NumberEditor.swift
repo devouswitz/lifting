@@ -14,7 +14,7 @@ struct NumericEdit: Identifiable {
     var base: Double? = nil
     /// When the grey count would be logged, Clear declines that count for this set.
     var canClearSuggestion = false
-    /// A check or correction on a weighted lift needs a value before saving.
+    /// A value is needed before saving: for a check or correction on a weighted lift, or a percentage.
     var requiresValue = false
     let step: Double
     let maximum: Double
