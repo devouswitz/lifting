@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 
 /// For logs without an exercise type, use all the lift's rows. The cases run from
 /// weakest to strongest evidence. For example, a single assisted set identifies
@@ -124,7 +123,7 @@ public enum HistoryCSV {
 
     public static func decode(_ bytes: Data) throws -> HistoryBundle {
         let table = try CSVCodec.parse(bytes)
-        let header = table[0].map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "_") }
+        let header = table[0].map(CSVImport.columnKey)
         try CSVCodec.requireDistinctColumns(header, titles: table[0])
         guard ["date", "workout", "exercise", "weight_kg"].allSatisfy(header.contains) else { throw TrainingError.invalid("Use a Setform day/program CSV or logged-set CSV with date, workout, exercise, and weight_kg columns.") }
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .millisecondsSince1970
@@ -144,7 +143,7 @@ public enum HistoryCSV {
         let columns = Dictionary(uniqueKeysWithValues: zip(header, header.indices))
         let rows = table.dropFirst().enumerated().lazy.map { CSVRow(columns: columns, fields: $0.element, number: $0.offset + 2) }
         func exerciseKey(_ row: CSVRow) throws -> UUID {
-            try row.uuid("exercise_id") ?? stableID("exercise|\(row.text("exercise"))|\(row.text("equipment"))")
+            try row.uuid("exercise_id") ?? ExternalHistoryCSV.stableID("exercise|\(row.text("exercise"))|\(row.text("equipment"))")
         }
         var inferred: [UUID: ImportedMeasurements] = [:]
         for row in rows where row.text("mode").isEmpty {
@@ -164,7 +163,7 @@ public enum HistoryCSV {
             let started = try date(r.text("date"), row: r.number)
             let ended = r.text("ended_at").isEmpty ? started : try date(r.text("ended_at"), row: r.number)
             let pauses = r.text("pause_intervals").isEmpty ? nil : try decoder.decode([PauseInterval].self, from: Data(r.text("pause_intervals").utf8)).map(\.interval)
-            let sessionID = try r.uuid("session_id") ?? stableID("session|\(r.text("date"))|\(workout)")
+            let sessionID = try r.uuid("session_id") ?? ExternalHistoryCSV.stableID("session|\(r.text("date"))|\(workout)")
             let exerciseID = try exerciseKey(r)
             let mode: ExerciseMode
             if r.text("mode").isEmpty { mode = inferred[exerciseID]?.mode ?? .strength }
@@ -181,7 +180,7 @@ public enum HistoryCSV {
                 data.exercises.append(exercise)
             }
             let label = r.text("variant").isEmpty ? workout : r.text("variant")
-            let variantID = try r.uuid("variant_id") ?? stableID("variant|\(exerciseID)|\(label)")
+            let variantID = try r.uuid("variant_id") ?? ExternalHistoryCSV.stableID("variant|\(exerciseID)|\(label)")
             let recurring = r.text("recurring_notes")
             let rest = try r.int("exercise_rest_seconds") ?? 90
             let v: Int
@@ -209,7 +208,7 @@ public enum HistoryCSV {
                 sessionIndices[sessionID] = s
                 data.sessions.append(session)
             }
-            let sessionExerciseID = try r.uuid("session_exercise_id") ?? stableID("session-exercise|\(sessionID)|\(variantID)")
+            let sessionExerciseID = try r.uuid("session_exercise_id") ?? ExternalHistoryCSV.stableID("session-exercise|\(sessionID)|\(variantID)")
             let e: Int
             if let index = data.sessions[s].exercises.firstIndex(where: { $0.id == sessionExerciseID }) {
                 e = index
@@ -243,7 +242,7 @@ public enum HistoryCSV {
             if !r.text("source_fields").isEmpty {
                 logged.sourceFields = try decoder.decode([String: String].self, from: Data(r.text("source_fields").utf8))
             }
-            logged.id = try r.uuid("set_id") ?? stableID("set|\(sessionExerciseID)|\(data.sessions[s].exercises[e].sets.count)")
+            logged.id = try r.uuid("set_id") ?? ExternalHistoryCSV.stableID("set|\(sessionExerciseID)|\(data.sessions[s].exercises[e].sets.count)")
             logged.completedAt = r.text("completed_at").isEmpty ? started : try date(r.text("completed_at"), row: r.number)
             data.sessions[s].exercises[e].sets.append(logged)
         }
@@ -273,11 +272,6 @@ public enum HistoryCSV {
         guard !data.sessions.isEmpty else { throw TrainingError.invalid("The CSV has no logged sets.") }
         let warnings = header.contains("ended_at") ? [] : ["Legacy CSV has no workout duration. Exercise types were inferred."]
         return HistoryBundle(content: try data.validated(), warnings: warnings)
-    }
-
-    private static func stableID(_ text: String) -> UUID {
-        let b = Array(SHA256.hash(data: Data(text.utf8)).prefix(16))
-        return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
     }
 }
 

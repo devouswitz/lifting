@@ -156,7 +156,8 @@ public enum CSVImport: Sendable {
         detected.columns.values.contains { !HistoryCSV.headers.contains(columnKey($0)) }
     }
 
-    private static func columnKey(_ name: String) -> String {
+    /// A column's name as Setform's own CSVs name it: trimmed, lowercased, with spaces as underscores.
+    static func columnKey(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "_")
     }
 }

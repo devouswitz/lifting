@@ -59,7 +59,7 @@ public enum RoutineCSV {
 
     public static func decode(_ bytes: Data) throws -> RoutineBundle {
         let table = try CSVCodec.parse(bytes)
-        let header = table[0].map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "_") }
+        let header = table[0].map(CSVImport.columnKey)
         try CSVCodec.requireDistinctColumns(header, titles: table[0])
         guard header.contains("day"), header.contains("exercise") else { throw TrainingError.invalid("A day/program CSV needs day and exercise columns. Use Export CSV on a day or program.") }
         var data = TrainingData()
