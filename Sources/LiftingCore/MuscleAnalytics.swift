@@ -151,9 +151,16 @@ public struct MuscleTarget: Codable, Equatable, Sendable {
         }
         if isNone { return nil }
     }
-    /// A volume target typed in `unit`, as it is kept: in kilograms, never past `volumeLimit`.
-    public func kilograms(from unit: WeightUnit) -> MuscleTarget {
-        MuscleTarget(low: Swift.min(Self.volumeLimit, unit.kilograms(low)), high: Swift.min(Self.volumeLimit, unit.kilograms(high)))
+    /// A volume target typed in `unit`, as it is kept: in kilograms, never past `volumeLimit`. An end still typed as
+    /// `kept` shows it stays as kept, so changing one end does not round the other to the unit shown.
+    public func kilograms(from unit: WeightUnit, keeping kept: MuscleTarget? = nil) -> MuscleTarget {
+        let shown = kept?.shown(in: unit)
+        func end(_ typed: Double, shown: Double?, kept: Double?) -> Double {
+            if let shown, let kept, typed == shown { return kept }
+            return Swift.min(Self.volumeLimit, unit.kilograms(typed))
+        }
+        let high = end(high, shown: shown?.high, kept: kept?.high)
+        return MuscleTarget(low: Swift.min(high, end(low, shown: shown?.low, kept: kept?.low)), high: high)
     }
     /// A volume target kept in kilograms, in `unit` to the whole number, as it is typed and drawn.
     public func shown(in unit: WeightUnit) -> MuscleTarget {

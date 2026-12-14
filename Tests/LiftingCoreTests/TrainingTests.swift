@@ -531,6 +531,20 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(best.value, 110)
         XCTAssertEqual(best.set?.mode, .strength)
     }
+    func testChangingOneEndOfAVolumeTargetKeepsTheOtherAsKept() {
+        // 100 to 200 kg reads 220 to 441 lb. Raising High to 500 lb leaves Low at 100 kg, not at 220 lb's 99.79.
+        let kept = MuscleTarget(low: 100, high: 200)
+        XCTAssertEqual(kept.shown(in: .lb), MuscleTarget(low: 220, high: 441))
+        let raised = MuscleTarget(low: 220, high: 500).kilograms(from: .lb, keeping: kept)
+        XCTAssertEqual(raised.low, 100)
+        XCTAssertEqual(raised.high, WeightUnit.lb.kilograms(500), accuracy: 0.000001)
+        XCTAssertEqual(MuscleTarget(low: 300, high: 441).kilograms(from: .lb, keeping: kept), MuscleTarget(low: WeightUnit.lb.kilograms(300), high: 200))
+        // Both ends changed convert as typed, and an end lowered to the other's shown value never leaves Low above High.
+        XCTAssertEqual(MuscleTarget(low: 300, high: 500).kilograms(from: .lb, keeping: kept), MuscleTarget(low: 300, high: 500).kilograms(from: .lb))
+        let met = MuscleTarget(low: 220, high: 220).kilograms(from: .lb, keeping: kept)
+        XCTAssertEqual(met.low, met.high)
+        XCTAssertEqual(met.high, WeightUnit.lb.kilograms(220), accuracy: 0.000001)
+    }
     func testAdHocWarmupsKeepScopeAndDoNotCreateLibraryRecords() throws {
         var data = TrainingData.starter()
         let day = data.dayTemplates[0], variantID = day.slots[0].variantID
