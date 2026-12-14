@@ -4386,6 +4386,25 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(range.repTarget, "8+"); XCTAssertNil(range.repCeiling)
     }
 
+    func testARepTargetChangeLeavesOtherSetTypesAndSkippedSets() throws {
+        let tempo = CustomSetType(name: "Tempo", badge: "T")
+        var tempoSet = SetPlan(reps: 8, repCeiling: nil); tempoSet.customTypeID = tempo.id
+        let lift = Exercise(name: "Row")
+        let plan = Variant(exerciseID: lift.id, label: "Day", workingWeight: 60,
+                           sets: [SetPlan(reps: 8, repCeiling: nil), tempoSet, SetPlan(reps: 8, repCeiling: nil), SetPlan(reps: 8, repCeiling: nil)])
+        var day = plan, five = plan.sets[0]
+        five.reps = 5
+        day.setRepTarget(five)
+        XCTAssertEqual(day.sets.map(\.repTarget), ["5", "8", "5", "5"])
+        var (data, routine) = oneDayLibrary([lift], [plan])
+        data.customSetTypes = [tempo]
+        try data.start(routineID: routine.id)
+        let item = data.activeSession!.exercises[0]
+        data.skipSessionSet(exerciseID: item.id, setID: item.sets[3].id)
+        try data.setRepTarget(five, exerciseID: item.id, setID: item.sets[0].id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.repTarget), ["5", "8", "5", "8"])
+    }
+
     func testSavingAWorkoutExerciseToItsPlan() throws {
         var data = TrainingData.starter()
         try data.start(routineID: data.routines[0].id)

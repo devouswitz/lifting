@@ -140,13 +140,13 @@ public extension TrainingData {
         }
     }
 
-    /// Changes a set's rep target. Later pending sets of the same kind that shared the old target follow it,
+    /// Changes a set's rep target. Later sets still to do, of the same type, that shared the old target follow it,
     /// as later weights follow an entered one; a count nobody has typed follows the new target too.
     mutating func setRepTarget(_ plan: SetPlan, exerciseID: UUID, setID: UUID) throws {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
               let s = activeSession?.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { throw TrainingError.invalid("Set unavailable.") }
         let sets = activeSession!.exercises[e].sets, old = sets[s].plan
-        for i in sets.indices where i == s || (i > s && sets[i].completedAt == nil && sets[i].plan.kind == old.kind && sets[i].plan.hasSameTarget(as: old)) {
+        for i in sets.indices where i == s || (i > s && sets[i].isPending && sets[i].plan.hasSameTypeAndTarget(as: old)) {
             var set = sets[i]
             let untyped = set.completedAt == nil && set.followsRepTarget
             set.plan.takeTarget(from: plan)
@@ -488,11 +488,11 @@ extension Variant {
 }
 
 public extension Variant {
-    /// The saved-day version of a rep target change; later sets that shared the old target follow it.
+    /// The saved-day version of a rep target change; later sets of the same type that shared the old target follow it.
     mutating func setRepTarget(_ plan: SetPlan) {
         guard let s = sets.firstIndex(where: { $0.id == plan.id }) else { return }
         let old = sets[s]
-        for i in sets.indices where i == s || (i > s && sets[i].kind == old.kind && sets[i].hasSameTarget(as: old)) { sets[i].takeTarget(from: plan) }
+        for i in sets.indices where i == s || (i > s && sets[i].hasSameTypeAndTarget(as: old)) { sets[i].takeTarget(from: plan) }
     }
 
     /// A new exercise's plan, rounding and progressing in the exercise's unit.

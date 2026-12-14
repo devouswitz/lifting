@@ -147,6 +147,11 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         return repRange.map { "\($0.lowerBound)-\($0.upperBound)" } ?? String(reps)
     }
     public func hasSameTarget(as other: SetPlan) -> Bool { reps == other.reps && repCeiling == other.repCeiling && amrap == other.amrap }
+    /// A later set like this follows a change to the other's target. A custom type is its own type, apart from the
+    /// built-in kind its sets count as.
+    public func hasSameTypeAndTarget(as other: SetPlan) -> Bool {
+        kind == other.kind && customTypeID == other.customTypeID && hasSameTarget(as: other)
+    }
     public func hasSameLoad(as other: SetPlan) -> Bool {
         load == other.load && weightOverride == other.weightOverride && fixedWeight == other.fixedWeight && percent == other.percent
             && isReduction == other.isReduction
