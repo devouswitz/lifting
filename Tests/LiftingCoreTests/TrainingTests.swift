@@ -6309,6 +6309,25 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(session.volume, 450)
     }
 
+    func testStrongZerosInColumnsASetDoesNotUseAreNotLogged() throws {
+        let header = ["Date", "Workout Name", "Duration", "Exercise Name", "Set Order", "Weight", "Reps", "Distance", "Seconds", "Notes", "Workout Notes", "RPE"]
+        let bundle = try externalImport([header,
+            ["2026-12-01 09:00:00", "Mixed", "1h", "Bench Press (Barbell)", "1", "100", "5", "0", "0", "", "", ""],
+            ["2026-12-01 09:00:00", "Mixed", "1h", "Track run", "1", "0", "0", "5000", "1800", "", "", ""],
+            ["2026-12-01 09:00:00", "Mixed", "1h", "Track run", "2", "0", "0", "0", "0", "", "", ""]])
+        let items = bundle.content.sessions[0].exercises
+        let bench = try XCTUnwrap(items.first { $0.name == "Bench Press (Barbell)" }?.sets.first)
+        XCTAssertEqual(bench.weight, 100); XCTAssertEqual(bench.reps, 5)
+        XCTAssertNil(bench.seconds); XCTAssertNil(bench.meters)
+        XCTAssertNil(bundle.content.variants.first { $0.exerciseID == items[0].exerciseID }?.sets.first?.seconds)
+        // A cardio set has no weight or reps, and a row of zeros is nothing logged.
+        let run = try XCTUnwrap(items.first { $0.name == "Track run" })
+        XCTAssertEqual(run.mode, .cardio); XCTAssertEqual(run.sets.count, 1)
+        XCTAssertNil(run.sets[0].weight); XCTAssertNil(run.sets[0].repCount)
+        XCTAssertEqual(run.sets[0].meters, 5000); XCTAssertEqual(run.sets[0].seconds, 1800)
+        XCTAssertTrue(bundle.warnings.contains("1 row with no values was left out."))
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")

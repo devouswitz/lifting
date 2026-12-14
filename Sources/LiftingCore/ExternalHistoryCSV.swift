@@ -179,6 +179,22 @@ public enum ExternalHistoryCSV {
             let key = "\(text(.exercise))|\(text(.equipment))"
             inferred[key, default: .empty].include(weight: weight, reps: reps, seconds: seconds, meters: meters)
         }
+        func exerciseMode(_ name: String) throws -> ExerciseMode {
+            if !text(.mode).isEmpty {
+                switch normalized(text(.mode)) {
+                case "strength", "weightreps", "weightandreps", "weightedduration": return .strength
+                case "bodyweight", "weightedbodyweight", "assistedbodyweight", "repsonly", "reps", "duration": return .bodyweight
+                case "cardio", "distance", "distanceduration", "distanceandduration": return .cardio
+                default: throw TrainingError.invalid("Unknown exercise type on row \(row).")
+                }
+            }
+            // A lift the catalog knows keeps the catalog's type, so one negative load cannot move it to a new
+            // exercise, and a file imported by an earlier build lands on the same exercise again.
+            let identity = ExerciseMatching.identity(Exercise(name: name, equipment: text(.equipment)))
+            if let known = catalog.first(where: { $0.identity.name == identity.name && (identity.equipment.isEmpty || identity.equipment == $0.identity.equipment) }) { return known.exercise.mode }
+            return (inferred["\(name)|\(text(.equipment))"] ?? .empty).mode
+        }
+        func nonZero(_ value: Double) -> Double? { value == 0 ? nil : value }
         for (offset, values) in table.dropFirst().enumerated() {
             row = offset + 2; raw = Dictionary(uniqueKeysWithValues: zip(headers, values))
             let name = text(.exercise)
@@ -194,15 +210,19 @@ public enum ExternalHistoryCSV {
             // device's time zone, so the same file would read as new workouts after travelling.
             let sessionKey = text(.sessionID).isEmpty ? "\(text(.date))|\(workout)|\(fileProgram)" : text(.sessionID)
             let sessionID = stableID("\(namespace)|session|\(sessionKey)")
+            let mode = try exerciseMode(name)
+            // Strong writes 0 in every column a set does not use. No set lasts 0 seconds or covers 0 meters, and a
+            // cardio set has no weight or reps, so those zeros are nothing logged.
+            let cardio = mode == .cardio
             let weightUnit = text(.weightUnit).isEmpty ? options.weightUnit.rawValue : text(.weightUnit).lowercased()
             guard ["kg", "kgs", "kilograms", "lb", "lbs", "pounds"].contains(weightUnit) else { throw TrainingError.invalid("Unknown weight unit on row \(row).") }
             // Assisted bodyweight sets record the assistance as a negative load.
-            let weight = try numeric(.weight, minimum: -10_000_000).map { weightUnit.hasPrefix("lb") || weightUnit == "pounds" ? WeightUnit.lb.kilograms($0) : $0 }
-            let seconds = try duration(.seconds, unit: options.timeUnit)
+            let weight = try numeric(.weight, minimum: -10_000_000).map { weightUnit.hasPrefix("lb") || weightUnit == "pounds" ? WeightUnit.lb.kilograms($0) : $0 }.flatMap { cardio ? nonZero($0) : $0 }
+            let seconds = try duration(.seconds, unit: options.timeUnit).flatMap(nonZero)
             let distanceUnit = text(.distanceUnit).isEmpty ? options.distanceUnit : text(.distanceUnit).lowercased()
             guard ["m", "meter", "meters", "km", "kilometers", "mi", "mile", "miles"].contains(distanceUnit) else { throw TrainingError.invalid("Unknown distance unit on row \(row).") }
-            let meters = try numeric(.distance).map { $0 * (distanceUnit == "km" || distanceUnit == "kilometers" ? 1000 : ["mi", "mile", "miles"].contains(distanceUnit) ? 1609.344 : 1) }
-            let repValue = try numeric(.reps), ceiling = try numeric(.repMaximum)
+            let meters = try numeric(.distance).map { $0 * (distanceUnit == "km" || distanceUnit == "kilometers" ? 1000 : ["mi", "mile", "miles"].contains(distanceUnit) ? 1609.344 : 1) }.flatMap(nonZero)
+            let repValue = try numeric(.reps).flatMap { cardio ? nonZero($0) : $0 }, ceiling = try numeric(.repMaximum)
             // A logged count can hold a part rep; a range's bounds are whole.
             let repsAreMinimum = ["repmin", "minreps"].contains(normalized(options.columns[.reps] ?? ""))
             guard [repsAreMinimum ? repValue : nil, ceiling].compactMap({ $0 }).allSatisfy({ $0.rounded() == $0 }),
@@ -211,21 +231,6 @@ public enum ExternalHistoryCSV {
             // A row with nothing logged (a planned or skipped line) is left out rather than failing the file. Maximum
             // reps alone is a target, not a logged value.
             guard weight != nil || reps != nil || seconds != nil || meters != nil || rpe != nil else { skipped += 1; continue }
-            let exerciseKey = ExerciseMatching.identity(Exercise(name: name, equipment: text(.equipment)))
-            let known = catalog.first { item in item.identity.name == exerciseKey.name && (exerciseKey.equipment.isEmpty || exerciseKey.equipment == item.identity.equipment) }?.exercise
-            let mode: ExerciseMode
-            if !text(.mode).isEmpty {
-                switch normalized(text(.mode)) {
-                case "strength", "weightreps", "weightandreps", "weightedduration": mode = .strength
-                case "bodyweight", "weightedbodyweight", "assistedbodyweight", "repsonly", "reps", "duration": mode = .bodyweight
-                case "cardio", "distance", "distanceduration", "distanceandduration": mode = .cardio
-                default: throw TrainingError.invalid("Unknown exercise type on row \(row).")
-                }
-            }
-            // A lift the catalog knows keeps the catalog's type, so one negative load cannot move it to a new
-            // exercise, and a file imported by an earlier build lands on the same exercise again.
-            else if let known { mode = known.mode }
-            else { mode = (inferred["\(name)|\(text(.equipment))"] ?? .empty).mode }
             let exerciseID = stableID("\(namespace)|exercise|\(name)|\(text(.equipment))|\(mode.rawValue)")
             let lift = exerciseIndices[exerciseID] ?? data.exercises.count
             if lift == data.exercises.count {
