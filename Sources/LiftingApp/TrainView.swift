@@ -179,17 +179,14 @@ struct NextDayCard: View {
     /// Skips the day at once. The menu's Skip Workout asks first; here the swipe and the tap on Skip are the two
     /// steps, and the notice offers Undo, which takes the skipped workout back out of History and makes the day next again.
     private func skip() {
-        guard canSkip, let place = store.data.program(program.id)?.nextDayIndex else { return }
-        let known = Set(store.data.sessions.map(\.id))
+        guard canSkip else { return }
         let programID = program.id
+        var skipped: SkippedDay?
         // The card and the days under it move to the new order rather than switch.
-        guard withAnimation(.snappy(duration: 0.35), { store.perform { try $0.skipNextDay(in: programID) } }) else { return }
-        let added = Set(store.data.sessions.map(\.id)).subtracting(known)
+        withAnimation(.snappy(duration: 0.35)) { _ = store.perform { skipped = try $0.skipNextDay(in: programID) } }
+        guard let skipped else { return }
         store.announce("Skipped \(day.name)", symbol: "forward.fill", role: .rest) { [weak store] in
-            store?.perform { data in
-                data.sessions.removeAll { added.contains($0.id) }
-                if let index = data.programs.firstIndex(where: { $0.id == programID }), data.programs[index].dayIDs.indices.contains(place) { data.programs[index].nextDayIndex = place }
-            }
+            store?.perform { $0.undoSkip(skipped) }
         }
     }
     /// When this day was last trained: "Last done today", "3 days ago", or its date once it is two weeks back,

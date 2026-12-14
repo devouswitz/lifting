@@ -691,6 +691,25 @@ final class TrainingTests: XCTestCase {
         XCTAssertNil(data.healthCopiesToDelete)
     }
 
+    func testUndoingASkippedDayKeepsALaterChoiceOfNextWorkout() throws {
+        var data = TrainingData.starter()
+        try data.createProgram(name: "Test", templateIDs: data.dayTemplates.map(\.id))
+        let programID = data.programs.last!.id, days = data.programs.last!.dayIDs
+        XCTAssertGreaterThan(days.count, 2)
+        // Skip A, then make C next: undoing the skip removes its workout and leaves C next.
+        let skip = try data.skipNextDay(in: programID)
+        try data.selectNextDay(days[2], in: programID)
+        data.undoSkip(skip)
+        XCTAssertFalse(data.sessions.contains { $0.id == skip.sessionID })
+        XCTAssertEqual(data.program(programID)?.nextDayID, days[2])
+        // With Next as the skip left it, undo makes the skipped day next again, also after the days were reordered.
+        let again = try data.skipNextDay(in: programID)
+        try data.reorderDays(days.reversed(), in: programID)
+        data.undoSkip(again)
+        XCTAssertEqual(data.program(programID)?.nextDayID, days[2])
+        XCTAssertFalse(data.sessions.contains { $0.id == again.sessionID })
+    }
+
     func testJSONConversionEnforcesLimitsOnTheExpandedTable() throws {
         let sparse = (0...CSVCodec.columnLimit).map { ["field\($0)": $0] }
         let wide = try JSONSerialization.data(withJSONObject: sparse)

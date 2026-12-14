@@ -173,7 +173,7 @@ public extension TrainingData {
         dates.removeFirst(dates.count % 3)
         let skip = dates.count - 9
         for (index, date) in dates.enumerated() {
-            if index == skip { try? data.skipNextDay(in: ppl.id, now: date.addingTimeInterval(18 * 3600)); continue }
+            if index == skip { _ = try? data.skipNextDay(in: ppl.id, now: date.addingTimeInterval(18 * 3600)); continue }
             let routine = [push, pull, legs][index % 3]
             let note = index == 0 ? "First week of Push Pull Legs." : index == dates.count - 4 ? "Gym was packed, did leg press before RDLs." : ""
             log(routine, on: date, note: note)
