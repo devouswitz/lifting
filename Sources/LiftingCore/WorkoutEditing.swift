@@ -30,6 +30,14 @@ public extension TrainingData {
         sessions[index].exercises.append(item)
     }
 
+    /// Changes a finished workout, as History's editor does. A skipped day with a set logged on it was trained after
+    /// all, so it counts as a workout from then on. Its program stays where the skip moved it.
+    mutating func editSavedSession(_ sessionID: UUID, _ change: (inout Session) -> Void) {
+        guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+        change(&sessions[index])
+        if sessions[index].skipped == true, sessions[index].completedSets > 0 { sessions[index].skipped = nil }
+    }
+
     /// The plan an exercise added to a workout is done with: its plan already in the workout, the day's, the one it
     /// had the last time the day (or a workout of the same name) was done, or a new plan for the day.
     private func plan(adding exercise: Exercise, to session: Session) -> Variant {

@@ -255,9 +255,7 @@ struct SessionDetail: View {
     private var session: Session? { store.data.sessions.first { $0.id == sessionID } }
 
     private func update(_ change: (inout Session) -> Void) {
-        store.perform { data in
-            if let index = data.sessions.firstIndex(where: { $0.id == sessionID }) { change(&data.sessions[index]) }
-        }
+        store.perform { $0.editSavedSession(sessionID, change) }
     }
 
     var body: some View {

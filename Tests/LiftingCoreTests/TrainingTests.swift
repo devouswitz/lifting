@@ -11165,6 +11165,24 @@ extension TrainingTests {
         XCTAssertEqual(data.activeSession!.exercises[0].notes, "Seat 4\nElbow sore")
     }
 
+    func testLoggingASetOnASkippedDayInHistoryMakesItAWorkout() throws {
+        var data = TrainingData.starter()
+        try data.createProgram(name: "Test", templateIDs: data.dayTemplates.map(\.id))
+        let program = data.programs.last!
+        try data.skipNextDay(in: program.id)
+        let skipped = data.sessions.last!, next = data.program(program.id)?.nextDayID
+        // A value changed on a set still not done leaves the day skipped.
+        data.editSavedSession(skipped.id) { $0.exercises[0].sets[0].reps = 6 }
+        XCTAssertEqual(data.sessions.last?.skipped, true)
+        data.editSavedSession(skipped.id) { session in
+            session.exercises[0].sets[0].completedAt = session.endedAt
+            session.exercises[0].sets[0].skipped = nil
+        }
+        XCTAssertNil(data.sessions.last?.skipped)
+        XCTAssertEqual(data.program(program.id)?.nextDayID, next)
+        XCTAssertNoThrow(try data.validated())
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)
