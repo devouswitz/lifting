@@ -326,6 +326,7 @@ struct SettingsView: View {
                     Text(store.syncStatus).font(.caption).foregroundStyle(.secondary)
                     if let date = store.lastFolderSync { Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
                 }
+                if let paused = store.syncPaused { Text(paused).font(.caption).foregroundStyle(.secondary) }
                 if store.syncConfiguration.bookmark != nil {
                     Button("Disconnect Folder", role: .destructive) { withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.bookmark = nil; $0.name = ""; $0.automaticBackup = false; $0.deviceSync = false } } }
                 }

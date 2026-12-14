@@ -193,16 +193,20 @@ extension AppStore {
             let saved = FileManager.default.fileExists(atPath: url.path)
             let read = saved ? savedSyncConfiguration(at: url) : nil
             if let read { syncConfiguration = read }
-            let unreadable = saved && read == nil
             if let stateURL = syncStateURL, FileManager.default.fileExists(atPath: stateURL.path) { syncState = try DeviceSyncState.decode(Data(contentsOf: stateURL)) }
-            // A configuration that can't be read starts over without a folder, but keeps the replica's identity, so
-            // choosing the folder again continues this device's replica and its clock rather than starting another.
-            if unreadable, let syncState { syncConfiguration.deviceID = syncState.deviceID }
-            if saved { try checkInstall() }
+            if saved && read == nil { try pauseForUnreadableConfiguration() } else if saved { try checkInstall() }
             if let syncState { guard syncState.deviceID == syncConfiguration.deviceID else { throw TrainingError.invalid("Sync device identity mismatch.") } }
             syncMemory.savedState = syncState
-            if unreadable { syncStatus = "Sync paused: its settings could not be read. Choose the folder again." }
-        } catch { syncConfiguration.automaticBackup = false; syncConfiguration.deviceSync = false; syncStatus = "Sync paused: \(error.localizedDescription)" }
+        } catch { syncConfiguration.automaticBackup = false; syncConfiguration.deviceSync = false; syncPaused = "Sync paused: \(error.localizedDescription)" }
+    }
+    /// A configuration that can't be read starts over without a folder, and stays on disk until the folder is chosen
+    /// again, so each launch says so. On this install the replica keeps its identity, so choosing the folder again
+    /// continues it and its clock rather than starting another. A device restored or moved from a backup has no
+    /// install marker, so its replica takes a new identity, as `checkInstall` gives one.
+    private func pauseForUnreadableConfiguration() throws {
+        let installed = syncInstallURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        if !installed { syncConfiguration.deviceID = try renewReplicaIdentity() } else if let syncState { syncConfiguration.deviceID = syncState.deviceID }
+        syncPaused = "Backup and sync paused: their settings could not be read. Choose the folder and turn them on again."
     }
     /// The saved configuration, or nil when it can't be read; that file is then kept beside it as
     /// `folder-sync.json.unreadable-<time>`.
@@ -223,13 +227,17 @@ extension AppStore {
         let marker = syncInstallURL.flatMap { try? Data(contentsOf: $0) }.flatMap { UUID(uuidString: String(decoding: $0, as: UTF8.self)) }
         guard marker != installMarker else { return }
         // The replica first, then the marker and the configuration: a launch stopped in between takes another identity.
+        var next = syncConfiguration; next.deviceID = try renewReplicaIdentity(); next.installMarker = nil
+        try saveSyncConfiguration(next)
+    }
+    /// A new identity for this device, written to its replica before anything else names it.
+    private func renewReplicaIdentity() throws -> UUID {
         let id = UUID()
         if var state = syncState, let stateURL = syncStateURL {
             state.deviceID = id
             try state.encoded().write(to: stateURL, options: .atomic); syncState = state
         }
-        var next = syncConfiguration; next.deviceID = id; next.installMarker = nil
-        try saveSyncConfiguration(next)
+        return id
     }
     /// Writes the configuration. One without a marker gets a new one, written first, to a file device backups leave out.
     func saveSyncConfiguration(_ configuration: FolderSyncConfiguration) throws {
@@ -245,6 +253,7 @@ extension AppStore {
         }
         try JSONEncoder().encode(next).write(to: url, options: .atomic)
         syncConfiguration = next
+        syncPaused = nil
     }
     func configureSync(_ change: (inout FolderSyncConfiguration) -> Void) {
         var next = syncConfiguration; change(&next)

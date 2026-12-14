@@ -261,28 +261,59 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNil(store.error)
     }
 
-    @MainActor func testAnUnreadableSyncConfigurationKeepsTheReplicasIdentity() throws {
+    @MainActor func testAnUnreadableSyncConfigurationPausesSyncUntilTheFolderIsChosenAgain() throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: folder) }
-        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
-        defer { store.pendingSync?.cancel() }
-        let config = try XCTUnwrap(store.syncConfigURL), stateURL = try XCTUnwrap(store.syncStateURL)
+        let config = folder.appendingPathComponent(FolderSyncConfiguration.fileName)
         let replica = DeviceSyncState(deviceID: UUID())
-        try replica.encoded().write(to: stateURL)
+        try replica.encoded().write(to: folder.appendingPathComponent("sync-revisions.json"))
+        try Data(UUID().uuidString.utf8).write(to: folder.appendingPathComponent("sync-install"))
         let damaged = Data("{\"deviceSync\":".utf8)
         try damaged.write(to: config)
-        store.loadSyncConfiguration()
-        XCTAssertEqual(store.syncConfiguration.deviceID, replica.deviceID)
-        XCTAssertEqual(store.syncState?.deviceID, replica.deviceID)
-        XCTAssertNil(store.syncConfiguration.bookmark)
-        XCTAssertEqual(store.syncStatus, "Sync paused: its settings could not be read. Choose the folder again.")
-        let saved = try JSONDecoder().decode(FolderSyncConfiguration.self, from: Data(contentsOf: config))
-        XCTAssertEqual(saved.deviceID, replica.deviceID)
+        let paused = "Backup and sync paused: their settings could not be read. Choose the folder and turn them on again."
+        // Each launch says so, keeps this install's identity, and leaves the file as it is until the folder is chosen.
+        for _ in 0..<2 {
+            let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+            defer { store.pendingSync?.cancel() }
+            store.loadSyncConfiguration()
+            XCTAssertEqual(store.syncConfiguration.deviceID, replica.deviceID)
+            XCTAssertEqual(store.syncState?.deviceID, replica.deviceID)
+            XCTAssertNil(store.syncConfiguration.bookmark)
+            XCTAssertEqual(store.syncPaused, paused)
+            XCTAssertEqual(try Data(contentsOf: config), damaged)
+        }
         let kept = try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.hasPrefix(FolderSyncConfiguration.fileName + ".unreadable-") }
         XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [damaged])
+        // Saving the settings again ends the pause and continues the replica.
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        store.loadSyncConfiguration()
+        store.configureSync { $0.name = "Lifting" }
+        XCTAssertNil(store.syncPaused)
+        XCTAssertEqual(try JSONDecoder().decode(FolderSyncConfiguration.self, from: Data(contentsOf: config)).deviceID, replica.deviceID)
+    }
+
+    @MainActor func testAnUnreadableSyncConfigurationOnARestoredDeviceTakesANewIdentity() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        // A device backup leaves out the install marker, so a restored phone has none.
+        let stateURL = folder.appendingPathComponent("sync-revisions.json"), config = folder.appendingPathComponent(FolderSyncConfiguration.fileName)
+        let replica = DeviceSyncState(deviceID: UUID())
+        try replica.encoded().write(to: stateURL)
+        try Data("{\"deviceSync\":".utf8).write(to: config)
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        store.loadSyncConfiguration()
+        XCTAssertNotEqual(store.syncConfiguration.deviceID, replica.deviceID)
+        XCTAssertEqual(store.syncState?.deviceID, store.syncConfiguration.deviceID)
+        XCTAssertEqual(try DeviceSyncState.decode(Data(contentsOf: stateURL)).deviceID, store.syncConfiguration.deviceID)
+        XCTAssertNotNil(store.syncPaused)
+        XCTAssertFalse(files.fileExists(atPath: folder.appendingPathComponent("sync-install").path))
     }
 
     @MainActor func testARestoredReplicaIsRefusedWhenTheLibraryChangedAfterItWasPicked() async throws {

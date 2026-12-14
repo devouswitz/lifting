@@ -75,6 +75,8 @@ final class AppStore: ObservableObject {
     @Published var restoreRevision = 0
     @Published var syncConfiguration = FolderSyncConfiguration()
     @Published var syncStatus = "Off"
+    /// Why backup and sync stopped at launch, shown in Settings with both switches off until a configuration is saved.
+    @Published var syncPaused: String?
     @Published var syncing = false
     @Published var lastFolderSync: Date?
     /// Last Apple Health problem, shown in Settings.
