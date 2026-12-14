@@ -6435,6 +6435,18 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(track.workingWeight, 100)
     }
 
+    func testMacRomanLettersAndApostrophesInsideWordsReadAsMacRoman() throws {
+        func read(_ bytes: [UInt8]) -> String? { CSVCodec.text(Data(bytes)) }
+        let ascii = { (text: String) in Array(text.utf8) }
+        // Mac Roman ñ, ó and ’ are Windows Latin 1's en dash, em dash and Õ.
+        XCTAssertEqual(read(ascii("Se") + [0x96] + ascii("or")), "Se\u{F1}or")
+        XCTAssertEqual(read(ascii("Extensi") + [0x97] + ascii("n")), "Extensi\u{F3}n")
+        XCTAssertEqual(read(ascii("Farmer") + [0xD5] + ascii("s walk")), "Farmer\u{2019}s walk")
+        // Windows Latin 1's apostrophe, and its dashes between numbers or words, stay as they were read.
+        XCTAssertEqual(read(ascii("Farmer") + [0x92] + ascii("s walk")), "Farmer\u{2019}s walk")
+        XCTAssertEqual(read(ascii("8") + [0x96] + ascii("12 reps, slow ") + [0x97] + ascii(" pause")), "8\u{2013}12 reps, slow \u{2014} pause")
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")
