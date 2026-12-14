@@ -183,7 +183,7 @@ final class AppStore: ObservableObject {
     /// for side effects (dismissal, Health changes or success feedback).
     func saveAndPublish<Value: Sendable>(_ action: SaveAction,
                                          _ change: @escaping @Sendable (inout TrainingData) throws -> Value?) async -> Value? {
-        guard pendingSave == nil else { return nil }
+        guard pendingSave == nil else { error = "Still saving. Try again in a moment."; return nil }
         pendingSave = action
         do {
             // Re-enable the form before publishing a failure. A system alert
