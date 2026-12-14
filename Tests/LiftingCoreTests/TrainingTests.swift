@@ -6383,6 +6383,22 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(bundle.content.liftSessions(exerciseID: item.exerciseID).first?.volume, 400)
     }
 
+    func testWorkoutIDsFromTwoAppsThatBothCountFromOneAreDifferentWorkouts() throws {
+        let header = ["date", "workout_id", "workout", "exercise", "weight", "reps"]
+        let push = try externalImport([header, ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5"]])
+        let legs = try externalImport([header, ["2026-02-02T10:00:00Z", "1", "Legs", "Squat", "90", "5"]])
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(push), 1)
+        XCTAssertEqual(data.newSessions(in: legs).count, 1)
+        // The same export again is still found.
+        XCTAssertEqual(data.newSessions(in: push).count, 0)
+        // As is a workout an earlier build keyed by its workout id alone.
+        data.sessions[0].id = ExternalHistoryCSV.stableID("csv|session|1")
+        XCTAssertEqual(data.newSessions(in: push).count, 0)
+        // Rows of one workout id with another date still conflict.
+        XCTAssertEqual(failure { try externalImport([header, ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5"], ["2026-01-02T10:00:00Z", "1", "Push", "Press", "50", "5"]]) }, "Conflicting workout times on row 3.")
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")

@@ -115,7 +115,7 @@ public enum ExternalHistoryCSV {
         // Worked out once rather than on every row: a long history has tens of thousands of rows.
         let catalog = ExerciseCatalog.exercises.map { (identity: ExerciseMatching.identity($0), exercise: $0) }
         let durationPattern = try NSRegularExpression(pattern: "([0-9]+(?:[.,][0-9]+)?)\\s*([hms])", options: .caseInsensitive)
-        var sessionIndex: [UUID: Int] = [:], parsedDates: [String: Date] = [:]
+        var sessionIndex: [UUID: Int] = [:], parsedDates: [String: Date] = [:], workoutIDDates: [String: String] = [:]
         var warnings: Set<String> = ["Workout history only. Exported files may not contain saved routines or progression rules."]
         let formatter = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -216,8 +216,16 @@ public enum ExternalHistoryCSV {
             let fileProgram = text(.program), program = fileProgram.isEmpty ? options.programName : fileProgram
             let namespace = options.source.lowercased()
             // Without a workout id, the date as written identifies the workout: the parsed time depends on the
-            // device's time zone, so the same file would read as new workouts after travelling.
-            let sessionKey = text(.sessionID).isEmpty ? "\(text(.date))|\(workout)|\(fileProgram)" : text(.sessionID)
+            // device's time zone, so the same file would read as new workouts after travelling. Another app's workout
+            // id is its own numbering, so the date the workout's first row gives goes with it: two apps that both
+            // number workouts from 1 do not share workouts.
+            let workoutID = text(.sessionID), sessionKey: String
+            if workoutID.isEmpty { sessionKey = "\(text(.date))|\(workout)|\(fileProgram)" }
+            else {
+                let firstDate = workoutIDDates[workoutID] ?? text(.date)
+                workoutIDDates[workoutID] = firstDate
+                sessionKey = "\(workoutID)|\(firstDate)"
+            }
             let sessionID = stableID("\(namespace)|session|\(sessionKey)")
             let mode = try exerciseMode(name)
             // Strong writes 0 in every column a set does not use. No set lasts 0 seconds or covers 0 meters, and a
@@ -257,8 +265,10 @@ public enum ExternalHistoryCSV {
                 session.notes = text(.workoutNotes); session.programName = program.isEmpty ? nil : program
                 session.programID = program.isEmpty ? nil : stableID("\(namespace)|program|\(program)")
                 sessionIndex[sessionID] = data.sessions.count; data.sessions.append(session)
-                // Ids earlier builds gave the workout: keyed by its parsed time, and by a typed program name.
-                if text(.sessionID).isEmpty {
+                // Ids earlier builds gave the workout: keyed by its workout id alone, or by its parsed time and by a
+                // typed program name.
+                if !workoutID.isEmpty { previousIDs[sessionID] = [stableID("\(namespace)|session|\(workoutID)")] }
+                else {
                     var earlier = [stableID("\(namespace)|session|\(started.timeIntervalSince1970)|\(workout)|\(program)")]
                     if program != fileProgram {
                         earlier += [stableID("\(namespace)|session|\(text(.date))|\(workout)|\(program)"), stableID("\(namespace)|session|\(started.timeIntervalSince1970)|\(workout)|\(fileProgram)")]
