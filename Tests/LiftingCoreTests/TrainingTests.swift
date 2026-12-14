@@ -6615,6 +6615,19 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try set(options).meters, 1)
     }
 
+    func testANestedJSONSetsOwnTypeComesBeforeItsExercisesUnderAnyName() throws {
+        let json = Data("""
+        {"workouts":[{"title":"Rings","start_time":"2026-12-01T09:00:00Z","exercises":[
+          {"title":"Ring dip","exercise_type":"strength","sets":[{"mode":"bodyweight","weight_kg":10,"reps":5}]},
+          {"title":"Ring row","mode":"bodyweight","sets":[{"weight_kg":20,"reps":8}]}]}]}
+        """.utf8)
+        let bytes = try ExternalHistoryJSON.csv(json)
+        let bundle = try ExternalHistoryCSV.decode(bytes, options: ExternalHistoryCSV.detect(try CSVCodec.header(bytes)))
+        XCTAssertEqual(bundle.content.exercises.first { $0.name == "Ring dip" }?.mode, .bodyweight)
+        // An exercise's type under another of its names is read too, in the same column as every other set's.
+        XCTAssertEqual(bundle.content.exercises.first { $0.name == "Ring row" }?.mode, .bodyweight)
+    }
+
     func testNestedJSONSetsTakeTheirExercisesTypeEquipmentAndMuscle() throws {
         let json = Data("""
         {"workouts":[{"title":"Rings","start_time":"2026-12-01T09:00:00Z","exercises":[
