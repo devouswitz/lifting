@@ -301,7 +301,8 @@ struct PercentControl: View {
     var range: ClosedRange<Double>
     var body: some View {
         HStack {
-            NumberRow(title, value: $value)
+            // A typed percentage stops at the same bounds as the stepper.
+            NumberRow(title, value: Binding(get: { value }, set: { value = min(max($0, range.lowerBound), range.upperBound) }))
             Stepper(title, value: $value, in: range, step: 5).labelsHidden().fixedSize()
         }
     }
