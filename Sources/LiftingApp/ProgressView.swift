@@ -1418,7 +1418,6 @@ struct ProgressTrack: Identifiable {
     let id: UUID
     let exerciseID: UUID
     let label: String
-    let shortLabel: String
     let colorIndex: Int
     let points: [ProgressPoint]
     /// Deloads and light days: plotted, but off the line and out of the statistics.
@@ -1695,7 +1694,7 @@ private struct ProgressStatistics: View {
                 .font(.caption).foregroundStyle(.secondary)
                 ForEach(tracks) { track in
                     GridRow(alignment: .firstTextBaseline) {
-                        Text(track.shortLabel).font(.caption.weight(.medium))
+                        Text(track.label).font(.caption.weight(.medium))
                         Text(format(track.regularPoints.last?.value ?? 0))
                         Text(format(best(track))).foregroundStyle(palette.best)
                         Text(format(change(track), signed: true))
@@ -1744,7 +1743,8 @@ private struct ProgressStatistics: View {
     }
     let data: TrainingData
     let exercises: [Exercise]
-    private let descriptors: [Descriptor]
+    /// Each exercise's logged plans, in track order: by plan name, then id.
+    private let descriptors: [UUID: [Descriptor]]
     /// Each plan's name in a picker, numbered when an exercise has two plans of one name (`trackLabel`).
     private let trackLabels: [UUID: String]
     /// Each exercise's own sessions, so its charts and records never scan the rest of history.
@@ -1821,18 +1821,19 @@ private struct ProgressStatistics: View {
         scopedPlans = planSessions.mapValues { list in var copy = data; copy.sessions = list; return copy }
         let loggedIDs = Set(observed.values.map(\.exerciseID))
         exercises = data.exercises.filter { loggedIDs.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        descriptors = observed.values.compactMap { item in
+        let logged = observed.values.compactMap { item -> Descriptor? in
             guard let exercise = data.exercise(item.exerciseID) else { return nil }
             return Descriptor(id: item.variantID, exercise: exercise, label: data.variant(item.variantID)?.label ?? item.label)
-        }.sorted {
-            if $0.exercise.name != $1.exercise.name { return $0.exercise.name.localizedStandardCompare($1.exercise.name) == .orderedAscending }
-            if $0.label != $1.label { return $0.label.localizedStandardCompare($1.label) == .orderedAscending }
-            return $0.id.uuidString < $1.id.uuidString
+        }
+        descriptors = Dictionary(grouping: logged, by: \.exercise.id).mapValues { plans in
+            plans.sorted { $0.label != $1.label ? $0.label.localizedStandardCompare($1.label) == .orderedAscending : $0.id.uuidString < $1.id.uuidString }
         }
         var labels: [UUID: String] = [:]
-        for namesakes in Dictionary(grouping: descriptors, by: { [$0.exercise.id.uuidString, $0.label] }).values {
-            for (index, descriptor) in namesakes.enumerated() {
-                labels[descriptor.id] = namesakes.count > 1 ? "\(descriptor.label) (\(index + 1))" : descriptor.label
+        for plans in descriptors.values {
+            for namesakes in Dictionary(grouping: plans, by: \.label).values {
+                for (index, descriptor) in namesakes.enumerated() {
+                    labels[descriptor.id] = namesakes.count > 1 ? "\(descriptor.label) (\(index + 1))" : descriptor.label
+                }
             }
         }
         trackLabels = labels
@@ -1885,7 +1886,7 @@ private struct ProgressStatistics: View {
 
     /// The plans an exercise was logged with, in track order: what its plan picker offers, whatever is charted.
     func plans(exerciseID: UUID) -> [ProgressPlan] {
-        descriptors.filter { $0.exercise.id == exerciseID }.map { ProgressPlan(id: $0.id, label: trackLabel($0.id, fallback: $0.label)) }
+        descriptors[exerciseID, default: []].map { ProgressPlan(id: $0.id, label: trackLabel($0.id, fallback: $0.label)) }
     }
 
     /// The plan an exercise's screen charts: the one picked while it is among the exercise's plans, otherwise nil for all.
@@ -1893,23 +1894,19 @@ private struct ProgressStatistics: View {
         plans(exerciseID: exerciseID).contains { $0.id == picked } ? picked : nil
     }
 
-    func tracks(exerciseID: UUID? = nil, variantID: UUID? = nil, metric: Metric, range: ProgressRange = .all) -> [ProgressTrack] {
+    /// An exercise's tracks with values in a measure: one per plan, or the given plan's alone.
+    func tracks(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, range: ProgressRange = .all) -> [ProgressTrack] {
         let key = TrackKey(exerciseID: exerciseID, variantID: variantID, metric: metric, range: range)
         if let cached = trackCache[key] { return cached }
-        // Within one exercise, colors start from the first slot in track order.
-        let scoped = exerciseID.map { id in descriptors.filter { $0.exercise.id == id } } ?? descriptors
-        let tracks = scoped.enumerated().compactMap { index, descriptor -> ProgressTrack? in
+        // Colors start from the first slot in track order, so a plan keeps its color when it is charted alone.
+        let tracks = descriptors[exerciseID, default: []].enumerated().compactMap { index, descriptor -> ProgressTrack? in
             guard variantID == nil || descriptor.id == variantID,
                   Self.metrics(for: descriptor.exercise.mode).contains(metric) else { return nil }
             // One lift's tracks read in its own unit.
-            let points = points(exerciseID: descriptor.exercise.id, variantID: descriptor.id, metric: metric, since: range.since,
-                                unit: data.unit(for: descriptor.exercise.id))
+            let points = points(exerciseID: exerciseID, variantID: descriptor.id, metric: metric, since: range.since, unit: data.unit(for: exerciseID))
             guard !points.isEmpty else { return nil }
-            let shortLabel = trackLabel(descriptor.id, fallback: descriptor.label)
-            let siblings = descriptors.filter { $0.exercise.id == descriptor.exercise.id }
-            let label = exerciseID != nil ? shortLabel : siblings.count > 1 ? "\(descriptor.exercise.name) · \(shortLabel)" : descriptor.exercise.name
-            return ProgressTrack(id: descriptor.id, exerciseID: descriptor.exercise.id, label: label, shortLabel: shortLabel, colorIndex: index, points: points,
-                                 light: lightSessions(exerciseID: descriptor.exercise.id, variantID: descriptor.id, metric: metric))
+            return ProgressTrack(id: descriptor.id, exerciseID: exerciseID, label: trackLabel(descriptor.id, fallback: descriptor.label), colorIndex: index,
+                                 points: points, light: lightSessions(exerciseID: exerciseID, variantID: descriptor.id, metric: metric))
         }
         trackCache[key] = tracks
         return tracks
@@ -1924,7 +1921,7 @@ private struct ProgressStatistics: View {
         let tracks = shown.compactMap { lift -> ProgressTrack? in
             let points = points(exerciseID: lift.exercise.id, metric: metric, since: range.since, unit: data.settings.unit)
             guard !points.isEmpty else { return nil }
-            return ProgressTrack(id: lift.exercise.id, exerciseID: lift.exercise.id, label: lift.exercise.name, shortLabel: lift.exercise.name,
+            return ProgressTrack(id: lift.exercise.id, exerciseID: lift.exercise.id, label: lift.exercise.name,
                                  colorIndex: lift.slot, points: points, light: lightSessions(exerciseID: lift.exercise.id, metric: metric))
         }
         trackCache[key] = tracks

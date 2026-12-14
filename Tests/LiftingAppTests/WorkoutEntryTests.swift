@@ -649,6 +649,9 @@ final class WorkoutEntryTests: XCTestCase {
         let history = ProgressHistory.current(data)
         let plans = history.plans(exerciseID: lift.id)
         XCTAssertEqual(plans.map(\.label), ["Day (1)", "Day (2)", "Other"])
+        // Tracks carry the picker's names, and a plan charted alone keeps its color.
+        XCTAssertEqual(history.tracks(exerciseID: lift.id, metric: .weight).map(\.label), plans.map(\.label))
+        XCTAssertEqual(history.tracks(exerciseID: lift.id, variantID: plans[1].id, metric: .weight).map(\.colorIndex), [1])
         for plan in plans {
             XCTAssertEqual(history.trackLabel(plan.id, fallback: ""), plan.label)
             XCTAssertEqual(history.series(lift.id, variantID: plan.id, metric: .weight).points.map(\.value),
