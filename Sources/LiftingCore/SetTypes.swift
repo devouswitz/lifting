@@ -276,12 +276,13 @@ public extension TrainingData {
 
     /// Finds or creates a custom type for a CSV row's set type name.
     mutating func csvSetType(name: String, badge: String, color: String, countsAs kind: SetKind) -> UUID? {
-        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A type's name is kept to 40 characters, so a longer one is matched as it is kept.
+        let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         // A built-in name is that kind, never a custom type, as when a type is saved.
         guard !clean.isEmpty, !SetKind.allCases.contains(where: { $0.title.caseInsensitiveCompare(clean) == .orderedSame }) else { return nil }
         if let match = setType(named: clean) { return match.id }
         let mark = badge.trimmingCharacters(in: .whitespacesAndNewlines)
-        let type = CustomSetType(name: String(clean.prefix(40)), badge: mark.isEmpty ? CustomSetType.suggestedBadge(for: clean) : String(mark.prefix(3)).uppercased(),
+        let type = CustomSetType(name: clean, badge: mark.isEmpty ? CustomSetType.suggestedBadge(for: clean) : String(mark.prefix(3)).uppercased(),
                                  color: ColorTheme.parse(color) == nil ? nil : color, countsAs: CustomSetType.baseKinds.contains(kind) ? kind : .working)
         customSetTypes.append(type)
         return type.id

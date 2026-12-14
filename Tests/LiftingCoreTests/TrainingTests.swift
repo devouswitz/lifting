@@ -6495,6 +6495,18 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(day.exercises[0].muscle, "Other")
     }
 
+    func testASetTypeNameOverFortyCharactersMakesOneTypeOnEveryImport() throws {
+        let long = String(repeating: "Paused tempo ", count: 5)
+        let csv = CSVCodec.render([["date", "workout", "exercise", "weight_kg", "reps", "set_type_name"],
+                                   ["2026-12-01T09:00:00Z", "Push", "Bench", "60", "5", long], ["2026-12-01T09:00:00Z", "Push", "Bench", "60", "5", long]])
+        let bundle = try HistoryCSV.decode(csv)
+        XCTAssertEqual(bundle.content.customSetTypes.map(\.name), [String(long.prefix(40))])
+        var data = TrainingData()
+        try data.importHistory(bundle)
+        XCTAssertNotNil(data.csvSetType(name: long, badge: "", color: "", countsAs: .working))
+        XCTAssertEqual(data.customSetTypes.count, 1)
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")
