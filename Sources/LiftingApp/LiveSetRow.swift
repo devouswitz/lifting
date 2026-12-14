@@ -435,6 +435,8 @@ struct SetTableColumns {
     let distance: Bool
     /// With `rpeWhenUsed`, RPE shows only on an exercise with a planned or logged RPE, or with no other column.
     let rpe: Bool
+    /// The set table's width, once measured.
+    var width: CGFloat?
     var hasMeasurements: Bool { weight || reps || time || distance }
     var fieldAfterReps: SetField {
         if reps { return .reps }
@@ -444,7 +446,16 @@ struct SetTableColumns {
         return .rpe
     }
     private var measurementCount: Int { [weight, reps, time, distance].filter { $0 }.count }
-    func wraps(at size: DynamicTypeSize) -> Bool { size >= .xxLarge || measurementCount > 2 }
+    /// The narrowest a row's cells fit side by side: the badge, Previous, each value and the check, 6 points apart.
+    /// A row's 2-point insets are left out: at 375 points they give way, and the cells still sit inside the card.
+    private var sideBySideWidth: CGFloat {
+        let values: [CGFloat?] = [weight ? Self.minimumWeightWidth : nil, reps ? 44 : nil, time ? 44 : nil, distance ? 44 : nil, rpe ? 44 : nil]
+        let cells = [badgeWidth, 44] + values.compactMap { $0 } + [44]
+        return cells.reduce(0, +) + 6 * CGFloat(cells.count - 1)
+    }
+    /// Each set's values go under its badge at large text sizes, with more than two measurements, or in a table too
+    /// narrow for them side by side, such as a narrow iPad window.
+    func wraps(at size: DynamicTypeSize) -> Bool { size >= .xxLarge || measurementCount > 2 || (width ?? .infinity) < sideBySideWidth }
     func gridWidth(at size: DynamicTypeSize) -> Int {
         let fields = measurementCount + (rpe ? 1 : 0)
         if size >= .accessibility3 || fields == 1 { return 1 }
@@ -459,8 +470,10 @@ struct SetTableColumns {
         distance = item.mode == .cardio || sets.contains { $0.meters != nil }
         rpe = !rpeWhenUsed || sets.contains { $0.rpe != nil || $0.plan.rpe != nil } || !(weight || reps || time || distance)
     }
-    /// The workout's columns for an exercise. At accessibility text sizes each value is labeled, so RPE always shows.
-    init(item: SessionExercise, settings: LiftingCore.Settings, typeSize: DynamicTypeSize, roomy: Bool) {
+    /// The workout's columns for an exercise, in a table `width` wide. At accessibility text sizes each value is
+    /// labeled, so RPE always shows.
+    init(item: SessionExercise, settings: LiftingCore.Settings, typeSize: DynamicTypeSize, roomy: Bool, width: CGFloat?) {
         self.init(item: item, rpeWhenUsed: settings.rpeOnlyWhenUsed == true && !typeSize.isAccessibilitySize, roomy: roomy)
+        self.width = width
     }
 }

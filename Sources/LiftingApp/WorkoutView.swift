@@ -503,6 +503,8 @@ struct WorkoutExerciseCard: View {
     @State private var liftedSet: LiftedRow?
     @State private var warmupRows = RowFrames()
     @State private var workRows = RowFrames()
+    /// The set table's width, which decides whether a set's cells fit side by side.
+    @State private var tableWidth: CGFloat?
     var item: SessionExercise? { store.workoutSession?.exercises.first { $0.id == exerciseID } }
     var body: some View {
         if let item {
@@ -675,7 +677,7 @@ struct WorkoutExerciseCard: View {
     }
     /// One column header for the exercise, then warm-ups and working sets under small group labels.
     func setTable(_ item: SessionExercise) -> some View {
-        let columns = SetTableColumns(item: item, settings: store.data.settings, typeSize: typeSize, roomy: sizeClass == .regular)
+        let columns = SetTableColumns(item: item, settings: store.data.settings, typeSize: typeSize, roomy: sizeClass == .regular, width: tableWidth)
         let warmups = Array(item.sets.enumerated()).filter { $0.element.plan.kind == .warmup }
         let work = Array(item.sets.enumerated()).filter { $0.element.plan.kind != .warmup }
         let unit = store.data.unit(for: item.exerciseID).rawValue
@@ -727,6 +729,10 @@ struct WorkoutExerciseCard: View {
                 ForEach(work, id: \.element.id) { index, set in row(set, index: index, columns: columns, among: work) }
             }
         }.reorderingStack("sets.\(exerciseID)")
+        // Measured at the width the card gives the table, not at its rows' width: a row too wide for the card would
+        // otherwise widen the table and keep its cells side by side.
+        .frame(minWidth: 0, maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tableWidth = $0 }
     }
     private func setHeading(_ name: String, minWidth: CGFloat = 44, maxWidth: CGFloat = .infinity) -> some View {
         Text(name).frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: 44)
