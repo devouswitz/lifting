@@ -287,6 +287,7 @@ public extension TrainingData {
             return copy.start >= session.startedAt.addingTimeInterval(-HealthMatching.tolerance) && copy.end <= end.addingTimeInterval(HealthMatching.tolerance)
         }
         var handled = Set<UUID>()
+        let returned = Set(own.map(\.id))
         for index in sessions.indices where healthEligible(sessions[index], now: now) {
             let session = sessions[index]
             guard let end = session.endedAt else { continue }
@@ -313,6 +314,10 @@ public extension TrainingData {
             // Lifting's own workouts for this session.
             let copies = own.filter { $0.sessionID == session.id }
             handled.formUnion(copies.map(\.id))
+            // A copy that still fits its session lies in the range read. One saved here that the read did not return
+            // was deleted in Health or left outside the session's time, as when the session was moved later, so it is
+            // queued until Health has deleted it rather than forgotten.
+            queueHealthCopiesForDeletion((link.savedWorkoutIDs ?? []).filter { !returned.contains($0) })
             let canSave = health.write && session.completedSets > 0 && !lost
                 && (health.writeSince.map { end >= $0 } ?? false) && end <= now.addingTimeInterval(-saveDelay)
             var kept: [UUID] = []
@@ -345,7 +350,7 @@ public extension TrainingData {
                     let extra = gaps.contains { matches(copy, $0) }
                     guard !extra || saved.contains(copy.id) else { continue }
                     plan.deletions.append(copy.id)
-                    if extra, healthCopiesToDelete?.contains(copy.id) != true { healthCopiesToDelete = (healthCopiesToDelete ?? []) + [copy.id] }
+                    if extra { queueHealthCopiesForDeletion([copy.id]) }
                 }
             } else {
                 for copy in copies { if repeats(copy) || !fits(copy, session) { plan.deletions.append(copy.id) } else { kept.append(copy.id) } }
@@ -370,6 +375,13 @@ public extension TrainingData {
         // Queued copies stay queued until Apple Health has deleted them, so a failed deletion is tried again.
         for id in healthCopiesToDelete ?? [] where !plan.deletions.contains(id) { plan.deletions.append(id) }
         return plan
+    }
+
+    /// Queues copies Lifting saved for deletion. Each stays queued until Apple Health has deleted it.
+    private mutating func queueHealthCopiesForDeletion(_ ids: [UUID]) {
+        let queued = healthCopiesToDelete ?? []
+        let added = ids.filter { !queued.contains($0) }
+        if !added.isEmpty { healthCopiesToDelete = queued + added }
     }
 
     /// Forgets queued copies once Apple Health has deleted them.

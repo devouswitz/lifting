@@ -668,6 +668,29 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(failure { try HistoryCSV.decode(negative(csv)) }, "Invalid workout pauses.")
     }
 
+    func testMovingAWorkoutLaterDeletesTheHealthCopyOfItsOldTime() throws {
+        var (data, id, start) = try healthLibrary()
+        let end = start.addingTimeInterval(70 * 60), later: TimeInterval = 4 * 3600
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        let copy = HealthWorkout(start: start, end: end, sourceName: "Setform", isOwn: true, sessionID: id, activityName: "Strength training")
+        data.recordSavedHealthWorkout(copy.id, for: id)
+        XCTAssertEqual(data.reconcileHealth([copy], now: end.addingTimeInterval(20 * 60)), HealthPlan())
+        // The only workout is moved four hours later, so Health is read from its new start and the copy is not returned.
+        let index = try XCTUnwrap(data.sessions.firstIndex { $0.id == id })
+        data.sessions[index].startedAt += later
+        data.sessions[index].endedAt! += later
+        let now = end.addingTimeInterval(later + 20 * 60)
+        XCTAssertLessThan(copy.end, try XCTUnwrap(data.healthRange(now: now)).start)
+        let plan = data.reconcileHealth([], now: now)
+        XCTAssertEqual(plan.deletions, [copy.id])
+        XCTAssertEqual(plan.saves.map(\.start), [start + later])
+        // It stays queued until Health has deleted it.
+        XCTAssertEqual(data.healthCopiesToDelete, [copy.id])
+        XCTAssertEqual(data.reconcileHealth([], now: now).deletions, [copy.id])
+        data.forgetDeletedHealthCopies([copy.id])
+        XCTAssertNil(data.healthCopiesToDelete)
+    }
+
     func testJSONConversionEnforcesLimitsOnTheExpandedTable() throws {
         let sparse = (0...CSVCodec.columnLimit).map { ["field\($0)": $0] }
         let wide = try JSONSerialization.data(withJSONObject: sparse)
@@ -3650,7 +3673,7 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.sessions.last!.health?.activeKcal ?? 0, 200, accuracy: 0.001)
         // With saving off, a copy that repeats another recording is still removed.
         data.settings.health?.write = false
-        XCTAssertEqual(data.reconcileHealth([full, run], now: end.addingTimeInterval(40 * 60)), HealthPlan(deletions: [full.id]))
+        XCTAssertEqual(data.reconcileHealth([full, trimmed, run], now: end.addingTimeInterval(40 * 60)), HealthPlan(deletions: [full.id]))
     }
 
     func testPausedTimeSurvivesCSVDateEditingAndIsExcludedFromHealth() throws {
