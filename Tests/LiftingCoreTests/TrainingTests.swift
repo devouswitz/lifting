@@ -6507,6 +6507,24 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.customSetTypes.count, 1)
     }
 
+    func testLoggedSetCSVWritesTimesOnTheDayTheyHappenedHere() throws {
+        let zone = NSTimeZone.default
+        NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        defer { NSTimeZone.default = zone }
+        var data = TrainingData.starter()
+        // 9 PM on 13 December in New York is 2 AM on the 14th in UTC.
+        let start = Date(timeIntervalSince1970: 1_797_213_600)
+        try data.start(routineID: data.dayTemplates[0].id, now: start)
+        let item = try XCTUnwrap(data.activeSession?.exercises.first)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.finish(now: start.addingTimeInterval(3600))
+        let csv = HistoryCSV.export(data)
+        XCTAssertEqual(try CSVCodec.parse(csv)[1][0], "2026-12-13T21:00:00.000-05:00")
+        let session = try XCTUnwrap(HistoryCSV.decode(csv).content.sessions.first)
+        XCTAssertEqual(session.startedAt, start)
+        XCTAssertEqual(session.endedAt, start.addingTimeInterval(3600))
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")

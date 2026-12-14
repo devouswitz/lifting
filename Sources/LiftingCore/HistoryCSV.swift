@@ -45,7 +45,8 @@ public struct HistoryBundle: Sendable {
 public enum HistoryCSV {
     public static let headers = ["date", "workout", "exercise", "variant", "variant_id", "kind", "weight_kg", "reps", "seconds", "meters", "rpe", "notes", "session_id", "ended_at", "workout_notes", "exercise_id", "mode", "muscle", "equipment", "session_exercise_id", "set_id", "recurring_notes", "rest_seconds", "exercise_rest_seconds", "completed_at", "program_id", "program_name", "target_reps", "target_rep_ceiling", "group", "group_rest_seconds", "transition_seconds", "secondary_muscles", "source_fields", "set_type_name", "set_type_badge", "active_kcal", "average_heart_rate", "health_source", "pause_intervals", "target_amrap", "weight_unit", "out_of_group", "target_rpe"]
     public static func export(_ data: TrainingData) -> Data {
-        let format = ISO8601DateFormatter(); format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        // Times are written with this device's offset, so a spreadsheet shows the day a workout was done on.
+        let format = ISO8601DateFormatter(); format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; format.timeZone = .current
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970
         var rows = [headers]
         for session in data.sessions.sorted(by: { $0.startedAt < $1.startedAt }) {
