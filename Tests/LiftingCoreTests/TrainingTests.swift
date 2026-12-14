@@ -6449,6 +6449,22 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(read(ascii("8") + [0x96] + ascii("12 reps, slow ") + [0x97] + ascii(" pause")), "8\u{2013}12 reps, slow \u{2014} pause")
     }
 
+    func testImportFindsALibraryExerciseWithNoEquipmentByItsName() throws {
+        let csv = CSVCodec.render([["date", "workout", "exercise", "equipment", "weight_kg", "reps"], ["2026-12-01T09:00:00Z", "Push", "Bench press", "Barbell", "60", "5"]])
+        let mine = Exercise(id: UUID(), name: "Bench press", muscle: "Chest", equipment: "", mode: .strength)
+        var data = TrainingData()
+        data.exercises = [mine]
+        XCTAssertEqual(try data.importHistory(HistoryCSV.decode(csv)), 1)
+        XCTAssertEqual(data.exercises.map(\.id), [mine.id])
+        XCTAssertEqual(data.sessions[0].exercises[0].exerciseID, mine.id)
+        // With a Barbell one beside it, the Barbell one is still found.
+        let barbell = Exercise(id: UUID(), name: "Bench press", muscle: "Chest", equipment: "Barbell", mode: .strength)
+        var both = TrainingData()
+        both.exercises = [mine, barbell]
+        XCTAssertEqual(try both.importHistory(HistoryCSV.decode(csv)), 1)
+        XCTAssertEqual(both.sessions[0].exercises[0].exerciseID, barbell.id)
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")

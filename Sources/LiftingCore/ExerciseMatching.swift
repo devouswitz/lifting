@@ -11,14 +11,17 @@ enum ExerciseMatching {
         }
         return (name.lowercased().filter { $0.isLetter || $0.isNumber }, equipment)
     }
-    /// The one exercise with the same name, on the same equipment when the source names one; failing that, the
-    /// one with the same movement on the same equipment, so "Bench Press (Dumbbell)" finds Dumbbell bench press.
+    /// The one exercise with the same name, on the same equipment when the source names one, or else naming no
+    /// equipment; failing that, the one with the same movement on the same equipment, so "Bench Press (Dumbbell)"
+    /// finds Dumbbell bench press.
     static func match(_ source: Exercise, among exercises: [Exercise]) -> Exercise? {
         let key = identity(source)
-        let candidates = exercises.filter { value in
+        let named = exercises.compactMap { value -> (exercise: Exercise, equipment: String)? in
             let other = identity(value)
-            return source.mode == value.mode && key.name == other.name && (key.equipment.isEmpty || key.equipment == other.equipment)
+            return source.mode == value.mode && key.name == other.name ? (value, other.equipment) : nil
         }
+        let same = named.filter { key.equipment.isEmpty || $0.equipment == key.equipment }
+        let candidates = (same.isEmpty ? named.filter { $0.equipment.isEmpty } : same).map(\.exercise)
         guard candidates.isEmpty else { return candidates.count == 1 ? candidates.first : nil }
         let movement = EquipmentFamily.movement(source), equipment = ExerciseCategory.key(EquipmentFamily.equipment(source))
         guard source.mode != .cardio, !movement.isEmpty, !equipment.isEmpty else { return nil }
