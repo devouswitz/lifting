@@ -173,18 +173,23 @@ struct RepTargetFields: View {
                 NumberRow("Maximum reps", value: Binding(get: { plan.repCeiling ?? 12 }, set: { plan.repCeiling = $0 })).accessibilityIdentifier("plan.repCeiling")
             }
         case .amrap:
-            NumberRow("Goal reps", value: Binding(get: { plan.reps.map(Double.init) }, set: { plan.reps = $0.map { Int($0) } }), placeholder: "None", integer: true).accessibilityIdentifier("plan.reps")
+            NumberRow("Goal reps", value: goalReps, placeholder: "None", integer: true).accessibilityIdentifier("plan.reps")
         }
+    }
+    /// Goal reps go through `SetPlan.setAMRAPGoal`, as on the rep keypad: a Failure set keeps its range behind a goal
+    /// within it and drops it for a goal past it.
+    var goalReps: Binding<Double?> {
+        Binding(get: { plan.reps.map(Double.init) }, set: { plan.setAMRAPGoal($0.map { Int($0) }) })
     }
     private var repMode: Binding<RepTargetMode> {
         Binding(get: { repSelection }, set: { mode in
             repSelection = mode
-            plan.amrap = mode == .amrap
+            if mode != .amrap { plan.amrap = false }
             switch mode {
             case .none: plan.reps = nil; plan.repCeiling = nil
             case .exact: plan.reps = plan.reps ?? 8; plan.repCeiling = nil
             case .range: plan.reps = plan.reps ?? 8; plan.repCeiling = max((plan.reps ?? 8) + 1, plan.repCeiling ?? 12)
-            case .amrap: plan.repCeiling = nil
+            case .amrap: plan.setAMRAPGoal(plan.reps)
             }
         })
     }

@@ -115,4 +115,26 @@ final class SetEditingTests: XCTestCase {
         XCTAssertEqual(loggedSetSummary(set, mode: .bodyweight, unit: .kg), "BW · 8 reps · RPE 8.5")
         XCTAssertEqual(setText(set, mode: .bodyweight, unit: .kg), "BW × 8 · RPE 8.5")
     }
+
+    func testGoalRepsOnAFailureSetNeverLeavesAHiddenMaximum() {
+        // An 8-12 set made a Failure set aims at 8+ and keeps its range behind the goal.
+        var plan = SetPlan(reps: 8, repCeiling: 12)
+        plan.changeType(to: .failure)
+        let fields = RepTargetFields(plan: Binding(get: { plan }, set: { plan = $0 }))
+        // Set Details saves each digit as it is typed: 1, then 15, past the range.
+        fields.goalReps.wrappedValue = 1
+        fields.goalReps.wrappedValue = 15
+        XCTAssertTrue(plan.isValid)
+        XCTAssertEqual(plan.repTarget, "15+")
+        // A goal within the range keeps it, so leaving Failure brings it back.
+        var within = SetPlan(reps: 8, repCeiling: 12)
+        within.changeType(to: .failure)
+        RepTargetFields(plan: Binding(get: { within }, set: { within = $0 })).goalReps.wrappedValue = 10
+        within.changeType(to: .working)
+        XCTAssertEqual(within.repTarget, "10-12")
+        // A cleared goal leaves no range either.
+        fields.goalReps.wrappedValue = nil
+        XCTAssertTrue(plan.isValid)
+        XCTAssertNil(plan.repCeiling)
+    }
 }
