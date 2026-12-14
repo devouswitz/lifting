@@ -387,6 +387,8 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     public init(variant: Variant, exercise: Exercise, slotID: UUID? = nil, plates: PlateSet? = nil) {
         var variant = variant
         if exercise.mode == .strength { variant.removeAssistance() }
+        // Warm-ups first, as the workout's tables show them, even from a day saved with one among its work.
+        variant.sets = variant.sets.warmupsFirst { $0.kind == .warmup }
         id = UUID(); self.slotID = slotID; variantID = variant.id; exerciseID = exercise.id
         name = exercise.name; label = variant.label; mode = exercise.mode; recurringNotes = variant.notes
         muscle = exercise.muscle; secondaryMuscles = exercise.secondaryMuscles

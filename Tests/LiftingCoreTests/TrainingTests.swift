@@ -9060,6 +9060,30 @@ extension TrainingTests {
         XCTAssertEqual(order()[warmups.count], work[1])
     }
 
+    func testMovingASetInADayKeepsWarmupsAndWorkApart() throws {
+        let lift = Exercise(name: "Squat")
+        let warmups = [SetPlan(kind: .warmup, load: .percent, reps: 5, repCeiling: nil), SetPlan(kind: .warmup, load: .percent, reps: 3, repCeiling: nil)]
+        let work = [SetPlan(reps: 5, repCeiling: nil), SetPlan(reps: 5, repCeiling: nil)]
+        var day = Variant(exerciseID: lift.id, label: "Day", workingWeight: 100, sets: warmups + work)
+        func order() -> [UUID] { day.sets.map(\.id) }
+        // Dropped on a working set, or moved down from the last warm-up, a warm-up stays where it is.
+        day.moveSet(warmups[0].id, relativeTo: work[1].id, after: true)
+        XCTAssertEqual(order(), (warmups + work).map(\.id))
+        day.moveSet(warmups[1].id, by: 1)
+        XCTAssertEqual(order(), (warmups + work).map(\.id))
+        // Within its group it moves as before.
+        day.moveSet(warmups[0].id, by: 1)
+        XCTAssertEqual(order(), [warmups[1], warmups[0], work[0], work[1]].map(\.id))
+        day.moveSet(work[1].id, relativeTo: work[0].id, after: false)
+        XCTAssertEqual(order(), [warmups[1], warmups[0], work[1], work[0]].map(\.id))
+        // A day saved with a warm-up among its work starts with the warm-ups first, as the workout shows them.
+        day.sets = [work[0], warmups[0], work[1]]
+        var (data, routine) = oneDayLibrary([lift], [day])
+        try data.start(routineID: routine.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.id), [warmups[0], work[0], work[1]].map(\.id))
+        XCTAssertEqual(data.activeSession?.nextSet?.set.plan.id, warmups[0].id)
+    }
+
     func testASkippedSetLeavesTheCountAndIsNeverTheNextSet() throws {
         var data = TrainingData.starter()
         let now = Date(timeIntervalSince1970: 1000)

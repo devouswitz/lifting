@@ -346,25 +346,17 @@ public extension TrainingData {
         return copy.id
     }
 
-    /// Moves a set to just before or after another set of the same exercise. Warm-ups stay among the warm-ups
-    /// and the work among the work, as the table shows them.
+    /// Moves a set to just before or after another set of the same exercise, warm-ups among the warm-ups and the
+    /// work among the work (`movingSet`).
     mutating func moveSessionSet(exerciseID: UUID, setID: UUID, relativeTo targetID: UUID, after: Bool) {
-        guard setID != targetID, let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
-        var sets = activeSession!.exercises[e].sets
-        guard let from = sets.firstIndex(where: { $0.id == setID }), let target = sets.first(where: { $0.id == targetID }),
-              (sets[from].plan.kind == .warmup) == (target.plan.kind == .warmup) else { return }
-        let set = sets.remove(at: from)
-        guard let to = sets.firstIndex(where: { $0.id == targetID }) else { return }
-        sets.insert(set, at: to + (after ? 1 : 0))
-        activeSession!.exercises[e].sets = sets
+        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        activeSession!.exercises[e].sets = activeSession!.exercises[e].sets.movingSet(setID, relativeTo: targetID, after: after) { $0.plan.kind == .warmup }
     }
 
     /// Moves a set up or down past the next set of its group, warm-ups or work.
     mutating func moveSessionSet(exerciseID: UUID, setID: UUID, offset: Int) {
-        guard let item = activeSession?.exercises.first(where: { $0.id == exerciseID }), let set = item.sets.first(where: { $0.id == setID }) else { return }
-        let group = item.sets.filter { ($0.plan.kind == .warmup) == (set.plan.kind == .warmup) }.map(\.id)
-        guard let index = group.firstIndex(of: setID), group.indices.contains(index + offset) else { return }
-        moveSessionSet(exerciseID: exerciseID, setID: setID, relativeTo: group[index + offset], after: offset > 0)
+        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        activeSession!.exercises[e].sets = activeSession!.exercises[e].sets.movingSet(setID, by: offset) { $0.plan.kind == .warmup }
     }
 }
 
@@ -493,6 +485,16 @@ public extension Variant {
         guard let s = sets.firstIndex(where: { $0.id == plan.id }) else { return }
         let old = sets[s]
         for i in sets.indices where i == s || (i > s && sets[i].hasSameTypeAndTarget(as: old)) { sets[i].takeTarget(from: plan) }
+    }
+
+    /// Moves a set as a workout does, warm-ups among the warm-ups and the work among the work (`movingSet`).
+    mutating func moveSet(_ id: UUID, relativeTo targetID: UUID, after: Bool) {
+        sets = sets.movingSet(id, relativeTo: targetID, after: after) { $0.kind == .warmup }
+    }
+
+    /// Moves a set up or down past the next set of its group, warm-ups or work.
+    mutating func moveSet(_ id: UUID, by offset: Int) {
+        sets = sets.movingSet(id, by: offset) { $0.kind == .warmup }
     }
 
     /// A new exercise's plan, rounding and progressing in the exercise's unit.
