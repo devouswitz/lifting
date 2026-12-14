@@ -594,7 +594,7 @@ final class WorkoutEntryTests: XCTestCase {
         }
         let history = ProgressHistory.current(data)
         for lift in history.lifts {
-            let plans = history.plans(exerciseID: lift.id)
+            let plans = history.pickerPlans(exerciseID: lift.id)
             XCTAssertEqual(plans.map(\.label), ["Day A", "Day B"])
             for measure in history.measures(for: lift) {
                 for plan in plans { XCTAssertEqual(history.series(lift.id, variantID: plan.id, metric: measure).points.count, 1) }
@@ -606,29 +606,56 @@ final class WorkoutEntryTests: XCTestCase {
     @MainActor func testAPickedPlanChartsAllPlansWhileItHasNoWorkoutsAndComesBackWithThem() {
         var data = TrainingData()
         let lift = Exercise(name: "Squat", mode: .strength)
-        let plans = ["Day A", "Day B"].map { Variant(exerciseID: lift.id, label: $0) }
+        let plans = ["Day A", "Day B", "Day C"].map { Variant(exerciseID: lift.id, label: $0) }
         data.exercises = [lift]
         data.variants = plans
         for (index, plan) in plans.enumerated() {
             let date = Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 86400)
-            var item = SessionExercise(variant: plan, exercise: lift)
-            var set = LoggedSet(plan: SetPlan(), variant: plan)
-            set.weight = 100; set.reps = 5; set.completedAt = date
-            item.sets = [set]
-            data.sessions.append(Session(name: plan.label, startedAt: date, endedAt: date.addingTimeInterval(600), exercises: [item]))
+            data.sessions.append(loggedSession(lift, plan, weight: 100, on: date))
         }
         let (dayA, dayB) = (plans[0].id, plans[1].id)
         XCTAssertEqual(ProgressHistory.current(data).shownPlan(dayA, exerciseID: lift.id), dayA)
-        // Deleting Day A's last workout leaves Day B alone, with no picker, so the screen charts all plans.
+        // Deleting Day A's last workout takes it out of the picker, so the screen charts all plans.
         let workout = data.sessions[0]
         data.deleteSession(workout.id)
         let history = ProgressHistory.current(data)
+        XCTAssertEqual(history.pickerPlans(exerciseID: lift.id).map(\.label), ["Day B", "Day C"])
         XCTAssertNil(history.shownPlan(dayA, exerciseID: lift.id))
         XCTAssertEqual(history.shownPlan(dayB, exerciseID: lift.id), dayB)
         XCTAssertNil(history.shownPlan(nil, exerciseID: lift.id))
         // The pick is remembered, so Day A is charted again once it has a workout.
         data.sessions.insert(workout, at: 0)
         XCTAssertEqual(ProgressHistory.current(data).shownPlan(dayA, exerciseID: lift.id), dayA)
+    }
+
+    @MainActor func testAnExercisesOnlyPlanUnderAProgramFilterIsNoPlanFilter() {
+        var data = TrainingData()
+        let lift = Exercise(name: "Squat", mode: .strength)
+        let heavy = Variant(exerciseID: lift.id, label: "Heavy"), light = Variant(exerciseID: lift.id, label: "Light")
+        let (strength, volume) = (TrainingProgram(name: "Strength"), TrainingProgram(name: "Volume"))
+        data.exercises = [lift]
+        data.variants = [heavy, light]
+        data.programs = [strength, volume]
+        for (index, (plan, program, weight)) in [(heavy, strength, 140.0), (light, volume, 100.0)].enumerated() {
+            var session = loggedSession(lift, plan, weight: weight, on: Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 86400))
+            session.programID = program.id
+            data.sessions.append(session)
+        }
+        XCTAssertEqual(ProgressHistory.current(data).shownPlan(light.id, exerciseID: lift.id), light.id)
+        // Under Volume the lift has one plan and so no picker: Light, opened from a Volume workout in History, charts
+        // the whole lift, so its best ever and rep records keep Heavy's 140 as Records do.
+        let scoped = ProgressHistory.current(data, programID: volume.id)
+        XCTAssertEqual(scoped.pickerPlans(exerciseID: lift.id).count, 0)
+        XCTAssertNil(scoped.shownPlan(light.id, exerciseID: lift.id))
+    }
+
+    /// A finished workout of one plan of a lift: one set of 5 at the weight.
+    private func loggedSession(_ lift: Exercise, _ plan: Variant, weight: Double, on date: Date) -> Session {
+        var item = SessionExercise(variant: plan, exercise: lift)
+        var set = LoggedSet(plan: SetPlan(), variant: plan)
+        set.weight = weight; set.reps = 5; set.completedAt = date
+        item.sets = [set]
+        return Session(name: plan.label, startedAt: date, endedAt: date.addingTimeInterval(600), exercises: [item])
     }
 
     @MainActor func testPlansOfOneNameAreNumberedAndEachChartsItsOwnWorkouts() {
@@ -647,7 +674,7 @@ final class WorkoutEntryTests: XCTestCase {
             data.sessions.append(Session(name: label, startedAt: date, endedAt: date.addingTimeInterval(600), exercises: [item]))
         }
         let history = ProgressHistory.current(data)
-        let plans = history.plans(exerciseID: lift.id)
+        let plans = history.pickerPlans(exerciseID: lift.id)
         XCTAssertEqual(plans.map(\.label), ["Day (1)", "Day (2)", "Other"])
         // Tracks carry the picker's names, and a plan charted alone keeps its color.
         XCTAssertEqual(history.tracks(exerciseID: lift.id, metric: .weight).map(\.label), plans.map(\.label))
