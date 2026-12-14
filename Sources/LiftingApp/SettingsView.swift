@@ -102,7 +102,7 @@ struct SettingsView: View {
                 if weeklySetTargets {
                     // The target of the main muscles unless one has its own, set by holding it on Muscles.
                     let standard = store.data.settings.defaultMuscleTarget
-                    TargetRows(target: standard.isNone ? nil : standard, low: "Default Low", high: "Default High", identifier: "settings.target") { setDefaultTarget($0) }
+                    TargetRows(target: standard.isNone ? nil : standard, low: "Default Low", high: "Default High", indented: true, identifier: "settings.target") { setDefaultTarget($0) }
                 }
                 // How a top set's drops and a MYO activation's minis add to Muscles' weekly sets.
                 Picker(selection: Binding(get: { store.data.settings.clusterSets ?? .each }, set: { value in

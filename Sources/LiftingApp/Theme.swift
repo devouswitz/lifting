@@ -201,6 +201,8 @@ struct ThemedForm<Content: View>: View {
 /// Settings-style row label: a colored icon tile and a title. Glyphs are white on every tile, so the column of
 /// icons reads as one; a role set to a very light color gets a black glyph instead.
 struct TileLabel: View {
+    /// The tile's width and height.
+    static let side: CGFloat = 28
     @Environment(\.palette) private var palette
     let title: String
     let symbol: String
@@ -212,7 +214,7 @@ struct TileLabel: View {
             Text(title).foregroundStyle(Color.primary)
         } icon: {
             Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(role.map(palette.tileGlyph) ?? .white)
-                .frame(width: 28, height: 28).background(role.map(palette.color) ?? color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .frame(width: Self.side, height: Self.side).background(role.map(palette.color) ?? color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
     }
 }

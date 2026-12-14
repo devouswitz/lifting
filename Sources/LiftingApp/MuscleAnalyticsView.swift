@@ -811,15 +811,17 @@ struct TargetRows: View {
     var low = "Low", high = "High"
     /// The most either end can be: 100 sets, or a volume in the unit typed.
     var limit = MuscleTarget.setLimit
+    /// Lines the rows up under the tiled row they belong to (`NumberRow.indented`).
+    var indented = false
     let identifier: String
     let save: (MuscleTarget?) -> Void
     @State private var typedLow: Double?
     @State private var typedHigh: Double?
     var body: some View {
         Group {
-            NumberRow(low, value: Binding(get: { typedLow }, set: { typedLow = $0; save(MuscleTarget(typedLow: $0, typedHigh: typedHigh, limit: limit)) }), integer: true)
+            NumberRow(low, value: Binding(get: { typedLow }, set: { typedLow = $0; save(MuscleTarget(typedLow: $0, typedHigh: typedHigh, limit: limit)) }), integer: true, indented: indented)
                 .accessibilityIdentifier("\(identifier).low")
-            NumberRow(high, value: Binding(get: { typedHigh }, set: { typedHigh = $0; save(MuscleTarget(typedLow: typedLow, typedHigh: $0, limit: limit)) }), integer: true)
+            NumberRow(high, value: Binding(get: { typedHigh }, set: { typedHigh = $0; save(MuscleTarget(typedLow: typedLow, typedHigh: $0, limit: limit)) }), integer: true, indented: indented)
                 .accessibilityIdentifier("\(identifier).high")
         }
         // A change from elsewhere (No Target, Use Default) shows here; the fields' own saves already match.
