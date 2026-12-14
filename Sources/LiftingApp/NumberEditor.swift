@@ -286,14 +286,13 @@ struct RepValuesEditor: View {
     }
     private var edited: SetPlan {
         var target = plan
-        target.amrap = mode == .amrap
+        // The goal goes on the set as it was, so a failure set keeps the range it aims past.
+        if mode == .amrap { target.setAMRAPGoal(lower.value.map(Int.init)); return target }
+        target.amrap = false
         // A number typed in Exact replaces the range with that one count.
         if mode == .range, bound == .exact, let value = exact.value { target.reps = Int(value); target.repCeiling = nil; return target }
-        switch mode {
-        case .none: target.reps = nil; target.repCeiling = nil
-        case .exact, .amrap: target.reps = lower.value.map(Int.init); target.repCeiling = nil
-        case .range: target.reps = lower.value.map(Int.init); target.repCeiling = upper.value.map(Int.init)
-        }
+        target.reps = mode == .none ? nil : lower.value.map(Int.init)
+        target.repCeiling = mode == .range ? upper.value.map(Int.init) : nil
         return target
     }
     private var valid: Bool {

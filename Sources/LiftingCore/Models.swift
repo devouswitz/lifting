@@ -147,6 +147,11 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         return repRange.map { "\($0.lowerBound)-\($0.upperBound)" } ?? String(reps)
     }
     public func hasSameTarget(as other: SetPlan) -> Bool { reps == other.reps && repCeiling == other.repCeiling && amrap == other.amrap }
+    /// A later set like this follows a change to the other's target. A custom type is its own type, apart from the
+    /// built-in kind its sets count as.
+    public func hasSameTypeAndTarget(as other: SetPlan) -> Bool {
+        kind == other.kind && customTypeID == other.customTypeID && hasSameTarget(as: other)
+    }
     public func hasSameLoad(as other: SetPlan) -> Bool {
         load == other.load && weightOverride == other.weightOverride && fixedWeight == other.fixedWeight && percent == other.percent
             && isReduction == other.isReduction
@@ -162,6 +167,12 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
     public mutating func markToFailure() {
         kind = .failure
         if reps != nil { amrap = true }
+    }
+    /// Aims the set at as many reps as it can, with an optional goal. A set already aiming past a range, as a
+    /// failure set does, keeps the range while the goal is within it, so leaving failure still restores it.
+    public mutating func setAMRAPGoal(_ goal: Int?) {
+        if amrap, let goal, let ceiling = repCeiling, goal <= ceiling { reps = goal; return }
+        reps = goal; repCeiling = nil; amrap = true
     }
     /// Changes the set's type. Moving between warm-up and work trades a working load for a percentage and back,
     /// and drops the set's own rest, which was chosen for the other kind, so the kind's rest applies. A drop's
@@ -376,6 +387,8 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     public init(variant: Variant, exercise: Exercise, slotID: UUID? = nil, plates: PlateSet? = nil) {
         var variant = variant
         if exercise.mode == .strength { variant.removeAssistance() }
+        // Warm-ups first, as the workout's tables show them, even from a day saved with one among its work.
+        variant.sets = variant.sets.warmupsFirst { $0.kind == .warmup }
         id = UUID(); self.slotID = slotID; variantID = variant.id; exerciseID = exercise.id
         name = exercise.name; label = variant.label; mode = exercise.mode; recurringNotes = variant.notes
         muscle = exercise.muscle; secondaryMuscles = exercise.secondaryMuscles

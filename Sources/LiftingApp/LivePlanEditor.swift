@@ -55,6 +55,7 @@ struct LivePlanEditor: View {
                 guard let index = exercise.sets.firstIndex(where: { $0.id == setID }) else { return }
                 exercise.sets[index].seconds = edited.seconds
                 exercise.sets[index].meters = edited.meters
+                exercise.sets[index].rpe = edited.rpe
             }
         })
     }

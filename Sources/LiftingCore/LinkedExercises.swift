@@ -130,7 +130,7 @@ public extension TrainingData {
         } else if let index = current.pendingIndexAfterLastLog, [.drop, .myoMini].contains(current.sets[index].plan.kind) {
             // Finish a drop/MYO chain before advancing to the next linked movement.
             target = current; chained = true
-            if current.sets[index].plan.kind == .drop { rest = current.setRest(after: logged) ?? 0 }
+            if current.sets[index].plan.kind == .drop { rest = 0 }
         } else {
             // The members after this one, round to this one last.
             let order = Array(members.indices.dropFirst(index + 1)) + Array(members.indices.prefix(index + 1))
@@ -155,9 +155,11 @@ public extension TrainingData {
                 rest = current.groupRestSeconds ?? current.restSeconds
             }
         }
-        // As unlinked: a set's own rest, warm-up rest, and the step into a drop or mini-set are kept after a miss.
-        // A rest that gave way to a skipped chain is not the set's own (`setRest`).
-        if current.setRest(after: logged) == nil, logged.plan.kind != .warmup, !chained, let fail = current.failRest(after: logged, settings: settings) { rest = max(rest, fail) }
+        // The rest shown under a set (`setRest`, its own or none before a drop) is the rest that runs, in place of a
+        // transition or a round's rest. Otherwise, as unlinked, a miss takes the longer rest, except after a warm-up
+        // and in a drop or MYO chain. A rest that gave way to a skipped chain is not the set's own.
+        if let own = current.setRest(after: logged) { rest = own }
+        else if logged.plan.kind != .warmup, !chained, let fail = current.failRest(after: logged, settings: settings) { rest = max(rest, fail) }
         return (target?.id, rest)
     }
 

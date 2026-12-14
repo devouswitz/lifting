@@ -782,7 +782,7 @@ final class TrainingTests: XCTestCase {
         }
         let first = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
         data.variants[first].sets.insert(SetPlan(kind: .warmup, reps: 5, repCeiling: nil), at: 0)
-        data.variants[first].sets.insert(SetPlan(kind: .drop, reps: 8, repCeiling: nil, restSeconds: 0), at: 2)
+        data.variants[first].sets.insert(SetPlan(kind: .drop, reps: 8, repCeiling: nil), at: 2)
         data.variants[first].sets.append(SetPlan(reps: 8, repCeiling: nil))
         try data.start(routineID: day.id)
         let a = data.activeSession!.exercises[0], b = data.activeSession!.exercises[1], now = Date(timeIntervalSince1970: 1000)
@@ -899,6 +899,22 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try linkedOrder([[i, i], [i, i], [i, o]]), ["A1 5", "B1 5", "C1 90", "A2 5", "B2 90", "C2 100"])
         // Every set of the middle exercise out: the rounds pass over it, and its sets follow them.
         XCTAssertEqual(try linkedOrder([[i, i], [o, o], [i, i]]), ["A1 5", "C1 90", "A2 5", "C2 90", "B1 150", "B2 150"])
+    }
+
+    func testASetsOwnRestInTheRoundsIsTheRestThatRuns() throws {
+        let i = false, plain = SetPlan(reps: 8, repCeiling: nil)
+        // The rest shown under a set takes the place of the transition after it and of the round's rest; No rest starts none.
+        let a = [SetPlan(reps: 8, repCeiling: nil, restSeconds: 45), plain], b = [SetPlan(reps: 8, repCeiling: nil, restSeconds: 30), plain]
+        XCTAssertEqual(try linkedOrder([[i, i], [i, i]], plans: [a, b]), ["A1 45", "B1 30", "A2 5", "B2 90"])
+        XCTAssertEqual(try linkedOrder([[i, i], [i, i]], plans: [a, [SetPlan(reps: 8, repCeiling: nil, restSeconds: 0), plain]]), ["A1 45", "B1 0", "A2 5", "B2 90"])
+        // A miss does not lengthen it.
+        var (data, day) = linkedDay([[i, i], [i, i]], plans: [a, b])
+        data.settings.failRest = 240
+        try data.start(routineID: day.id)
+        let first = data.activeSession!.exercises[0], now = Date(timeIntervalSince1970: 1_000_000)
+        data.activeSession!.exercises[0].sets[0].reps = 6
+        try data.toggleSet(exerciseID: first.id, setID: first.sets[0].id, now: now)
+        XCTAssertEqual(data.restDeadline, now.addingTimeInterval(45))
     }
 
     func testSetsOutOfASupersetKeepTheirRestsSkipsAndUnevenCounts() throws {
@@ -4459,6 +4475,46 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(failure.repTarget, "8-10")
     }
 
+    func testAFailureSetsGoalKeepsTheRangeItAimsPast() {
+        var failure = SetPlan(reps: 8, repCeiling: 12); failure.changeType(to: .failure)
+        // The rep keypad closed without a change leaves the set as it was.
+        var untouched = failure; untouched.setAMRAPGoal(8)
+        XCTAssertEqual(untouched, failure)
+        untouched.changeType(to: .working)
+        XCTAssertEqual(untouched.repTarget, "8-12")
+        // A goal within the range is its new minimum; a goal past it leaves no range.
+        var raised = failure; raised.setAMRAPGoal(10); raised.changeType(to: .working)
+        XCTAssertEqual(raised.repTarget, "10-12")
+        var past = failure; past.setAMRAPGoal(15)
+        XCTAssertTrue(past.isValid)
+        past.changeType(to: .working)
+        XCTAssertEqual(past.repTarget, "15")
+        var open = failure; open.setAMRAPGoal(nil)
+        XCTAssertEqual(open.repTarget, "AMRAP"); XCTAssertNil(open.repCeiling)
+        // A range set turned to AMRAP leaves its range behind, as before.
+        var range = SetPlan(reps: 8, repCeiling: 12); range.setAMRAPGoal(8)
+        XCTAssertEqual(range.repTarget, "8+"); XCTAssertNil(range.repCeiling)
+    }
+
+    func testARepTargetChangeLeavesOtherSetTypesAndSkippedSets() throws {
+        let tempo = CustomSetType(name: "Tempo", badge: "T")
+        var tempoSet = SetPlan(reps: 8, repCeiling: nil); tempoSet.customTypeID = tempo.id
+        let lift = Exercise(name: "Row")
+        let plan = Variant(exerciseID: lift.id, label: "Day", workingWeight: 60,
+                           sets: [SetPlan(reps: 8, repCeiling: nil), tempoSet, SetPlan(reps: 8, repCeiling: nil), SetPlan(reps: 8, repCeiling: nil)])
+        var day = plan, five = plan.sets[0]
+        five.reps = 5
+        day.setRepTarget(five)
+        XCTAssertEqual(day.sets.map(\.repTarget), ["5", "8", "5", "5"])
+        var (data, routine) = oneDayLibrary([lift], [plan])
+        data.customSetTypes = [tempo]
+        try data.start(routineID: routine.id)
+        let item = data.activeSession!.exercises[0]
+        data.skipSessionSet(exerciseID: item.id, setID: item.sets[3].id)
+        try data.setRepTarget(five, exerciseID: item.id, setID: item.sets[0].id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.repTarget), ["5", "8", "5", "8"])
+    }
+
     func testSavingAWorkoutExerciseToItsPlan() throws {
         var data = TrainingData.starter()
         try data.start(routineID: data.routines[0].id)
@@ -4544,6 +4600,25 @@ final class TrainingTests: XCTestCase {
         items = data.activeSession!.exercises
         data.moveSessionExercise(items[0].id, relativeTo: items[1].id, after: true)
         XCTAssertEqual(data.activeSession!.exercises.prefix(3).map(\.id), [items[1].id, items[2].id, items[0].id])
+    }
+
+    func testMoveUpAndDownStepPastAnExerciseBetweenASupersetsMembers() throws {
+        var data = TrainingData.starter()
+        let day = data.routines[0].id
+        let variant = data.routines[0].slots[0].variantID
+        let a = RoutineSlot(variantID: variant, group: "g"), b = RoutineSlot(variantID: variant), c = RoutineSlot(variantID: variant, group: "g")
+        let d = RoutineSlot(variantID: variant)
+        let order = { data.routines[0].slots.map(\.id) }
+        // Each member steps past the exercise beside it, and the superset gathers there.
+        data.routines[0].slots = [a, b, c]
+        data.moveSlot(a.id, routineID: day, offset: 1)
+        XCTAssertEqual(order(), [b.id, a.id, c.id])
+        data.routines[0].slots = [a, b, c]
+        data.moveSlot(c.id, routineID: day, offset: -1)
+        XCTAssertEqual(order(), [a.id, c.id, b.id])
+        data.routines[0].slots = [a, b, c, d]
+        data.moveSlot(a.id, routineID: day, offset: 1)
+        XCTAssertEqual(order(), [b.id, a.id, c.id, d.id])
     }
 
     func testLiftBestsRepRecordsAndWeeklyTotalsAgreeWithRecords() throws {
@@ -9112,6 +9187,30 @@ extension TrainingTests {
         XCTAssertEqual(Array(order().prefix(2)), [warmups[1], warmups[0]])
         data.moveSessionSet(exerciseID: item.id, setID: work[1], offset: -1)
         XCTAssertEqual(order()[warmups.count], work[1])
+    }
+
+    func testMovingASetInADayKeepsWarmupsAndWorkApart() throws {
+        let lift = Exercise(name: "Squat")
+        let warmups = [SetPlan(kind: .warmup, load: .percent, reps: 5, repCeiling: nil), SetPlan(kind: .warmup, load: .percent, reps: 3, repCeiling: nil)]
+        let work = [SetPlan(reps: 5, repCeiling: nil), SetPlan(reps: 5, repCeiling: nil)]
+        var day = Variant(exerciseID: lift.id, label: "Day", workingWeight: 100, sets: warmups + work)
+        func order() -> [UUID] { day.sets.map(\.id) }
+        // Dropped on a working set, or moved down from the last warm-up, a warm-up stays where it is.
+        day.moveSet(warmups[0].id, relativeTo: work[1].id, after: true)
+        XCTAssertEqual(order(), (warmups + work).map(\.id))
+        day.moveSet(warmups[1].id, by: 1)
+        XCTAssertEqual(order(), (warmups + work).map(\.id))
+        // Within its group it moves as before.
+        day.moveSet(warmups[0].id, by: 1)
+        XCTAssertEqual(order(), [warmups[1], warmups[0], work[0], work[1]].map(\.id))
+        day.moveSet(work[1].id, relativeTo: work[0].id, after: false)
+        XCTAssertEqual(order(), [warmups[1], warmups[0], work[1], work[0]].map(\.id))
+        // A day saved with a warm-up among its work starts with the warm-ups first, as the workout shows them.
+        day.sets = [work[0], warmups[0], work[1]]
+        var (data, routine) = oneDayLibrary([lift], [day])
+        try data.start(routineID: routine.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.id), [warmups[0], work[0], work[1]].map(\.id))
+        XCTAssertEqual(data.activeSession?.nextSet?.set.plan.id, warmups[0].id)
     }
 
     func testASkippedSetLeavesTheCountAndIsNeverTheNextSet() throws {

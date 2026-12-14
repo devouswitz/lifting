@@ -24,7 +24,8 @@ struct TemplateExerciseCard: View {
     var substitute: (() -> Void)? = nil
     @State private var sheet: Sheet?
     @State private var liftedSet: LiftedRow?
-    @State private var setRows = RowFrames()
+    @State private var warmupRows = RowFrames()
+    @State private var workRows = RowFrames()
     private var unit: WeightUnit { store.data.unit(for: variant.exerciseID) }
     private var exercise: Exercise? { store.data.exercise(variant.exerciseID) }
     private var mode: ExerciseMode { exercise?.mode ?? .strength }
@@ -89,7 +90,7 @@ struct TemplateExerciseCard: View {
                         SetGroupLabel(title: "Working sets", color: .secondary).padding(.top, 6)
                     }
                     SwipeToDelete(action: { variant.sets.removeAll { $0.id == plan.id } }) { row(plan, index: index, weight: weights[index], badgeWidth: badgeWidth) }
-                        .reorderRow(plan.id, setReordering)
+                        .reorderRow(plan.id, setReordering(plan))
                 }
             }.reorderingStack("sets.\(slotID)")
             ExerciseActions(addTitle: "Add Set", quickAdds: mode != .cardio, adder: adder, customize: { sheet = .technique($0) })
@@ -134,6 +135,8 @@ struct TemplateExerciseCard: View {
         let load = loadText(plan.initialWeight(weight), mode: mode, unit: unit) ?? "–"
         // VoiceOver names each set by its badge, W1 or 1, as the workout does.
         let badge = setBadge(variant.sets, index: index, types: store.data.customSetTypes)
+        let group = variant.sets.filter { ($0.kind == .warmup) == (plan.kind == .warmup) }
+        let canMoveUp = group.first?.id != plan.id, canMoveDown = group.last?.id != plan.id
         return layout {
             SetBadgeControls(plan: plan, editPercent: { open(plan.id, .percent) }, loadSettings: { sheet = .load(plan) }) {
                 // Hold the badge and drag to move the set; hold without moving for Set Details.
@@ -141,10 +144,10 @@ struct TemplateExerciseCard: View {
                     withAnimation(.snappy) { var edited = variant; edited.convertSet(plan.id, to: technique, defaults: store.data.techniqueDefaults(for: variant.exerciseID)); variant = edited }
                 }, details: { sheet = .details(plan) }, duplicate: { withAnimation(.snappy) { duplicate(plan) } }, delete: { withAnimation(.snappy) { variant.sets.removeAll { $0.id == plan.id } } },
                     group: groupTitle.flatMap { title in plan.canLeaveGroup ? (title, plan.isOutOfGroup, { withAnimation(.snappy) { _ = update(plan.id) { $0.setOutOfGroup(!plan.isOutOfGroup) } } }) : nil },
-                    reorder: (plan.id, setReordering, variant.sets.count > 1)) {
+                    reorder: (plan.id, setReordering(plan), canMoveUp || canMoveDown)) {
                     SetBadge(text: badge, plan: plan, out: groupTitle != nil && plan.isOutOfGroup)
                 }.accessibilityLabel("\(palette.title(plan)), set \(badge), change set type")
-                .modifier(ReorderActions(canMoveUp: index > 0, canMoveDown: index + 1 < variant.sets.count) { moveSet(plan.id, by: $0) })
+                .modifier(ReorderActions(canMoveUp: canMoveUp, canMoveDown: canMoveDown) { moveSet(plan.id, by: $0) })
             }.frame(width: labeled ? nil : badgeWidth)
             if mode == .cardio {
                 let time = plan.seconds.map(clockText), distance = plan.meters.map { number(DistanceDisplay.value($0), decimals: 2) }
@@ -234,18 +237,14 @@ struct TemplateExerciseCard: View {
         edited.sets.insert(copy, at: index + 1); variant = edited
     }
     private func moveSet(_ id: UUID, by offset: Int) {
-        guard let index = variant.sets.firstIndex(where: { $0.id == id }), variant.sets.indices.contains(index + offset) else { return }
-        var edited = variant; edited.sets.swapAt(index, index + offset); variant = edited
+        var edited = variant; edited.moveSet(id, by: offset); variant = edited
     }
-    private var setReordering: Reordering {
-        Reordering(space: "sets.\(slotID)", lifted: $liftedSet, rows: setRows, place: moveSet)
-    }
-    private func moveSet(_ source: UUID, _ target: UUID, _ after: Bool) {
-        var edited = variant
-        guard let index = edited.sets.firstIndex(where: { $0.id == source }), source != target else { return }
-        let plan = edited.sets.remove(at: index)
-        guard let destination = edited.sets.firstIndex(where: { $0.id == target }) else { return }
-        edited.sets.insert(plan, at: destination + (after ? 1 : 0)); variant = edited
+    /// Dragging a set's number moves it among its group, warm-ups or work, as in a workout: each group's rows are
+    /// the only places it can land.
+    private func setReordering(_ plan: SetPlan) -> Reordering {
+        Reordering(space: "sets.\(slotID)", lifted: $liftedSet, rows: plan.kind == .warmup ? warmupRows : workRows) { source, target, after in
+            var edited = variant; edited.moveSet(source, relativeTo: target, after: after); variant = edited
+        }
     }
     private var adder: SetAdder {
         SetAdder(set: addSet, warmup: addWarmup, typed: { kind, id in

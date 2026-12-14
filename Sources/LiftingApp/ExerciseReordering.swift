@@ -37,11 +37,13 @@ struct Reordering {
         let moving = linked(lifted.id)
         let y = lifted.location.y
         func distance(_ frame: CGRect) -> CGFloat { max(0, frame.minY - y, y - frame.maxY) }
-        // Lifted rows report frames that follow the finger; take the drag back out to find where they sit.
-        let own = moving.compactMap { rows.frames[$0] }.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: 0, dy: -lifted.offset)
-        guard !own.isNull, let hit = rows.frames.filter({ !moving.contains($0.key) }).min(by: { distance($0.value) < distance($1.value) }),
-              distance(hit.value) < distance(own) else { return nil }
-        let after = hit.value.minY > own.minY
+        // Lifted rows report frames that follow the finger; take the drag back out to find where they sit. Each is
+        // measured on its own, since another row can sit between linked rows that drifted apart.
+        func resting(_ id: UUID) -> CGRect? { rows.frames[id]?.offsetBy(dx: 0, dy: -lifted.offset) }
+        guard let held = resting(lifted.id), let own = moving.compactMap(resting).map(distance).min(),
+              let hit = rows.frames.filter({ !moving.contains($0.key) }).min(by: { distance($0.value) < distance($1.value) }),
+              distance(hit.value) < own else { return nil }
+        let after = hit.value.minY > held.minY
         let group = linked(hit.key)
         return ((after ? group.last : group.first) ?? hit.key, after)
     }

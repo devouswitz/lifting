@@ -159,14 +159,40 @@ extension Array where Element: Identifiable, Element.ID == UUID {
         return result
     }
 
-    /// Moves an item, with its group, past the neighbouring item or group.
+    /// Moves an item, with its group, past the nearest item or group on that side of it. A member is passed by
+    /// whatever sits beside it, even an exercise between it and a partner that drifted apart from it.
     func movingLinked(_ id: UUID, by offset: Int, group: (Element) -> String?) -> [Element] {
         let keys = map { group($0).flatMap { $0.isEmpty ? nil : $0 } }
         guard let source = firstIndex(where: { $0.id == id }) else { return self }
         let members = indices.filter { $0 == source || (keys[source] != nil && keys[$0] == keys[source]) }
-        let neighbour = offset < 0 ? members.first! - 1 : members.last! + 1
-        guard indices.contains(neighbour) else { return self }
+        let others = indices.filter { !members.contains($0) }
+        guard let neighbour = offset < 0 ? others.last(where: { $0 < source }) : others.first(where: { $0 > source }) else { return self }
         return movingLinked(id, relativeTo: self[neighbour].id, after: offset > 0, group: group)
+    }
+
+    /// Moves a set before or after another set of its exercise. Warm-ups stay among the warm-ups and the work among
+    /// the work, as the set tables show them, so a workout offers its sets in the order they read.
+    func movingSet(_ id: UUID, relativeTo targetID: UUID, after: Bool, isWarmup: (Element) -> Bool) -> [Element] {
+        guard id != targetID, let source = firstIndex(where: { $0.id == id }), let target = first(where: { $0.id == targetID }),
+              isWarmup(self[source]) == isWarmup(target) else { return self }
+        var result = self
+        let set = result.remove(at: source)
+        let landing = result.firstIndex { $0.id == targetID }!
+        result.insert(set, at: after ? landing + 1 : landing)
+        return result
+    }
+
+    /// Moves a set past the next set of its group, warm-ups or work.
+    func movingSet(_ id: UUID, by offset: Int, isWarmup: (Element) -> Bool) -> [Element] {
+        guard let set = first(where: { $0.id == id }) else { return self }
+        let group = filter { isWarmup($0) == isWarmup(set) }.map(\.id)
+        guard let index = group.firstIndex(of: id), group.indices.contains(index + offset) else { return self }
+        return movingSet(id, relativeTo: group[index + offset], after: offset > 0, isWarmup: isWarmup)
+    }
+
+    /// Warm-ups ahead of the work, each in the order it had: the order the set tables show.
+    func warmupsFirst(_ isWarmup: (Element) -> Bool) -> [Element] {
+        filter(isWarmup) + filter { !isWarmup($0) }
     }
 }
 
