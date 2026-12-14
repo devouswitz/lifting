@@ -62,8 +62,13 @@ struct EditedCopy<Value: Equatable> {
     var value: Value
     init(_ value: Value) { original = value; self.value = value }
     var changed: Bool { value != original }
-    /// `latest` with each of `fields` the user changed set to its edited value.
+    /// `latest` with each of `fields` the user changed set to its edited value. `fields` must hold every field the
+    /// editor's form changes, or saving drops that edit; a debug build stops where one is missing.
     func applied<each Field: Equatable>(to latest: Value, _ fields: repeat WritableKeyPath<Value, each Field>) -> Value {
+        assert(merged(onto: original, repeat each fields) == value, "The editor changed a field it does not save.")
+        return merged(onto: latest, repeat each fields)
+    }
+    private func merged<each Field: Equatable>(onto latest: Value, _ fields: repeat WritableKeyPath<Value, each Field>) -> Value {
         var result = latest
         repeat apply(each fields, to: &result)
         return result
@@ -83,6 +88,7 @@ struct EditedCopy<Value: Equatable> {
         nonmutating set { copy.value = newValue }
     }
     var projectedValue: Binding<Value> { $copy.value }
+    var edit: EditedCopy<Value> { copy }
     var changed: Bool { copy.changed }
     func applied<each Field: Equatable>(to latest: Value, _ fields: repeat WritableKeyPath<Value, each Field>) -> Value {
         copy.applied(to: latest, repeat each fields)

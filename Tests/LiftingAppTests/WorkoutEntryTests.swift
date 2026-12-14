@@ -21,18 +21,74 @@ final class WorkoutEntryTests: XCTestCase {
         latest.rounding = opened.rounding + 2.5
         latest.progression.failures += 1
         XCTAssertFalse(draft.changed)
-        XCTAssertEqual(draft.applied(to: latest, \.rounding, \.label, \.progression.mode, \.progression.increment), latest)
+        XCTAssertEqual(PlanSettingsEditor.saving(draft, onto: latest), latest)
         draft.value.label = "Heavy"
         draft.value.progression.increment += 1
         XCTAssertTrue(draft.changed)
         var expected = latest
         expected.label = "Heavy"
         expected.progression.increment += 1
-        XCTAssertEqual(draft.applied(to: latest, \.rounding, \.label, \.progression.mode, \.progression.increment), expected)
+        XCTAssertEqual(PlanSettingsEditor.saving(draft, onto: latest), expected)
         // Where both changed a field, the user's edit wins.
         draft.value.rounding = opened.rounding + 5
         expected.rounding = opened.rounding + 5
-        XCTAssertEqual(draft.applied(to: latest, \.rounding, \.label, \.progression.mode, \.progression.increment), expected)
+        XCTAssertEqual(PlanSettingsEditor.saving(draft, onto: latest), expected)
+        // Every other field Plan Settings edits is saved too.
+        draft.value.progression.mode = .manual
+        draft.value.progression.deloadAfter = 4
+        draft.value.progression.deloadPercent = 15
+        expected.progression.mode = .manual
+        expected.progression.deloadAfter = 4
+        expected.progression.deloadPercent = 15
+        XCTAssertEqual(PlanSettingsEditor.saving(draft, onto: latest), expected)
+    }
+
+    func testTheSetTypeEditorSavesItsRulesTogetherOntoTheLatestType() throws {
+        let opened = CustomSetType(name: "Drop", badge: "D").starting(from: .drop)
+        var draft = EditedCopy(opened)
+        // Another device renames the type and changes its rules while the editor is open.
+        var latest = opened
+        latest.name = "Drop set"
+        latest.reps = 12
+        latest.more = 3
+        // A new color keeps the other device's name and rules.
+        draft.value.color = "#FF9500"
+        var expected = latest
+        expected.color = "#FF9500"
+        XCTAssertEqual(SetTypeEditor.saving(draft, onto: latest), expected)
+        // One rule edited saves every rule as edited, since they depend on one another.
+        draft.value.percent = 30
+        expected.rules = draft.value.rules
+        XCTAssertEqual(SetTypeEditor.saving(draft, onto: latest), expected)
+        XCTAssertEqual(expected.name, "Drop set")
+        XCTAssertEqual(expected.reps, opened.reps)
+        // A type deleted meanwhile is saved as edited.
+        XCTAssertEqual(SetTypeEditor.saving(draft, onto: nil), draft.value)
+    }
+
+    func testTheExerciseEditorSavesOnlyTheFieldsTheUserChangedOntoTheLatestExercise() throws {
+        let opened = Exercise(name: "Bench press", muscle: "Chest", equipment: "Barbell")
+        var draft = EditedCopy(opened)
+        // Another device sets a goal, hides the lift from Progress and changes its setup while the editor is open.
+        var latest = opened
+        latest.goal = LiftGoal(metric: .estimatedMax, value: 100)
+        latest.hiddenFromProgress = true
+        latest.setup = "Pins on 4"
+        draft.value.name = "  Paused bench  "
+        var expected = latest
+        expected.name = "Paused bench"
+        XCTAssertEqual(ExerciseEditor.saving(draft, onto: latest), expected)
+        // Every field the form edits is saved; where both changed one, the user's edit wins.
+        draft.value.mode = .bodyweight
+        draft.value.equipment = "Dumbbell"
+        draft.value.muscle = "Triceps"
+        draft.value.secondaryMuscles = ["Chest"]
+        draft.value.setup = " Bench flat "
+        expected.mode = .bodyweight; expected.equipment = "Dumbbell"; expected.muscle = "Triceps"
+        expected.secondaryMuscles = ["Chest"]; expected.setup = "Bench flat"
+        XCTAssertEqual(ExerciseEditor.saving(draft, onto: latest), expected)
+        // An exercise not in the library yet is saved as edited.
+        XCTAssertEqual(ExerciseEditor.saving(draft, onto: nil).goal, nil)
     }
 
     func testFilePreviewsKeepNativeRoutinesAndExternalMappingsSeparate() throws {
