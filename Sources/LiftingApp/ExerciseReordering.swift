@@ -25,12 +25,15 @@ struct Reordering {
     let rows: RowFrames
     /// A row and the rows linked to it, in order. Linked rows lift together and are dropped around, never between.
     var linked: (UUID) -> [UUID] = { [$0] }
+    /// Whether the lifted row can land beside another row, such as a set among its own group, warm-ups or work.
+    var canLand: (_ lifted: UUID, _ beside: UUID) -> Bool = { _, _ in true }
     let place: (_ source: UUID, _ target: UUID, _ after: Bool) -> Void
 
     /// For a card shown alone, with nothing to reorder against.
     static var none: Reordering { Reordering(space: "none", lifted: .constant(nil), rows: RowFrames()) { _, _, _ in } }
 
-    /// The row nearest the finger, gaps between rows included, and whether the lifted row goes after it.
+    /// The row nearest the finger that the lifted row can land beside, gaps between rows included, and whether the
+    /// lifted row goes after it.
     /// Rows below the lifted one take it after them and rows above take it before, so a tall row is passed
     /// by touching any part of it. Nil while the finger is still nearest the lifted row itself.
     func target(for lifted: LiftedRow) -> (id: UUID, after: Bool)? {
@@ -41,7 +44,7 @@ struct Reordering {
         // measured on its own, since another row can sit between linked rows that drifted apart.
         func resting(_ id: UUID) -> CGRect? { rows.frames[id]?.offsetBy(dx: 0, dy: -lifted.offset) }
         guard let held = resting(lifted.id), let own = moving.compactMap(resting).map(distance).min(),
-              let hit = rows.frames.filter({ !moving.contains($0.key) }).min(by: { distance($0.value) < distance($1.value) }),
+              let hit = rows.frames.filter({ !moving.contains($0.key) && canLand(lifted.id, $0.key) }).min(by: { distance($0.value) < distance($1.value) }),
               distance(hit.value) < own else { return nil }
         let after = hit.value.minY > held.minY
         let group = linked(hit.key)

@@ -67,4 +67,30 @@ final class SetEditingTests: XCTestCase {
         XCTAssertTrue(columns(256).wraps(at: .large))
         XCTAssertFalse(columns(311).wraps(at: .large))
     }
+
+    func testADraggedSetLandsOnlyAmongItsOwnGroup() throws {
+        // A day's exercise card: two warm-ups, a set just changed from warm-up to work, and a work set, in one table.
+        let first = UUID(), second = UUID(), changed = UUID(), work = UUID()
+        let resting = Dictionary(uniqueKeysWithValues: [first, second, changed, work].enumerated().map { index, id in
+            (id, CGRect(x: 0, y: CGFloat(index) * 52, width: 300, height: 44))
+        })
+        let warmups: Set<UUID> = [first, second]
+        let rows = RowFrames()
+        let reordering = Reordering(space: "sets", lifted: .constant(nil), rows: rows, canLand: { warmups.contains($0) == warmups.contains($1) }) { _, _, _ in }
+        func drag(_ id: UUID, by offset: CGFloat) throws -> (id: UUID, after: Bool)? {
+            let frame = try XCTUnwrap(resting[id])
+            // A lifted row's frame follows the finger.
+            rows.frames = resting
+            rows.frames[id] = frame.offsetBy(dx: 0, dy: offset)
+            return reordering.target(for: LiftedRow(id: id, offset: offset, location: CGPoint(x: frame.midX, y: frame.midY + offset)))
+        }
+        // The first warm-up held over the changed set goes after the last warm-up.
+        let warmup = try drag(first, by: 104)
+        XCTAssertEqual(warmup?.id, second)
+        XCTAssertEqual(warmup?.after, true)
+        // The work set held between the warm-ups goes before the changed set, now the first work set.
+        let set = try drag(work, by: -130)
+        XCTAssertEqual(set?.id, changed)
+        XCTAssertEqual(set?.after, false)
+    }
 }
