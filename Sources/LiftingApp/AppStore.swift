@@ -823,6 +823,8 @@ extension LiftingCore.Settings {
 }
 
 func counted(_ count: Int, _ noun: String, plural: String? = nil) -> String { "\(count) \(count == 1 ? noun : plural ?? noun + "s")" }
+/// The summary of an exercise with no work: its warm-ups, or no sets at all.
+func warmupsOnly(_ count: Int) -> String { count == 0 ? "No sets" : counted(count, "warm-up") }
 /// A whole number with thousands grouping, for totals such as volume: "39,360".
 func grouped(_ value: Double) -> String { value.rounded().formatted(.number.precision(.fractionLength(0))) }
 /// A change from an earlier period or workout: "+320", "−2", or "same".
@@ -852,7 +854,7 @@ func workTarget(_ work: [SetPlan]) -> String? {
 /// One-line prescription in the app's standard form, for example "3 × 5 · 95 lb · RPE 8".
 func planSummary(_ variant: Variant, mode: ExerciseMode, unit: WeightUnit, plates: PlateSet? = nil) -> String {
     let work = prescribedWork(variant.sets)
-    guard let first = work.first, let target = workTarget(work) else { return counted(variant.sets.count, "warm-up") }
+    guard let first = work.first, let target = workTarget(work) else { return warmupsOnly(variant.sets.count) }
     var parts = [target]
     // The working sets' weight, as the exercise's other summaries give it. An unset working weight resolves to zero;
     // that is unknown, so it is left out.
