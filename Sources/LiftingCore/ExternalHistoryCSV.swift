@@ -171,9 +171,17 @@ public enum ExternalHistoryCSV {
             }
             return try numeric(field).map { $0 * (unit == "min" ? 60 : 1) }
         }
-        var inferred: [String: ImportedMeasurements] = [:]
+        // Strong gives an exercise's rest timer and its note rows of their own, named in the set type column. Neither
+        // is a set; a note's text is kept with its exercise in that workout, wherever its row is.
+        func isSet() -> Bool { !["resttimer", "note"].contains(normalized(text(.kind))) }
+        func exerciseInWorkout() -> String { [ImportField.sessionID, .date, .workout, .program, .exercise, .equipment].map(text).joined(separator: "|") }
+        var inferred: [String: ImportedMeasurements] = [:], noteRows: [String: [String]] = [:]
         for (offset, values) in table.dropFirst().enumerated() {
             row = offset + 2; raw = Dictionary(uniqueKeysWithValues: zip(headers, values))
+            guard isSet() else {
+                if !text(.notes).isEmpty { noteRows[exerciseInWorkout(), default: []].append(text(.notes)) }
+                continue
+            }
             guard !text(.exercise).isEmpty, text(.mode).isEmpty else { continue }
             let weight = try numeric(.weight, minimum: -10_000_000), reps = try numeric(.reps), seconds = try duration(.seconds, unit: options.timeUnit), meters = try numeric(.distance)
             let key = "\(text(.exercise))|\(text(.equipment))"
@@ -197,6 +205,7 @@ public enum ExternalHistoryCSV {
         func nonZero(_ value: Double) -> Double? { value == 0 ? nil : value }
         for (offset, values) in table.dropFirst().enumerated() {
             row = offset + 2; raw = Dictionary(uniqueKeysWithValues: zip(headers, values))
+            guard isSet() else { continue }
             let name = text(.exercise)
             guard !name.isEmpty else { throw TrainingError.invalid("Missing exercise on row \(row).") }
             let started = try parseDate(text(.date), row: row)
@@ -265,7 +274,8 @@ public enum ExternalHistoryCSV {
             else {
                 var item = SessionExercise(variant: data.variants[track], exercise: data.exercises[lift])
                 item.id = stableID("\(namespace)|item|\(sessionID)|\(variantID)|\(text(.group))")
-                item.group = text(.group).isEmpty ? nil : text(.group); item.notes = text(.notes); item.sets = []
+                item.group = text(.group).isEmpty ? nil : text(.group); item.sets = []
+                item.notes = noteRows[exerciseInWorkout()]?.joined(separator: "\n") ?? text(.notes)
                 data.sessions[s].exercises.append(item); e = data.sessions[s].exercises.count - 1
             }
             let tag = text(.kind).lowercased()

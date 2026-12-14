@@ -6328,6 +6328,26 @@ final class TrainingTests: XCTestCase {
         XCTAssertTrue(bundle.warnings.contains("1 row with no values was left out."))
     }
 
+    func testStrongRestTimerAndNoteRowsAreNotSets() throws {
+        let header = ["Date", "Workout Name", "Duration", "Exercise Name", "Set Order", "Weight", "Reps", "Distance", "Seconds", "Notes", "Workout Notes", "RPE"]
+        func row(_ exercise: String, _ order: String, _ weight: String, _ reps: String, seconds: String = "0", notes: String = "") -> [String] {
+            ["2026-12-01 09:00:00", "Legs", "1h", exercise, order, weight, reps, "0", seconds, notes, "", ""]
+        }
+        let bundle = try externalImport([header,
+            row("Bench Press (Barbell)", "Note", "0", "0", notes: "Elbows in"),
+            row("Bench Press (Barbell)", "1", "100", "5"),
+            row("Bench Press (Barbell)", "Rest Timer", "0", "0", seconds: "120"),
+            row("Bench Press (Barbell)", "2", "100", "5"),
+            row("Squat (Barbell)", "1", "140", "3", notes: "belt"),
+            row("Squat (Barbell)", "Note", "0", "0", notes: "Depth")])
+        let items = bundle.content.sessions[0].exercises
+        XCTAssertEqual(items.map { $0.sets.count }, [2, 1])
+        XCTAssertEqual(items.flatMap(\.sets).map(\.plan.kind), [.working, .working, .working])
+        // A note's text stays with its exercise, wherever its row is.
+        XCTAssertEqual(items.map(\.notes), ["Elbows in", "Depth\nbelt"])
+        XCTAssertFalse(bundle.warnings.contains { $0.hasPrefix("Unrecognized set types") })
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")
