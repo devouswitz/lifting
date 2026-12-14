@@ -184,15 +184,18 @@ struct CSVImportPreview: View {
         }
     }
     private func add(_ bundle: HistoryBundle, program: String?) {
-        save { data in
-            let added = try data.importHistory(bundle)
-            guard added > 0 else { return nil }
-            var what = counted(added, "workout")
-            if let program {
-                try data.createProgramFromHistory(bundle, name: program)
-                if let name = data.activeProgram?.name { what += " and \(name)" }
+        Task {
+            let added = await store.importHistory { data in
+                let added = try data.importHistory(bundle)
+                guard added > 0 else { return nil }
+                var what = counted(added, "workout")
+                if let program {
+                    try data.createProgramFromHistory(bundle, name: program)
+                    if let name = data.activeProgram?.name { what += " and \(name)" }
+                }
+                return what
             }
-            return what
+            if added { dismiss() }
         }
     }
     private func save(_ change: @escaping @Sendable (inout TrainingData) throws -> String?) {
