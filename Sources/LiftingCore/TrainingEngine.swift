@@ -150,6 +150,7 @@ public extension TrainingData {
         }
         session.endedAt = end
         session.interruptedRest = nil
+        session.createdPlans = nil
         for index in session.exercises.indices {
             session.exercises[index].removedMiniSets = nil
             session.exercises[index].endedClusters = nil
@@ -231,6 +232,7 @@ public extension TrainingData {
         guard old.exerciseID != exerciseID else { return }
         guard old.sets.contains(where: { $0.completedAt == nil }) else { throw TrainingError.invalid("All sets are complete. Add another exercise instead.") }
         let replacement = substitutionVariant(from: source, to: exercise)
+        if variant(replacement.id) == nil { addWorkoutPlan(replacement) }
         let plates = plateSet(for: exercise.id)
         var item = SessionExercise(variant: replacement, exercise: exercise, slotID: old.slotID, plates: plates)
         item.group = old.group; item.groupRestSeconds = old.groupRestSeconds; item.transitionSeconds = old.transitionSeconds
@@ -303,9 +305,9 @@ public extension TrainingData {
         return (r, s)
     }
 
-    /// The track an exercise uses when it stands in for another. Returning to an exercise resumes
-    /// its own track, so each substitute keeps one variant per original.
-    mutating func substitutionVariant(from source: Variant, to exercise: Exercise) -> Variant {
+    /// The track an exercise uses when it stands in for another, or a new one for the caller to add. Returning to
+    /// an exercise resumes its own track, so each substitute keeps one variant per original.
+    func substitutionVariant(from source: Variant, to exercise: Exercise) -> Variant {
         let originID = source.substitutionSourceID ?? source.id
         if let existing = variants.first(where: { $0.exerciseID == exercise.id && ($0.substitutionSourceID ?? $0.id) == originID }) { return existing }
         let sourceMode = self.exercise(source.exerciseID)?.mode
@@ -319,7 +321,6 @@ public extension TrainingData {
                 return copy
             }
         }
-        variants.append(replacement)
         return replacement
     }
 
@@ -328,7 +329,9 @@ public extension TrainingData {
         guard let r = routines.firstIndex(where: { $0.id == routineID }), let s = routines[r].slots.firstIndex(where: { $0.id == slotID }),
               let source = variant(routines[r].slots[s].variantID), let exercise = exercise(exerciseID) else { throw TrainingError.invalid("Exercise unavailable.") }
         guard source.exerciseID != exerciseID else { return }
-        routines[r].slots[s].variantID = substitutionVariant(from: source, to: exercise).id
+        let replacement = substitutionVariant(from: source, to: exercise)
+        if variant(replacement.id) == nil { variants.append(replacement) }
+        routines[r].slots[s].variantID = replacement.id
     }
 
     /// One value per session for a metric. `repCap` is the most reps an estimated 1RM is drawn from.

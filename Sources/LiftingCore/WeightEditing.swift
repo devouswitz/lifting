@@ -510,6 +510,8 @@ public extension TrainingData {
         variants[index].warmupRestSeconds = item.warmupRestSeconds
         variants[index].failRestSeconds = item.failRestSeconds
         if let mode = exercise(item.exerciseID)?.mode, mode != item.mode { variants[index].adaptLoads(to: mode) }
+        // A plan saved from the workout stays, whatever becomes of the workout.
+        activeSession!.createdPlans?.removeAll { $0 == item.variantID }
     }
 }
 

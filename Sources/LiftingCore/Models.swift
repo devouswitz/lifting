@@ -530,6 +530,9 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
     public var exercises: [SessionExercise]
     /// Planned exercises taken out during the workout, by name, so History can show what changed.
     public var removedExercises: [String]?
+    /// The plans made for this workout, for exercises added or swapped in, that it has not saved. Cancel Workout
+    /// removes the ones nothing else uses. Kept only while the workout runs.
+    var createdPlans: [UUID]?
     public init(id: UUID = UUID(), routineID: UUID? = nil, name: String, startedAt: Date = Date(), endedAt: Date? = nil, exercises: [SessionExercise] = []) {
         self.id = id; self.routineID = routineID; self.name = name; self.startedAt = startedAt; self.endedAt = endedAt; self.exercises = exercises; notes = ""
     }

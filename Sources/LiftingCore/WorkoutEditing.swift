@@ -5,10 +5,17 @@ public extension TrainingData {
     mutating func addExerciseToSession(_ exerciseID: UUID) throws {
         guard let session = activeSession, let exercise = exercise(exerciseID) else { throw TrainingError.invalid("Workout or exercise unavailable.") }
         let selected = plan(adding: exercise, to: session)
-        if variant(selected.id) == nil { variants.append(selected) }
+        if variant(selected.id) == nil { addWorkoutPlan(selected) }
         var item = SessionExercise(variant: selected, exercise: exercise, plates: plateSet(for: exerciseID))
         if activeSession!.exercises.contains(where: { $0.collapsed != true }) { item.collapsed = true }
         activeSession!.exercises.append(item)
+    }
+
+    /// Adds a plan made for the running workout (`Session.createdPlans`).
+    internal mutating func addWorkoutPlan(_ plan: Variant) {
+        variants.append(plan)
+        let made = (activeSession?.createdPlans ?? []) + [plan.id]
+        activeSession?.createdPlans = made
     }
 
     /// Adds an exercise to a finished workout, such as one done but not logged before Finish: one set of its plan,

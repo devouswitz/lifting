@@ -12111,6 +12111,42 @@ extension TrainingTests {
         XCTAssertNoThrow(try data.validated())
     }
 
+    func testCancellingAWorkoutKeepsThePlansFromBeforeItAndDropsEveryPlanItMade() throws {
+        let bench = Exercise(name: "Bench press"), fly = Exercise(name: "Cable fly", equipment: "Cable")
+        let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell"), machine = Exercise(name: "Machine press", equipment: "Machine")
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)
+        var (data, day) = oneDayLibrary([bench, fly, dumbbell, machine], [plan])
+        // The day's bench was swapped to dumbbells and back in the day editor, which leaves the dumbbell plan.
+        try data.swapSlotExercise(routineID: day.id, slotID: day.slots[0].id, to: dumbbell.id)
+        try data.swapSlotExercise(routineID: day.id, slotID: day.slots[0].id, to: bench.id)
+        let before = Set(data.variants.map(\.id)), library = data
+        XCTAssertEqual(before.count, 2)
+        // Cancelled while on the dumbbell plan from before, the workout keeps it.
+        try data.start(routineID: day.id)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[0].id, with: dumbbell.id, future: false)
+        data.discardWorkout()
+        XCTAssertEqual(Set(data.variants.map(\.id)), before)
+        data = library
+        try data.start(routineID: day.id)
+        // Swapped to the dumbbell plan from before, on to a machine, and back, all with nothing logged.
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[0].id, with: dumbbell.id, future: false)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[0].id, with: machine.id, future: false)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[0].id, with: bench.id, future: false)
+        // An exercise added and taken out again.
+        try data.addExerciseToSession(fly.id)
+        data.removeSessionExercise(data.activeSession!.exercises[1].id)
+        XCTAssertEqual(data.variants.count, 4)
+        let started = data
+        data.discardWorkout()
+        XCTAssertEqual(Set(data.variants.map(\.id)), before)
+        XCTAssertNoThrow(try data.validated())
+        // A workout from Build 46 does not say which plans it made, so cancelling it removes none.
+        data = started
+        data.activeSession!.createdPlans = nil
+        data.discardWorkout()
+        XCTAssertEqual(data.variants.count, 4)
+    }
+
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
     func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)
