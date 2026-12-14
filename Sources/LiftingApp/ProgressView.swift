@@ -468,7 +468,7 @@ private struct LiftCard: View {
             }
             // One chart for every lift, plan, measure, and range, so Charts moves its marks from one to the next.
             LiftChart(lift: lift, series: series, points: points, range: range, unit: unit, sessions: history.data(for: lift.id).sessions,
-                      goal: lift.goal.flatMap { $0.metric == measure ? $0.shown(in: unit) : nil })
+                      variantID: variantID, goal: lift.goal.flatMap { $0.metric == measure ? $0.shown(in: unit) : nil })
                 .longPress(goalAction, teaches: .goal, perform: requestGoal)
             HStack(spacing: 8) {
                 RangeMenu(range: $range)
@@ -640,6 +640,8 @@ private struct LiftChart: View {
     let unit: WeightUnit
     /// The lift's sessions in scope, for a selected session's sets.
     let sessions: [Session]
+    /// The plan charted, whose sets a selected session lists; nil is all of them.
+    let variantID: UUID?
     /// The lift's goal in this measure, as shown.
     var goal: Double? = nil
     @State private var selectedDate: Date?
@@ -763,7 +765,8 @@ private struct LiftChart: View {
     /// The session's value, date, and sets: "238 lb", "Nov 20", "225 × 5, 5, 5".
     private func readout(_ point: ProgressPoint) -> some View {
         let items = sessions.first { $0.id == point.id }?.exercises.filter { item in
-            item.exerciseID == lift.id && item.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup }
+            item.exerciseID == lift.id && (variantID == nil || item.variantID == variantID)
+                && item.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup }
         } ?? []
         return VStack(alignment: .leading, spacing: 2) {
             Text(measureText(point.value, metric: series.metric, unit: unit)).font(.subheadline.weight(.semibold)).monospacedDigit()
@@ -1030,7 +1033,7 @@ struct ExerciseProgress: View {
 
     var body: some View {
         let history = ProgressHistory.current(store.data, programID: programID)
-        let availableTracks = history.tracks(exerciseID: exerciseID, metric: metric)
+        let plans = history.plans(exerciseID: exerciseID)
         let tracks = history.tracks(exerciseID: exerciseID, variantID: selectedVariant, metric: metric, range: range)
         let logged = resultSessions(history)
         let noted = logged.filter(hasNote)
@@ -1038,12 +1041,12 @@ struct ExerciseProgress: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if isLift, let exercise {
-                    liftCard(exercise, history: history)
+                    liftCard(exercise, history: history, plans: plans)
                     records(exercise)
                 } else {
                 VStack(alignment: .leading, spacing: 16) {
-                    if availableTracks.count > 1 {
-                        trackPicker(availableTracks)
+                    if plans.count > 1 {
+                        trackPicker(plans)
                     }
                     HStack {
                         ProgressMetricPicker(metric: chosenMetric, metrics: ProgressHistory.metrics(for: exercise?.mode ?? .strength))
@@ -1072,7 +1075,7 @@ struct ExerciseProgress: View {
                     if sessions.isEmpty { EmptyState(symbol: notesOnly ? "note.text" : "clock", text: notesOnly ? "No notes in this range." : "No logged sets in this range.", compact: true) }
                     ForEach(sessions) { session in
                         NavigationLink { SessionDetail(sessionID: session.id) } label: {
-                            resultRow(session, history: history)
+                            resultRow(session, history: history, namesPlans: plans.count > 1)
                         }
                         .buttonStyle(.plain)
                         if session.id != sessions.last?.id { Divider() }
@@ -1098,8 +1101,6 @@ struct ExerciseProgress: View {
             }
             validateTrack()
         }
-        .onChange(of: metric) { _, _ in validateTrack() }
-        .onChange(of: savedMeasures) { _, _ in validateTrack() }
         .toolbar {
             Menu {
                 Button { editingExercise = true } label: { Label("Edit Exercise", systemImage: "pencil") }
@@ -1126,15 +1127,13 @@ struct ExerciseProgress: View {
     }
 
     /// The Progress card for this lift, without its lift menu, over the chosen day's plan.
-    @ViewBuilder private func liftCard(_ lift: Exercise, history: ProgressHistory) -> some View {
+    @ViewBuilder private func liftCard(_ lift: Exercise, history: ProgressHistory, plans: [ProgressPlan]) -> some View {
         let measure = liftMeasure(lift, in: history)
-        let tracks = history.tracks(exerciseID: exerciseID, metric: measure)
-        let track = tracks.contains { $0.id == selectedVariant } ? selectedVariant : nil
         VStack(alignment: .leading, spacing: 12) {
-            if tracks.count > 1 { trackPicker(tracks) }
+            if plans.count > 1 { trackPicker(plans) }
             LiftCard(lift: lift, lifts: [], history: history, unit: unit, programID: programID, liftID: .constant(lift.id),
                      measure: Binding(get: { measure }, set: { setLiftMeasure($0, for: lift.id) }), range: $liftRange,
-                     variantID: track, allTime: allPrograms.series(lift.id, variantID: track, metric: measure), standalone: true)
+                     variantID: selectedVariant, allTime: allPrograms.series(lift.id, variantID: selectedVariant, metric: measure), standalone: true)
         }
     }
 
@@ -1238,36 +1237,29 @@ struct ExerciseProgress: View {
     }
 
     /// The day's plan charted, or all of them. A lift's plans are named in Plan Settings.
-    @ViewBuilder private func trackPicker(_ tracks: [ProgressTrack]) -> some View {
-        if tracks.count <= 2 {
+    @ViewBuilder private func trackPicker(_ plans: [ProgressPlan]) -> some View {
+        if plans.count <= 2 {
             Picker("Plan", selection: chosenTrack.animatedSet()) {
                 Text("All").tag(UUID?.none)
-                ForEach(tracks) { track in Text(track.shortLabel).tag(Optional(track.id)) }
+                ForEach(plans) { plan in Text(plan.label).tag(Optional(plan.id)) }
             }
             .pickerStyle(.segmented).labelsHidden()
             .accessibilityIdentifier("progress.track")
         } else {
             Picker("Plan", selection: chosenTrack.animatedSet()) {
                 Text("All plans").tag(UUID?.none)
-                ForEach(tracks) { track in Text(track.shortLabel).tag(Optional(track.id)) }
+                ForEach(plans) { plan in Text(plan.label).tag(Optional(plan.id)) }
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier("progress.track")
         }
     }
 
-    /// Drops a picked plan that has nothing to chart in the screen's measure, so Results never keep to a plan the
-    /// chart and its picker leave out.
+    /// Drops a picked plan the exercise has no workouts with in this scope. A plan stays picked whatever is charted,
+    /// so the chart, its readout, Results and rep records keep to the plan the picker shows.
     private func validateTrack() {
         guard let id = selectedVariant else { return }
-        let history = ProgressHistory.current(store.data, programID: programID)
-        if history.tracks(exerciseID: exerciseID, variantID: id, metric: chartedMetric(in: history)).isEmpty { selectedVariant = nil }
-    }
-
-    /// The card's measure for a lift, the picked metric for cardio.
-    private func chartedMetric(in history: ProgressHistory) -> Metric {
-        guard isLift, let exercise else { return metric }
-        return liftMeasure(exercise, in: history)
+        if !ProgressHistory.current(store.data, programID: programID).plans(exerciseID: exerciseID).contains(where: { $0.id == id }) { selectedVariant = nil }
     }
 
     /// A workout with something written for this lift, or for the workout as a whole: what its row shows.
@@ -1302,8 +1294,7 @@ struct ExerciseProgress: View {
         .sorted { $0.startedAt > $1.startedAt }
     }
 
-    private func resultRow(_ session: Session, history: ProgressHistory) -> some View {
-        let severalTracks = history.tracks(exerciseID: exerciseID, metric: metric).count > 1
+    private func resultRow(_ session: Session, history: ProgressHistory, namesPlans: Bool) -> some View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 if allPrograms.recordSessions(exerciseID).contains(session.id) { Image(systemName: "star.fill").font(.caption).foregroundStyle(palette.best).accessibilityLabel("Record") }
@@ -1317,7 +1308,7 @@ struct ExerciseProgress: View {
                     && item.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup }
             }) { item in
                 VStack(alignment: .leading, spacing: 5) {
-                    if severalTracks { Text(history.trackLabel(item.variantID, fallback: item.label)).font(.caption.weight(.medium)).foregroundStyle(.secondary) }
+                    if namesPlans { Text(history.trackLabel(item.variantID, fallback: item.label)).font(.caption.weight(.medium)).foregroundStyle(.secondary) }
                     Text(loggedExerciseSummary(item, unit: unit))
                         .font(.subheadline).monospacedDigit().fixedSize(horizontal: false, vertical: true)
                     if !item.notes.isEmpty { Text(item.notes).font(.subheadline).foregroundStyle(.secondary) }
@@ -1415,6 +1406,12 @@ private struct ProgressMetricPicker: View {
             .pickerStyle(.menu)
             .accessibilityIdentifier("progress.metric")
     }
+}
+
+/// A plan an exercise was logged with, named as its plan picker names it.
+struct ProgressPlan: Identifiable {
+    let id: UUID
+    let label: String
 }
 
 struct ProgressTrack: Identifiable {
@@ -1867,7 +1864,7 @@ private struct ProgressStatistics: View {
     }
 
     static func metrics(for mode: ExerciseMode) -> [Metric] {
-        mode == .cardio ? [.duration, .distance, .pace, .rpe] : [.weight, .volume, .estimatedMax, .reps, .topReps, .bodyWeightRatio, .duration, .distance, .rpe]
+        mode == .cardio ? [.duration, .distance, .pace, .rpe] : [.weight, .volume, .estimatedMax, .reps, .duration, .distance, .rpe]
     }
 
     func trackLabel(_ id: UUID, fallback: String) -> String {
@@ -1875,6 +1872,11 @@ private struct ProgressStatistics: View {
         let matches = descriptors.filter { $0.exercise.id == descriptor.exercise.id && $0.label == descriptor.label }
         guard matches.count > 1, let index = matches.firstIndex(where: { $0.id == id }) else { return descriptor.label }
         return "\(descriptor.label) (\(index + 1))"
+    }
+
+    /// The plans an exercise was logged with, in track order: what its plan picker offers, whatever is charted.
+    func plans(exerciseID: UUID) -> [ProgressPlan] {
+        descriptors.filter { $0.exercise.id == exerciseID }.map { ProgressPlan(id: $0.id, label: trackLabel($0.id, fallback: $0.label)) }
     }
 
     func tracks(exerciseID: UUID? = nil, variantID: UUID? = nil, metric: Metric, range: ProgressRange = .all) -> [ProgressTrack] {

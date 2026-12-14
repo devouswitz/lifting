@@ -385,7 +385,7 @@ final class WorkoutEntryTests: XCTestCase {
         }
     }
 
-    @MainActor func testEveryMeasureALiftCardOffersHasItsPlans() throws {
+    @MainActor func testALiftScreenOffersEveryPlanInEveryMeasure() throws {
         var data = TrainingData()
         try data.saveBodyWeight(BodyWeightEntry(date: Date(timeIntervalSince1970: 1_600_000_000), kilograms: 80))
         for mode in [ExerciseMode.bodyweight, .strength] {
@@ -404,8 +404,10 @@ final class WorkoutEntryTests: XCTestCase {
         }
         let history = ProgressHistory.current(data)
         for lift in history.lifts {
+            let plans = history.plans(exerciseID: lift.id)
+            XCTAssertEqual(plans.map(\.label), ["Day A", "Day B"])
             for measure in history.measures(for: lift) {
-                XCTAssertEqual(history.tracks(exerciseID: lift.id, metric: measure).count, 2)
+                for plan in plans { XCTAssertEqual(history.series(lift.id, variantID: plan.id, metric: measure).points.count, 1) }
             }
         }
         XCTAssertEqual(Set(history.lifts.flatMap(history.measures(for:))), [.estimatedMax, .weight, .volume, .topReps, .bodyWeightRatio])
