@@ -405,7 +405,7 @@ struct PlateCalculatorView: View {
     @State private var target = 135.0
     var unit: WeightUnit { exerciseUnit ?? store.data.settings.unit }
     private var bar: Double { store.data.settings.bar(in: unit) }
-    /// The plates the keypad's plates line shows for the same weight, and what they leave out.
+    /// The plates on each side for the target, and what they leave out.
     var result: PlateSet.Loading? {
         PlateSet(bar: bar, plates: store.data.settings.plates(in: unit), unit: unit).loading(unit.kilograms(target))
     }

@@ -140,8 +140,7 @@ enum WorkoutStress {
                 }
                 if [10, 11, 13, 18].contains(action), let after = data.activeSession, after != session { undo = (session, after) }
                 if index % 17 == 0 {
-                    let bar = index % 34 == 0 ? data.settings.unit.kilograms(15) : nil
-                    data.setExerciseBar(bar, exerciseID: item.exerciseID)
+                    data.settings.barWeight = index % 34 == 0 ? data.settings.unit.kilograms(15) : data.settings.unit.defaultBar
                 }
                 // Repeat a quick add with the same setup. The new rows must be
                 // independent when the workout or its plan is saved and reopened.

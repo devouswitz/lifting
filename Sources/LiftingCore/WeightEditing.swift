@@ -488,13 +488,7 @@ public extension TrainingData {
 }
 
 public extension TrainingData {
-    /// Gives a bar lift a bar of its own, in kilograms, or nil for the bar in Settings.
-    mutating func setExerciseBar(_ kilograms: Double?, exerciseID: UUID) {
-        guard let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
-        exercises[index].bar = kilograms.map { Swift.min(500, Swift.max(0, $0)) }
-    }
-
-    /// Rework only untouched percentage sets when their actual bar or available plates change.
+    /// Rework only untouched percentage sets when the bar or plates they are loaded with change.
     mutating func refreshBars(since old: TrainingData) {
         guard activeSession != nil, exercises != old.exercises || settings.barWeight != old.settings.barWeight
             || settings.plates(in: settings.unit) != old.settings.plates(in: old.settings.unit) else { return }
