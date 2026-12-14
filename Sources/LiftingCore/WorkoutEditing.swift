@@ -134,7 +134,8 @@ public extension TrainingData {
         if previous.completedAt == nil {
             if !previous.plan.hasSameLoad(as: plan), !(keepsEntry && previous.weightIsEdited == true) {
                 let increment = item.roundingIncrement ?? variant.rounding, plates = plateSet(for: item.exerciseID)
-                let weight = item.plannedWeight(for: plan, at: s, fallback: variant.workingWeight, increment: increment, plates: plates)
+                let (whole, start) = activeSession!.wholeExercise(at: e)
+                let weight = whole.plannedWeight(for: plan, at: start + s, fallback: variant.workingWeight, increment: increment, plates: plates)
                 let entered = (plan.load == .working && plan.weightOverride != nil)
                     || (item.mode == .bodyweight && (plan.load == .fixed || plan.load == .none))
                 try updateWeight(weight, exerciseID: exerciseID, setID: setID, entered: entered)
@@ -263,12 +264,6 @@ public extension TrainingData {
         activeSession!.exercises[e].forgetCluster(after: setID)
         if removed.plan.kind == .drop { activeSession!.exercises[e].giveBackRest(before: s) }
         reworkPercentages(e)
-    }
-
-    /// A set taken out or moved can change which working set a percentage after it is of.
-    private mutating func reworkPercentages(_ e: Int) {
-        let item = activeSession!.exercises[e]
-        activeSession!.exercises[e].resolvePendingPercentages(fallback: variant(item.variantID)?.workingWeight ?? 0, plates: plateSet(for: item.exerciseID))
     }
 
     private mutating func cancelRest(forRemovedSets ids: Set<UUID>) {
@@ -610,5 +605,48 @@ extension Session {
     func slotParts(of index: Int) -> [Int] {
         guard let slotID = exercises[index].slotID else { return [index] }
         return exercises.indices.filter { exercises[$0].slotID == slotID }
+    }
+
+    /// One exercise's sets across its cards (`slotParts`), in workout order, each with the plan of the card it is on.
+    /// An exercise swapped away and back is one exercise split across cards; the same plan in another slot is
+    /// another exercise. `sets` reads each card's sets: as they stand, or as planned (`setsAsPlanned`).
+    func slotSets(at index: Int, _ sets: KeyPath<SessionExercise, [LoggedSet]> = \.sets) -> [(set: LoggedSet, planID: UUID)] {
+        slotParts(of: index).flatMap { part in exercises[part][keyPath: sets].map { ($0, exercises[part].variantID) } }
+    }
+
+    /// The sets of the plan on the card at `index`, from every card of its slot on that plan (`slotSets`).
+    func planSets(at index: Int) -> [LoggedSet] {
+        slotSets(at: index).filter { $0.planID == exercises[index].variantID }.map(\.set)
+    }
+
+    /// The cards of the slot of the card at `index` that are on its plan, in workout order.
+    func planParts(of index: Int) -> [Int] {
+        slotParts(of: index).filter { exercises[$0].variantID == exercises[index].variantID }
+    }
+
+    /// The card at `index` holding every set of its plan in its slot (`planSets`), and where its own sets start
+    /// among them. A percentage on it is then of the working set before it, done before a swap or after it.
+    func wholeExercise(at index: Int) -> (item: SessionExercise, start: Int) {
+        var whole = exercises[index]
+        whole.sets = planSets(at: index)
+        let start = planParts(of: index).prefix { $0 < index }.reduce(0) { $0 + exercises[$1].sets.count }
+        return (whole, start)
+    }
+
+    /// The set of a plan that each set on a card of another plan in the slot stands in for, by the id of the set
+    /// standing in: in workout order, the next of the plan's sets of its type that no card on the plan holds. Cards
+    /// count their sets as planned, so a cluster a miss ended still stands in for the whole cluster. `plan` holds the
+    /// plan's sets.
+    func standIns(inSlotOf index: Int, for planID: UUID, plan: [SetPlan]) -> [UUID: SetPlan] {
+        let slot = slotSets(at: index, \.setsAsPlanned)
+        let held = Set(slot.filter { $0.planID == planID }.map(\.set.plan.id))
+        var free = Dictionary(grouping: plan.filter { !held.contains($0.id) }, by: \.kind)
+        var standIns: [UUID: SetPlan] = [:]
+        for entry in slot where entry.planID != planID {
+            guard let next = free[entry.set.plan.kind]?.first else { continue }
+            free[entry.set.plan.kind]?.removeFirst()
+            standIns[entry.set.id] = next
+        }
+        return standIns
     }
 }

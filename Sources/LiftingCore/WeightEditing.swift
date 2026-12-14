@@ -360,11 +360,25 @@ public extension TrainingData {
             variants[v].progression.increment = old.step(variants[v].progression.increment, standard: \.defaultIncrement, to: unit)
         }
         guard activeSession != nil else { return }
-        for e in activeSession!.exercises.indices where ids?.contains(activeSession!.exercises[e].exerciseID) ?? true {
-            let item = activeSession!.exercises[e], plan = variant(item.variantID)
-            activeSession!.exercises[e].roundingIncrement = item.roundingIncrement.map { old.step($0, standard: \.defaultRounding, to: unit) } ?? plan?.rounding
-            activeSession!.exercises[e].resolvePendingPercentages(fallback: plan?.workingWeight ?? 0, plates: plateSet(for: item.exerciseID))
+        let changed = activeSession!.exercises.indices.filter { ids?.contains(activeSession!.exercises[$0].exerciseID) ?? true }
+        for e in changed {
+            let item = activeSession!.exercises[e]
+            activeSession!.exercises[e].roundingIncrement = item.roundingIncrement.map { old.step($0, standard: \.defaultRounding, to: unit) } ?? variant(item.variantID)?.rounding
         }
+        for e in changed { reworkPercentages(e) }
+    }
+
+    /// Works out again the percentage loads still to do on the cards of the exercise at `e` on its plan
+    /// (`resolvePendingPercentages`). A percentage is of the working set before it on any of those cards, so the
+    /// part of an exercise swapped away and back follows the sets done before the swap.
+    internal mutating func reworkPercentages(_ e: Int) {
+        for part in activeSession!.planParts(of: e) { reworkPercentages(onCard: part) }
+    }
+
+    private mutating func reworkPercentages(onCard e: Int) {
+        var (whole, start) = activeSession!.wholeExercise(at: e)
+        whole.resolvePendingPercentages(fallback: variant(whole.variantID)?.workingWeight ?? 0, plates: plateSet(for: whole.exerciseID))
+        for s in activeSession!.exercises[e].sets.indices { activeSession!.exercises[e].sets[s].weight = whole.sets[start + s].weight }
     }
 }
 
@@ -393,6 +407,8 @@ public extension TrainingData {
         activeSession!.exercises[exerciseIndex].roundingIncrement = activeSession!.exercises[exerciseIndex].roundingIncrement ?? variant.rounding
         activeSession!.exercises[exerciseIndex].setWeight(weight, at: setIndex, fallback: variant.workingWeight,
                                                          plates: plateSet(for: activeSession!.exercises[exerciseIndex].exerciseID), entered: entered)
+        // The exercise's cards after a swap away and back follow the entry too.
+        for part in activeSession!.planParts(of: exerciseIndex) where part > exerciseIndex { reworkPercentages(onCard: part) }
     }
 
     /// Save to Plan for every exercise in the workout, in workout order, so an exercise added after another one
@@ -420,10 +436,9 @@ public extension TrainingData {
         // Rows in the same slot are one exercise, split where it was swapped away and back.
         let uses = activeSession!.exercises.filter { $0.variantID == item.variantID }
         let owner = uses.first { $0.slotID != nil } ?? uses.first
-        let parts = activeSession!.slotParts(of: position).filter { activeSession!.exercises[$0].variantID == item.variantID }
         if let owner, owner.id != item.id, item.slotID == nil || item.slotID != owner.slotID {
             item.variantID = copyPlan(source, label: source.label)
-            for part in parts { activeSession!.exercises[part].variantID = item.variantID }
+            for part in activeSession!.planParts(of: position) { activeSession!.exercises[part].variantID = item.variantID }
         }
         if let routineID = activeSession!.routineID, let r = routines.firstIndex(where: { $0.id == routineID }) {
             if let slotID = item.slotID {
@@ -451,11 +466,22 @@ public extension TrainingData {
         guard let index = variants.firstIndex(where: { $0.id == item.variantID }) else {
             throw TrainingError.invalid("Exercise unavailable.")
         }
-        // An exercise split where it was swapped away and back is saved whole: the sets of every part, in order.
+        // An exercise split where it was swapped away and back is saved whole, in workout order: the sets on the
+        // plan's cards, and in place of each set on a card of another plan, the plan's own set it stood in for, as it
+        // was (`standIns`). The cards' sets carry the ids of `source`, the plan before any copy.
+        let standIns = activeSession!.standIns(inSlotOf: position, for: item.variantID, plan: source.sets)
+        var ids = Set<UUID>()
+        let entries: [(logged: LoggedSet?, plan: SetPlan)] = activeSession!.slotSets(at: position, \.setsAsPlanned).compactMap { entry in
+            guard entry.planID == item.variantID else { return standIns[entry.set.id].map { (nil, $0) } }
+            var set = entry.set
+            // Build 46 could leave two cards holding the same set of the plan.
+            if !ids.insert(set.plan.id).inserted { set.plan.id = UUID() }
+            return (set, set.plan)
+        }
         var today = item
-        today.sets = parts.flatMap { activeSession!.exercises[$0].setsAsPlanned }
-        variants[index].sets = today.sets.map { set in
-            if item.mode == .bodyweight { return set.plan }
+        today.sets = entries.compactMap(\.logged)
+        variants[index].sets = entries.map { entry in
+            guard let set = entry.logged, item.mode != .bodyweight else { return entry.plan }
             var plan = set.plan
             switch plan.load {
             case .working: plan.weightOverride = set.weightIsEdited == true ? set.weight : nil
@@ -467,18 +493,18 @@ public extension TrainingData {
         }
         if item.mode == .bodyweight { variants[index].takeBodyweightLoads(in: today, includePending: true) }
         // The working weight is a working set's. A percentage or fixed set ahead of them is not it, so a plan of
-        // percentages keeps the weight they are worked out from.
+        // percentages keeps the weight they are worked out from, and a set kept as it was keeps its own.
         if item.mode == .bodyweight {
             variants[index].workingWeight = item.workingLoad(fallback: variants[index].workingWeight)
-        } else if let lead = today.sets.first(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.weight {
+        } else if let lead = entries.first(where: { $0.plan.kind != .warmup && $0.plan.load == .working })?.logged?.weight {
             variants[index].workingWeight = lead
         }
         // Only an explicitly typed load replaces a percentage. A logged
         // suggestion still follows the working weight or training max.
-        for (offset, set) in today.sets.enumerated() where set.weightIsEdited == true {
-            if let weight = set.weight, set.plan.load == .percent || (set.plan.load == .none && item.mode != .bodyweight) {
-                variants[index].fixWeight(weight, at: offset)
-            }
+        for (offset, entry) in entries.enumerated() {
+            guard let set = entry.logged, set.weightIsEdited == true, let weight = set.weight,
+                  set.plan.load == .percent || (set.plan.load == .none && item.mode != .bodyweight) else { continue }
+            variants[index].fixWeight(weight, at: offset)
         }
         variants[index].restSeconds = item.restSeconds
         variants[index].warmupRestSeconds = item.warmupRestSeconds
@@ -499,9 +525,9 @@ public extension TrainingData {
         guard activeSession != nil, exercises != old.exercises || settings.barWeight != old.settings.barWeight
             || settings.plates(in: settings.unit) != old.settings.plates(in: old.settings.unit) else { return }
         for e in activeSession!.exercises.indices {
-            let item = activeSession!.exercises[e], plates = plateSet(for: item.exerciseID)
-            guard plates != old.plateSet(for: item.exerciseID) else { continue }
-            activeSession!.exercises[e].resolvePendingPercentages(fallback: variant(item.variantID)?.workingWeight ?? 0, plates: plates)
+            let liftID = activeSession!.exercises[e].exerciseID
+            guard plateSet(for: liftID) != old.plateSet(for: liftID) else { continue }
+            reworkPercentages(e)
         }
     }
 }
