@@ -6260,6 +6260,8 @@ final class TrainingTests: XCTestCase {
         // An exercise_order column does not make a dated log a saved day.
         XCTAssertEqual(try reader([["date", "day", "exercise", "exercise_order", "weight_kg", "reps"], ["2026-12-01", "Push", "Bench press", "1", "100", "8"]]), "external")
         XCTAssertEqual(try reader([["day", "exercise", "exercise_order"], ["Push", "Bench press", "1"]]), "routines")
+        // Nor does a Format column, as a CrossFit log's AMRAP or EMOM.
+        XCTAssertEqual(try reader([["Date", "Format", "Exercise", "Weight", "Reps"], ["2026-12-01", "AMRAP", "Thruster", "43", "21"]]), "external")
         // The logged-set reader has no set_type column; the mapper reads it, so a warm-up stays out of working volume.
         let warmup = [["date", "workout", "exercise", "weight_kg", "reps", "set_type"], ["2026-12-01T12:00:00Z", "Push", "Bench press", "40", "10", "warmup"]]
         XCTAssertEqual(try reader(warmup), "external")
