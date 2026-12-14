@@ -424,6 +424,17 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertTrue(restored)
         XCTAssertEqual(store.syncedWorkoutsMissing(from: store.data), 1)
     }
+
+    func testOtherFilesInTheDevicesFolderDoNotCountTowardItsLimit() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let devices = folder.appendingPathComponent("Lifting Sync/Devices", isDirectory: true)
+        try files.createDirectory(at: devices, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        for index in 0...100 { try Data().write(to: devices.appendingPathComponent("note-\(index).txt")) }
+        let configuration = FolderSyncConfiguration(bookmark: try folder.bookmarkData(options: SyncFolderIO.bookmarkOptions), name: "Shared", deviceSync: true)
+        XCTAssertEqual(try SyncFolderIO.read(configuration, unless: nil)?.replicas.count, 0)
+    }
     #endif
 
     @MainActor func testRecordsJudgeBarWeightsApartFromAddedWeightAndProgressKeepsBoth() async throws {

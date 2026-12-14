@@ -78,8 +78,10 @@ enum SyncFolderIO {
             let directory = root.appendingPathComponent("Lifting Sync/Devices", isDirectory: true)
             let keys: [URLResourceKey] = [.fileSizeKey, .ubiquitousItemDownloadingStatusKey, .contentModificationDateKey]
             let files = FileManager.default.fileExists(atPath: directory.path) ? try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys, options: []) : []
-            guard files.count <= 100 else { throw TrainingError.invalid("Too many device sync files.") }
-            let replicas = try files.filter { $0.pathExtension == "json" || $0.lastPathComponent.hasSuffix(".json.icloud") }.map { ($0, try $0.resourceValues(forKeys: Set(keys))) }
+            // Only replicas count toward the limit, so other files in the folder, such as Finder's, never stop sync.
+            let replicaFiles = files.filter { $0.pathExtension == "json" || $0.lastPathComponent.hasSuffix(".json.icloud") }
+            guard replicaFiles.count <= 100 else { throw TrainingError.invalid("Too many device sync files in Lifting Sync/Devices.") }
+            let replicas = try replicaFiles.map { ($0, try $0.resourceValues(forKeys: Set(keys))) }
             let dates = Dictionary(replicas.map { ($0.0.lastPathComponent, $0.1.contentModificationDate ?? .distantPast) }, uniquingKeysWith: { first, _ in first })
             if dates == seen { return nil }
             // Every file still in iCloud Drive starts downloading on this pass, not one a pass.
