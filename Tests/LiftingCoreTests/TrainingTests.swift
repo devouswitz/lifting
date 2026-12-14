@@ -10822,4 +10822,118 @@ extension TrainingTests {
         XCTAssertNoThrow(try queue.flush())
         XCTAssertEqual(try repo.load()?.data, data)
     }
+
+    /// A day's sets and volume as a workout started now would plan them, then the same day done as planned: the Muscles
+    /// screen counts the same sets and volume.
+    func testPlannedDayMatchesWhatTheMusclesScreenCountsOnceItIsDone() throws {
+        var data = TrainingData()
+        data.settings.unit = .kg
+        var bench = Exercise(name: "Bench press", muscle: "Chest", equipment: "Barbell"); bench.secondaryMuscles = ["Triceps", "Front Delts"]
+        var pullUp = Exercise(name: "Pull-up", muscle: "Lats", mode: .bodyweight); pullUp.secondaryMuscles = ["Biceps"]
+        let curl = Exercise(name: "Curl", muscle: "Biceps")
+        let run = Exercise(name: "Run", muscle: "Cardio", mode: .cardio)
+        data.exercises = [bench, pullUp, curl, run]
+        let benchPlan = Variant(exerciseID: bench.id, label: "Day", workingWeight: 100, rounding: 2.5, sets: [
+            SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 5, repCeiling: nil),
+            SetPlan(reps: 8, repCeiling: 12), SetPlan(reps: 6, repCeiling: nil),
+            SetPlan(kind: .drop, load: .percent, percent: 80, reps: 10, repCeiling: nil)])
+        let pullPlan = Variant(exerciseID: pullUp.id, label: "Day", sets: [
+            SetPlan(load: .none, reps: 6, repCeiling: 10), SetPlan(load: .none, reps: nil, repCeiling: nil, amrap: true)])
+        // No working weight yet: its sets count, its volume is unknown.
+        let curlPlan = Variant(exerciseID: curl.id, label: "Day", workingWeight: 0, sets: [SetPlan(), SetPlan()])
+        let runPlan = Variant(exerciseID: run.id, label: "Day", sets: [SetPlan(load: .none, reps: nil, repCeiling: nil, seconds: 1200)])
+        data.variants = [benchPlan, pullPlan, curlPlan, runPlan]
+        let day = Routine(name: "Day", slots: data.variants.map { RoutineSlot(variantID: $0.id) })
+        data.routines = [day]
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        data.bodyWeights = [BodyWeightEntry(date: now.addingTimeInterval(-86_400), kilograms: 80)]
+
+        let work = try XCTUnwrap(data.plannedWork(day: day.id, now: now))
+        let chestVolume: Double = 800 + 600 + 800
+        XCTAssertEqual(work.muscles["Chest"], MuscleAmount(direct: 3, secondary: 0, volume: chestVolume))
+        XCTAssertEqual(work.muscles["Triceps"], MuscleAmount(direct: 0, secondary: 3, volume: 0))
+        XCTAssertEqual(work.muscles["Lats"], MuscleAmount(direct: 2, secondary: 0, volume: 480))
+        XCTAssertEqual(work.muscles["Biceps"], MuscleAmount(direct: 2, secondary: 2, volume: 0))
+        XCTAssertNil(work.muscles["Cardio"])
+        XCTAssertEqual(work.sets(includeSecondary: false), 7)
+        XCTAssertEqual(work.sets(includeSecondary: true), 7 + 1.5 + 1.5 + 1)
+        // The warm-up adds nothing, a range counts at its low end, the drop is 80% of the working set, pull-ups are at
+        // the body weight, and the AMRAP set with no goal and the curls with no weight add nothing.
+        XCTAssertEqual(work.volume, chestVolume + 480)
+        data.settings.clusterSets = .half
+        XCTAssertEqual(data.plannedWork(day: day.id, now: now)?.muscles["Chest"]?.direct, 2.5)
+        data.settings.clusterSets = .cluster
+        XCTAssertEqual(data.plannedWork(day: day.id, now: now)?.muscles["Chest"]?.direct, 2)
+        data.settings.clusterSets = nil
+
+        // Done as planned, each set at the weight it starts with and the count it aims for.
+        try data.start(routineID: day.id, now: now)
+        var session = try XCTUnwrap(data.activeSession)
+        for e in session.exercises.indices {
+            for s in session.exercises[e].sets.indices {
+                session.exercises[e].sets[s].completedAt = now.addingTimeInterval(Double(60 * (e * 10 + s)))
+                if session.exercises[e].sets[s].reps == nil { session.exercises[e].sets[s].reps = session.exercises[e].sets[s].plan.reps }
+            }
+        }
+        data.activeSession = session
+        XCTAssertEqual(data.plannedWork(session: session, now: now), work)
+        try data.finish(now: now.addingTimeInterval(3600))
+        let credits = data.muscleCredits()
+        let summary = Dictionary(uniqueKeysWithValues: credits.summary(since: .distantPast, until: .distantFuture).map { ($0.name, $0) })
+        for (name, amount) in work.muscles {
+            XCTAssertEqual(summary[name]?.directSets ?? 0, amount.direct)
+            XCTAssertEqual(summary[name]?.secondarySets ?? 0, amount.secondary)
+            XCTAssertEqual(summary[name]?.volume ?? 0, amount.volume, accuracy: 0.0001)
+        }
+        XCTAssertEqual(credits.reduce(0) { $0 + $1.volume }, work.volume ?? 0, accuracy: 0.0001)
+    }
+
+    /// In a workout, sets done count as logged and skipped ones drop out; a day with no set to weigh has no volume.
+    func testPlannedWorkoutCountsDoneSetsAsLoggedAndLeavesSkippedOnesOut() throws {
+        var data = TrainingData()
+        data.settings.unit = .kg
+        let row = Exercise(name: "Row", muscle: "Upper Back")
+        data.exercises = [row]
+        let plan = Variant(exerciseID: row.id, label: "Day", workingWeight: 60, rounding: 2.5, sets: [SetPlan(reps: 10, repCeiling: 12), SetPlan(reps: 10, repCeiling: 12), SetPlan(reps: 10, repCeiling: 12)])
+        data.variants = [plan]
+        let day = Routine(name: "Day", slots: [RoutineSlot(variantID: plan.id)])
+        data.routines = [day]
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        try data.start(routineID: day.id, now: now)
+        var session = try XCTUnwrap(data.activeSession)
+        session.exercises[0].sets[0].weight = 65; session.exercises[0].sets[0].reps = 12; session.exercises[0].sets[0].completedAt = now
+        session.exercises[0].sets[1].skipped = true
+        let work = data.plannedWork(session: session, now: now)
+        XCTAssertEqual(work.muscles["Upper Back"]?.direct, 2)
+        XCTAssertEqual(work.volume, 780 + 600)
+
+        // Unweighed, with no body weight logged: sets but no volume.
+        data.variants[0].workingWeight = 0
+        let unweighed = try XCTUnwrap(data.plannedWork(day: day.id, now: now))
+        XCTAssertEqual(unweighed.sets(includeSecondary: false), 3)
+        XCTAssertNil(unweighed.volume)
+        XCTAssertNil(data.plannedWork(day: UUID(), now: now))
+    }
+
+    /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.
+    func testPlannedProgramListsEachDayInOrderWithItsMusclesByArea() {
+        let now = Date(timeIntervalSince1970: 1_792_300_000)
+        let data = TrainingData.showcase(now: now)
+        let program = data.programs.first { $0.name == "Push Pull Legs" }!
+        let days = data.plannedDays(program: program.id, now: now)
+        XCTAssertEqual(days.map(\.name), ["Push", "Pull", "Legs"])
+        XCTAssertEqual(days.map { $0.work.sets(includeSecondary: false) }, [17, 16, 17])
+        let push = days[0].work.areas(data.settings.muscleAreaMap, includeSecondary: false)
+        XCTAssertEqual(push.map(\.name), ["Chest", "Shoulders", "Arms"])
+        XCTAssertEqual(push.map(\.sets), [7, 7, 3])
+        XCTAssertTrue(push[0].isOneMuscle)
+        XCTAssertEqual(push[1].muscles, [PlannedMuscle(name: "Side Delts", sets: 4), PlannedMuscle(name: "Front Delts", sets: 3)])
+        // Secondary muscles at half: the presses add to Triceps and Front Delts.
+        let withSecondary = days[0].work.areas(data.settings.muscleAreaMap, includeSecondary: true)
+        XCTAssertEqual(withSecondary.first { $0.name == "Arms" }?.sets, 3 + 5)
+        let total = days.reduce(PlannedWork()) { $0 + $1.work }
+        XCTAssertEqual(total.sets(includeSecondary: false), 50)
+        XCTAssertEqual(total.volume, days.reduce(0) { $0 + ($1.work.volume ?? 0) })
+        XCTAssertGreaterThan(total.volume ?? 0, 0)
+    }
 }
