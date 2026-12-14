@@ -465,9 +465,10 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
         return failRestSeconds ?? settings.failRest
     }
     /// The load a set moved: for bodyweight exercises, body weight plus any added (or minus assisted) weight.
-    /// Nil when the load is unknown, so it adds no invented volume.
+    /// Nil when the load is unknown, so it adds no invented volume. Assistance is a bodyweight lift's alone: a
+    /// negative weight on another lift, as an import can bring, says nothing of what was moved.
     public func load(of set: LoggedSet, bodyWeight: Double?) -> Double? {
-        guard mode == .bodyweight else { return set.weight }
+        guard mode == .bodyweight else { return set.weight.flatMap { $0 < 0 ? nil : $0 } }
         return bodyWeight.map { max(0, $0 + (set.weight ?? 0)) }
     }
 }

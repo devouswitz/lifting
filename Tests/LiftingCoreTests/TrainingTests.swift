@@ -6371,6 +6371,18 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.variant(day.slots[0].variantID)?.sets.map(\.customTypeID), [tempo.id])
     }
 
+    func testANegativeLoadOnAStrengthLiftAddsNoVolume() throws {
+        // The catalog keeps Lat Pulldown a strength lift, so its -10 kg row is no assisted bodyweight set.
+        let header = ["Date", "Workout Name", "Exercise Name", "Set Order", "Weight", "Reps"]
+        let bundle = try externalImport([header, ["2026-11-01 18:02:11", "Pull", "Lat Pulldown (Cable)", "1", "-10", "8"],
+                                                 ["2026-11-01 18:02:11", "Pull", "Lat Pulldown (Cable)", "2", "50", "8"]])
+        let session = bundle.content.sessions[0], item = session.exercises[0]
+        XCTAssertEqual(item.mode, .strength)
+        XCTAssertEqual(session.volume, 400)
+        XCTAssertNil(item.load(of: item.sets[0], bodyWeight: 80))
+        XCTAssertEqual(bundle.content.liftSessions(exerciseID: item.exerciseID).first?.volume, 400)
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")
