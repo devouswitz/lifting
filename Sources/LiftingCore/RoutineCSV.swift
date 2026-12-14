@@ -107,7 +107,7 @@ public enum RoutineCSV {
             let equipment = r.text("equipment").trimmingCharacters(in: .whitespacesAndNewlines)
             let exerciseKey = key(sourceExerciseID, "\(exerciseName)|\(equipment)|\(mode.rawValue)")
             let exerciseID = exerciseIDs[exerciseKey] ?? sourceExerciseID ?? UUID(); exerciseIDs[exerciseKey] = exerciseID
-            var exercise = Exercise(id: exerciseID, name: exerciseName, muscle: r.text("muscle", default: "Other").trimmingCharacters(in: .whitespacesAndNewlines), equipment: equipment, mode: mode)
+            var exercise = Exercise(id: exerciseID, name: exerciseName, muscle: r.choice("muscle", default: "Other"), equipment: equipment, mode: mode)
             exercise.secondaryMuscles = r.list("secondary_muscles")
             // Files from builds 27 and 28 may name a lift's own unit; every lift now reads in the app's.
             _ = try r.weightUnit("weight_unit")

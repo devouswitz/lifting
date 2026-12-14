@@ -6487,6 +6487,14 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(failure { try externalImport([header, [start, "Push", "1h", "Bench Press (Barbell)", "100", "5"], [start, "Push", "2h", "Bench Press (Barbell)", "100", "5"]]) }, "Conflicting workout times on row 3.")
     }
 
+    func testABlankMuscleCellInSetformsOwnCSVsReadsAsOther() throws {
+        let history = try HistoryCSV.decode(CSVCodec.render([["date", "workout", "exercise", "muscle", "weight_kg", "reps"], ["2026-12-01T09:00:00Z", "Push", "Bench", " ", "60", "5"]])).content
+        XCTAssertEqual(history.exercises[0].muscle, "Other")
+        XCTAssertEqual(history.sessions[0].exercises[0].muscle, "Other")
+        let day = try RoutineCSV.decode(CSVCodec.render([["day", "exercise", "muscle"], ["Push", "Bench", ""]])).content
+        XCTAssertEqual(day.exercises[0].muscle, "Other")
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")

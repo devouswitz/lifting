@@ -131,7 +131,7 @@ public enum HistoryCSV {
             if let index = exerciseIndices[exerciseID] {
                 lift = index
             } else {
-                let exercise = Exercise(id: exerciseID, name: name, muscle: r.text("muscle", default: "Other"), equipment: r.text("equipment"), mode: mode)
+                let exercise = Exercise(id: exerciseID, name: name, muscle: r.choice("muscle", default: "Other"), equipment: r.text("equipment"), mode: mode)
                 // Files from builds 27 and 28 may name a lift's own unit; every lift now reads in the app's.
                 _ = try r.weightUnit("weight_unit")
                 lift = data.exercises.count
@@ -180,7 +180,7 @@ public enum HistoryCSV {
                 item.id = sessionExerciseID; item.name = name; item.mode = mode; item.label = label; item.notes = r.text("notes"); item.sets = []
                 item.recurringNotes = recurring; item.restSeconds = rest
                 item.group = r.text("group").isEmpty ? nil : r.text("group"); item.groupRestSeconds = try r.int("group_rest_seconds"); item.transitionSeconds = try r.int("transition_seconds")
-                item.muscle = r.text("muscle", default: "Other"); item.secondaryMuscles = r.list("secondary_muscles")
+                item.muscle = r.choice("muscle", default: "Other"); item.secondaryMuscles = r.list("secondary_muscles")
                 e = data.sessions[s].exercises.count
                 data.sessions[s].exercises.append(item)
             }
