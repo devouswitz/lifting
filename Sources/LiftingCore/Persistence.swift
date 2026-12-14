@@ -49,7 +49,7 @@ public struct LocalRepository {
         guard FileManager.default.fileExists(atPath: url.path) else {
             guard FileManager.default.fileExists(atPath: backupURL.path) else { return nil }
             do { return recovered(try Self.decode(Data(contentsOf: backupURL)), deviceSync: deviceSync) }
-            catch { keepUnreadable(backupURL); throw error }
+            catch { keepUnreadable(backupURL); throw Self.unreadable }
         }
         do {
             let data = try Self.decode(Data(contentsOf: url))
@@ -61,11 +61,12 @@ public struct LocalRepository {
             keepUnreadable(url)
             guard let backup = try? Self.decode(Data(contentsOf: backupURL)) else {
                 keepUnreadable(backupURL)
-                throw TrainingError.invalid("Local data could not be read. Your files were preserved. Use Restore Backup in Settings to recover.")
+                throw Self.unreadable
             }
             return recovered(backup, deviceSync: deviceSync)
         }
     }
+    private static let unreadable = TrainingError.invalid("Local data could not be read. Your files were preserved. Use Restore Backup in Settings to recover.")
     /// Copies a file `load` refused next to it, under a name no save or restore writes: its own name and its
     /// modification time, so a file refused at every launch is kept once and a copy is never written over.
     private func keepUnreadable(_ file: URL) {

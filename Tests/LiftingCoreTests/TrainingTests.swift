@@ -710,6 +710,17 @@ final class TrainingTests: XCTestCase {
         XCTAssertFalse(data.sessions.contains { $0.id == again.sessionID })
     }
 
+    func testAnUnreadablePreviousSaveWithoutALibraryGivesTheRecoveryMessage() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let repo = LocalRepository(url: dir.appendingPathComponent("training.json"))
+        let partial = Data("partial".utf8)
+        try partial.write(to: repo.backupURL)
+        XCTAssertEqual(failure { try repo.load() }, "Local data could not be read. Your files were preserved. Use Restore Backup in Settings to recover.")
+        XCTAssertEqual(try keptCopies(of: "training.json.previous", in: dir), [partial])
+    }
+
     func testJSONConversionEnforcesLimitsOnTheExpandedTable() throws {
         let sparse = (0...CSVCodec.columnLimit).map { ["field\($0)": $0] }
         let wide = try JSONSerialization.data(withJSONObject: sparse)
