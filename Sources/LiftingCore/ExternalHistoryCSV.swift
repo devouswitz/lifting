@@ -317,7 +317,7 @@ public enum ExternalHistoryCSV {
             for latest in session.exercises {
                 guard let v = variantIndices.removeValue(forKey: latest.variantID) else { continue }
                 // An assisted lift's negative load stays on its sets; a working weight is never below zero.
-                data.variants[v].sets = latest.sets.map(\.plan); data.variants[v].workingWeight = max(0, latest.sets.last(where: { $0.plan.kind != .warmup })?.weight ?? 0)
+                data.variants[v].sets = latest.sets.map(\.plan); data.variants[v].workingWeight = max(0, latest.loggedWorkingWeight ?? 0)
             }
             if variantIndices.isEmpty { break }
         }

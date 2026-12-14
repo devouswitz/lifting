@@ -6428,6 +6428,13 @@ final class TrainingTests: XCTestCase {
         }
     }
 
+    func testAnExternalTracksWorkingWeightIsItsFirstWorkingSetNotABackOff() throws {
+        let header = ["Date", "Workout Name", "Exercise Name", "Set Order", "Weight", "Reps"]
+        let rows = [["W", "60", "8"], ["1", "100", "5"], ["2", "100", "5"], ["3", "80", "10"]].map { ["2026-11-01 18:02:11", "Push", "Bench Press (Barbell)"] + $0 }
+        let track = try XCTUnwrap(externalImport([header] + rows).content.variants.first)
+        XCTAssertEqual(track.workingWeight, 100)
+    }
+
     func testAMovedMuscleCountsInTheAreaItWasMovedTo() {
         var data = TrainingData()
         XCTAssertEqual(data.settings.muscleAreaMap.area(of: "Forearms"), "Arms")

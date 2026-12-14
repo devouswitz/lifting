@@ -238,14 +238,21 @@ public enum HistoryCSV {
     }
 }
 
+extension SessionExercise {
+    /// The working weight an imported workout gives its track: its first working, failure or MYO activation set's
+    /// weight, not a back-off or drop after it, else its first weighted set that is not a warm-up.
+    var loggedWorkingWeight: Double? {
+        sets.first { [.working, .failure, .myoActivation].contains($0.plan.kind) }?.weight ?? sets.first { $0.plan.kind != .warmup && $0.weight != nil }?.weight
+    }
+}
+
 private extension Variant {
     /// Keep the logged load if a percentage would round to a different weight with this
     /// library's units, increment or plates. A drop is a percentage of the working weight. `setTypes` gives this
     /// library's custom type for each of the file's.
     mutating func takeImportedSets(_ item: SessionExercise, plates: PlateSet?, setTypes: [UUID: UUID]) {
         let first = item.sets.first { $0.plan.kind != .warmup && $0.weight != nil }?.weight
-        let work = item.sets.first { [.working, .failure, .myoActivation].contains($0.plan.kind) }?.weight
-        workingWeight = item.mode == .bodyweight ? 0 : max(0, work ?? first ?? 0)
+        workingWeight = item.mode == .bodyweight ? 0 : max(0, item.loggedWorkingWeight ?? 0)
         sets = item.sets.map { logged in
             var plan = logged.plan
             plan.id = UUID(); plan.customTypeID = plan.customTypeID.flatMap { setTypes[$0] }
