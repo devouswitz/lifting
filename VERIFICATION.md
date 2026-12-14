@@ -2,6 +2,16 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Set supersets, swap and drop fixes, part reps and hints, build 45 for Spencer only (December 13, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/gestures` at `b9f27e1`.
+
+- Added: a set can leave or rejoin its superset from the set badge's menu, and the round skips it while it is out; reps take a part rep such as 8.5 (whole-number keypads keep no decimal key); every area row on Progress > Muscles has its bar, with the target band once it has one; the gesture hints cover the holds and swipes added since Build 42; Discard Workout is now Cancel Workout.
+- Fixed: swapping an exercise with sets already done keeps that card open above the exercise swapped in and scrolls to both; a drop set changed to Working loses its percentage, keeps its weight, and the set before it gets its rest back; a hint line on Progress or History leaving the screen no longer empties the page and drops the sheet a hold opened (seen as a blank Progress page on the first hold of a muscle, area or lift); spacing on the set table header, set group labels, number rows, Add Mini-set and cardio rows; a warm-up row with its percentage is 58 points tall instead of 88, with a small gap between the badge and the percentage, each in a target 44 points wide and at least 28 tall.
+- `./scripts/check.sh`: 437 core tests passed. `swift test`: 17 app tests passed. The full UI suite passed, 99 of 99. Typecheck against the iOS simulator SDK was clean.
+- Seen on screen with the sample library: Leave Superset in the badge menu and the out mark on the set; the reps keypad with its decimal key and 8.5 in the row; Cancel Workout in red; the Bench press card open with its done sets above Dumbbell bench press after a swap; done warm-up rows beside a done working set; a drop changed to Working at 195 with no percentage and the rest back on the set before it; the Arms target sheet from a hold with the page intact after Done; bars on every area row; the Muscles hint line.
+- Not checked: on a device; Build 44 reading Build 45 data, checked only against a copy of the types; iPad regular width. A drop changed to Working keeps the drop's rep target.
+
 ## Goals, area targets and the Back and Shoulders split, build 44 for Spencer only (December 13, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/gestures` at `20b1b20`.
