@@ -97,7 +97,8 @@ enum SyncFolderIO {
         }
     }
     /// This device's own copy in the folder, for a pass that could not read the rest. None when there is no copy or it
-    /// can't be read, as after it was damaged; this device's replica then replaces it.
+    /// can't be decoded, as after it was damaged; this device's replica then replaces it. A copy that is there but
+    /// can't be read now is not known to be damaged, so that throws and a later pass tries again.
     static func own(_ configuration: FolderSyncConfiguration) throws -> [DeviceSyncState] {
         let folder = try resolve(configuration).url
         return try coordinated(folder, writing: false) { root in
@@ -108,7 +109,9 @@ enum SyncFolderIO {
                 try? FileManager.default.startDownloadingUbiquitousItem(at: file)
                 throw TrainingError.invalid("Waiting for iCloud Drive to download device data.")
             }
-            guard (values?.fileSize ?? 0) <= 100_000_000, let bytes = try? Data(contentsOf: file), let copy = try? DeviceSyncState.decode(bytes) else { return [] }
+            guard FileManager.default.fileExists(atPath: file.path), (values?.fileSize ?? 0) <= 100_000_000 else { return [] }
+            let bytes = try Data(contentsOf: file)
+            guard let copy = try? DeviceSyncState.decode(bytes) else { return [] }
             return [copy]
         }
     }

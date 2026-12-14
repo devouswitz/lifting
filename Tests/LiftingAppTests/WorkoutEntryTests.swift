@@ -435,6 +435,22 @@ final class WorkoutEntryTests: XCTestCase {
         let configuration = FolderSyncConfiguration(bookmark: try folder.bookmarkData(options: SyncFolderIO.bookmarkOptions), name: "Shared", deviceSync: true)
         XCTAssertEqual(try SyncFolderIO.read(configuration, unless: nil)?.replicas.count, 0)
     }
+
+    func testThisDevicesCopyIsReplacedWhenMissingOrDamagedButNotWhenItCannotBeRead() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let devices = folder.appendingPathComponent("Lifting Sync/Devices", isDirectory: true)
+        try files.createDirectory(at: devices, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let configuration = FolderSyncConfiguration(bookmark: try folder.bookmarkData(options: SyncFolderIO.bookmarkOptions), name: "Shared", deviceSync: true)
+        let copy = devices.appendingPathComponent("\(configuration.deviceID.uuidString).json")
+        XCTAssertEqual(try SyncFolderIO.own(configuration).count, 0)
+        try Data("damaged".utf8).write(to: copy)
+        XCTAssertEqual(try SyncFolderIO.own(configuration).count, 0)
+        try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: copy.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: copy.path) }
+        XCTAssertThrowsError(try SyncFolderIO.own(configuration))
+    }
     #endif
 
     @MainActor func testRecordsJudgeBarWeightsApartFromAddedWeightAndProgressKeepsBoth() async throws {
