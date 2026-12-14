@@ -320,6 +320,7 @@ struct DayMenu: View {
     var onDelete: (() -> Void)? = nil
     var onRename: (() -> Void)? = nil
     var onWarmups: (() -> Void)? = nil
+    var onSummary: (() -> Void)? = nil
     @State private var export: CSVExportRequest?
     @State private var deleting = false
     @State private var skipping = false
@@ -330,6 +331,7 @@ struct DayMenu: View {
         Menu {
             if let onRename { Button("Rename Day", systemImage: "pencil", action: onRename) }
             if let onWarmups { Button("Warm-ups for Day", systemImage: "flame", action: onWarmups).disabled(day.slots.isEmpty) }
+            if let onSummary { Button("Sets and Volume", systemImage: "chart.bar.xaxis", action: onSummary).disabled(day.slots.isEmpty && program == nil) }
             if let program {
                 if isNext {
                     Button("Skip Workout", systemImage: "forward") { skipping = true }.disabled(store.data.activeSession?.routineID == day.id)

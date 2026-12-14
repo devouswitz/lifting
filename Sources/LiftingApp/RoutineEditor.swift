@@ -17,6 +17,7 @@ struct RoutineEditor: View {
     @State private var warmups = false
     @State private var renaming = false
     @State private var name = ""
+    @State private var summary: PlanSummarySource?
     private var routine: Routine? { store.data.routine(routineID) }
 
     var body: some View {
@@ -59,7 +60,8 @@ struct RoutineEditor: View {
                 ToolbarItem(placement: .primaryAction) {
                     DayMenu(day: routine, program: store.data.programForDay(routineID),
                             onDelete: { dismiss() }, onRename: { name = routine.name; renaming = true },
-                            onWarmups: { warmups = true })
+                            onWarmups: { warmups = true },
+                            onSummary: { summary = store.data.programForDay(routineID).map { .program($0.id, at: routineID) } ?? .day(routineID) })
                 }
             }
         }
@@ -79,6 +81,7 @@ struct RoutineEditor: View {
             }).sheetSize()
         }
         .sheet(isPresented: $warmups) { WarmupsSheet(routineID: routineID).sheetSize() }
+        .sheet(item: $summary) { PlanSummarySheet(source: $0).sheetSize() }
     }
 
     private var reordering: Reordering {

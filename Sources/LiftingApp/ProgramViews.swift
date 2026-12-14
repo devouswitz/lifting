@@ -157,6 +157,7 @@ struct ProgramEditor: View {
     @State private var deleting = false
     @State private var deletingDay: Routine?
     @State private var export: CSVExportRequest?
+    @State private var summary: PlanSummarySource?
     var program: TrainingProgram? { store.data.program(programID) }
     func update(_ change: @escaping (inout TrainingProgram) -> Void) { store.perform { d in if let i = d.programs.firstIndex(where: { $0.id == programID }) { change(&d.programs[i]) } } }
     var body: some View {
@@ -210,6 +211,13 @@ struct ProgramEditor: View {
             }
         }
         #endif
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Sets and Volume", systemImage: "chart.bar.xaxis") { summary = .program(programID, at: nil) }
+                    .disabled(program?.dayIDs.isEmpty != false).accessibilityIdentifier("program.summary")
+            }
+        }
+        .sheet(item: $summary) { PlanSummarySheet(source: $0).sheetSize() }
         .navigationDestination(item: $newDay) { RoutineEditor(routineID: $0) }
         .sheet(isPresented: $copyingDay) { DayImportPicker(programID: programID).sheetSize() }
         .alert("New Day", isPresented: $addingBlank) {

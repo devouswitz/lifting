@@ -20,6 +20,7 @@ struct WorkoutView: View {
     @State private var discard = false
     @State private var cancelling = false
     @State private var sessionNotes = false
+    @State private var summary = false
     /// The weight keypad Enter Weight on the Lock Screen asked for.
     @State private var weightEntry: NumericEdit?
     /// Bumped to close every exercise card's sheet, so the keypad Enter Weight asked for can be shown.
@@ -127,8 +128,8 @@ struct WorkoutView: View {
             .task(id: store.weightRequest) {
                 guard let request = store.weightRequest else { return }
                 // A sheet already open in the workout closes first, since the keypad would not be shown over it.
-                let covered = adding || sessionNotes || finishing != nil || cancelling || weightEntry != nil || cardSheetOpen
-                adding = false; sessionNotes = false; finishing = nil; cancelling = false; weightEntry = nil
+                let covered = adding || sessionNotes || summary || finishing != nil || cancelling || weightEntry != nil || cardSheetOpen
+                adding = false; sessionNotes = false; summary = false; finishing = nil; cancelling = false; weightEntry = nil
                 if cardSheetOpen { closeCardSheets += 1 }
                 // Let the workout screen finish coming up, or the sheet finish closing, before a keypad is put over it.
                 do { try await Task.sleep(for: .milliseconds(covered ? 900 : 500)) } catch { return }
@@ -143,6 +144,7 @@ struct WorkoutView: View {
                 Button("Cancel Workout", role: .destructive) { Task { await store.discard() } }
                 Button("Keep Workout", role: .cancel) {}
             }
+            .sheet(isPresented: $summary) { PlanSummarySheet(source: .workout).sheetSize() }
             .sheet(isPresented: $sessionNotes) {
                 NavigationStack {
                     ThemedForm {
@@ -229,6 +231,8 @@ struct WorkoutView: View {
         Menu {
             Button(store.data.activeSession?.pausedAt == nil ? "Pause Workout" : "Resume Workout", systemImage: store.data.activeSession?.pausedAt == nil ? "pause" : "play") { withAnimation(.snappy(duration: 0.35)) { store.pauseWorkout(store.data.activeSession?.pausedAt == nil) } }
             Button("Name and Note", systemImage: "note.text") { sessionNotes = true }.accessibilityIdentifier("workout.note")
+            Button("Sets and Volume", systemImage: "chart.bar.xaxis") { summary = true }
+                .disabled(store.data.activeSession?.exercises.isEmpty != false).accessibilityIdentifier("workout.summary")
             Button("Save All to Plan", systemImage: "square.and.arrow.down.on.square") {
                 if store.perform({ try $0.saveSessionPlans() }) { store.announce("Saved \(store.data.activeSession?.name ?? "the workout") to the plan") }
             }.disabled(store.data.activeSession?.exercises.isEmpty != false).accessibilityIdentifier("workout.saveAll")
