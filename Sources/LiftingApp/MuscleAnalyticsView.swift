@@ -21,14 +21,9 @@ struct MuscleAnalyticsView: View {
     @AppStorage("muscles.volume") private var volume = false
     @AppStorage("muscles.secondary") private var secondary = false
     /// The muscle or area the chart shows alone (`MuscleSelection.saved`); empty is every muscle.
-    @AppStorage("muscles.muscle") private var savedSelection = ""
-    /// The same, as state, so a change of selection animates every figure, the ring, and the chart together.
-    @State private var chosen = UserDefaults.standard.string(forKey: "muscles.muscle") ?? ""
-    /// Areas folded to their own row: names joined by newlines.
-    @AppStorage("muscles.folded") private var foldedAreas = ""
-    /// The same, as state: a fold written to `@AppStorage` alone turned the chevron but put the rows in place without
-    /// animating them.
-    @State private var foldedNow = UserDefaults.standard.string(forKey: "muscles.folded") ?? ""
+    @AnimatedStorage("muscles.muscle") private var chosen: String
+    /// Areas folded to their own row.
+    @AnimatedStorage("muscles.folded") private var folds: String
     /// Settings > Weekly Targets: a band for each muscle's target behind its sets or its volume.
     @AppStorage("muscles.targets") private var showsTargets = false
     /// A date inside the week or month picked on the chart. It stays picked until a tap on the chart or the
@@ -78,8 +73,8 @@ struct MuscleAnalyticsView: View {
         // The hold is on every row; the swipe only on a muscle row, so not while every area is folded.
         .preference(key: GestureHintsKey.self, value: board.muscles.isEmpty ? [] : first == nil ? [.target] : [.target, .muscleSwipe])
         .onChange(of: since) { _, _ in selectedDate = nil }
-        .onChange(of: savedSelection) { _, saved in if saved != chosen { chosen = saved } }
-        .onChange(of: foldedAreas) { _, saved in if saved != foldedNow { foldedNow = saved } }
+        .onChange(of: $chosen.saved) { $chosen.catchUp() }
+        .onChange(of: $folds.saved) { $folds.catchUp() }
         .sheet(item: $moving, onDismiss: {
             // Start the row animation and present Undo outside the sheet's dismissal
             // transaction. On a compact tab bar that transaction can hide the overlay.
@@ -104,7 +99,7 @@ struct MuscleAnalyticsView: View {
             if let added = destination {
                 // An added muscle lands in its new area in view, with Undo, once the sheet has gone.
                 destination = nil
-                if folded.contains(added.area) { toggleFold(added.area) }
+                if $folds.names.contains(added.area) { $folds.toggle(added.area) }
                 move(added.name, to: added.area)
             }
             guard let id = liftToOpen else { return }
@@ -445,20 +440,9 @@ struct MuscleAnalyticsView: View {
     /// Lets a muscle's row travel from one area to another when it is moved.
     @Namespace private var rows
 
-    private var folded: Set<String> { Set(foldedNow.split(separator: "\n").map(String.init)) }
-    private func toggleFold(_ area: String) {
-        var names = folded
-        if names.contains(area) { names.remove(area) } else { names.insert(area) }
-        let saved = names.sorted().joined(separator: "\n")
-        withAnimation(.smooth(duration: 0.3)) { foldedNow = saved }
-        foldedAreas = saved
-    }
-
     /// Shows a muscle or an area alone in the chart; the one already showing goes back to every muscle.
     private func choose(_ selection: MuscleSelection, chosen isChosen: Bool) {
-        let saved = isChosen ? "" : selection.saved
-        withAnimation(.smooth(duration: 0.35)) { chosen = saved }
-        savedSelection = saved
+        $chosen.set(isChosen ? "" : selection.saved, animation: .smooth(duration: 0.35))
     }
 
     /// Puts a muscle in another area; the undo pill puts it back.
@@ -484,11 +468,11 @@ struct MuscleAnalyticsView: View {
             // A chart narrowed to the muscle stays on it under its new name.
             let old = MuscleSelection.muscle(result.old).saved, new = MuscleSelection.muscle(result.new).saved
             let selected = chosen == old
-            if selected { chosen = new; savedSelection = new }
-            let selection = $savedSelection
+            if selected { $chosen.set(new, animation: .smooth(duration: 0.35)) }
+            let selection = $chosen
             store.offerUndo(result.merged ? "Merged \(result.old) into \(result.new)" : "Renamed \(result.old) to \(result.new)", workout: false) { [weak store] in
                 guard store?.perform({ $0.undoRename(result) }) == true else { return false }
-                if selected, selection.wrappedValue == new { selection.wrappedValue = old }
+                if selected, selection.saved == new { selection.saved = old }
                 return true
             }
             Haptic.light.play()
@@ -505,7 +489,7 @@ struct MuscleAnalyticsView: View {
             ForEach(board.areas) { area in
                 let members = board.muscles.filter { board.areaOf[$0.name] == area.name }
                 let opens = !board.alone.contains(area.name)
-                let open = opens && !folded.contains(area.name)
+                let open = opens && !$folds.names.contains(area.name)
                 let tint = areaColor(area.name)
                 areaRow(area, board: board, total: total, color: tint, opens: opens, open: open,
                         chosen: board.selection == .area(area.name) || (!opens && board.selection == .muscle(area.name)))
@@ -528,7 +512,7 @@ struct MuscleAnalyticsView: View {
 
     /// The first muscle row on screen, which shows its swipe once.
     private func firstMuscle(_ board: Board) -> String? {
-        board.areas.lazy.filter { !board.alone.contains($0.name) && !folded.contains($0.name) }
+        board.areas.lazy.filter { !board.alone.contains($0.name) && !$folds.names.contains($0.name) }
             .compactMap { area in board.muscles.first { board.areaOf[$0.name] == area.name }?.name }.first
     }
 
@@ -572,7 +556,7 @@ struct MuscleAnalyticsView: View {
             .accessibilityIdentifier("muscles.area.\(area.name)")
             .longPress("Show Lifts and Target", teaches: .target) { showLifts(.area(area.name), board: board) }
             if opens {
-                Button { toggleFold(area.name) } label: {
+                Button { $folds.toggle(area.name) } label: {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(open ? 90 : 0))
                         .frame(width: chevronWidth, height: 44)
@@ -967,5 +951,28 @@ private struct MuscleMoveSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("muscles.move.cancel") } }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// A choice kept on the device and mirrored in state, so a change made here animates every view that reads it: one
+/// written to `@AppStorage` alone redraws them without animating. A change kept from elsewhere shows on `catchUp`.
+@propertyWrapper struct AnimatedStorage: DynamicProperty {
+    @AppStorage private var kept: String
+    @State private var shown: String
+    init(_ key: String) { _kept = AppStorage(wrappedValue: "", key); _shown = State(initialValue: UserDefaults.standard.string(forKey: key) ?? "") }
+    var wrappedValue: String { shown }
+    var projectedValue: Self { self }
+    /// What is kept on the device; a write here alone shows on `catchUp`.
+    var saved: String { get { kept } nonmutating set { kept = newValue } }
+    func set(_ value: String, animation: Animation) { withAnimation(animation) { shown = value }; kept = value }
+    func catchUp() { if kept != shown { shown = kept } }
+
+    /// The value as a set of names, one per line, as folds are kept.
+    var names: Set<String> { Set(shown.split(separator: "\n").map(String.init)) }
+    /// Adds the name to the set, or takes it out, animated as a fold is.
+    func toggle(_ name: String) {
+        var names = self.names
+        if names.contains(name) { names.remove(name) } else { names.insert(name) }
+        set(names.sorted().joined(separator: "\n"), animation: .smooth(duration: 0.3))
     }
 }

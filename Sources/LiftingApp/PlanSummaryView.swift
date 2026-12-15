@@ -21,10 +21,8 @@ struct PlanSummarySheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The Muscles screen's switch, so both count a secondary muscle alike.
     @AppStorage("muscles.secondary") private var secondary = false
-    /// Areas folded to their own row, each as its card's id and the area's name, joined by newlines; kept on the device.
-    @AppStorage("planSummary.folded") private var foldedSaved = ""
-    /// The same, as state, so a fold animates its rows rather than putting them in place.
-    @State private var foldedNow = UserDefaults.standard.string(forKey: "planSummary.folded") ?? ""
+    /// Areas folded to their own row, each as its card's id and the area's name (`foldKey`).
+    @AnimatedStorage("planSummary.folded") private var folds: String
     let source: PlanSummarySource
     /// The widest name in any card's first column, so every card's bars start at one edge.
     @State private var nameWidth: CGFloat = 0
@@ -100,17 +98,9 @@ struct PlanSummarySheet: View {
 
     // MARK: A card
 
-    private var folded: Set<String> { Set(foldedNow.split(separator: "\n").map(String.init)) }
     private func foldKey(_ card: Card, _ area: String) -> String { "\(card.id)|\(area)" }
-    private func isOpen(_ card: Card, _ area: PlannedArea) -> Bool { !folded.contains(foldKey(card, area.name)) }
-    private func toggleFold(_ card: Card, _ area: String) {
-        var names = folded
-        let key = foldKey(card, area)
-        if names.contains(key) { names.remove(key) } else { names.insert(key) }
-        let saved = names.sorted().joined(separator: "\n")
-        withAnimation(.smooth(duration: 0.3)) { foldedNow = saved }
-        foldedSaved = saved
-    }
+    private func isOpen(_ card: Card, _ area: PlannedArea) -> Bool { !$folds.names.contains(foldKey(card, area.name)) }
+    private func toggleFold(_ card: Card, _ area: String) { $folds.toggle(foldKey(card, area)) }
     /// The muscles' rows as they fold away under their area and come back from under it.
     private var rowTransition: AnyTransition { reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -10)) }
 
