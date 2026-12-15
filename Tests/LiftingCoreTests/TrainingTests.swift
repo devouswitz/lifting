@@ -951,6 +951,26 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.program(programID)?.nextDayID, next)
     }
 
+    func testASkipCanBeUndoneAfterTheSkippedWorkoutTakesItsBodyWeight() throws {
+        var data = TrainingData.starter()
+        try data.createProgram(name: "Test", templateIDs: data.dayTemplates.map(\.id))
+        let programID = data.programs.last!.id
+        try data.saveBodyWeight(BodyWeightEntry(date: Date(timeIntervalSince1970: 1_700_000_000), kilograms: 80))
+        let next = data.program(programID)?.nextDayID
+        // Every edit in the app fills in each workout's body weight from the weigh-ins, the skipped one's included.
+        let skip = try data.skipNextDay(in: programID)
+        data.refreshSessionBodyWeights()
+        XCTAssertEqual(data.sessions.last?.bodyWeight, 80)
+        try data.undoSkip(skip)
+        XCTAssertFalse(data.sessions.contains { $0.id == skip.sessionID })
+        XCTAssertEqual(data.program(programID)?.nextDayID, next)
+        // A change to the skipped workout itself still keeps the skip.
+        let again = try data.skipNextDay(in: programID)
+        data.editSavedSession(again.sessionID) { $0.notes = "Sick" }
+        data.refreshSessionBodyWeights()
+        XCTAssertThrowsError(try data.undoSkip(again))
+    }
+
     func testAnUnreadablePreviousSaveWithoutALibraryGivesTheRecoveryMessage() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

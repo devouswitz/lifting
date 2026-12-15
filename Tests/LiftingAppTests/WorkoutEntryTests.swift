@@ -145,6 +145,22 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNotNil(store.error)
     }
 
+    @MainActor func testASkippedDayWithAWeighInLoggedCanBeUndone() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        let programID = try XCTUnwrap(store.data.activeProgramID)
+        XCTAssertFalse(store.data.bodyWeights.isEmpty)
+        let next = store.data.program(programID)?.nextDayID
+        // As the Train card's skip and its notice's Undo do.
+        let skipped = try XCTUnwrap(store.create { try $0.skipNextDay(in: programID) })
+        XCTAssertNotNil(store.data.sessions.first { $0.id == skipped.sessionID }?.bodyWeight)
+        XCTAssertTrue(store.perform { try $0.undoSkip(skipped) })
+        XCTAssertFalse(store.data.sessions.contains { $0.id == skipped.sessionID })
+        XCTAssertEqual(store.data.program(programID)?.nextDayID, next)
+    }
+
     @MainActor func testAnUnreadableLibraryKeepsRecoveryReachableUntilRestore() async throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
