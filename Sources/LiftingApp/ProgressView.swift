@@ -1064,7 +1064,7 @@ struct ExerciseProgress: View {
         let logged = resultSessions(history, plan: plan)
         let noted = logged.filter { hasNote($0, plan: plan) }
         let sessions = notesOnly ? noted : logged
-        let records = allPrograms.recordSessions(exerciseID)
+        let recordSessions = allPrograms.recordSessions(exerciseID)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if isLift, let exercise {
@@ -1106,7 +1106,7 @@ struct ExerciseProgress: View {
                     if sessions.isEmpty { EmptyState(symbol: notesOnly ? "note.text" : "clock", text: notesOnly ? "No notes in this range." : "No logged sets in this range.", compact: true) }
                     ForEach(sessions) { session in
                         NavigationLink { SessionDetail(sessionID: session.id) } label: {
-                            resultRow(session, history: history, plan: plan, namesPlans: !plans.isEmpty, record: records.contains(session.id))
+                            resultRow(session, history: history, plan: plan, namesPlans: !plans.isEmpty, record: recordSessions.contains(session.id))
                         }
                         .buttonStyle(.plain)
                         if session.id != sessions.last?.id { Divider() }
