@@ -308,14 +308,20 @@ struct RepValuesEditor: View {
 /// How a set's weight is set, on the keypad: working weight (with an optional entry), a percentage of it,
 /// a fixed load, or none.
 struct LoadRuleEditor: View {
-    @State var plan: SetPlan
     let unit: WeightUnit
-    var suggestedWeight: Double?
-    var mode: ExerciseMode = .strength
+    let suggestedWeight: Double?
+    let mode: ExerciseMode
     let save: (SetPlan) -> Bool
-    @State private var original: SetPlan?
-    @State private var entry: KeypadValue = .integer(nil)
+    @State private var plan: SetPlan
+    /// The rule the keypad opened on.
+    @State private var openedRule: LoadRule
+    @State private var entry: KeypadValue
     @State private var drafts: [LoadRule: KeypadValue] = [:]
+    init(plan: SetPlan, unit: WeightUnit, suggestedWeight: Double?, mode: ExerciseMode = .strength, save: @escaping (SetPlan) -> Bool) {
+        self.unit = unit; self.suggestedWeight = suggestedWeight; self.mode = mode; self.save = save
+        _plan = State(initialValue: plan); _openedRule = State(initialValue: plan.load)
+        _entry = State(initialValue: Self.entry(for: plan, unit: unit, mode: mode))
+    }
     private var edited: SetPlan? { Self.applying(entry, to: plan, unit: unit) }
     /// `plan` with the keypad's entry applied to its rule. Nil while it cannot be saved: an invalid entry or plan,
     /// or the Percent rule with no percentage, which a percentage set always has, as on its Percent keypad.
@@ -337,7 +343,7 @@ struct LoadRuleEditor: View {
     }
     var body: some View {
         // Changed means a key was pressed or the rule switched; reopening never rewrites a load through display rounding.
-        DraftEditor(valid: edited != nil, changed: entry.changed || original.map { $0.load != plan.load } == true, save: { edited.map(save) ?? false }) {
+        DraftEditor(valid: edited != nil, changed: entry.changed || plan.load != openedRule, save: { edited.map(save) ?? false }) {
             let step: Double = plan.load == .percent || unit == .lb ? 5 : 2.5
             let base = plan.load == .working ? suggestedWeight.map { unit.display($0) } : nil
             KeypadScroll {
@@ -359,7 +365,6 @@ struct LoadRuleEditor: View {
             }.navigationTitle("Weight Settings").inlineTitle()
         }
         .modifier(KeypadPresentation(height: 510))
-        .onAppear { if original == nil { original = plan; reload() } }
     }
     /// Keep partial digits, including an open decimal, if a thumb slips onto a different rule.
     /// Only the rule showing when the sheet closes is applied to the plan.
@@ -367,15 +372,16 @@ struct LoadRuleEditor: View {
         guard rule != plan.load else { return }
         drafts[plan.load] = entry
         plan.load = rule
-        if let draft = drafts[rule] { entry = draft } else { reload() }
+        entry = drafts[rule] ?? Self.entry(for: plan, unit: unit, mode: mode)
     }
-    private func reload() {
+    /// The keypad's entry for the plan's rule, holding the value the plan has for it.
+    private static func entry(for plan: SetPlan, unit: WeightUnit, mode: ExerciseMode) -> KeypadValue {
         let signed = mode == .bodyweight
         switch plan.load {
-        case .working: entry = .number(NumericEntry(value: plan.weightOverride.map(unit.display), maximum: 100000, integer: false, signed: signed))
-        case .percent: entry = .number(NumericEntry(value: plan.percent, maximum: 1000, integer: false))
-        case .fixed: entry = .number(NumericEntry(value: unit.display(plan.fixedWeight), maximum: 100000, integer: false, signed: signed))
-        case .none: entry = .integer(nil)
+        case .working: return .number(NumericEntry(value: plan.weightOverride.map(unit.display), maximum: 100000, integer: false, signed: signed))
+        case .percent: return .number(NumericEntry(value: plan.percent, maximum: 1000, integer: false))
+        case .fixed: return .number(NumericEntry(value: unit.display(plan.fixedWeight), maximum: 100000, integer: false, signed: signed))
+        case .none: return .integer(nil)
         }
     }
 }
