@@ -61,6 +61,18 @@ public struct TechniqueDefaults: Codable, Equatable, Sendable {
             && [drop, activation, mini].allSatisfy { $0.isValid && ($0.reps != nil || $0.amrap || $0.rpe != nil || $0.seconds != nil || $0.meters != nil) }
     }
 
+    /// This setup with one technique's fields taken from `other`. The other technique's fields stay as they are.
+    public func taking(_ technique: Technique, from other: TechniqueDefaults) -> TechniqueDefaults {
+        var copy = self
+        switch technique {
+        case .drop:
+            copy.dropPercent = other.dropPercent; copy.dropCount = other.dropCount; copy.drop = other.drop
+        case .myo:
+            copy.activation = other.activation; copy.mini = other.mini; copy.miniCount = other.miniCount; copy.myoRest = other.myoRest
+        }
+        return copy
+    }
+
     public func plans(_ technique: Technique) -> [SetPlan] {
         switch technique {
         case .drop:
@@ -123,10 +135,33 @@ extension SessionExercise {
     }
 }
 
+/// Where a Drop or MYO setup is kept.
+public enum TechniqueKeep: Sendable {
+    /// The exercise goes back to the app-wide setup.
+    case appDefaults
+    case exercise
+    case everywhere
+}
+
 public extension TrainingData {
     /// Drop and MYO setup for an exercise: its own, else the app-wide defaults.
     func techniqueDefaults(for exerciseID: UUID?) -> TechniqueDefaults {
         exerciseID.flatMap(exercise)?.techniques ?? settings.techniques ?? TechniqueDefaults()
+    }
+
+    /// Keeps `setup`'s fields for one technique. The other technique's setup, app-wide and for the exercise, is left
+    /// alone. Kept everywhere or back to the app's, the exercise stops having its own setup for this technique. An
+    /// exercise setup left the same as the app's is removed.
+    mutating func keepTechnique(_ technique: Technique, setup: TechniqueDefaults, _ keep: TechniqueKeep, exerciseID: UUID? = nil) {
+        if keep == .everywhere { settings.techniques = (settings.techniques ?? TechniqueDefaults()).taking(technique, from: setup) }
+        guard let exerciseID, let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        let app = settings.techniques ?? TechniqueDefaults()
+        let own: TechniqueDefaults?
+        switch keep {
+        case .exercise: own = (exercises[index].techniques ?? app).taking(technique, from: setup)
+        case .appDefaults, .everywhere: own = exercises[index].techniques?.taking(technique, from: app)
+        }
+        exercises[index].techniques = own == app ? nil : own
     }
 
     /// Converts a live set in place. Drops follow the previous set without rest; MYO adds its mini-sets.

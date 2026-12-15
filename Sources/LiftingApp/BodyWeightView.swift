@@ -191,7 +191,7 @@ struct BodyWeightEditor: View {
     private var edited: BodyWeightEntry { _entry.applied(to: saved ?? entry, \.kilograms, \.date) }
     var body: some View {
         let unit = store.data.settings.unit
-        DraftEditor(valid: entry.isValid, changed: isNew || _entry.changed,
+        DraftEditor(valid: entry.isValid, changed: _entry.changed,
                     saveID: "bodyweight.save", confirmation: isNew ? "Add" : nil, save: { withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.saveBodyWeight(edited) } } }) { close in
             ThemedForm {
                 Section {

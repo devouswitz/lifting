@@ -1,9 +1,17 @@
 import SwiftUI
 import LiftingCore
 
+/// The words a picker uses for what it lists.
+struct CategoryLabels {
+    let search: String, new: String, name: String
+    static let muscle = CategoryLabels(search: "Search muscles", new: "New Muscle", name: "Muscle name")
+    static let equipment = CategoryLabels(search: "Search equipment", new: "New Equipment", name: "Equipment name")
+}
+
 struct CategoryPicker: View {
     @Environment(\.dismiss) private var dismiss
     let title: String
+    let labels: CategoryLabels
     let choices: [String]
     @Binding var selection: [String]
     var multiple = false
@@ -18,12 +26,12 @@ struct CategoryPicker: View {
         List {
             if allowsEmpty && !multiple { choice("None", value: "") }
             ForEach(matches, id: \.self) { choice($0, value: $0) }
-            Button("Create Category", systemImage: "plus") { name = search; creating = true }
+            Button(labels.new, systemImage: "plus") { name = search; creating = true }
         }
         .navigationTitle(title).inlineTitle()
-        .searchable(text: $search, prompt: "Search categories")
-        .alert("Create Category", isPresented: $creating) {
-            TextField("Category name", text: $name)
+        .searchable(text: $search, prompt: labels.search)
+        .alert(labels.new, isPresented: $creating) {
+            TextField(labels.name, text: $name)
             Button("Create") { if let resolvedName { select(resolvedName, toggle: false) } }.disabled(resolvedName == nil)
             Button("Cancel", role: .cancel) {}
         }

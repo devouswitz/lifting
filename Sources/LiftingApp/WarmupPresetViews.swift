@@ -36,7 +36,8 @@ struct WarmupsSheet: View {
     @Environment(\.dismiss) private var dismiss
     private enum Scope { case day(UUID), variant(UUID), sessionExercise(UUID), preset }
     private enum Source: Hashable { case current, last, preset(UUID), new }
-    private struct Item: Identifiable { var id: UUID; var name: String; var warmups: [SetPlan] }
+    /// `removable`: it has warm-ups Remove would take away. A workout's logged warm-ups stay.
+    private struct Item: Identifiable { var id: UUID; var name: String; var warmups: [SetPlan]; var removable: Bool }
     private enum RowSheet: Identifiable {
         case keypad(NumericEdit), reps(UUID), details(UUID)
         var id: String {
@@ -54,6 +55,10 @@ struct WarmupsSheet: View {
     @State private var naming = false
     @State private var newName = ""
     @State private var sheet: RowSheet?
+    /// A preset as it opened, to tell whether it was edited.
+    @State private var original: WarmupPreset?
+    @State private var resolved = false
+    @State private var discarding = false
 
     init(routineID: UUID) { scope = .day(routineID) }
     init(variantID: UUID) { scope = .variant(variantID) }
@@ -63,6 +68,7 @@ struct WarmupsSheet: View {
         scope = .preset
         _rows = State(initialValue: preset.sets); _loaded = State(initialValue: true)
         _presetID = State(initialValue: preset.id); _presetName = State(initialValue: preset.name)
+        _original = State(initialValue: preset)
     }
     static func newRow() -> SetPlan { SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 5, repCeiling: nil) }
 
@@ -81,7 +87,7 @@ struct WarmupsSheet: View {
             .safeAreaInset(edge: .bottom) { actions }
             .navigationTitle(isPresetScope ? (presetName.isEmpty ? "New Preset" : presetName) : "Warm-ups").inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark", action: cancel).labelStyle(.iconOnly) }
                 if let focus, let subtitle = subtitle(focus) {
                     ToolbarItem(placement: .principal) {
                         VStack(spacing: 1) { Text("Warm-ups").font(.headline); Text(subtitle).font(.caption).foregroundStyle(.secondary) }
@@ -95,7 +101,16 @@ struct WarmupsSheet: View {
                 Button("Cancel", role: .cancel) {}
             }
         }
+        // A preset is edited as other records are: an existing one saves valid edits when swiped away, and a new
+        // one is not swiped away once edited. Cancel asks before edits are thrown away.
+        .interactiveDismissDisabled(presetEdited && (isNewPreset || !canFinish))
+        .discardAlert(isPresented: $discarding) { resolved = true; dismiss() }
         .onAppear(perform: load)
+        .onDisappear {
+            guard presetEdited, !isNewPreset, !resolved, canFinish else { return }
+            resolved = true
+            _ = storePreset()
+        }
         .storeErrorAlert()
     }
 
@@ -174,7 +189,7 @@ struct WarmupsSheet: View {
                 Text("Add to existing").tag(false)
             }.pickerStyle(.segmented).padding(.top, 4)
             if removable {
-                Button("Remove Warm-ups", role: .destructive, action: removeWarmups).frame(maxWidth: .infinity).padding(.top, 4)
+                Button("Remove Warm-ups from \(removeTarget)", role: .destructive, action: removeWarmups).frame(maxWidth: .infinity).padding(.top, 4)
             }
         }
     }
@@ -229,14 +244,16 @@ struct WarmupsSheet: View {
         case .variant(let id): return dayItems(store.data.routines.first { $0.slots.contains { $0.variantID == id } }, fallback: id)
         case .sessionExercise:
             return (store.data.activeSession?.exercises ?? []).filter { $0.mode != .cardio }
-                .map { Item(id: $0.id, name: $0.name, warmups: $0.sets.map(\.plan).filter { $0.kind == .warmup }) }
+                .map { Item(id: $0.id, name: $0.name, warmups: $0.sets.map(\.plan).filter { $0.kind == .warmup },
+                            removable: $0.sets.contains { $0.plan.kind == .warmup && $0.completedAt == nil }) }
         }
     }
     private func dayItems(_ day: Routine?, fallback: UUID? = nil) -> [Item] {
         let ids = day?.slots.map(\.variantID) ?? fallback.map { [$0] } ?? []
         return ids.compactMap { id in
             guard let v = store.data.variant(id), let e = store.data.exercise(v.exerciseID), e.mode != .cardio else { return nil }
-            return Item(id: v.id, name: e.name, warmups: v.sets.filter { $0.kind == .warmup })
+            let warmups = v.sets.filter { $0.kind == .warmup }
+            return Item(id: v.id, name: e.name, warmups: warmups, removable: !warmups.isEmpty)
         }
     }
     /// The exercise the sheet was opened from, if one.
@@ -300,7 +317,15 @@ struct WarmupsSheet: View {
         guard !rows.isEmpty, rows.allSatisfy(\.isValid) else { return false }
         return isPresetScope ? !presetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : !selected.isEmpty
     }
-    private var removable: Bool { items.contains { selected.contains($0.id) && !$0.warmups.isEmpty } }
+    /// The selected exercises Remove takes warm-ups from.
+    private var removing: [Item] { items.filter { selected.contains($0.id) && $0.removable } }
+    private var removable: Bool { !removing.isEmpty }
+    private var removeTarget: String { removing.count == 1 ? removing[0].name : "\(removing.count) Exercises" }
+    private var isNewPreset: Bool { !store.data.warmupPresets.contains { $0.id == presetID } }
+    private var presetEdited: Bool {
+        guard isPresetScope, let original else { return false }
+        return presetName != original.name || Self.stripped(rows) != Self.stripped(original.sets)
+    }
 
     // MARK: Actions
 
@@ -338,9 +363,24 @@ struct WarmupsSheet: View {
         dismiss()
     }
     private var presetIDForSource: UUID? { if case .preset(let id) = source { return id }; return nil }
+    /// Takes the warm-ups off at once; the undo pill puts them back.
     private func removeWarmups() {
-        let ids = selected, live = isLive
-        if store.perform({ data in if live { data.removePendingWarmups(fromSessionExercises: ids) } else { data.removeWarmups(fromVariants: ids) } }) { dismiss() }
+        let ids = Set(removing.map(\.id)), text = "Removed warm-ups from \(removing.count == 1 ? removing[0].name : "\(removing.count) exercises")"
+        if isLive {
+            let done = store.undoable(text) { $0.removePendingWarmups(fromSessionExercises: ids) }
+            if done { dismiss() }
+            return
+        }
+        var removed: [UUID: [SetPlan]] = [:]
+        guard store.perform({ removed = $0.removeWarmups(fromVariants: ids) }) else { return }
+        let taken = removed
+        store.announce(text, symbol: "trash.fill", role: .failure) { [weak store] in
+            store?.perform { $0.restoreWarmups(taken) } ?? false
+        }
+        dismiss()
+    }
+    private func cancel() {
+        if presetEdited { discarding = true } else { resolved = true; dismiss() }
     }
     private func saveChanges(_ id: UUID) {
         guard let preset = editablePreset(id) else { return }
@@ -351,7 +391,10 @@ struct WarmupsSheet: View {
         if store.perform({ try $0.saveWarmupPreset(preset) }) { pick(.preset(preset.id)) }
     }
     private func savePreset() {
-        if store.perform({ try $0.saveWarmupPreset(WarmupPreset(id: presetID ?? UUID(), name: presetName, sets: rows)) }) { dismiss() }
+        if storePreset() { resolved = true; dismiss() }
+    }
+    private func storePreset() -> Bool {
+        store.perform { try $0.saveWarmupPreset(WarmupPreset(id: presetID ?? UUID(), name: presetName, sets: rows)) }
     }
 
     private func percentEdit(_ plan: SetPlan, unit: WeightUnit) -> NumericEdit {

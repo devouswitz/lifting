@@ -533,7 +533,7 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertTrue(store.perform { $0.routines[0].notes = "Synced" })
         let refused = await store.importBackup(preview)
         XCTAssertFalse(refused)
-        XCTAssertEqual(store.error, "Import failed. Your data changed. Choose the backup again.")
+        XCTAssertEqual(store.error, "Restore failed. Your data changed. Choose the backup again.")
         XCTAssertEqual(store.data.routines[0].notes, "Synced")
         // Picked again, the replica is merged onto the library as it is now.
         let again = try await store.previewRestore(bytes)
@@ -953,7 +953,7 @@ final class WorkoutEntryTests: XCTestCase {
         // Confirmed now, the restore would delete that workout from both devices uncounted, so it is refused.
         let restored = await phone.importBackup(preview)
         XCTAssertFalse(restored)
-        XCTAssertEqual(phone.error, "Import failed. Your data changed. Choose the backup again.")
+        XCTAssertEqual(phone.error, "Restore failed. Your data changed. Choose the backup again.")
         XCTAssertEqual(phone.data.sessions.map(\.id), [workout])
         // Picked again, the confirmation counts it.
         let again = try await phone.previewRestore(backup)

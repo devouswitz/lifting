@@ -588,7 +588,7 @@ struct LoggedSetEditor: View {
             if cardio || set.meters != nil {
                 NumberRow("Distance (\(DistanceDisplay.unit.rawValue))", value: $set.meters, factor: DistanceDisplay.unit.meters)
             }
-            NumberRow("RPE", value: $set.rpe)
+            NumberRow("RPE", value: $set.rpe, range: rpeScale)
         }.formStyle(.grouped).navigationTitle("Edit set").inlineTitle()
     }
 }

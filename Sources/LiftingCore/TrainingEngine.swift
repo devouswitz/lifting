@@ -2,7 +2,7 @@ import Foundation
 
 public extension TrainingData {
     mutating func start(routineID: UUID, now: Date = Date()) throws {
-        guard activeSession == nil else { throw TrainingError.invalid("Finish or discard the current workout first.") }
+        guard activeSession == nil else { throw TrainingError.invalid("Finish or cancel the current workout first.") }
         guard let routine = routines.first(where: { $0.id == routineID }), !routine.slots.isEmpty else { throw TrainingError.invalid("Add an exercise to this day first.") }
         let items = try routine.slots.map { slot -> SessionExercise in
             guard let variant = variant(slot.variantID), let exercise = exercise(variant.exerciseID) else { throw TrainingError.invalid("An exercise is missing.") }
@@ -142,7 +142,7 @@ public extension TrainingData {
     mutating func finish(now: Date = Date()) throws {
         let end = max(now, activeSession?.startedAt ?? now)
         guard var session = activeSession?.includingTimedSets(at: end), session.completedSets > 0 else {
-            throw TrainingError.invalid("Log a set before finishing, or discard this workout.")
+            throw TrainingError.invalid("Log a set before finishing, or cancel this workout.")
         }
         if let paused = session.pausedAt {
             session.pauses = (session.pauses ?? []) + [DateInterval(start: paused, end: max(paused, now))]

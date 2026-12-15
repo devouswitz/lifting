@@ -47,7 +47,7 @@ struct PlanSettingsEditor: View {
     }
 }
 
-/// Plan Settings in a workout: the day's saved plan for the exercise, on the same card the day shows.
+/// Saved Plan in a workout: the day's saved plan for the exercise, on the same card the day shows.
 struct SavedExerciseEditor: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -71,7 +71,7 @@ struct SavedExerciseEditor: View {
                         )
                     }.padding(16)
                 }
-            }.reorderingScroll().navigationTitle("Plan Settings").inlineTitle()
+            }.reorderingScroll().navigationTitle("Saved Plan").inlineTitle()
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.labelStyle(.iconOnly) } }
                 .sheet(isPresented: $linking) { LinkedExerciseEditor(routineID: day?.id, exerciseID: slot?.id).sheetSize() }
         }
@@ -209,7 +209,7 @@ enum RepTargetMode: String, CaseIterable, Identifiable {
 func setPlanSummary(_ plan: SetPlan, unit: WeightUnit) -> String {
     var parts: [String] = []
     switch plan.load { case .percent: parts.append("\(number(plan.percent))% of working set"); case .fixed: parts.append("\(weightNumber(unit.display(plan.fixedWeight))) \(unit.rawValue)"); case .working: parts.append("Working weight"); case .none: break }
-    if let target = plan.repTarget { parts.append(plan.amrap && plan.reps == nil ? target : "\(displayTarget(target)) reps") }
+    if let target = plan.repTarget { parts.append(plan.amrap && plan.reps == nil ? target : "\(displayTarget(target)) \(target == "1" ? "rep" : "reps")") }
     if let seconds = plan.seconds { parts.append(clockText(seconds)) }
     if let meters = plan.meters { parts.append(distanceText(meters)) }
     if let rpe = plan.rpe { parts.append("RPE \(number(rpe))") }
@@ -218,7 +218,7 @@ func setPlanSummary(_ plan: SetPlan, unit: WeightUnit) -> String {
 }
 
 /// Drop and MYO setup. Applying adds the chain; the setup can be kept for this exercise or every exercise.
-/// Without an apply action it edits the app-wide defaults.
+/// Without an apply action it edits the app-wide defaults. Each screen keeps only its own technique's fields.
 struct TechniqueEditor: View {
     @EnvironmentObject var store: AppStore
     let technique: Technique
@@ -230,10 +230,20 @@ struct TechniqueEditor: View {
     @State private var replace = false
     @State private var saveFuture = false
     @State private var remember = Remember.no
+    /// Use App Defaults was tapped: Apply removes the exercise's own setup for this technique.
+    @State private var useAppDefaults = false
     private enum Remember: Hashable { case no, exercise, everywhere }
     private var exercise: Exercise? { exerciseID.flatMap(store.data.exercise) }
+    private var app: TechniqueDefaults { store.data.settings.techniques ?? TechniqueDefaults() }
+    /// Only a workout from an existing day has a day to save to.
+    private var hasDay: Bool { store.data.activeSession?.routineID.flatMap(store.data.routine) != nil }
+    /// The exercise's own setup differs from the app's for this technique.
+    private var ownSetup: Bool {
+        guard let own = exercise?.techniques else { return false }
+        return own.taking(technique, from: app) != own
+    }
     var body: some View {
-        DraftEditor(valid: setup.isValid, changed: initial.map { $0 != setup } == true || replace || saveFuture || remember != .no,
+        DraftEditor(valid: setup.isValid, changed: initial.map { $0 != setup } == true || replace || saveFuture || remember != .no || useAppDefaults,
                     saveID: "technique.add", confirmation: onAdd == nil ? nil : "Apply", save: save) {
             ThemedForm {
                 if technique == .drop {
@@ -253,17 +263,15 @@ struct TechniqueEditor: View {
                 if onAdd != nil {
                     Section {
                         if technique == .myo { Toggle(live ? "Replace remaining work sets" : "Replace working sets", isOn: $replace) }
-                        if live { Toggle("Save to this day", isOn: $saveFuture) }
+                        if live, hasDay { Toggle("Save to this day", isOn: $saveFuture) }
                         Picker("Keep this setup", selection: $remember) {
                             Text("This time only").tag(Remember.no)
                             if let exercise { Text("For \(exercise.name)").tag(Remember.exercise) }
                             Text("For all exercises").tag(Remember.everywhere)
                         }
-                        if exercise?.techniques != nil {
+                        if ownSetup, !useAppDefaults {
                             Button("Use App Defaults") {
-                                if store.perform({ d in if let i = d.exercises.firstIndex(where: { $0.id == exerciseID }) { d.exercises[i].techniques = nil } }) {
-                                    setup = store.data.techniqueDefaults(for: exerciseID); initial = setup
-                                }
+                                setup = setup.taking(technique, from: app); useAppDefaults = true
                             }
                         }
                     }
@@ -273,24 +281,28 @@ struct TechniqueEditor: View {
                         }
                     }
                 } else {
-                    Section { Button("Restore Standard Setup") { setup = TechniqueDefaults() }.disabled(setup == TechniqueDefaults()) }
+                    let standard = setup.taking(technique, from: TechniqueDefaults())
+                    Section { Button("Restore Standard Setup") { setup = standard }.disabled(setup == standard) }
                 }
             }.formStyle(.grouped).navigationTitle(technique.title).inlineTitle()
         }.onAppear {
             guard initial == nil else { return }
-            setup = onAdd == nil ? store.data.settings.techniques ?? TechniqueDefaults() : store.data.techniqueDefaults(for: exerciseID)
+            setup = onAdd == nil ? app : store.data.techniqueDefaults(for: exerciseID)
             initial = setup
         }
     }
     private func save() -> Bool {
-        guard let onAdd else { return store.perform { $0.settings.techniques = setup } }
-        guard onAdd(setup.plans(technique), replace, saveFuture) else { return false }
-        guard remember != .no else { return true }
-        return store.perform { data in
-            let index = data.exercises.firstIndex { $0.id == exerciseID }
-            if remember == .everywhere { data.settings.techniques = setup }
-            if let index { data.exercises[index].techniques = remember == .exercise ? setup : nil }
+        guard let onAdd else { return store.perform { $0.keepTechnique(technique, setup: setup, .everywhere) } }
+        guard onAdd(setup.plans(technique), replace, saveFuture && hasDay) else { return false }
+        let keep: TechniqueKeep
+        switch remember {
+        case .exercise: keep = .exercise
+        case .everywhere: keep = .everywhere
+        case .no:
+            guard useAppDefaults else { return true }
+            keep = .appDefaults
         }
+        return store.perform { $0.keepTechnique(technique, setup: setup, keep, exerciseID: exerciseID) }
     }
 }
 
