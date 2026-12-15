@@ -236,17 +236,16 @@ public extension TrainingData {
         guard old.sets.contains(where: { $0.completedAt == nil }) else { throw TrainingError.invalid("All sets are complete. Add another exercise instead.") }
         let replacement = substitutionVariant(from: source, to: exercise)
         if variant(replacement.id) == nil { addWorkoutPlan(replacement) }
-        let home = activeSession!.card(on: replacement.id, inPlaceOf: index).map { activeSession!.exercises[$0] }
+        let home = activeSession!.card(on: replacement.id, inPlaceOf: index).map { activeSession!.exercises[$0].id }
         var item = swapCard(for: old, to: exercise, plan: replacement)
         if exercise.mode == old.mode {
             carrySetsToDo(from: index, onto: &item, plan: replacement)
-        } else if let home {
-            // Back from an exercise of another type: the plan's sets its card holds were done there, so only the rest
-            // come back.
-            let held = Set(home.setsAsPlanned.map(\.plan.id))
-            item.sets.removeAll { held.contains($0.plan.id) }
+        } else if home != nil {
+            // Back from an exercise of another type, only the plan's sets the place has not done yet come back.
+            let done = activeSession!.planSetsDone(inPlaceOf: index, for: replacement.id, plan: item.sets.map(\.plan))
+            item.sets.removeAll { done.contains($0.plan.id) }
         }
-        let target = placeSwap(item, from: index, home: home?.id, plan: replacement)
+        let target = placeSwap(item, from: index, home: home, plan: replacement)
         // A percentage is of the working set before it, as when the exercise starts, not of the working weight.
         if exercise.mode == old.mode || home != nil { reworkPercentages(target) }
         // The exercise swapped in arrives open, and as when a card is opened, the others close. The sets already

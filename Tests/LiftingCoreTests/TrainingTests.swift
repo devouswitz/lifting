@@ -12287,6 +12287,26 @@ extension TrainingTests {
         XCTAssertEqual(data.variant(plan.id)?.resolvedWeights, [100, 110])
     }
 
+    func testACrossTypeSwapBackLeavesOutTheSetsDoneOnAnotherExercise() throws {
+        let bench = Exercise(name: "Bench press")
+        let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")
+        let bike = Exercise(name: "Bike", mode: .cardio)
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100, sets: (0..<4).map { _ in SetPlan(reps: 5, repCeiling: nil) })
+        var (data, day) = oneDayLibrary([bench, dumbbell, bike], [plan])
+        try data.start(routineID: day.id)
+        let planned = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: planned.id, setID: planned.sets[0].id)
+        try data.substitute(sessionExerciseID: planned.id, with: dumbbell.id, future: false)
+        let swapped = data.activeSession!.exercises[1]
+        try data.toggleSet(exerciseID: swapped.id, setID: swapped.sets[0].id)
+        try data.substitute(sessionExerciseID: swapped.id, with: bike.id, future: false)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[2].id, with: bench.id, future: false)
+        // One set on the bench and one on dumbbells were done, so the bench comes back with the plan's last two.
+        let back = try XCTUnwrap(data.activeSession!.exercises.first { $0.id == planned.id })
+        XCTAssertEqual(back.sets.map(\.plan.id), [plan.sets[0].id, plan.sets[2].id, plan.sets[3].id])
+        XCTAssertEqual(data.activeSession!.exercises.map(\.exerciseID), [bench.id, dumbbell.id])
+    }
+
     func testPreviousAndAutomaticRepsCarryOnAcrossASwapBack() throws {
         let bench = Exercise(name: "Bench press")
         let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")

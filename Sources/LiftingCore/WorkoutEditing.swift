@@ -693,6 +693,16 @@ extension Session {
         }
     }
 
+    /// The plan's sets the place of the card at `index` has done: those the plan's own card holds and those a set on
+    /// another card stands in for (`standIns`). The sets still to do on the card at `index` are left out, as a swap
+    /// takes them away.
+    func planSetsDone(inPlaceOf index: Int, for planID: UUID, plan: [SetPlan]) -> Set<UUID> {
+        let toDo = Set(exercises[index].sets.filter { $0.completedAt == nil }.map(\.id))
+        let own = card(on: planID, inPlaceOf: index).map { exercises[$0].setsAsPlanned.map(\.plan.id) } ?? []
+        let stoodIn = standIns(inPlaceOf: index, for: planID, plan: plan).filter { !toDo.contains($0.key) }.values.map(\.id)
+        return Set(own + stoodIn)
+    }
+
     /// The set of a plan that each set on a card of another plan in the place stands in for, by the id of the set
     /// standing in: in workout order, the next of the plan's sets of its type that the plan's own card does not hold.
     /// Cards count their sets as planned, so a cluster a miss ended still stands in for the whole cluster. `plan`
