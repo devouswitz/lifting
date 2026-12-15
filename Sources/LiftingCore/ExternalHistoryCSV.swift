@@ -244,6 +244,8 @@ private struct ExternalRow {
     let exercise: String, equipment: String, muscle: String
     let type: TypeCell
     let dateText: String, started: Date, ended: Date?
+    /// Whether the date cell gives a time of day, not only the day.
+    let timed: Bool
     /// The workout's name, "Imported workout" when the file gives none.
     let workout: String
     /// The program the file names, and the one the workout goes under: the file's, else the name typed for the import.
@@ -316,7 +318,7 @@ private struct RowReader {
         let fileProgram = row.text(.program)
         return .set(ExternalRow(
             number: number, cells: cells, exercise: exercise, equipment: row.text(.equipment), muscle: row.text(.muscle), type: type,
-            dateText: row.text(.date), started: started, ended: ended, workout: row.text(.workout).isEmpty ? "Imported workout" : row.text(.workout),
+            dateText: row.text(.date), started: started, ended: ended, timed: !dates.isDay(row.text(.date)), workout: row.text(.workout).isEmpty ? "Imported workout" : row.text(.workout),
             fileProgram: fileProgram, program: fileProgram.isEmpty ? options.programName : fileProgram,
             workoutID: row.text(.sessionID), workoutNotes: row.text(.workoutNotes), group: row.text(.group), setIndex: row.text(.setIndex), notes: row.text(.notes),
             kind: kind ?? .working, unknownKind: kind == nil, weight: weight, reps: reps, repCeiling: ceiling, seconds: seconds, meters: meters, rpe: rpe, place: place,
@@ -364,6 +366,8 @@ private struct MappedCells {
 /// Reads the file's dates. Every set of a workout repeats its date, so each is read once.
 private struct DateReader {
     private var parsed: [String: Date] = [:]
+    /// The texts read as a day with no time.
+    private var dayTexts: Set<String> = []
     private let formatter = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
     private let dates = DateFormatter(), days = DateFormatter()
     private var utc = Calendar(identifier: .gregorian), local = Calendar(identifier: .gregorian)
@@ -389,11 +393,15 @@ private struct DateReader {
             if format.contains(where: { "Hhm".contains($0) }) { dates.dateFormat = format; if let value = dates.date(from: text) { parsed[text] = value; return value } }
             else {
                 days.dateFormat = format
-                if let day = days.date(from: text), let value = local.date(from: utc.dateComponents([.year, .month, .day], from: day)) { parsed[text] = value; return value }
+                if let day = days.date(from: text), let value = local.date(from: utc.dateComponents([.year, .month, .day], from: day)) {
+                    parsed[text] = value; dayTexts.insert(text); return value
+                }
             }
         }
         throw TrainingError.invalid("Unrecognized date on row \(row). Choose its date format in Import options.")
     }
+    /// Whether `text`, already read, gives a day with no time.
+    func isDay(_ text: String) -> Bool { dayTexts.contains(text) }
 }
 
 /// The type each set row is read as: the one it names, else its lift's.
@@ -508,6 +516,7 @@ private struct HistoryAssembly {
     private var previousVariants: [UUID: [UUID]] = [:], previousExercises: [UUID: [UUID]] = [:]
     /// Lifts whose type the file does not name.
     private var untyped: Set<UUID> = []
+    private var dayWorkouts: Set<UUID> = []
     private var skipped = 0
     private var warnings: Set<String> = ["Workout history only. Exported files may not contain saved routines or progression rules."]
 
@@ -545,6 +554,7 @@ private struct HistoryAssembly {
         if sessionIndices[sessionID] == nil {
             var session = Session(id: sessionID, name: row.workout, startedAt: row.started, endedAt: row.ended ?? row.started)
             if row.ended == nil { unknownEnds.insert(sessionID) }
+            if row.workoutID.isEmpty && !row.timed { dayWorkouts.insert(sessionID) }
             session.notes = row.workoutNotes; session.programName = row.program.isEmpty ? nil : row.program
             session.programID = row.program.isEmpty ? nil : identity.program(named: row.program)
             sessionIndices[sessionID] = data.sessions.count; data.sessions.append(session)
@@ -594,6 +604,6 @@ private struct HistoryAssembly {
         if options.columns[.weight] == nil { warnings.insert("No column is mapped to Weight, so the sets have no weights.") }
         if skipped > 0 { warnings.insert(skipped == 1 ? "1 row with no values was left out." : "\(skipped) rows with no values were left out.") }
         return HistoryBundle(content: try data.validated(), warnings: warnings.sorted(), previousSessionIDs: previousSessions, sourceDates: sourceDates,
-                             previousVariantIDs: previousVariants, previousExerciseIDs: previousExercises, untypedExercises: untyped)
+                             previousVariantIDs: previousVariants, previousExerciseIDs: previousExercises, untypedExercises: untyped, dayWorkouts: dayWorkouts)
     }
 }

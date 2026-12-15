@@ -128,10 +128,15 @@ struct CSVImportPreview: View {
                     }
                 }
                 if let bundle = history {
-                    let count = store.data.newSessions(in: bundle).count
+                    let additions = store.data.historyAdditions(in: bundle), count = additions.workouts.count
                     Section {
                         LabeledContent("Workouts to add", value: "\(count)")
                         if count != bundle.content.sessions.count { LabeledContent("Already imported", value: "\(bundle.content.sessions.count - count)") }
+                        if additions.daySets > 0 { LabeledContent("Sets to add to imported workouts", value: "\(additions.daySets)") }
+                        if additions.daysLeftOut > 0 {
+                            Text("\(counted(additions.daysLeftOut, "imported workout")) \(additions.daysLeftOut == 1 ? "differs" : "differ") from the file, so the file's later sets for \(additions.daysLeftOut == 1 ? "it" : "them") are left out.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                         ForEach(bundle.warnings, id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
                     }
                     // Keep the controls together, above a potentially years-long preview.
@@ -141,7 +146,7 @@ struct CSVImportPreview: View {
                         if createProgram { TextField("Program name", text: $programName) }
                         Button(createProgram ? "Add History and Program" : "Add to History") {
                             add(bundle, program: createProgram ? programName : nil)
-                        }.disabled(count == 0 || createProgram && programName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }.disabled(additions.isEmpty || createProgram && programName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             .accessibilityIdentifier("csv.addHistory")
                     }
                     Section {
@@ -191,14 +196,15 @@ struct CSVImportPreview: View {
     private func add(_ bundle: HistoryBundle, program: String?) {
         Task {
             let added = await store.importHistory { data in
-                let added = try data.importHistory(bundle)
-                guard added > 0 else { return nil }
-                var what = counted(added, "workout")
+                let additions = data.historyAdditions(in: bundle)
+                guard !additions.isEmpty else { return nil }
+                let workouts = try data.importHistory(bundle)
+                var what = [workouts > 0 ? counted(workouts, "workout") : nil, additions.daySets > 0 ? counted(additions.daySets, "set") : nil].compactMap { $0 }
                 if let program {
                     try data.createProgramFromHistory(bundle, name: program)
-                    if let name = data.activeProgram?.name { what += " and \(name)" }
+                    if let name = data.activeProgram?.name { what.append(name) }
                 }
-                return what
+                return ListFormatter.localizedString(byJoining: what)
             }
             if added { dismiss() }
         }

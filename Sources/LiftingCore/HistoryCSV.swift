@@ -47,10 +47,15 @@ public struct HistoryBundle: Sendable {
     /// Exercises the file names no type for, by their id now. Their type is read from their sets, which a later
     /// export can change, so one an import already made keeps the library's type.
     public var untypedExercises: Set<UUID>
+    /// Workouts the file gives by their day alone, with no time or workout number. Another app can add sets to one
+    /// later that day, so a later export of it can hold sets an earlier import of it did not.
+    public var dayWorkouts: Set<UUID>
     public init(content: TrainingData, warnings: [String] = [], previousSessionIDs: [UUID: [UUID]] = [:], sourceDates: [UUID: SourceCell] = [:],
-                previousVariantIDs: [UUID: [UUID]] = [:], previousExerciseIDs: [UUID: [UUID]] = [:], untypedExercises: Set<UUID> = []) {
+                previousVariantIDs: [UUID: [UUID]] = [:], previousExerciseIDs: [UUID: [UUID]] = [:], untypedExercises: Set<UUID> = [],
+                dayWorkouts: Set<UUID> = []) {
         self.content = content; self.warnings = warnings; self.previousSessionIDs = previousSessionIDs; self.sourceDates = sourceDates
         self.previousVariantIDs = previousVariantIDs; self.previousExerciseIDs = previousExerciseIDs; self.untypedExercises = untypedExercises
+        self.dayWorkouts = dayWorkouts
     }
     /// The id the file gives an exercise, then the ids earlier builds gave it.
     func sourceIDs(ofExercise id: UUID) -> [UUID] { [id] + previousExerciseIDs[id, default: []] }
@@ -81,6 +86,57 @@ extension Session {
     func wasImported(from cell: SourceCell) -> Bool {
         exercises.contains { $0.sets.contains { $0.sourceFields?[cell.column].map(ExternalHistoryCSV.cellText) == cell.value } }
     }
+
+    /// How `file`, a later export's copy of this day's workout, continues it. `track` gives the library track a
+    /// file's track is, if any.
+    func continuation(in file: Session, track: (UUID) -> UUID?) -> DayContinuation {
+        let continues = file.exercises.map { item in
+            track(item.variantID).flatMap { id in exercises.firstIndex { $0.variantID == id && $0.group == item.group } }
+        }
+        let addsSets = zip(file.exercises, continues).contains { item, e in e.map { item.sets.count > exercises[$0].sets.count } ?? true }
+        guard addsSets else { return .unchanged }
+        // The file's workout as far as this one goes, stored as an import stores it.
+        var earlier = file
+        earlier.id = id; earlier.routineID = routineID; earlier.programID = programID; earlier.programName = programName; earlier.advancesProgram = advancesProgram
+        earlier.exercises = zip(file.exercises, continues).compactMap { item, e in
+            guard let e else { return nil }
+            var cut = item.stored(exercise: exercises[e].exerciseID, track: exercises[e].variantID, mode: exercises[e].mode)
+            cut.sets = Array(cut.sets.prefix(exercises[e].sets.count))
+            return cut
+        }
+        return ExternalHistoryCSV.sameImportedWorkout(self, earlier) ? .continues(continues) : .differs
+    }
+}
+
+/// How a file's copy of a day's workout stands against the library's.
+enum DayContinuation {
+    /// It holds no set the library's lacks.
+    case unchanged
+    /// The library's is the file's with its later sets taken out. For each of the file's exercises, the index of the
+    /// library workout's exercise it continues; nil for one new to the workout.
+    case continues([Int?])
+    /// It holds sets the library's lacks, but the library's is not the file's with those taken out, as when it was
+    /// edited since its import.
+    case differs
+}
+
+/// What importing a file adds to a library.
+public struct HistoryAdditions {
+    /// The file's workouts the library does not have yet (`HistoryBundle.libraryIDs(in:)`).
+    public let workouts: [Session]
+    /// A day's workout the library has that a later export continues (`HistoryBundle.dayWorkouts`): the library's id,
+    /// the file's copy, and the exercise each of its exercises continues.
+    typealias Day = (libraryID: UUID, file: Session, continues: [Int?])
+    let days: [Day]
+    /// The sets the file adds to day workouts the library has.
+    public let daySets: Int
+    /// Day workouts the library has whose later sets the import leaves out, because the library's copy differs.
+    public let daysLeftOut: Int
+    /// Links for tracks imported before links were stored, recovered from their workouts.
+    let recoveredLinks: [HistoryImportLink]
+    /// The link of each source track: the stored ones, then the recovered ones.
+    let links: [UUID: HistoryImportLink]
+    public var isEmpty: Bool { workouts.isEmpty && days.isEmpty }
 }
 
 public enum HistoryCSV {
@@ -382,36 +438,55 @@ public extension TrainingData {
         }
         activeProgramID = programID
     }
-    /// The bundle's workouts this library does not have yet (`HistoryBundle.libraryIDs(in:)`).
-    func newSessions(in bundle: HistoryBundle) -> [Session] {
+    /// What importing `bundle` adds: the workouts this library does not have, and the sets a later export adds to a
+    /// day's workout it has, while that workout is still as an import left it. Preview and import both ask this.
+    func historyAdditions(in bundle: HistoryBundle) -> HistoryAdditions {
         let found = bundle.libraryIDs(in: self)
-        return bundle.content.sessions.filter { found[$0.id] == nil }
+        let existing = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) })
+        var links = Dictionary(historyImports.map { ($0.sourceVariantID, $0) }, uniquingKeysWith: { first, _ in first })
+        // Recover identities for CSVs imported before import links were stored.
+        var recovered: [HistoryImportLink] = []
+        for session in bundle.content.sessions {
+            guard let library = existing[session.id] else { continue }
+            for item in session.exercises {
+                guard links[item.variantID] == nil, let old = library.exercises.first(where: { $0.id == item.id }) else { continue }
+                let link = HistoryImportLink(sourceVariantID: item.variantID, variantID: old.variantID, sourceExerciseID: item.exerciseID, exerciseID: old.exerciseID)
+                recovered.append(link); links[link.sourceVariantID] = link
+            }
+        }
+        var days: [HistoryAdditions.Day] = [], daySets = 0, daysLeftOut = 0
+        for file in bundle.content.sessions where bundle.dayWorkouts.contains(file.id) {
+            guard let id = found[file.id], let library = existing[id] else { continue }
+            switch library.continuation(in: file, track: { bundle.sourceIDs(ofTrack: $0).lazy.compactMap { links[$0]?.variantID }.first }) {
+            case .unchanged: break
+            case .continues(let continues):
+                days.append((id, file, continues))
+                daySets += file.exercises.flatMap(\.sets).count - library.exercises.flatMap(\.sets).count
+            case .differs: daysLeftOut += 1
+            }
+        }
+        return HistoryAdditions(workouts: bundle.content.sessions.filter { found[$0.id] == nil }, days: days, daySets: daySets,
+                                daysLeftOut: daysLeftOut, recoveredLinks: recovered, links: links)
     }
 
+    /// Adds `historyAdditions(in:)` to the library and returns the number of workouts it added.
     @discardableResult mutating func importHistory(_ bundle: HistoryBundle) throws -> Int {
         let source = try bundle.content.validated()
-        let known = Set(sessions.map(\.id)), found = bundle.libraryIDs(in: self)
-        let incoming = source.sessions.filter { found[$0.id] == nil }
-        guard !incoming.isEmpty else { return 0 }
+        let additions = historyAdditions(in: bundle), incoming = additions.workouts
+        guard !additions.isEmpty else { return 0 }
+        let known = Set(sessions.map(\.id))
         var next = self
         let priorVariants = Set(next.variants.map(\.id))
-        var links = Dictionary(next.historyImports.map { ($0.sourceVariantID, $0) }, uniquingKeysWith: { first, _ in first })
+        next.historyImports += additions.recoveredLinks
+        var links = additions.links
         func addLink(_ link: HistoryImportLink) {
             next.historyImports.append(link)
             links[link.sourceVariantID] = link
         }
-        // Recover identities for CSVs imported before import links were stored.
-        let existingSessions = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) })
-        for session in source.sessions where known.contains(session.id) {
-            guard let existing = existingSessions[session.id] else { continue }
-            for item in session.exercises {
-                guard links[item.variantID] == nil,
-                      let old = existing.exercises.first(where: { $0.id == item.id }) else { continue }
-                addLink(HistoryImportLink(sourceVariantID: item.variantID, variantID: old.variantID, sourceExerciseID: item.exerciseID, exerciseID: old.exerciseID))
-            }
-        }
-        let neededVariants = Set(incoming.flatMap(\.exercises).map(\.variantID))
-        let neededExercises = Set(incoming.flatMap(\.exercises).map(\.exerciseID))
+        // The file's exercises the import stores whole: every one of a new workout, and those new to a day's workout.
+        let whole = incoming.flatMap(\.exercises) + additions.days.flatMap { day in zip(day.file.exercises, day.continues).filter { $0.1 == nil }.map(\.0) }
+        let neededVariants = Set(whole.map(\.variantID))
+        let neededExercises = Set(whole.map(\.exerciseID))
         var exerciseMap: [UUID: UUID] = [:], variantMap: [UUID: UUID] = [:]
         // An exercise whose type the file does not name keeps the type the library has for the exercise an import of
         // it made, under any type: the new workouts take that type.
@@ -458,15 +533,23 @@ public extension TrainingData {
             }
             if link?.sourceVariantID != variant.id { addLink(HistoryImportLink(sourceVariantID: variant.id, variantID: variantMap[variant.id]!, sourceExerciseID: variant.exerciseID, exerciseID: exerciseMap[variant.exerciseID]!)) }
         }
+        func mapped(_ item: SessionExercise) -> SessionExercise {
+            item.stored(exercise: exerciseMap[item.exerciseID]!, track: variantMap[item.variantID]!, mode: keptTypes[item.exerciseID])
+        }
         for var session in incoming {
             session.routineID = nil; session.advancesProgram = nil
-            for e in session.exercises.indices {
-                let source = session.exercises[e].exerciseID
-                session.exercises[e].exerciseID = exerciseMap[source]!; session.exercises[e].variantID = variantMap[session.exercises[e].variantID]!
-                if let mode = keptTypes[source] { session.exercises[e].mode = mode }
-                if session.exercises[e].muscle?.lowercased() == "other" { session.exercises[e].muscle = nil }
-            }
+            session.exercises = session.exercises.map(mapped)
             next.sessions.append(session)
+        }
+        // A day's later sets follow the sets it has, and its new exercises go where the file has them.
+        for day in additions.days {
+            let s = next.sessions.firstIndex { $0.id == day.libraryID }!, had = next.sessions[s].exercises
+            next.sessions[s].exercises = zip(day.file.exercises, day.continues).map { item, e in
+                guard let e else { return mapped(item) }
+                var continued = had[e]
+                continued.sets += item.sets.dropFirst(continued.sets.count)
+                return continued
+            }
         }
         next.sessions.sort { $0.startedAt < $1.startedAt }
         next.adoptSetTypes(from: source, existingVariants: priorVariants, existingSessions: known)
@@ -477,5 +560,17 @@ public extension TrainingData {
     /// The exercise an import of the source exercise `id` made: the one its link names, else one with that id.
     private func importedExercise(_ id: UUID) -> Exercise? {
         historyImports.first { $0.sourceExerciseID == id }.flatMap { exercise($0.exerciseID) } ?? exercise(id)
+    }
+}
+
+private extension SessionExercise {
+    /// The exercise as an import stores it: under the library's exercise and track, in the type the library keeps
+    /// for it if any. A muscle of Other is none of its own, so the exercise's shows.
+    func stored(exercise: UUID, track: UUID, mode: ExerciseMode?) -> SessionExercise {
+        var copy = self
+        copy.exerciseID = exercise; copy.variantID = track
+        if let mode { copy.mode = mode }
+        if copy.muscle?.lowercased() == "other" { copy.muscle = nil }
+        return copy
     }
 }
