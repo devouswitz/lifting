@@ -206,12 +206,12 @@ public final class SaveQueue: @unchecked Sendable {
         }
     }
     /// A confirmed restore keeps the entire old library apart from rolling recovery, each in a copy of its own, so a
-    /// second restore never writes over the library the first one replaced. Nil means the on-disk file couldn't be
-    /// decoded at launch.
+    /// second restore never writes over the library the first one replaced. The newest three copies are kept. Nil
+    /// means the on-disk file couldn't be decoded at launch.
     public func restore(_ replacement: PreparedSave, preserving previous: PreparedSave?) throws {
         try queue.sync {
             let url = repository.url
-            let snapshot = url.appendingPathExtension("before-import-\(Int64(Date().timeIntervalSince1970 * 1000))")
+            let snapshot = url.appendingPathExtension("\(Self.preImportPrefix)\(Int64(Date().timeIntervalSince1970 * 1000))")
             if let previous {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try previous.bytes.write(to: snapshot, options: .atomic)
@@ -220,7 +220,18 @@ public final class SaveQueue: @unchecked Sendable {
             }
             try repository.save(encoded: replacement.bytes)
             lastFailure = nil
+            removeOldPreImportCopies(of: url)
         }
+    }
+    private static let preImportPrefix = "before-import-"
+    private static let preImportCopiesKept = 3
+    private func removeOldPreImportCopies(of url: URL) {
+        let prefix = url.lastPathComponent + "." + Self.preImportPrefix
+        let copies = (try? FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? []
+        let dated = copies.compactMap { copy in
+            copy.lastPathComponent.hasPrefix(prefix) ? Int64(copy.lastPathComponent.dropFirst(prefix.count)).map { (copy, $0) } : nil
+        }
+        for (copy, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(Self.preImportCopiesKept) { try? FileManager.default.removeItem(at: copy) }
     }
     /// A synchronous replacement waits for earlier edits. If it fails, those edits
     /// still reached disk and the caller retains its previous in-memory state.

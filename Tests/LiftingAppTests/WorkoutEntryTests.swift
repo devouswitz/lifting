@@ -231,6 +231,24 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(copies.last?.settings.unit, WeightUnit.kg)
     }
 
+    @MainActor func testRestoreKeepsTheNewestThreeLibrariesItReplaced() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        let file = try XCTUnwrap(store.repository?.url)
+        for note in ["1", "2", "3", "4", "5"] {
+            var backup = TrainingData.starter(unit: .kg)
+            backup.routines[0].notes = note
+            let restored = await store.importBackup(backup)
+            XCTAssertTrue(restored)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        // The libraries the last three restores replaced.
+        let copies = try preImportCopies(of: file).map { try LocalRepository.decode($0).routines[0].notes }
+        XCTAssertEqual(copies, ["2", "3", "4"])
+    }
+
     @MainActor func testAFailedSaveIsTriedAgainAndSaysWhenItStillFails() async throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
