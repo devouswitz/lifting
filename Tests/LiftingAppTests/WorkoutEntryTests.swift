@@ -163,7 +163,7 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertFalse(store.workoutPresented)
         XCTAssertEqual(try Data(contentsOf: file), unreadable)
 
-        let restored = await store.importBackup(.starter(unit: .kg))
+        let restored = try await restore(.starter(unit: .kg), in: store)
         XCTAssertTrue(restored)
         XCTAssertFalse(store.storageBlocked)
         XCTAssertNil(store.error)
@@ -186,13 +186,14 @@ final class WorkoutEntryTests: XCTestCase {
         store.start(try XCTUnwrap(store.data.routines.first))
         let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
         let set = try XCTUnwrap(item.sets.first)
+        let preview = try await store.previewRestore(LocalRepository.encode(replacement))
         let correction = Task { @MainActor in
             XCTAssertEqual(store.pendingSave, .restore)
-            let duplicate = await store.importBackup(replacement)
+            let duplicate = await store.importBackup(preview)
             XCTAssertFalse(duplicate)
             XCTAssertTrue(store.perform { try $0.setLoggedWeight(55.625, exerciseID: item.id, setID: set.id) })
         }
-        let overwritten = await store.importBackup(replacement)
+        let overwritten = await store.importBackup(preview)
         await correction.value
         XCTAssertFalse(overwritten)
         XCTAssertNil(store.pendingSave)
@@ -206,13 +207,13 @@ final class WorkoutEntryTests: XCTestCase {
         let library = file.deletingLastPathComponent().path
         try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: library)
         store.error = nil
-        let failed = await store.importBackup(replacement)
+        let failed = try await restore(replacement, in: store)
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: library)
         XCTAssertFalse(failed)
         XCTAssertNotNil(store.error)
         XCTAssertEqual(try store.repository?.load()?.data.activeSession?.exercises[0].sets[0].weight, 55.625)
 
-        let restored = await store.importBackup(replacement)
+        let restored = try await restore(replacement, in: store)
         XCTAssertTrue(restored)
         XCTAssertNil(store.error)
         XCTAssertNil(store.pendingSave)
@@ -223,7 +224,7 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(previous.activeSession?.exercises[0].sets[0].weight, 55.625)
 
         // A second restore keeps its own copy, so the library the first one replaced is still there.
-        let second = await store.importBackup(.starter(unit: .lb))
+        let second = try await restore(.starter(unit: .lb), in: store)
         XCTAssertTrue(second)
         let copies = try preImportCopies(of: file).map { try LocalRepository.decode($0) }
         XCTAssertEqual(copies.count, 2)
@@ -240,7 +241,7 @@ final class WorkoutEntryTests: XCTestCase {
         for note in ["1", "2", "3", "4", "5"] {
             var backup = TrainingData.starter(unit: .kg)
             backup.routines[0].notes = note
-            let restored = await store.importBackup(backup)
+            let restored = try await restore(backup, in: store)
             XCTAssertTrue(restored)
             try await Task.sleep(for: .milliseconds(5))
         }
@@ -304,7 +305,7 @@ final class WorkoutEntryTests: XCTestCase {
         let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
         defer { store.pendingSync?.cancel() }
         store.start(try XCTUnwrap(store.data.routines.first))
-        let backup = store.data
+        let preview = try await store.previewRestore(LocalRepository.encode(store.data))
         let running = Task { await store.saveAndPublish(.importCSV) { _ in true } }
         while store.pendingSave == nil { await Task.yield() }
         store.error = nil
@@ -312,7 +313,7 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertFalse(finished)
         XCTAssertEqual(store.error, "Still saving. Try again in a moment.")
         store.error = nil
-        let restored = await store.importBackup(backup)
+        let restored = await store.importBackup(preview)
         XCTAssertFalse(restored)
         XCTAssertEqual(store.error, "Still saving. Try again in a moment.")
         _ = await running.value
@@ -382,21 +383,23 @@ final class WorkoutEntryTests: XCTestCase {
         var replica = DeviceSyncState()
         _ = try replica.synchronize(.starter(unit: .kg), with: [])
         let bytes = try replica.encoded()
-        let picked = store.data
-        let read = try LocalRepository.restoring(bytes, onto: picked)
-        XCTAssertTrue(read.isReplica)
-        XCTAssertFalse(try LocalRepository.restoring(LocalRepository.encode(.starter(unit: .kg)), onto: picked).isReplica)
-        let preview = read.library
+        let preview = try await store.previewRestore(bytes)
         // A change synced from another device lands while the confirmation is open; the merge does not have it.
         XCTAssertTrue(store.perform { $0.routines[0].notes = "Synced" })
-        let refused = await store.importBackup(preview, mergedOnto: picked)
+        let refused = await store.importBackup(preview)
         XCTAssertFalse(refused)
         XCTAssertEqual(store.error, "Import failed. Your data changed. Choose the backup again.")
         XCTAssertEqual(store.data.routines[0].notes, "Synced")
         // Picked again, the replica is merged onto the library as it is now.
-        let current = store.data
-        let restored = await store.importBackup(try LocalRepository.restoring(bytes, onto: current).library, mergedOnto: current)
+        let again = try await store.previewRestore(bytes)
+        let restored = await store.importBackup(again)
         XCTAssertTrue(restored)
+    }
+
+    /// Restores `library` as Restore Backup does: read from a backup file, then confirmed.
+    @MainActor private func restore(_ library: TrainingData, in store: AppStore) async throws -> Bool {
+        let preview = try await store.previewRestore(LocalRepository.encode(library))
+        return await store.importBackup(preview)
     }
 
     /// The libraries restores kept beside `file`, oldest first.
@@ -649,7 +652,7 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(store.syncState?.sessionIDs.count, 1)
         XCTAssertEqual(store.syncedWorkoutsMissing(from: store.data), 0)
         store.configureSync { $0.deviceSync = false }
-        let restored = await store.importBackup(library)
+        let restored = try await restore(library, in: store)
         XCTAssertTrue(restored)
         return (store, try XCTUnwrap(store.syncState?.sessionIDs.first))
     }
@@ -697,6 +700,58 @@ final class WorkoutEntryTests: XCTestCase {
         store.pendingSync?.cancel()
         await store.syncNow(force: true)
         XCTAssertEqual(try SyncFolderIO.own(store.syncConfiguration).first?.sessionIDs, [workout])
+    }
+
+    /// An install with a starter library and Sync Between Devices on, syncing through `root`/Shared.
+    @MainActor private func syncingInstall(_ name: String, in root: URL) throws -> AppStore {
+        let folder = root.appendingPathComponent("Shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let path = root.appendingPathComponent(name, isDirectory: true)
+        try LocalRepository(url: path.appendingPathComponent("training.json")).save(.starter(unit: .kg))
+        let store = AppStore(arguments: ["--demo", "--data-directory", path.path])
+        try store.saveSyncConfiguration(.init(bookmark: folder.bookmarkData(options: SyncFolderIO.bookmarkOptions), name: "Shared", deviceSync: true))
+        return store
+    }
+    /// A full sync pass of `store`, once its library is saved.
+    @MainActor private func sync(_ store: AppStore) async throws {
+        store.pendingSync?.cancel()
+        try store.saver?.flush()
+        await store.syncNow(force: true)
+        XCTAssertNotNil(store.lastFolderSync, store.syncStatus)
+    }
+    /// Finishes a workout of the first saved day with one set checked, and returns its id.
+    @MainActor private func finishWorkout(_ store: AppStore) async throws -> UUID {
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        store.toggle(item.id, try XCTUnwrap(item.sets.first { $0.plan.kind == .working }).id)
+        let finished = await store.finish()
+        XCTAssertTrue(finished)
+        return try XCTUnwrap(store.data.sessions.last?.id)
+    }
+
+    @MainActor func testARestoreConfirmedAfterSyncBroughtInAWorkoutIsRefused() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try syncingInstall("Phone", in: root), ipad = try syncingInstall("iPad", in: root)
+        defer { phone.pendingSync?.cancel(); ipad.pendingSync?.cancel() }
+        for store in [phone, ipad, phone] { try await sync(store) }
+        // The phone picks a current backup; its confirmation counts no workout to delete.
+        let backup = try LocalRepository.encode(phone.data)
+        let preview = try await phone.previewRestore(backup)
+        XCTAssertEqual(preview.lost, 0)
+        // While it is open, the iPad finishes a workout and the phone's sync brings it in.
+        let workout = try await finishWorkout(ipad)
+        try await sync(ipad)
+        try await sync(phone)
+        XCTAssertEqual(phone.data.sessions.map(\.id), [workout])
+        // Confirmed now, the restore would delete that workout from both devices uncounted, so it is refused.
+        let restored = await phone.importBackup(preview)
+        XCTAssertFalse(restored)
+        XCTAssertEqual(phone.error, "Import failed. Your data changed. Choose the backup again.")
+        XCTAssertEqual(phone.data.sessions.map(\.id), [workout])
+        // Picked again, the confirmation counts it.
+        let again = try await phone.previewRestore(backup)
+        XCTAssertEqual(again.lost, 1)
     }
 
     func testOtherFilesInTheDevicesFolderDoNotCountTowardItsLimit() throws {

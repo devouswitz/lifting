@@ -10480,16 +10480,16 @@ extension TrainingTests {
         }
         // A library backup this build refuses gives its own reason, not the sync replica decoder's.
         let newer = try newerLibrary("")
-        XCTAssertEqual(reason { try LocalRepository.restoring(newer, onto: .starter()).library }, "This backup uses an unsupported version.")
+        XCTAssertEqual(reason { try LocalRepository.restoring(newer, onto: .starter()) }, "This backup uses an unsupported version.")
         // A damaged replica gives the replica's reason.
         var damaged = DeviceSyncState(); damaged.version = 2
         XCTAssertThrowsError(try damaged.encoded())
         let replica = try JSONEncoder().encode(damaged)
-        XCTAssertEqual(reason { try LocalRepository.restoring(replica, onto: .starter()).library }, "Unsupported or invalid sync file.")
+        XCTAssertEqual(reason { try LocalRepository.restoring(replica, onto: .starter()) }, "Unsupported or invalid sync file.")
         // A library backup restores as it was saved, whatever this device holds.
         var data = TrainingData.starter(); data.settings.unit = .kg
         let backup = try LocalRepository.encode(data)
-        XCTAssertEqual(try LocalRepository.restoring(backup, onto: TrainingData()).library, try LocalRepository.decode(backup))
+        XCTAssertEqual(try LocalRepository.restoring(backup, onto: TrainingData()), try LocalRepository.decode(backup))
     }
 
     func testRestoringAReplicaKeepsThisDevicesSettingsAndHealthLinks() throws {
@@ -10510,7 +10510,7 @@ extension TrainingTests {
         var device = DeviceSyncState()
         try device.capture(there)
         let replica = try device.encoded()
-        let restored = try LocalRepository.restoring(replica, onto: here).library
+        let restored = try LocalRepository.restoring(replica, onto: here)
         // The library is the replica's; this device's units, Health switches and Health links stay.
         XCTAssertEqual(restored.sessions.map(\.id), [id])
         XCTAssertEqual(restored.routine(day)?.notes, "From the iPad")
@@ -10522,7 +10522,7 @@ extension TrainingTests {
         // A workout running here does not carry over into the restored library.
         var running = here
         try running.start(routineID: running.dayTemplates[0].id, now: start.addingTimeInterval(200_000))
-        XCTAssertNil(try LocalRepository.restoring(replica, onto: running).library.activeSession)
+        XCTAssertNil(try LocalRepository.restoring(replica, onto: running).activeSession)
     }
 
     func testARestoreCountsTheWorkoutsTheNextSyncDeletesFromOtherDevices() throws {
@@ -11750,10 +11750,10 @@ extension TrainingTests {
         // holds the new workout.
         XCTAssertEqual(try phone.encoded(), published)
         XCTAssertThrowsError(try phone.capture(local))
-        let backup = try LocalRepository.restoring(LocalRepository.encode(local.withoutHealthData), onto: local).library
+        let backup = try LocalRepository.restoring(LocalRepository.encode(local.withoutHealthData), onto: local)
         XCTAssertEqual(backup.sessions.map(\.id), [first, second])
         // Restoring a replica onto the waiting library ends the wait.
-        XCTAssertNil(try LocalRepository.restoring(published, onto: local).library.needsSyncRecovery)
+        XCTAssertNil(try LocalRepository.restoring(published, onto: local).needsSyncRecovery)
         // Once the folder reads, the pull keeps the workout.
         let merged = try phone.synchronize(local, with: [DeviceSyncState.decode(published)])
         XCTAssertEqual(merged.sessions.map(\.id), [first, second])

@@ -87,21 +87,13 @@ public struct LocalRepository {
     public static func csv(_ data: TrainingData) -> Data {
         HistoryCSV.export(data)
     }
-    /// A file picked in Restore Backup, read: the library it gives, and whether the file was a sync replica, which is
-    /// merged onto the library here rather than replacing it.
-    public struct RestoredBackup: Sendable {
-        public let library: TrainingData
-        public let isReplica: Bool
-    }
     /// The library a file picked in Restore Backup holds. A library backup has `schemaVersion` at its top level and
     /// a sync replica has `deviceID`, so each is read by its own decoder and a refused backup gives its own reason.
     /// A replica holds only the records devices share: the library is the replica's, and this device's settings,
     /// list order and Apple Health links stay as `local` has them.
-    public static func restoring(_ bytes: Data, onto local: TrainingData) throws -> RestoredBackup {
+    public static func restoring(_ bytes: Data, onto local: TrainingData) throws -> TrainingData {
         guard bytes.count <= sizeLimit else { throw TrainingError.invalid("The backup is too large.") }
-        guard (try? JSONDecoder().decode(BackupFileKind.self, from: bytes))?.isReplica == true else {
-            return RestoredBackup(library: try decode(bytes), isReplica: false)
-        }
+        guard (try? JSONDecoder().decode(BackupFileKind.self, from: bytes))?.isReplica == true else { return try decode(bytes) }
         let replica = try DeviceSyncState.decode(bytes)
         // A replica carries no running workout, so the restored library has none. A restore ends any recovery.
         var base = local; base.activeSession = nil; base.restDeadline = nil; base.clearSyncRecovery()
@@ -109,7 +101,7 @@ public struct LocalRepository {
         var restored = try restoring.merge([replica], into: base)
         // Workouts the replica lacks are replaced, not deleted on another device, so their Apple Health copies stay.
         restored.healthCopiesToDelete = local.healthCopiesToDelete
-        return RestoredBackup(library: restored, isReplica: true)
+        return restored
     }
 }
 

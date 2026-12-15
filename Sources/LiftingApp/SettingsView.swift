@@ -18,10 +18,7 @@ struct SettingsView: View {
     @State private var importingCSV = false
     @State private var document = BackupDocument()
     @State private var contentType = UTType.json
-    /// A picked backup waiting to be confirmed, for a sync replica the library it was merged onto, and the workouts
-    /// it deletes from the other devices with Sync Between Devices on.
-    private struct PendingRestore: Sendable { let library: TrainingData; let base: TrainingData?; var lost = 0 }
-    @State private var importPreview: PendingRestore?
+    @State private var importPreview: AppStore.RestorePreview?
     @State private var confirmingImport = false
     /// The workouts turning on Sync Between Devices deletes from the other devices, while that waits to be confirmed.
     @State private var deviceSyncLoss: Int?
@@ -195,7 +192,7 @@ struct SettingsView: View {
         .alert("Replace all data with this backup?", isPresented: $confirmingImport) {
             Button("Replace All Data", role: .destructive) {
                 if let importPreview {
-                    Task { if await store.importBackup(importPreview.library, mergedOnto: importPreview.base) { store.announce("Backup restored") } }
+                    Task { if await store.importBackup(importPreview) { store.announce("Backup restored") } }
                 }
                 importPreview = nil
             }
@@ -228,27 +225,19 @@ struct SettingsView: View {
             } catch { store.error = error.localizedDescription }
         }
     }
-    /// Reads and decodes a picked backup off the main thread, then asks before it replaces the library.
+    /// Reads a picked backup off the main thread, then asks before it replaces the library.
     private func readBackup(_ url: URL) {
-        store.commitPendingText()
-        let local = store.data
         preparingFile = true
         Task {
             defer { preparingFile = false }
             do {
-                var preview = try await Task.detached(priority: .userInitiated) {
+                let bytes = try await Task.detached(priority: .userInitiated) {
                     let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
                     let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                     guard size <= 100_000_000 else { throw TrainingError.invalid("The backup is too large.") }
-                    let bytes = try Data(contentsOf: url)
-                    let restored = try LocalRepository.restoring(bytes, onto: local)
-                    return PendingRestore(library: restored.library, base: restored.isReplica ? local : nil)
+                    return try Data(contentsOf: url)
                 }.value
-                if store.syncConfiguration.deviceSync {
-                    await store.resumeSyncReplica()
-                    preview.lost = store.syncedWorkoutsMissing(from: preview.library)
-                }
-                importPreview = preview
+                importPreview = try await store.previewRestore(bytes)
                 confirmingImport = true
             } catch { store.error = "Import failed. \(error.localizedDescription)" }
         }
