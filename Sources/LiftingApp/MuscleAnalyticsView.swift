@@ -24,7 +24,7 @@ struct MuscleAnalyticsView: View {
     @AnimatedStorage("muscles.muscle") private var chosen: String
     /// Areas folded to their own row.
     @AnimatedStorage("muscles.folded") private var folds: String
-    /// Settings > Weekly Targets: a band for each muscle's target behind its sets or its volume.
+    /// Settings > Weekly Muscle Targets: a band for each muscle's target behind its sets or its volume.
     @AppStorage("muscles.targets") private var showsTargets = false
     /// A date inside the week or month picked on the chart. It stays picked until a tap on the chart or the
     /// headline clears it.
@@ -669,7 +669,7 @@ private struct MuscleLifts: Identifiable {
 private struct MuscleLiftsSheet: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    /// Settings > Weekly Targets. Setting a target turns the bands on, so it shows.
+    /// Settings > Weekly Muscle Targets. Setting a target turns the bands on, so it shows.
     @AppStorage("muscles.targets") private var showsTargets = false
     let list: MuscleLifts
     let color: (String) -> Color
