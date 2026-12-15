@@ -170,9 +170,6 @@ public extension TrainingData {
     func setType(_ id: UUID?) -> CustomSetType? { id.flatMap { id in customSetTypes.first { $0.id == id } } }
     func setType(named name: String) -> CustomSetType? { customSetTypes.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
 
-    /// Display name for a set: its custom type when one is assigned, otherwise the built-in kind.
-    func setTypeTitle(_ plan: SetPlan) -> String { setType(plan.customTypeID)?.name ?? plan.kind.title }
-
     /// Saves a custom type. Changing what it counts as also updates saved prescriptions and pending
     /// sets in the active workout that use it; finished history keeps what it recorded.
     mutating func saveSetType(_ value: CustomSetType) throws {

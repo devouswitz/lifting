@@ -165,7 +165,7 @@ struct SettingsView: View {
                         export(.json, name: name) { try LocalRepository.encode(snapshot) }
                     }
                 } label: { TileLabel(title: "Export Backup", symbol: "square.and.arrow.up.fill", role: .completed) }.disabled(preparingFile).accessibilityIdentifier("settings.export")
-                Button { let snapshot = store.data; export(.commaSeparatedText, name: "Setform-sets") { LocalRepository.csv(snapshot) } } label: { TileLabel(title: "Export Logged Sets as CSV", symbol: "tablecells.fill", role: .completed) }
+                Button { let snapshot = store.data; export(.commaSeparatedText, name: "Setform-sets") { HistoryCSV.export(snapshot) } } label: { TileLabel(title: "Export Logged Sets as CSV", symbol: "tablecells.fill", role: .completed) }
                     .disabled(preparingFile || store.storageBlocked)
                 Button { importingCSV = true } label: { TileLabel(title: "Import Workout Data", symbol: "square.and.arrow.down.fill", role: .action) }.accessibilityIdentifier("settings.importCSV")
                 Button { importing = true } label: { TileLabel(title: "Restore Backup", symbol: "clock.arrow.circlepath", role: .warmup) }.disabled(preparingFile || store.pendingSave != nil).accessibilityIdentifier("settings.import")

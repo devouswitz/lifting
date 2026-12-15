@@ -7,9 +7,6 @@ public struct MuscleSummary: Identifiable, Equatable, Sendable {
     public var directSets: Double = 0
     public var secondarySets: Double = 0
     public var volume: Double = 0
-    public var reps: Double = 0
-    public var sessions: Set<UUID> = []
-    public func setCount(includeSecondary: Bool) -> Double { directSets + (includeSecondary ? secondarySets * 0.5 : 0) }
 }
 
 /// How drop sets and MYO mini-sets count toward a muscle's weekly sets.
@@ -33,7 +30,7 @@ public extension Array where Element == LoggedSet {
     func countedSets(_ rule: ClusterCount) -> Double {
         var total = 0.0, counted = false
         for set in self {
-            let follows = set.plan.kind == .drop || set.plan.kind == .myoMini
+            let follows = set.plan.kind.isFatigued
             if !follows { counted = false }
             guard set.completedAt != nil else { continue }
             switch rule {
@@ -48,12 +45,6 @@ public extension Array where Element == LoggedSet {
 }
 
 public enum MuscleGroups {
-    /// Broad groups and the muscles inside them.
-    public static let parents: [String: [String]] = [
-        "Legs": ["Quadriceps", "Hamstrings", "Glutes", "Calves", "Adductors", "Abductors"],
-        "Arms": ["Biceps", "Triceps", "Forearms"],
-        "Back": ["Lats", "Upper Back", "Rear Delts", "Traps", "Lower Back"],
-        "Shoulders": ["Front Delts", "Side Delts"]]
     /// Row order. Anything else follows, A to Z.
     public static let order = ["Chest", "Back", "Lats", "Upper Back", "Rear Delts", "Traps", "Lower Back", "Shoulders", "Front Delts", "Side Delts",
                                "Biceps", "Triceps", "Forearms", "Quadriceps", "Hamstrings", "Glutes", "Calves", "Core"]
@@ -61,9 +52,6 @@ public enum MuscleGroups {
     /// hinges, and presses work them plenty.
     public static let targeted = ["Chest", "Back", "Lats", "Upper Back", "Shoulders", "Side Delts", "Rear Delts", "Biceps", "Triceps",
                                   "Quadriceps", "Hamstrings", "Glutes", "Calves"]
-    public static func parent(of muscle: String) -> String? {
-        parents.first { $0.value.contains(muscle) }?.key
-    }
     /// The broad areas, each muscle counted in one.
     public static let areas = ["Chest", "Back", "Shoulders", "Arms", "Legs", "Core"]
     /// The area a muscle belongs to, read from its words so Bicep, Side delts, Quads or Lower back land in theirs.
@@ -121,8 +109,6 @@ public struct MuscleAreas: Equatable, Sendable {
     public var moved: [String: String]
     public init(_ moved: [String: String]? = nil) { self.moved = moved ?? [:] }
     public func area(of muscle: String) -> String { moved[ExerciseCategory.key(muscle)] ?? MuscleGroups.area(of: muscle) }
-    /// Whether the lifter put this muscle somewhere other than its name gives.
-    public func isMoved(_ muscle: String) -> Bool { moved[ExerciseCategory.key(muscle)] != nil }
 }
 
 /// Weekly sets a muscle aims for, or its weekly volume in kilograms. Low and high both zero is no target.
@@ -166,10 +152,6 @@ public struct MuscleTarget: Codable, Equatable, Sendable {
     public func shown(in unit: WeightUnit) -> MuscleTarget {
         MuscleTarget(low: unit.display(low).rounded(), high: unit.display(high).rounded())
     }
-    /// Under below the range, over above it, with 0.05 of slack for a value shown to one decimal.
-    public func status(_ value: Double) -> MuscleStatus {
-        value < low - 0.05 ? .under : value > high + 0.05 ? .over : .within
-    }
 }
 
 /// What renaming a muscle changed, so it can be put back.
@@ -188,8 +170,6 @@ public struct MuscleRename: Sendable {
     let volumeTargets: [String: Change<MuscleTarget?>]
     let areas: [String: Change<String?>]
 }
-
-public enum MuscleStatus: Sendable { case under, within, over }
 
 public extension Settings {
     /// The target the targeted muscles use unless they have their own. Nil is 10 to 20.
@@ -254,8 +234,6 @@ public extension Settings {
         return muscles.count <= 200 && muscles.values.allSatisfy { $0.isValid(upTo: MuscleTarget.volumeLimit) }
             && areas.allSatisfy { MuscleGroups.placements.contains($0.key) && $0.value.isValid(upTo: MuscleTarget.volumeLimit) }
     }
-    /// Secondary muscles get half a set. On unless turned off.
-    var countsSecondaryMuscles: Bool { get { countsSecondary ?? true } set { countsSecondary = newValue ? nil : false } }
     var muscleTargetsAreValid: Bool {
         (muscleTargets ?? [:]).count <= 200 && (muscleTargets ?? [:]).values.allSatisfy(\.isValid) && (muscleTargetDefault?.isValid ?? true)
     }
@@ -271,37 +249,13 @@ public extension Settings {
 public struct MuscleCredit: Equatable, Sendable {
     /// Session start.
     public var date: Date
-    public var sessionID: UUID
     public var exerciseID: UUID
     public var primary: String
     public var secondary: [String]
     /// Completed, not warm-up, as `Settings.clusterSets` counts them.
     public var sets: Double
-    public var reps: Double
     /// Known loads only.
     public var volume: Double
-}
-
-/// The weeks a muscle's sets a week are averaged over, `[start, end)`.
-public struct MuscleSpan: Equatable, Sendable {
-    public var start: Date
-    public var end: Date
-    public var weeks: Int
-    /// The week so far, used before there is a whole week of history.
-    public var inProgress: Bool
-}
-
-/// One week or month of sets for a muscle, or for every muscle.
-public struct MuscleBucket: Equatable, Sendable {
-    public var start: Date
-    /// Length of the period.
-    public var days: Int
-    /// Sets as the primary muscle.
-    public var direct: Double
-    /// Sets as a secondary muscle, before the half.
-    public var secondary: Double
-    public var volume: Double
-    public func sets(includeSecondary: Bool) -> Double { direct + (includeSecondary ? secondary * 0.5 : 0) }
 }
 
 /// What the Muscles screen counts: hard sets, a secondary muscle at half a set when included, or volume.
@@ -483,10 +437,6 @@ public extension TrainingData {
     /// The muscles a logged exercise counts toward: the exercise's muscles as they are now, so relabeling an exercise
     /// relabels its history and one muscle never splits into two rows. An exercise no longer in the library keeps the
     /// muscles recorded with the workout.
-    func muscles(of item: SessionExercise) -> (primary: String, secondary: [String]) {
-        muscles(of: item, exercise: exercise(item.exerciseID))
-    }
-
     func muscles(of item: SessionExercise, exercise: Exercise?) -> (primary: String, secondary: [String]) {
         let primary = MuscleGroups.clean(exercise?.muscle ?? item.muscle ?? "Other")
         var seen: Set<String> = [primary]
@@ -511,22 +461,11 @@ public extension TrainingData {
                 let volume = sets.reduce(0.0) { $0 + (item.load(of: $1, bodyWeight: body) ?? 0) * ($1.repCount ?? 0) }
                 // Counted from the whole plan, so a skipped top set still ends the cluster before it.
                 let counted = item.sets.filter { $0.plan.kind != .warmup }.countedSets(settings.clusterSets ?? .each)
-                credits.append(MuscleCredit(date: session.startedAt, sessionID: session.id, exerciseID: item.exerciseID, primary: muscles.primary,
-                                            secondary: muscles.secondary, sets: counted, reps: sets.compactMap(\.repCount).reduce(0, +), volume: volume))
+                credits.append(MuscleCredit(date: session.startedAt, exerciseID: item.exerciseID, primary: muscles.primary,
+                                            secondary: muscles.secondary, sets: counted, volume: volume))
             }
         }
         return credits
-    }
-
-    func muscleSummary(programID: UUID? = nil, since: Date = .distantPast, until: Date = .distantFuture) -> [MuscleSummary] {
-        muscleCredits(programID: programID).summary(since: since, until: until)
-    }
-
-    /// Working-set volume per week (or month), credited to primary muscles like `muscleSummary`, each period
-    /// counted whole. Empty weeks are kept so gaps show. `muscle` limits it to one primary muscle.
-    func volumeBuckets(programID: UUID? = nil, since: Date, until: Date = .now, muscle: String? = nil, monthly: Bool, calendar: Calendar = .current) -> [VolumeBucket] {
-        muscleCredits(programID: programID).buckets(muscle: muscle, since: since, until: until, monthly: monthly, calendar: calendar)
-            .map { VolumeBucket(start: $0.start, volume: $0.volume) }
     }
 
     /// Gives starter exercises still on their original broad muscle a specific one and their secondary
@@ -534,7 +473,7 @@ public extension TrainingData {
     /// so a lifter's own choice is never overridden, and two synced devices make the same change.
     mutating func refineStarterMuscles() {
         for entry in StarterMuscles.table {
-            let id = ExternalHistoryCSV.stableID("starter|exercise|\(entry.name)")
+            let id = ExerciseCatalog.id(named: entry.name)
             guard let index = exercises.firstIndex(where: { $0.id == id }), exercises[index].muscle == entry.original,
                   (exercises[index].secondaryMuscles ?? []).isEmpty else { continue }
             exercises[index].muscle = entry.primary
@@ -658,42 +597,25 @@ public extension Array where Element == MuscleCredit {
         return self[start..<Swift.max(start, firstIndex(onOrAfter: until))]
     }
 
-    /// Sets, reps, and volume per muscle in `[since, until)`, most direct sets first.
+    /// Sets and volume per muscle in `[since, until)`, most direct sets first.
     func summary(since: Date, until: Date) -> [MuscleSummary] {
         var result: [String: MuscleSummary] = [:]
         for credit in slice(since: since, until: until) {
             var entry = result[credit.primary] ?? MuscleSummary(name: credit.primary)
-            entry.directSets += credit.sets; entry.reps += credit.reps; entry.volume += credit.volume; entry.sessions.insert(credit.sessionID)
+            entry.directSets += credit.sets; entry.volume += credit.volume
             result[credit.primary] = entry
             for name in credit.secondary {
                 var other = result[name] ?? MuscleSummary(name: name)
-                other.secondarySets += credit.sets; other.sessions.insert(credit.sessionID)
+                other.secondarySets += credit.sets
                 result[name] = other
             }
         }
         return result.values.sorted { $0.directSets == $1.directSets ? $0.name < $1.name : $0.directSets > $1.directSets }
     }
 
-    /// Calendar weeks, or months when `monthly`, from the one holding `since` or the first credit, whichever is
-    /// later, to the one in progress at `until`. Each counts its whole length, so the first bar is never a partial
-    /// week. Empty periods between workouts are kept so gaps show; none come before the first workout, so a year's
-    /// range for a lifter who started in October holds no empty months to pull the average down. `muscle` nil is
-    /// every muscle.
-    func buckets(muscle: String?, since: Date, until: Date, monthly: Bool, calendar: Calendar) -> [MuscleBucket] {
-        let first = Swift.max(since, self.first?.date ?? until)
-        return calendar.periods(from: first, until: until, monthly: monthly).map { period in
-            var bucket = MuscleBucket(start: period.start, days: calendar.dateComponents([.day], from: period.start, to: period.end).day ?? 7, direct: 0, secondary: 0, volume: 0)
-            for credit in slice(since: period.start, until: period.end) {
-                if muscle == nil || credit.primary == muscle { bucket.direct += credit.sets; bucket.volume += credit.volume }
-                if let muscle, credit.secondary.contains(muscle) { bucket.secondary += credit.sets }
-            }
-            return bucket
-        }
-    }
-
-    /// The Muscles chart: calendar weeks, or months when `monthly`, as `buckets` lays them out (from the one holding
-    /// `since` or the first credit, whichever is later, empty ones kept), with every muscle's sets and volume in
-    /// each. The one holding `until` is in progress. Each counts its days with history, never under a week: a month
+    /// The Muscles chart: calendar weeks, or months when `monthly`, from the one holding `since` or the first credit,
+    /// whichever is later, empty ones kept, with every muscle's sets and volume in each. The one holding `until` is in
+    /// progress. Each counts its days with history, never under a week: a month
     /// the first workout came partway through counts from that day, and the one in progress up to `until`.
     func periods(since: Date, until: Date, monthly: Bool, calendar: Calendar) -> [MusclePeriod] {
         let first = Swift.max(since, self.first?.date ?? until)
@@ -746,74 +668,5 @@ public extension Array where Element == MuscleCredit {
                 return left != right ? left > right : a.key.uuidString < b.key.uuidString
             }
             .map { (exerciseID: $0.key, amount: $0.value) }
-    }
-
-    /// Exercises behind a muscle in `[since, until)`, the most sets first (secondary at half).
-    func exercises(for muscle: String, since: Date, until: Date) -> [(exerciseID: UUID, direct: Double, secondary: Double)] {
-        var totals: [UUID: (direct: Double, secondary: Double)] = [:]
-        for credit in slice(since: since, until: until) {
-            if credit.primary == muscle { totals[credit.exerciseID, default: (0, 0)].direct += credit.sets }
-            else if credit.secondary.contains(muscle) { totals[credit.exerciseID, default: (0, 0)].secondary += credit.sets }
-        }
-        func weight(_ entry: (direct: Double, secondary: Double)) -> Double { entry.direct + entry.secondary / 2 }
-        return totals.sorted { weight($0.value) != weight($1.value) ? weight($0.value) > weight($1.value) : $0.key.uuidString < $1.key.uuidString }
-            .map { (exerciseID: $0.key, direct: $0.value.direct, secondary: $0.value.secondary) }
-    }
-
-    /// The whole calendar weeks a muscle average covers: the `weeks` before the week in progress (0 is every week
-    /// since the first workout), starting no earlier than the week of the first workout. The week in progress is
-    /// never part of it. With no whole week of history yet, it is the week so far, counted as one week.
-    func fullWeeks(_ weeks: Int, now: Date, calendar: Calendar) -> MuscleSpan {
-        let current = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? now
-        let first = self.first.flatMap { calendar.dateInterval(of: .weekOfYear, for: $0.date)?.start } ?? current
-        let wanted = weeks == 0 ? first : calendar.date(byAdding: .weekOfYear, value: -weeks, to: current) ?? first
-        let start = Swift.max(wanted, first)
-        let count = calendar.dateComponents([.weekOfYear], from: start, to: current).weekOfYear ?? 0
-        guard count > 0 else { return MuscleSpan(start: current, end: now.addingTimeInterval(1), weeks: 1, inProgress: true) }
-        return MuscleSpan(start: start, end: current, weeks: count, inProgress: false)
-    }
-
-    /// Sets a week per muscle over whole weeks (`fullWeeks`), and the same number of weeks just before when at
-    /// least two whole weeks of history come before them.
-    func weeklySets(weeks: Int, now: Date, includeSecondary: Bool, calendar: Calendar) -> (current: [String: Double], previous: [String: Double]?, span: MuscleSpan) {
-        let span = fullWeeks(weeks, now: now, calendar: calendar)
-        func sets(_ start: Date, _ end: Date, weeks: Int) -> [String: Double] {
-            var result: [String: Double] = [:]
-            for row in summary(since: start, until: end) where row.setCount(includeSecondary: includeSecondary) > 0 {
-                result[row.name] = row.setCount(includeSecondary: includeSecondary) / Double(Swift.max(1, weeks))
-            }
-            return result
-        }
-        let current = sets(span.start, span.end, weeks: span.weeks)
-        guard !span.inProgress, let first = self.first.flatMap({ calendar.dateInterval(of: .weekOfYear, for: $0.date)?.start }),
-              let wanted = calendar.date(byAdding: .weekOfYear, value: -span.weeks, to: span.start) else { return (current, nil, span) }
-        let start = Swift.max(wanted, first)
-        let before = calendar.dateComponents([.weekOfYear], from: start, to: span.start).weekOfYear ?? 0
-        guard before >= Swift.min(2, span.weeks) else { return (current, nil, span) }
-        return (current, sets(start, span.start, weeks: before), span)
-    }
-
-    /// Sets per muscle over the `days` before `now` (0 is all of history): the total for a week, else the
-    /// average a week. A window reaching back past the first workout is divided by the weeks trained, never
-    /// fewer than one. The same length just before comes back too, when at least two weeks of history come
-    /// before the window.
-    func weeklySets(days: Int, now: Date, includeSecondary: Bool) -> (current: [String: Double], previous: [String: Double]?) {
-        guard let firstDate = first?.date else { return ([:], nil) }
-        let day = 86_400.0
-        let since = days == 0 ? firstDate : now.addingTimeInterval(-Double(days) * day)
-        func weeks(_ start: Date, _ end: Date) -> Double {
-            days == 7 ? 1 : Swift.max(7, Swift.min(end.timeIntervalSince(start), end.timeIntervalSince(firstDate)) / day) / 7
-        }
-        func sets(_ start: Date, _ end: Date) -> [String: Double] {
-            let divisor = weeks(start, end)
-            var result: [String: Double] = [:]
-            for row in summary(since: start, until: end.addingTimeInterval(1)) where row.setCount(includeSecondary: includeSecondary) > 0 {
-                result[row.name] = row.setCount(includeSecondary: includeSecondary) / divisor
-            }
-            return result
-        }
-        let current = sets(since, now)
-        guard days > 0, since.timeIntervalSince(firstDate) >= 14 * day else { return (current, nil) }
-        return (current, sets(since.addingTimeInterval(-Double(days) * day), since.addingTimeInterval(-1)))
     }
 }

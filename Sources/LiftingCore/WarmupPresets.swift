@@ -27,17 +27,9 @@ public extension TrainingData {
         let warmups = (replacing ? [] : existing.filter { $0.kind == .warmup }) + warmupCopies(plans)
         return warmups + existing.filter { $0.kind != .warmup }
     }
-    mutating func applyWarmupPreset(_ id: UUID, toVariants ids: Set<UUID>, replacing: Bool = true) throws {
-        guard let preset = warmupPresets.first(where: { $0.id == id }) else { throw TrainingError.invalid("Choose a warm-up preset.") }
-        try applyWarmups(preset.sets, toVariants: ids, replacing: replacing)
-    }
     mutating func applyWarmups(_ plans: [SetPlan], toVariants ids: Set<UUID>, replacing: Bool = true) throws {
         guard !plans.isEmpty, plans.allSatisfy(\.isValid), !ids.isEmpty, ids.allSatisfy({ variant($0) != nil }) else { throw TrainingError.invalid("Choose valid warm-ups and exercises.") }
         for v in variants.indices where ids.contains(variants[v].id) { variants[v].sets = Self.applyingWarmups(plans, to: variants[v].sets, replacing: replacing) }
-    }
-    mutating func applyWarmupPreset(_ id: UUID, toSessionExercises ids: Set<UUID>, replacing: Bool = true, saveFuture: Bool = false) throws {
-        guard let preset = warmupPresets.first(where: { $0.id == id }) else { throw TrainingError.invalid("Choose a warm-up preset.") }
-        try applyWarmups(preset.sets, toSessionExercises: ids, replacing: replacing, saveFuture: saveFuture)
     }
     mutating func applyWarmups(_ plans: [SetPlan], toSessionExercises ids: Set<UUID>, replacing: Bool = true, saveFuture: Bool = false) throws {
         guard !plans.isEmpty, plans.allSatisfy(\.isValid), let session = activeSession, !ids.isEmpty, ids.isSubset(of: Set(session.exercises.map(\.id))) else { throw TrainingError.invalid("Choose valid warm-ups and exercises.") }

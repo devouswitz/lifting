@@ -41,14 +41,11 @@ public struct LocalRepository {
         } else if recovered || library.needsSyncRecovery == true { result.data.markForSyncRecovery() }
         return result
     }
-    private func recovered(_ backup: TrainingData, deviceSync: Bool) -> LoadResult {
-        Self.loaded(backup, recovered: true, deviceSync: deviceSync)
-    }
     /// `deviceSync` says whether this device syncs with others, as its saved sync configuration does.
     public func load(deviceSync: Bool = true) throws -> LoadResult? {
         guard FileManager.default.fileExists(atPath: url.path) else {
             guard FileManager.default.fileExists(atPath: backupURL.path) else { return nil }
-            do { return recovered(try Self.decode(Data(contentsOf: backupURL)), deviceSync: deviceSync) }
+            do { return Self.loaded(try Self.decode(Data(contentsOf: backupURL)), recovered: true, deviceSync: deviceSync) }
             catch { Self.keepUnreadable(backupURL); throw Self.unreadable }
         }
         do {
@@ -63,7 +60,7 @@ public struct LocalRepository {
                 Self.keepUnreadable(backupURL)
                 throw Self.unreadable
             }
-            return recovered(backup, deviceSync: deviceSync)
+            return Self.loaded(backup, recovered: true, deviceSync: deviceSync)
         }
     }
     private static let unreadable = TrainingError.invalid("Local data could not be read. Your files were preserved. Use Restore Backup in Settings to recover.")
@@ -83,9 +80,6 @@ public struct LocalRepository {
         if let old = try? Data(contentsOf: url), known.matches(url) || (try? Self.decode(old)) != nil { try old.write(to: backupURL, options: .atomic) }
         try bytes.write(to: url, options: .atomic)
         known.record(url)
-    }
-    public static func csv(_ data: TrainingData) -> Data {
-        HistoryCSV.export(data)
     }
     /// A file picked in Restore Backup, read: the library it gives, and whether the file was a sync replica, which is
     /// merged onto the library here rather than replacing it.
