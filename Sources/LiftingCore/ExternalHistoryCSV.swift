@@ -176,8 +176,9 @@ public enum ExternalHistoryCSV {
     /// The type a cell names, by any name the apps the import reads use for it; nil when it names none.
     static func exerciseMode(named text: String) -> ExerciseMode? {
         switch normalized(text) {
-        case "strength", "weightreps", "weightandreps", "weightedduration": return .strength
-        case "bodyweight", "weightedbodyweight", "assistedbodyweight", "repsonly", "reps", "duration": return .bodyweight
+        case "strength", "weightreps", "weightandreps", "weightedduration", "weightduration": return .strength
+        case "bodyweight", "weightedbodyweight", "assistedbodyweight", "bodyweightreps", "bodyweightassistedreps", "repsonly", "reps", "duration":
+            return .bodyweight
         case "cardio", "distance", "distanceduration", "distanceandduration": return .cardio
         default: return nil
         }

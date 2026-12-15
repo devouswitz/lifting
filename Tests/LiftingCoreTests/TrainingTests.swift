@@ -12217,3 +12217,16 @@ extension TrainingTests {
         XCTAssertGreaterThan(total.volume ?? 0, 0)
     }
 }
+
+extension TrainingTests {
+    /// Hevy names its exercise types weight_reps, bodyweight_reps, bodyweight_assisted_reps, weight_duration and so on.
+    /// A nested JSON export that carries them at the exercise level reads them as Setform's types.
+    func testHevysOwnExerciseTypeNamesAreRead() {
+        XCTAssertEqual(ExternalHistoryCSV.exerciseMode(named: "weight_reps"), .strength)
+        XCTAssertEqual(ExternalHistoryCSV.exerciseMode(named: "weight_duration"), .strength)
+        XCTAssertEqual(ExternalHistoryCSV.exerciseMode(named: "bodyweight_reps"), .bodyweight)
+        XCTAssertEqual(ExternalHistoryCSV.exerciseMode(named: "bodyweight_assisted_reps"), .bodyweight)
+        XCTAssertEqual(ExternalHistoryCSV.exerciseMode(named: "reps_only"), .bodyweight)
+        XCTAssertEqual(ExternalHistoryCSV.exerciseMode(named: "distance_duration"), .cardio)
+    }
+}
