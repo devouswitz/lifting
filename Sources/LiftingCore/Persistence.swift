@@ -27,6 +27,7 @@ public struct LocalRepository {
         guard bytes.count <= limit else { throw TrainingError.invalid("The backup is too large.") }
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .millisecondsSince1970
         var data = try decoder.decode(TrainingData.self, from: bytes)
+        data.joinSplitExercises()
         data.separateSharedPlans()
         return try data.validated()
     }

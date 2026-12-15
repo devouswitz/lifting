@@ -145,6 +145,41 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNotNil(store.error)
     }
 
+    @MainActor func testASkippedDayWithAWeighInLoggedCanBeUndone() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        let programID = try XCTUnwrap(store.data.activeProgramID)
+        XCTAssertFalse(store.data.bodyWeights.isEmpty)
+        let next = store.data.program(programID)?.nextDayID
+        // As the Train card's skip and its notice's Undo do.
+        let skipped = try XCTUnwrap(store.create { try $0.skipNextDay(in: programID) })
+        XCTAssertNotNil(store.data.sessions.first { $0.id == skipped.sessionID }?.bodyWeight)
+        XCTAssertTrue(store.perform { try $0.undoSkip(skipped) })
+        XCTAssertFalse(store.data.sessions.contains { $0.id == skipped.sessionID })
+        XCTAssertEqual(store.data.program(programID)?.nextDayID, next)
+    }
+
+    @MainActor func testASwapBackShowsTheCardTheExerciseRejoined() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        let bench = try XCTUnwrap(store.data.exercises.first { $0.name == "Bench press" })
+        let incline = try XCTUnwrap(store.data.exercises.first { $0.name == "Incline dumbbell press" })
+        store.start(try XCTUnwrap(store.data.routines.first { routine in routine.slots.contains { store.data.variant($0.variantID)?.exerciseID == bench.id } }))
+        let planned = try XCTUnwrap(store.data.activeSession?.exercises.first { $0.exerciseID == bench.id })
+        store.toggle(planned.id, planned.sets[0].id)
+        store.substitute(planned.id, with: incline.id, future: false)
+        XCTAssertEqual(store.autoFocusedExerciseID, planned.id)
+        let substitute = try XCTUnwrap(store.data.activeSession?.exercises.first { $0.exerciseID == incline.id && $0.slotID == planned.slotID })
+        store.substitute(substitute.id, with: bench.id, future: false)
+        // The exercise is back on its own card, which opens and is scrolled to.
+        XCTAssertEqual(store.data.activeSession?.exercises.filter { $0.slotID == planned.slotID }.map(\.id), [planned.id])
+        XCTAssertEqual(store.autoFocusedExerciseID, planned.id)
+    }
+
     @MainActor func testAnUnreadableLibraryKeepsRecoveryReachableUntilRestore() async throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

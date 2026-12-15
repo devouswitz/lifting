@@ -423,14 +423,12 @@ final class AppStore: ObservableObject {
             try $0.setSessionSetOutOfGroup(out, exerciseID: exerciseID, setID: setID)
         }
     }
-    /// Swaps an exercise in the workout and scrolls to it. With sets already done, the card that keeps them stays open
-    /// above the exercise swapped in, and the scroll starts from that card so both are in view.
+    /// Swaps an exercise in the workout and scrolls to the card that takes it. With sets already done, the card that
+    /// keeps them stays open above a new card, and the scroll starts from the higher of the two so both are in view.
     func substitute(_ exerciseID: UUID, with replacementID: UUID, future: Bool) {
-        let before = Set(data.activeSession?.exercises.map(\.id) ?? [])
-        guard perform({ try $0.substitute(sessionExerciseID: exerciseID, with: replacementID, future: future) }) else { return }
-        let ids = data.activeSession?.exercises.map(\.id) ?? []
-        guard let added = ids.first(where: { !before.contains($0) }) else { return }
-        focusExercise(ids.contains(exerciseID) ? exerciseID : added)
+        guard let made = create({ try $0.substitute(sessionExerciseID: exerciseID, with: replacementID, future: future) }),
+              let target = made, let focus = data.activeSession?.exercises.first(where: { $0.id == exerciseID || $0.id == target }) else { return }
+        focusExercise(focus.id)
     }
     /// Opens an exercise that has a set to do again after an undo, when no card is open: finishing it had closed it.
     private func reopen(_ exerciseID: UUID) {

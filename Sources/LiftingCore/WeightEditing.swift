@@ -368,19 +368,10 @@ public extension TrainingData {
         for e in changed { reworkPercentages(e) }
     }
 
-    /// Works out again the percentage loads still to do on the cards of the exercise at `e` on its plan
-    /// (`resolvePendingPercentages`). A percentage is of the working set before it on any of those cards, so the
-    /// part of an exercise swapped away and back follows the sets done before the swap.
+    /// Works out again the percentage loads still to do on the card at `e` (`resolvePendingPercentages`).
     internal mutating func reworkPercentages(_ e: Int) {
-        for part in activeSession!.planParts(of: e) { reworkPercentages(onCard: part) }
-    }
-
-    private mutating func reworkPercentages(onCard e: Int) {
-        let plan = variant(activeSession!.exercises[e].variantID)
-        var whole = activeSession!.wholeExercise(at: e, plan: plan?.sets ?? [])
-        whole.resolvePendingPercentages(fallback: plan?.workingWeight ?? 0, plates: plateSet(for: whole.exerciseID))
-        let weights = Dictionary(whole.sets.map { ($0.id, $0.weight) }, uniquingKeysWith: { first, _ in first })
-        for s in activeSession!.exercises[e].sets.indices { activeSession!.exercises[e].sets[s].weight = weights[activeSession!.exercises[e].sets[s].id]! }
+        let item = activeSession!.exercises[e]
+        activeSession!.exercises[e].resolvePendingPercentages(fallback: variant(item.variantID)?.workingWeight ?? 0, plates: plateSet(for: item.exerciseID))
     }
 }
 
@@ -409,8 +400,6 @@ public extension TrainingData {
         activeSession!.exercises[exerciseIndex].roundingIncrement = activeSession!.exercises[exerciseIndex].roundingIncrement ?? variant.rounding
         activeSession!.exercises[exerciseIndex].setWeight(weight, at: setIndex, fallback: variant.workingWeight,
                                                          plates: plateSet(for: activeSession!.exercises[exerciseIndex].exerciseID), entered: entered)
-        // The exercise's cards after a swap away and back follow the entry too.
-        for part in activeSession!.planParts(of: exerciseIndex) where part > exerciseIndex { reworkPercentages(onCard: part) }
     }
 
     /// Save to Plan for every exercise in the workout, in workout order, so an exercise added after another one
@@ -435,12 +424,11 @@ public extension TrainingData {
         }
         // A repeated lift shares a plan until saved. The original slot keeps
         // it, or the first occurrence if the lift was added during the workout.
-        // Rows in the same slot are one exercise, split where it was swapped away and back.
         let uses = activeSession!.exercises.filter { $0.variantID == item.variantID }
         let owner = uses.first { $0.slotID != nil } ?? uses.first
-        if let owner, owner.id != item.id, item.slotID == nil || item.slotID != owner.slotID {
+        if let owner, owner.id != item.id {
             item.variantID = copyPlan(source, label: source.label)
-            for part in activeSession!.planParts(of: position) { activeSession!.exercises[part].variantID = item.variantID }
+            activeSession!.exercises[position].variantID = item.variantID
         }
         if let routineID = activeSession!.routineID, let r = routines.firstIndex(where: { $0.id == routineID }) {
             if let slotID = item.slotID {
@@ -468,23 +456,13 @@ public extension TrainingData {
         guard let index = variants.firstIndex(where: { $0.id == item.variantID }) else {
             throw TrainingError.invalid("Exercise unavailable.")
         }
-        // An exercise split where it was swapped away and back is saved whole: the sets on the plan's cards, and in
-        // place of each set on a card of another plan, the plan's own set it stood in for, as it was (`standIns`).
-        // They go in the plan's order, however the swaps split them, and a set the plan does not have keeps its
-        // place (`slotSets`). The cards' sets carry the ids of `source`, the plan before any copy.
-        let standIns = activeSession!.standIns(inSlotOf: position, for: item.variantID, plan: source.sets)
+        // An exercise swapped away and back is saved whole: its card's sets, and in place of each set done on a card
+        // of another plan, the plan's own set it stood in for, as it was (`standIns`), in the plan's order. The
+        // card's sets carry the ids of `source`, the plan before any copy.
+        let stoodIn = Set(activeSession!.standIns(inSlotOf: position, for: item.variantID, plan: source.sets).values.map(\.id))
         let places = source.sets.placesByID
-        let slot = activeSession!.slotSets(at: position, \.setsAsPlanned) { entry in
-            entry.planID == item.variantID ? places[entry.set.plan.id] : standIns[entry.set.id].flatMap { places[$0.id] }
-        }
-        var ids = Set<UUID>()
-        let entries: [(logged: LoggedSet?, plan: SetPlan)] = slot.compactMap { entry in
-            guard entry.planID == item.variantID else { return standIns[entry.set.id].map { (nil, $0) } }
-            var set = entry.set
-            // Build 46 could leave two cards holding the same set of the plan.
-            if !ids.insert(set.plan.id).inserted { set.plan.id = UUID() }
-            return (set, set.plan)
-        }
+        let entries: [(logged: LoggedSet?, plan: SetPlan)] = item.setsAsPlanned.map { ($0, $0.plan) }
+            .inserting(source.sets.filter { stoodIn.contains($0.id) }.map { (nil, $0) }) { places[$0.plan.id] }
         var today = item
         today.sets = entries.compactMap(\.logged)
         variants[index].sets = entries.map { entry in

@@ -134,10 +134,13 @@ public extension TrainingData {
     /// as by Make Next Workout, and that later choice stands. A skipped workout changed or deleted since, as by a
     /// set logged on it in History or on another device, stays, and so does Next: the skip is not taken back.
     mutating func undoSkip(_ skip: SkippedDay) throws {
-        guard let s = sessions.firstIndex(where: { $0.id == skip.sessionID }), sessions[s] == skip.session else {
+        // Its body weight is filled in from the weigh-ins after every edit, so a new one is no change to the workout.
+        var current = sessions.first { $0.id == skip.sessionID }
+        current?.bodyWeight = skip.session.bodyWeight
+        guard current == skip.session else {
             throw TrainingError.invalid("The skipped workout has been changed since, so this can't be undone.")
         }
-        sessions.remove(at: s)
+        sessions.removeAll { $0.id == skip.sessionID }
         guard let p = programs.firstIndex(where: { $0.id == skip.programID }), programs[p].nextDayID == skip.nextDayID,
               let index = programs[p].dayIDs.firstIndex(of: skip.dayID) else { return }
         programs[p].nextDayIndex = index
