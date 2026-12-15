@@ -9820,6 +9820,85 @@ extension TrainingTests {
         XCTAssertNoThrow(try data.validated())
     }
 
+    /// Bench and Row in a superset, Bench swapped for Incline with a set done: the done Bench card and Incline are
+    /// one place of the superset.
+    private func supersetWithSwappedBench() throws -> (data: TrainingData, bench: UUID, incline: UUID, row: UUID, raise: UUID) {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let ids = data.activeSession!.exercises.map(\.id)
+        try data.linkSessionExercises([ids[0], ids[1]], rest: 90)
+        try data.toggleSet(exerciseID: ids[0], setID: data.activeSession!.exercises[0].sets[0].id)
+        let incline = try XCTUnwrap(data.exercises.first { $0.name == "Incline dumbbell press" })
+        let card = try XCTUnwrap(data.substitute(sessionExerciseID: ids[0], with: incline.id, future: false))
+        XCTAssertEqual(data.activeSession!.exercises.map(\.id), [ids[0], card, ids[1], ids[2]])
+        XCTAssertEqual(data.activeSession!.linkTitle(for: ids[1]), "Superset")
+        return (data, ids[0], card, ids[1], ids[2])
+    }
+
+    func testUnlinkingASwappedExerciseUnlinksItsPlaceAndThePartnerLeftAlone() throws {
+        var (data, _, incline, row, _) = try supersetWithSwappedBench()
+        data.unlinkSessionExercise(incline)
+        for item in data.activeSession!.exercises {
+            XCTAssertNil(item.group); XCTAssertNil(item.groupRestSeconds); XCTAssertNil(item.transitionSeconds)
+        }
+        XCTAssertNil(data.activeSession!.linkTitle(for: row))
+        // Row, no longer linked, takes no round rest.
+        let set = data.activeSession!.exercises[2].sets[0]
+        try data.toggleSet(exerciseID: row, setID: set.id)
+        XCTAssertNil(data.linkedStep(after: row, setID: set.id))
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testUnlinkingTheDoneCardOfASwappedExerciseTakesItsWholePlaceOut() throws {
+        var (data, bench, incline, row, raise) = try supersetWithSwappedBench()
+        try data.linkSessionExerciseToAbove(raise)
+        XCTAssertEqual(data.activeSession!.linkTitle(for: raise), "Circuit")
+        // Each card names the other places once, by the exercise each was last swapped to.
+        XCTAssertEqual(data.activeSession!.linkPartners(of: row).map(\.id), [incline, raise])
+        XCTAssertEqual(data.activeSession!.linkPartners(of: bench).map(\.id), [row, raise])
+        XCTAssertEqual(data.activeSession!.linkPartners(of: incline).map(\.id), [row, raise])
+        data.unlinkSessionExercise(bench)
+        XCTAssertNil(data.activeSession!.exercises[1].group)
+        XCTAssertNil(data.activeSession!.linkTitle(for: incline))
+        XCTAssertEqual(data.activeSession!.linkTitle(for: row), "Superset")
+        XCTAssertEqual(data.activeSession!.linkTitle(for: raise), "Superset")
+    }
+
+    func testLinkingASwappedExerciseElsewhereUnlinksThePartnerLeftAlone() throws {
+        var (data, bench, incline, row, raise) = try supersetWithSwappedBench()
+        try data.linkSessionExercises([incline, raise], rest: 60)
+        XCTAssertNil(data.activeSession!.exercises[2].group)
+        XCTAssertNil(data.activeSession!.linkTitle(for: row))
+        // The done Bench card goes with its place.
+        let group = try XCTUnwrap(data.activeSession!.exercises[1].group)
+        XCTAssertEqual(data.activeSession!.exercises[0].group, group)
+        XCTAssertEqual(data.activeSession!.linkTitle(for: bench), "Superset")
+        // Two cards of one place are one exercise: not enough to link.
+        data.unlinkSessionGroup(group)
+        XCTAssertThrowsError(try data.linkSessionExercises([bench, incline], rest: 60))
+    }
+
+    func testLinkToAbovePassesOverTheDoneCardOfTheSameExercise() throws {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let ids = data.activeSession!.exercises.map(\.id)
+        try data.toggleSet(exerciseID: ids[0], setID: data.activeSession!.exercises[0].sets[0].id)
+        try data.toggleSet(exerciseID: ids[1], setID: data.activeSession!.exercises[1].sets[0].id)
+        let other = try XCTUnwrap(data.exercises.first { $0.name == "Romanian deadlift" })
+        let card = try XCTUnwrap(data.substitute(sessionExerciseID: ids[1], with: other.id, future: false))
+        XCTAssertEqual(data.activeSession!.exercises.map(\.id), [ids[0], ids[1], card, ids[2]])
+        XCTAssertEqual(data.activeSession!.exerciseAbove(card)?.id, ids[0])
+        try data.linkSessionExerciseToAbove(card)
+        XCTAssertEqual(data.activeSession!.linkTitle(for: card), "Superset")
+        XCTAssertEqual(data.activeSession!.linkTitle(for: ids[0]), "Superset")
+        // Bench, swapped, has only its own done card above.
+        data.unlinkSessionExercise(card)
+        let incline = try XCTUnwrap(data.exercises.first { $0.name == "Incline dumbbell press" })
+        let swapped = try XCTUnwrap(data.substitute(sessionExerciseID: ids[0], with: incline.id, future: false))
+        XCTAssertNil(data.activeSession!.exerciseAbove(swapped))
+        XCTAssertThrowsError(try data.linkSessionExerciseToAbove(swapped))
+    }
+
     func testAShorterPartnersLastSetLoggedFromTheLockScreenLeavesOnlyItsPartnerOpen() throws {
         var data = TrainingData.starter()
         try data.start(routineID: data.routines[0].id)

@@ -519,7 +519,7 @@ struct WorkoutExerciseCard: View {
                          accessibilityValue: "\(item.collapsed == true ? "Collapsed" : "Expanded"), \(done) of \(total) sets" + (passed > 0 ? ", \(passed) skipped" : ""),
                          remove: { store.removeExercise(exerciseID) }, fullSwipeRemoval: done == 0,
                          swap: logged ? nil : { sheet = .substitute },
-                         linking: linking(item, above: exercises.prefix { $0.id != exerciseID }.last),
+                         linking: linking(item, above: store.workoutSession?.exerciseAbove(exerciseID)),
                          struck: item.isSkipped,
                          identifier: "workout.\(exerciseID)") {
                 // Skipped whole, it shows the forward glyph a skipped set does; with anything logged, its check.
@@ -597,11 +597,12 @@ struct WorkoutExerciseCard: View {
     }
     private var linkText: String? {
         guard let session = store.data.activeSession, let title = session.linkTitle(for: exerciseID) else { return nil }
-        let partners = session.linkedExercises(for: exerciseID).filter { $0.id != exerciseID }.map(\.name).formatted(.list(type: .and))
+        let partners = session.linkPartners(of: exerciseID).map(\.name).formatted(.list(type: .and))
         return "\(title) with \(partners)"
     }
     /// The header's swipe-right action beside Swap: Unlink for an exercise in a superset or circuit, else Link with
-    /// the exercise above, when there is one. Rests and circuits are set from the menu's Superset / Circuit.
+    /// the exercise above (`Session.exerciseAbove`), when there is one. Rests and circuits are set from the menu's
+    /// Superset / Circuit.
     private func linking(_ item: SessionExercise, above: SessionExercise?) -> SwipeAction? {
         if store.data.activeSession?.linkTitle(for: exerciseID) != nil {
             return SwipeAction(title: "Unlink \(item.name)", symbol: "link", label: "Unlink", role: .technique) { store.unlink(exerciseID) }

@@ -12,6 +12,28 @@ public extension Session {
         let count = Set(members.map(\.place)).count
         return count > 2 ? "Circuit" : "Superset"
     }
+    /// The other exercises in the superset or circuit of the card with `id`, one per place (`SessionExercise.place`):
+    /// the card each place's last swap went to.
+    func linkPartners(of id: UUID) -> [SessionExercise] {
+        guard let item = exercises.first(where: { $0.id == id }) else { return [] }
+        var places: Set<UUID> = [item.place]
+        return linkedExercises(for: id).compactMap { places.insert($0.place).inserted ? currentCard(of: $0.id) : nil }
+    }
+    /// The exercises a superset or circuit is chosen from, one per place, in workout order: the card each place's last
+    /// swap went to.
+    var linkChoices: [SessionExercise] {
+        var places: Set<UUID> = []
+        return exercises.compactMap { places.insert($0.place).inserted ? currentCard(of: $0.id) : nil }
+    }
+    /// The card the last swap of the place of the card with `id` went to (`currentCard(inPlaceOf:)`).
+    func currentCard(of id: UUID) -> SessionExercise? {
+        exercises.firstIndex { $0.id == id }.map { exercises[currentCard(inPlaceOf: $0)] }
+    }
+    /// The exercise the card with `id` links with from its header: the nearest card above it in another place.
+    func exerciseAbove(_ id: UUID) -> SessionExercise? {
+        guard let index = exercises.firstIndex(where: { $0.id == id }) else { return nil }
+        return exercises.prefix(index).last { $0.place != exercises[index].place }
+    }
     /// Whether a set of `item` is done on its own in a superset or circuit: one out of the rounds, or a drop or MYO
     /// mini-set after one.
     func isOutOfGroup(_ set: LoggedSet, in item: SessionExercise) -> Bool {
@@ -56,14 +78,12 @@ public extension TrainingData {
     /// Links the exercises as one superset or circuit. `old` is the group being changed: its exercises left out are
     /// unlinked, in the day too when the link is saved to it. One left on its own in a group the others came from is unlinked.
     mutating func linkSessionExercises(_ ids: Set<UUID>, rest: Int, transition: Int = 0, saveFuture: Bool = false, replacing old: String? = nil) throws {
-        guard let session = activeSession, ids.count >= 2, ids.isSubset(of: Set(session.exercises.map(\.id))),
+        // Two cards of one place are one exercise.
+        let places = Set(activeSession?.exercises.filter { ids.contains($0.id) }.map(\.place) ?? [])
+        guard let session = activeSession, places.count >= 2, ids.isSubset(of: Set(session.exercises.map(\.id))),
               (0...86400).contains(rest), (0...86400).contains(transition) else { throw TrainingError.invalid("Choose at least two exercises and valid rest times.") }
         if let old, !old.isEmpty { unlinkSessionGroup(old, saveFuture: saveFuture) }
-        let key = UUID().uuidString
-        for i in activeSession!.exercises.indices where ids.contains(activeSession!.exercises[i].id) {
-            activeSession!.exercises[i].group = key; activeSession!.exercises[i].groupRestSeconds = rest; activeSession!.exercises[i].transitionSeconds = transition
-        }
-        unlinkLoneSessionMembers(of: Set(session.exercises.filter { ids.contains($0.id) }.compactMap(\.group)))
+        setSessionGroup(UUID().uuidString, rest: rest, transition: transition, places: places)
         if saveFuture, let routineID = session.routineID {
             let slots = Set(session.exercises.filter { ids.contains($0.id) }.compactMap(\.slotID))
             guard session.exercises.filter({ ids.contains($0.id) }).allSatisfy({ $0.slotID != nil }), slots.count >= 2 else { throw TrainingError.invalid("Save added exercises to the day before linking future sessions.") }
@@ -88,35 +108,42 @@ public extension TrainingData {
     /// Links an exercise with the one above it for this workout: into that one's superset or circuit when it has
     /// one, keeping its rests, else as a new superset.
     mutating func linkSessionExerciseToAbove(_ id: UUID) throws {
-        guard let session = activeSession, let index = session.exercises.firstIndex(where: { $0.id == id }), index > 0 else {
+        guard let session = activeSession, let item = session.exercises.first(where: { $0.id == id }), let above = session.exerciseAbove(id) else {
             throw TrainingError.invalid("There is no exercise above to link with.")
         }
-        let above = session.exercises[index - 1]
         if let key = above.group, !key.isEmpty, session.linkTitle(for: above.id) != nil {
-            activeSession!.exercises[index].group = key
-            activeSession!.exercises[index].groupRestSeconds = above.groupRestSeconds
-            activeSession!.exercises[index].transitionSeconds = above.transitionSeconds
-            if let left = session.exercises[index].group { unlinkLoneSessionMembers(of: [left]) }
+            setSessionGroup(key, rest: above.groupRestSeconds, transition: above.transitionSeconds, places: [item.place])
         } else {
             try linkSessionExercises([above.id, id], rest: Self.quickLinkRest)
         }
     }
 
-    /// Takes one exercise out of its superset or circuit for this workout. A partner left on its own is unlinked too.
+    /// Takes one exercise, every card of its place, out of its superset or circuit for this workout. A partner left
+    /// on its own is unlinked too.
     mutating func unlinkSessionExercise(_ id: UUID) {
-        guard let index = activeSession?.exercises.firstIndex(where: { $0.id == id }), let key = activeSession!.exercises[index].group, !key.isEmpty else { return }
-        let left = activeSession!.exercises.indices.filter { $0 != index && activeSession!.exercises[$0].group == key }
-        for i in [index] + (left.count == 1 ? left : []) {
-            activeSession!.exercises[i].group = nil; activeSession!.exercises[i].groupRestSeconds = nil; activeSession!.exercises[i].transitionSeconds = nil
-        }
+        guard let item = activeSession?.exercises.first(where: { $0.id == id }), item.group?.isEmpty == false else { return }
+        setSessionGroup(nil, rest: nil, transition: nil, places: [item.place])
     }
 
-    /// Unlinks an exercise left on its own in one of these groups, which would otherwise keep a group and rests no link shows.
+    /// Puts every card of `places` (`SessionExercise.place`) in `group` with its rests, or with nil in none: a superset
+    /// or circuit is made of places, so the cards an exercise was swapped away from go with it. An exercise left on
+    /// its own in a group the cards left is unlinked.
+    private mutating func setSessionGroup(_ group: String?, rest: Int?, transition: Int?, places: Set<UUID>) {
+        var left: Set<String> = []
+        for i in activeSession!.exercises.indices where places.contains(activeSession!.exercises[i].place) {
+            if let old = activeSession!.exercises[i].group, old != group { left.insert(old) }
+            activeSession!.exercises[i].group = group; activeSession!.exercises[i].groupRestSeconds = rest; activeSession!.exercises[i].transitionSeconds = transition
+        }
+        unlinkLoneSessionMembers(of: left)
+    }
+
+    /// Unlinks the exercise left on its own in any of these groups, every card of its place, which would otherwise
+    /// keep a group and rests no link shows.
     private mutating func unlinkLoneSessionMembers(of groups: Set<String>) {
         for group in groups where !group.isEmpty {
-            let left = activeSession!.exercises.indices.filter { activeSession!.exercises[$0].group == group }
-            guard left.count == 1, let i = left.first else { continue }
-            activeSession!.exercises[i].group = nil; activeSession!.exercises[i].groupRestSeconds = nil; activeSession!.exercises[i].transitionSeconds = nil
+            let places = Set(activeSession!.exercises.filter { $0.group == group }.map(\.place))
+            guard places.count == 1 else { continue }
+            setSessionGroup(nil, rest: nil, transition: nil, places: places)
         }
     }
 
