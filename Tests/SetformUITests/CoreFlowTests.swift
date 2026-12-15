@@ -21,7 +21,8 @@ final class CoreFlowTests: XCTestCase {
     private func launch(_ arguments: [String] = ["--showcase"], environment: [String: String] = [:]) {
         // A Live Activity can already have started the app without the test's launch arguments.
         if app.state != .notRunning { app.terminate() }
-        app.launchArguments = arguments
+        // A test takes longer than a lifter between a change and its Undo.
+        app.launchArguments = arguments + ["--undo-seconds", "60"]
         app.launchEnvironment = environment
         app.launch()
         // A background launch between terminate and launch can still win on a fresh install.

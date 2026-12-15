@@ -198,6 +198,19 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNil(store.undoStep)
     }
 
+    @MainActor func testTheUndoPillGoesThreeSecondsAfterItsChange() async throws {
+        let store = AppStore(arguments: ["--demo"])
+        XCTAssertEqual(store.undoSeconds, 3)
+        store.offerUndo("First", workout: false) { true }
+        try await Task.sleep(for: .seconds(2))
+        store.offerUndo("Second", workout: false) { true }
+        // The first change's time running out leaves the second's pill up.
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertEqual(store.undoStep?.text, "Second")
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertNil(store.undoStep)
+    }
+
     @MainActor func testAPlanChangeUndoneFromTheWorkoutScreenShowsThere() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }

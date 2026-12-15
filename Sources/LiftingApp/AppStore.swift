@@ -77,7 +77,7 @@ final class AppStore: ObservableObject {
     /// Bumped when a workout ends, so Train returns to its first screen.
     @Published var trainRevision = 0
     /// Screens pushed on Train. Cleared when a workout ends.
-    @Published var trainPath = NavigationPath() { didSet { screenChanged() } }
+    @Published var trainPath = NavigationPath()
     /// Bumped when a backup is restored, so Train drops screens for days and workouts the backup may not have.
     @Published var restoreRevision = 0
     @Published var syncConfiguration = FolderSyncConfiguration()
@@ -101,6 +101,13 @@ final class AppStore: ObservableObject {
     let healthSaveDelay: TimeInterval = {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: "--health-save-delay"), arguments.indices.contains(index + 1), let value = TimeInterval(arguments[index + 1]) else { return HealthMatching.saveDelay }
+        return max(0, value)
+    }()
+    /// How long the undo pill stays up. `--undo-seconds` lengthens it for UI tests, which take longer than a lifter
+    /// between a change and its Undo.
+    let undoSeconds: Double = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "--undo-seconds"), arguments.indices.contains(index + 1), let value = Double(arguments[index + 1]) else { return 3 }
         return max(0, value)
     }()
     var syncState: DeviceSyncState?
@@ -345,8 +352,17 @@ final class AppStore: ObservableObject {
     /// when the change could not be taken back, having shown why; one that ran and changed nothing is reported by
     /// `undo`.
     func offerUndo(_ text: String, workout: Bool, run: @escaping () -> Bool) {
-        undoStep = UndoStep(text: text, onWorkoutScreen: workout || workoutPresented, changesWorkout: workout, run: run)
+        let step = UndoStep(text: text, onWorkoutScreen: workout || workoutPresented, changesWorkout: workout, run: run)
+        undoStep = step
         AccessibilityNotification.Announcement("\(text). Undo available.").post()
+        // With VoiceOver the pill stays until the next change or Dismiss: reaching it takes longer than a glance.
+        #if os(iOS)
+        if UIAccessibility.isVoiceOverRunning { return }
+        #endif
+        Task { [weak self, undoSeconds] in
+            try? await Task.sleep(for: .seconds(undoSeconds))
+            if self?.undoStep?.id == step.id { self?.undoStep = nil }
+        }
     }
     /// Takes back the offered change. A step that left the library as it was, as when what it would put back has
     /// changed since, says so instead of "Undone".
@@ -361,15 +377,6 @@ final class AppStore: ObservableObject {
         }
         Haptic.light.play()
         AccessibilityNotification.Announcement("Undone").post()
-    }
-    /// Leaving the screen a change was made on keeps its undo for a few seconds more, as the notice it replaces did.
-    /// The running workout's undo is not tied to a screen.
-    func screenChanged() {
-        guard let step = undoStep, !step.changesWorkout else { return }
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(8))
-            if self?.undoStep?.id == step.id { self?.undoStep = nil }
-        }
     }
     /// A change to the workout the pill can't take back ends the chance to take back the one before it. A saved plan
     /// changed from the workout screen keeps its undo.

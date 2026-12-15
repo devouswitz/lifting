@@ -54,7 +54,6 @@ struct RootView: View {
         .modifier(ForgottenWorkoutPrompt(enabled: !store.workoutPresented))
         .storeErrorAlert()
         .onChange(of: store.trainRevision) { selected = 0 }
-        .onChange(of: selected) { store.screenChanged() }
         .environment(\.palette, resolved)
     }
     #if os(iOS)
