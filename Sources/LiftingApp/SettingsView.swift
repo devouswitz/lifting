@@ -21,7 +21,7 @@ struct SettingsView: View {
     @State private var importPreview: AppStore.RestorePreview?
     @State private var confirmingImport = false
     /// The workouts turning on Sync Between Devices deletes from the other devices, while that waits to be confirmed.
-    @State private var deviceSyncLoss: Int?
+    @State private var deviceSyncPreview: AppStore.DeviceSyncPreview?
     @State private var exportName = "Setform-backup"
     /// True while an export's bytes are made or a picked backup is read, which can take a moment with years of history.
     @State private var preparingFile = false
@@ -200,11 +200,11 @@ struct SettingsView: View {
         } message: {
             Text(restoreMessage)
         }
-        .alert("Turn on Sync Between Devices?", isPresented: Binding(get: { deviceSyncLoss != nil }, set: { if !$0 { deviceSyncLoss = nil } })) {
-            Button("Turn On", role: .destructive) { setDeviceSync(true) }
+        .alert("Turn on Sync Between Devices?", isPresented: Binding(get: { deviceSyncPreview != nil }, set: { if !$0 { deviceSyncPreview = nil } }), presenting: deviceSyncPreview) { preview in
+            Button("Turn On", role: .destructive) { turnOnDeviceSync(preview) }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(deviceSyncMessage)
+        } message: { preview in
+            Text(deviceSyncMessage(preview.lost))
         }
         .modifier(CSVImportModifier(isPresented: $importingCSV))
         .background {
@@ -256,17 +256,15 @@ struct SettingsView: View {
     /// Turning Sync Between Devices on deletes the workouts this device last synced that the library lacks, as after
     /// a restore with it off, from the other devices. It asks first, as a restore with it on does.
     private func requestDeviceSync(_ on: Bool) {
-        guard on else { setDeviceSync(false); return }
+        guard on else { withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.deviceSync = false } }; return }
         Task {
-            await store.resumeSyncReplica()
-            let lost = store.syncedWorkoutsMissing(from: store.data)
-            if lost > 0 { deviceSyncLoss = lost } else { setDeviceSync(true) }
+            let preview = await store.previewDeviceSync()
+            if preview.lost > 0 { deviceSyncPreview = preview } else { turnOnDeviceSync(preview) }
         }
     }
-    private func setDeviceSync(_ on: Bool) { withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.deviceSync = on } } }
-    private var deviceSyncMessage: String {
-        let lost = deviceSyncLoss ?? 0
-        return "\(counted(lost, "workout")) this device synced before \(lost == 1 ? "is" : "are") not in this library and will be deleted from your other devices."
+    private func turnOnDeviceSync(_ preview: AppStore.DeviceSyncPreview) { withAnimation(.snappy(duration: 0.35)) { store.turnOnDeviceSync(preview) } }
+    private func deviceSyncMessage(_ lost: Int) -> String {
+        "\(counted(lost, "workout")) this device synced before \(lost == 1 ? "is" : "are") not in this library and will be deleted from your other devices."
     }
 
     /// The arrow on a row that opens a web page. Grey from Color.primary: inside a Link, `.tertiary` alone takes the tint.

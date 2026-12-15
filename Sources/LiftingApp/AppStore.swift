@@ -734,16 +734,20 @@ final class AppStore: ObservableObject {
         /// The library and the synced workouts both were worked out from. A sync replica is merged onto that library.
         fileprivate let local: TrainingData
         fileprivate let synced: Set<UUID>?
+        /// This device's copy in the folder that the count took up, installed only once the restore is confirmed.
+        fileprivate let copy: DeviceSyncState?
     }
     /// Reads a picked backup for its confirmation, off the main thread. With Sync Between Devices on, a replica that
-    /// starts over first takes up this device's copy in the folder, as the next sync would, so the count is that sync's.
+    /// starts over counts from this device's copy in the folder, as the next sync would take it up, so the count is
+    /// that sync's.
     func previewRestore(_ bytes: Data) async throws -> RestorePreview {
         commitPendingText()
         let local = data
         let library = try await Task.detached(priority: .userInitiated) { try LocalRepository.restoring(bytes, onto: local) }.value
         let deviceSync = syncConfiguration.deviceSync
-        if deviceSync { await resumeSyncReplica() }
-        return RestorePreview(library: library, lost: deviceSync ? syncedWorkoutsMissing(from: library) : 0, local: local, synced: syncState?.sessionIDs)
+        let copy = deviceSync ? await syncCopyToTakeUp() : nil
+        return RestorePreview(library: library, lost: deviceSync ? syncedWorkoutsMissing(from: library, takingUp: copy) : 0,
+                              local: local, synced: replica(takingUp: copy)?.sessionIDs, copy: copy)
     }
     /// Replaces the library with a confirmed backup. A restore whose library or synced workouts changed after its
     /// preview, as when a sync brings in another device's workout, is refused: the confirmation did not count that.
@@ -766,13 +770,14 @@ final class AppStore: ObservableObject {
                 let replacement = try await saver.prepare(next)
                 let previous = storageBlocked ? nil : try await saver.prepare(before)
                 // A change from the Lock Screen or another device was not part of what the lifter confirmed.
-                guard data == before, before == preview.local, syncState?.sessionIDs == preview.synced else {
+                guard data == before, before == preview.local, replica(takingUp: preview.copy)?.sessionIDs == preview.synced else {
                     throw TrainingError.invalid("Your data changed. Choose the backup again.")
                 }
                 try saver.restore(replacement, preserving: previous)
             } else {
                 _ = try next.validated()
             }
+            syncState = replica(takingUp: preview.copy)
             closingSession = nil
             weightRequest = nil
             autoFocusedExerciseID = nil
