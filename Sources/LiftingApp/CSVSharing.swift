@@ -28,10 +28,9 @@ struct CSVExportModifier: ViewModifier {
 }
 
 struct CSVPreview: Identifiable, Sendable {
-    var id = UUID()
-    var routines: RoutineBundle?
-    var history: HistoryBundle?
-    var external: (bytes: Data, headers: [String])?
+    enum File: Sendable { case routines(RoutineBundle), history(HistoryBundle), external(bytes: Data, headers: [String]) }
+    let id = UUID()
+    let file: File
     init(url: URL) throws {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -44,9 +43,9 @@ struct CSVPreview: Identifiable, Sendable {
     /// Reads a day or program CSV, a logged-set CSV, or another app's export (CSV or JSON).
     init(bytes: Data, json: Bool = false) throws {
         switch try CSVImport.read(json ? try ExternalHistoryJSON.csv(bytes) : bytes) {
-        case .routines(let bundle): routines = bundle
-        case .history(let bundle): history = bundle
-        case .external(let bytes): external = (bytes, try ExternalHistoryCSV.mappingHeaders(bytes))
+        case .routines(let bundle): file = .routines(bundle)
+        case .history(let bundle): file = .history(bundle)
+        case .external(let bytes): file = .external(bytes: bytes, headers: try ExternalHistoryCSV.mappingHeaders(bytes))
         }
     }
 }
@@ -74,10 +73,11 @@ struct CSVImportModifier: ViewModifier {
         }
         .sheet(item: $preview) { item in
             Group {
-                if let file = item.external {
-                    ExternalImportSetup(bytes: file.bytes, headers: file.headers, unit: store.data.settings.unit)
+                switch item.file {
+                case .routines(let bundle): CSVImportPreview(routines: bundle)
+                case .history(let bundle): CSVImportPreview(history: bundle)
+                case .external(let bytes, let headers): ExternalImportSetup(bytes: bytes, headers: headers, unit: store.data.settings.unit)
                 }
-                else { CSVImportPreview(routines: item.routines, history: item.history) }
             }.environmentObject(store).sheetSize()
         }
         }
