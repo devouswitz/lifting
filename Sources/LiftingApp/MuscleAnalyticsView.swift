@@ -210,9 +210,26 @@ struct MuscleAnalyticsView: View {
         let picked = periods.isEmpty ? nil : selectedDate.map { date in periods.lastIndex { $0.start <= date } ?? 0 }
         // A muscle chosen in another range that has nothing here would leave the chart empty with no way back.
         let selection = MuscleSelection(saved: chosen).flatMap { choice in names.contains { choice.contains($0, in: placement) } ? choice : nil }
-        // Every area is a series in every pass, so a change of selection moves bars rather than redrawing them: the
-        // areas left out fall to nothing and the chosen one, or the one muscle inside its area, rises in its color.
         let parts = areas.map(\.name)
+        var current: [String: Double] = [:]
+        for row in muscles { current[row.name] = picked.map { shown(periods[$0].weekly(measure, muscle: row.name)) } ?? row.value }
+        let alone = Set(Dictionary(grouping: names) { areaOf[$0] ?? "Other" }.filter { $0.value == [$0.key] }.keys)
+        let (targets, areaTargets) = targets(for: names, areas: areas, alone: alone)
+        // Averages fill the list's width. With a period picked the scale is the largest any period reaches, so the
+        // bars keep one scale from week to week. A target band is drawn to the same scale, so it has to fit.
+        let scale = max(picked == nil ? muscles.map(\.value).max() ?? 0 : peak, targets.values.map(\.high).max() ?? 0)
+        // Area bars are scaled the same way among the areas.
+        let areaScale = max(picked == nil ? areas.map(\.value).max() ?? 0 : areaPeak(periods, areaOf: areaOf), areaTargets.values.map(\.high).max() ?? 0)
+        return Board(periods: periods, picked: picked, selection: selection, muscles: muscles, areas: areas, current: current,
+                     scale: max(scale, 0.0001), parts: parts, segments: segments(periods, parts: parts, areaOf: areaOf, selection: selection),
+                     charted: peak > 0, areaOf: areaOf, targets: targets, alone: alone, areaTargets: areaTargets, areaScale: max(areaScale, 0.0001))
+    }
+
+    /// Each period's amount a week for each area. Every area is a series in every pass, so a change of selection moves
+    /// bars rather than redrawing them: the areas left out fall to nothing and the chosen one, or the one muscle inside
+    /// its area, rises in its color.
+    private func segments(_ periods: [MusclePeriod], parts: [String], areaOf: [String: String], selection: MuscleSelection?) -> [Segment] {
+        let measure = self.measure, placement = self.placement
         var segments: [Segment] = []
         for (index, period) in periods.enumerated() {
             for (slot, part) in parts.enumerated() {
@@ -222,34 +239,33 @@ struct MuscleAnalyticsView: View {
                 segments.append(Segment(id: index * parts.count + slot, period: index, start: period.start, inProgress: period.inProgress, series: part, value: shown(total / period.weeks)))
             }
         }
-        var current: [String: Double] = [:]
-        for row in muscles { current[row.name] = picked.map { shown(periods[$0].weekly(measure, muscle: row.name)) } ?? row.value }
-        let alone = Set(Dictionary(grouping: names) { areaOf[$0] ?? "Other" }.filter { $0.value == [$0.key] }.keys)
+        return segments
+    }
+
+    /// Weekly targets by muscle and by area in the measure shown, or none while targets are switched off. An area in
+    /// `alone` takes its muscle's.
+    private func targets(for names: Set<String>, areas: [Row], alone: Set<String>) -> (muscles: [String: MuscleTarget], areas: [String: MuscleTarget]) {
+        guard showsTargets else { return ([:], [:]) }
+        let settings = store.data.settings, unit = self.unit
         var targets: [String: MuscleTarget] = [:], areaTargets: [String: MuscleTarget] = [:]
-        if showsTargets {
-            let settings = store.data.settings, unit = self.unit
-            for name in names { targets[name] = volume ? settings.muscleVolumeTarget(for: name)?.shown(in: unit) : settings.muscleTarget(for: name) }
-            for area in areas {
-                areaTargets[area.name] = alone.contains(area.name) ? targets[area.name]
-                    : volume ? settings.areaVolumeTarget(for: area.name)?.shown(in: unit) : settings.areaTarget(for: area.name)
-            }
+        for name in names { targets[name] = volume ? settings.muscleVolumeTarget(for: name)?.shown(in: unit) : settings.muscleTarget(for: name) }
+        for area in areas {
+            areaTargets[area.name] = alone.contains(area.name) ? targets[area.name]
+                : volume ? settings.areaVolumeTarget(for: area.name)?.shown(in: unit) : settings.areaTarget(for: area.name)
         }
-        // Averages fill the list's width. With a period picked the scale is the largest any period reaches, so the
-        // bars keep one scale from week to week. A target band is drawn to the same scale, so it has to fit.
-        let scale = max(picked == nil ? muscles.map(\.value).max() ?? 0 : peak, targets.values.map(\.high).max() ?? 0)
-        // Area bars are scaled the same way among the areas.
-        var areaScale = picked == nil ? areas.map(\.value).max() ?? 0 : 0
-        if picked != nil {
-            for period in periods {
-                var sums: [String: Double] = [:]
-                for (name, amount) in period.muscles { sums[areaOf[name] ?? "Other", default: 0] += amount.value(measure) }
-                areaScale = max(areaScale, shown((sums.values.max() ?? 0) / period.weeks))
-            }
+        return (targets, areaTargets)
+    }
+
+    /// The most a week any area reaches in any one period, in the units shown.
+    private func areaPeak(_ periods: [MusclePeriod], areaOf: [String: String]) -> Double {
+        let measure = self.measure
+        var peak = 0.0
+        for period in periods {
+            var sums: [String: Double] = [:]
+            for (name, amount) in period.muscles { sums[areaOf[name] ?? "Other", default: 0] += amount.value(measure) }
+            peak = max(peak, shown((sums.values.max() ?? 0) / period.weeks))
         }
-        areaScale = max(areaScale, areaTargets.values.map(\.high).max() ?? 0)
-        return Board(periods: periods, picked: picked, selection: selection, muscles: muscles, areas: areas, current: current,
-                     scale: max(scale, 0.0001), parts: parts, segments: segments, charted: peak > 0, areaOf: areaOf, targets: targets,
-                     alone: alone, areaTargets: areaTargets, areaScale: max(areaScale, 0.0001))
+        return peak
     }
 
     /// The most a week first; a muscle at zero sorts by its earlier figure.
