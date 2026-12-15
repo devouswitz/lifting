@@ -75,17 +75,20 @@ struct NumberField: View {
     }
 }
 
-#if os(iOS)
-import UIKit
-
-struct NativeNumberInput: UIViewRepresentable {
+/// The platform's own text field, so selection and paste work as they do everywhere else.
+struct NativeNumberInput {
     @Binding var text: String
     @Binding var focused: Bool
     let title: String
     let placeholder: String
     let integer: Bool
     var signed = false
+}
 
+#if os(iOS)
+import UIKit
+
+extension NativeNumberInput: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextField {
         let field = UITextField()
         field.delegate = context.coordinator
@@ -132,13 +135,7 @@ struct NativeNumberInput: UIViewRepresentable {
 #else
 import AppKit
 
-struct NativeNumberInput: NSViewRepresentable {
-    @Binding var text: String
-    @Binding var focused: Bool
-    let title: String
-    let placeholder: String
-    let integer: Bool
-    var signed = false
+extension NativeNumberInput: NSViewRepresentable {
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField()
         field.delegate = context.coordinator

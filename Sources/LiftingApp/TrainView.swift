@@ -419,11 +419,7 @@ private struct SkipReveal<Content: View>: View {
     /// The first direction decides, so scrolling Train never nudges the card sideways.
     private func changed(_ translation: CGSize) {
         guard enabled else { return }
-        if axis == nil {
-            let x = abs(translation.width), y = abs(translation.height)
-            if x > y * 1.5 { axis = .horizontal }
-            else if y > x * 1.5 { axis = .vertical }
-        }
+        if axis == nil, let decided = dragAxis(translation) { axis = decided }
         guard axis == .horizontal else { return }
         let target = min(0, origin + translation.width)
         // Past the resting point the card follows a quarter as far, so it reads as held rather than committing.
@@ -433,7 +429,7 @@ private struct SkipReveal<Content: View>: View {
         defer { axis = nil }
         guard axis == .horizontal else { return }
         let opens = offset < -open / 2
-        if opens && origin == 0 { store.haptic() }
+        if opens && origin == 0 { Haptic.light.play() }
         withAnimation(.snappy) { offset = opens ? -open : 0; origin = offset }
     }
     private func close() { withAnimation(.snappy) { offset = 0; origin = 0 } }

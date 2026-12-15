@@ -221,11 +221,7 @@ private struct MonthPager: View {
 
     /// The first direction decides, so scrolling the page never nudges the month sideways.
     private func changed(_ translation: CGSize) {
-        if axis == nil {
-            let x = abs(translation.width), y = abs(translation.height)
-            if x > y * 1.5 { axis = .horizontal }
-            else if y > x * 1.5 { axis = .vertical }
-        }
+        if axis == nil, let decided = dragAxis(translation) { axis = decided }
         guard axis == .horizontal else { return }
         drag = translation.width
         if drag != 0 { forward = drag < 0 }

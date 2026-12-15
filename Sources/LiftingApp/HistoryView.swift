@@ -294,69 +294,80 @@ struct SessionDetail: View {
         // Records come from each lift's cached history, judged as the workout judged them while lifting.
         let history = ProgressHistory.current(store.data)
         let records = TrainingData.recordSets(TrainingData.liftOrder(session).flatMap { history.liftRecords($0).filter { $0.sessionID == session.id } }, in: session)
-        let earlier = store.data.previousSession(before: session)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(session.startedAt, format: .dateTime.weekday(.wide).month(.wide).day().year()).font(.subheadline).foregroundStyle(.secondary)
-                    if session.skipped == true {
-                        Label("Skipped", systemImage: "forward").font(.headline).foregroundStyle(.secondary)
-                    } else {
-                        // At accessibility text sizes the figures stack, so none breaks across lines in a third of the width.
-                        let metrics = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
-                        metrics {
-                            detailMetric("Sets", value: "\(session.completedSets)", change: earlier.map { delta(Double(session.completedSets - $0.completedSets)) })
-                            detailMetric("Duration", value: clockText(session.duration()), change: earlier.map { timeDelta(session.duration() - $0.duration()) })
-                            let total = WorkTotal(session, settings: store.data.settings)
-                            detailMetric(total.caption, value: total.value, change: earlier.flatMap { total.change(from: WorkTotal($0, settings: store.data.settings)) })
-                        }
-                        if let earlier {
-                            let sameYear = Calendar.current.isDate(earlier.startedAt, equalTo: session.startedAt, toGranularity: .year)
-                            Text("Compared with \(earlier.startedAt.formatted(sameYear ? .dateTime.weekday(.wide).month(.wide).day() : .dateTime.month(.wide).day().year()))")
-                                .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("history.compared")
-                        }
-                        recordList(records)
-                        if let health = session.health, health.hasData {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Label { Text(healthSummary(health)).foregroundStyle(.secondary) } icon: { Image(systemName: "heart.fill").foregroundStyle(.pink) }
-                                // Each Apple Health workout that counted, when there was more than one.
-                                if let parts = health.parts, parts.count > 1 {
-                                    ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
-                                        HStack {
-                                            Text(part.activityName)
-                                            Spacer()
-                                            Text([clockText(part.duration), part.activeKcal.map { "\(number($0, decimals: 0)) kcal" }].compactMap { $0 }.joined(separator: " · ")).monospacedDigit()
-                                        }.foregroundStyle(.secondary).padding(.leading, 28)
-                                    }
-                                }
-                            }.font(.subheadline).accessibilityElement(children: .combine).accessibilityIdentifier("history.health")
-                        }
-                    }
-                    planChanges(session)
-                    if !session.notes.isEmpty { Text(session.notes).font(.subheadline).textSelection(.enabled) }
-                }.frame(maxWidth: .infinity, alignment: .leading).card(padding: 16)
-                ForEach(session.exercises) { exercise in
-                    VStack(alignment: .leading, spacing: 13) {
-                        NavigationLink { ExerciseProgress(exerciseID: exercise.exerciseID, initialVariantID: exercise.variantID, programID: session.programID) } label: {
-                            HStack(alignment: .firstTextBaseline) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(exercise.name).font(.headline)
-                                    if let label = trackLabel(exercise, in: session) { Text(label).font(.caption).foregroundStyle(.secondary) }
-                                }
-                                Spacer()
-                                if records.contains(where: { $0.exerciseID == exercise.exerciseID }) {
-                                    Label("Record", systemImage: "star.fill").labelStyle(TightLabelStyle()).font(.caption.weight(.medium)).foregroundStyle(palette.best)
-                                }
-                                Image(systemName: "chart.xyaxis.line").font(.subheadline).foregroundStyle(palette.action)
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        HistorySetTable(sets: exercise.sets, mode: exercise.mode, unit: store.data.unit(for: exercise.exerciseID), records: Set(records.map(\.setID)))
-                        if !exercise.recurringNotes.isEmpty { Label(exercise.recurringNotes, systemImage: "pin.fill").font(.caption).foregroundStyle(.secondary) }
-                        if !exercise.notes.isEmpty { Text(exercise.notes).font(.subheadline).textSelection(.enabled) }
-                    }.card(padding: 16)
-                }
+                summaryCard(session, records: records)
+                ForEach(session.exercises) { exerciseCard($0, in: session, records: records) }
             }.padding(16).padding(.bottom, tabBarRoom).readableWidth()
         }.background(palette.background)
+    }
+
+    /// The workout's date, its headline figures against the last time this day was done, its records, what Apple
+    /// Health measured, how it departed from its plan, and its note.
+    private func summaryCard(_ session: Session, records: [RecordSet]) -> some View {
+        let earlier = store.data.previousSession(before: session)
+        return VStack(alignment: .leading, spacing: 16) {
+            Text(session.startedAt, format: .dateTime.weekday(.wide).month(.wide).day().year()).font(.subheadline).foregroundStyle(.secondary)
+            if session.skipped == true {
+                Label("Skipped", systemImage: "forward").font(.headline).foregroundStyle(.secondary)
+            } else {
+                // At accessibility text sizes the figures stack, so none breaks across lines in a third of the width.
+                let metrics = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                metrics {
+                    detailMetric("Sets", value: "\(session.completedSets)", change: earlier.map { delta(Double(session.completedSets - $0.completedSets)) })
+                    detailMetric("Duration", value: clockText(session.duration()), change: earlier.map { timeDelta(session.duration() - $0.duration()) })
+                    let total = WorkTotal(session, settings: store.data.settings)
+                    detailMetric(total.caption, value: total.value, change: earlier.flatMap { total.change(from: WorkTotal($0, settings: store.data.settings)) })
+                }
+                if let earlier {
+                    let sameYear = Calendar.current.isDate(earlier.startedAt, equalTo: session.startedAt, toGranularity: .year)
+                    Text("Compared with \(earlier.startedAt.formatted(sameYear ? .dateTime.weekday(.wide).month(.wide).day() : .dateTime.month(.wide).day().year()))")
+                        .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("history.compared")
+                }
+                recordList(records)
+                if let health = session.health, health.hasData { healthLines(health) }
+            }
+            planChanges(session)
+            if !session.notes.isEmpty { Text(session.notes).font(.subheadline).textSelection(.enabled) }
+        }.frame(maxWidth: .infinity, alignment: .leading).card(padding: 16)
+    }
+
+    /// What Apple Health measured, and under it each Apple Health workout that counted, when there was more than one.
+    private func healthLines(_ health: HealthLink) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label { Text(healthSummary(health)).foregroundStyle(.secondary) } icon: { Image(systemName: "heart.fill").foregroundStyle(.pink) }
+            if let parts = health.parts, parts.count > 1 {
+                ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                    HStack {
+                        Text(part.activityName)
+                        Spacer()
+                        Text([clockText(part.duration), part.activeKcal.map { "\(number($0, decimals: 0)) kcal" }].compactMap { $0 }.joined(separator: " · ")).monospacedDigit()
+                    }.foregroundStyle(.secondary).padding(.leading, 28)
+                }
+            }
+        }.font(.subheadline).accessibilityElement(children: .combine).accessibilityIdentifier("history.health")
+    }
+
+    /// One exercise as it was logged: its name, which opens its progress, its sets, and its notes.
+    private func exerciseCard(_ exercise: SessionExercise, in session: Session, records: [RecordSet]) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            NavigationLink { ExerciseProgress(exerciseID: exercise.exerciseID, initialVariantID: exercise.variantID, programID: session.programID) } label: {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(exercise.name).font(.headline)
+                        if let label = trackLabel(exercise, in: session) { Text(label).font(.caption).foregroundStyle(.secondary) }
+                    }
+                    Spacer()
+                    if records.contains(where: { $0.exerciseID == exercise.exerciseID }) {
+                        Label("Record", systemImage: "star.fill").labelStyle(TightLabelStyle()).font(.caption.weight(.medium)).foregroundStyle(palette.best)
+                    }
+                    Image(systemName: "chart.xyaxis.line").font(.subheadline).foregroundStyle(palette.action)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            HistorySetTable(sets: exercise.sets, mode: exercise.mode, unit: store.data.unit(for: exercise.exerciseID), records: Set(records.map(\.setID)))
+            if !exercise.recurringNotes.isEmpty { Label(exercise.recurringNotes, systemImage: "pin.fill").font(.caption).foregroundStyle(.secondary) }
+            if !exercise.notes.isEmpty { Text(exercise.notes).font(.subheadline).textSelection(.enabled) }
+        }.card(padding: 16)
     }
 
     /// The lifts that set a best in this workout, with the set that did it and the best it beat.

@@ -116,16 +116,19 @@ struct CardioProgressView: View {
         return (average, selected)
     }
 
+    /// The picked period's amount, which period it is, and the average, over the bars or in the track's infield.
+    @ViewBuilder private func figureLines(_ buckets: [VolumeBucket], values: [Double], figures: (average: Double, selected: Int), monthly: Bool) -> some View {
+        Text(amount(values[figures.selected])).font(.figure(28)).foregroundStyle(.primary).contentTransition(.numericText())
+        Text(caption(buckets, index: figures.selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
+        Text("Average \(amount(figures.average)) a \(monthly ? "month" : "week")").font(.caption).foregroundStyle(.secondary).contentTransition(.numericText())
+    }
+
     /// The bars, with the figures over them unless a track holds them.
     @ViewBuilder private func chart(_ buckets: [VolumeBucket], values: [Double], segments: [Segment], rows: [Summary], monthly: Bool, figures shown: Bool) -> some View {
         let figures = figures(buckets, values: values)
         let average = figures.average, selected = figures.selected
         if shown {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(amount(values[selected])).font(.figure(28)).foregroundStyle(.primary).contentTransition(.numericText())
-                Text(caption(buckets, index: selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
-                Text("Average \(amount(average)) a \(monthly ? "month" : "week")").font(.caption).foregroundStyle(.secondary).contentTransition(.numericText())
-            }
+            VStack(alignment: .leading, spacing: 2) { figureLines(buckets, values: values, figures: figures, monthly: monthly) }
         }
         Chart {
             ForEach(segments) { segment in
@@ -167,11 +170,7 @@ struct CardioProgressView: View {
         return CardioTrack(style: trackStyle, parts: parts, chosen: exerciseID, average: average, picked: selectedDate.flatMap { date in buckets.lastIndex { $0.start <= date } } != nil, choosable: all.count > 1, choose: { id in
             withAnimation(.snappy(duration: 0.35)) { self.exerciseID = exerciseID == id ? nil : id }
         }, clear: { selectedDate = nil }) {
-            VStack(spacing: 2) {
-                Text(amount(values[selected])).font(.figure(28)).foregroundStyle(.primary).contentTransition(.numericText())
-                Text(caption(buckets, index: selected, monthly: monthly)).font(.caption).foregroundStyle(.secondary)
-                Text("Average \(amount(average)) a \(monthly ? "month" : "week")").font(.caption).foregroundStyle(.secondary).contentTransition(.numericText())
-            }
+            VStack(spacing: 2) { figureLines(buckets, values: values, figures: figures, monthly: monthly) }
         }
         // A choice made from a chip or the track, or a new range, moves the track's colors rather than swapping them.
         .animation(.snappy(duration: 0.35), value: savedExercise)

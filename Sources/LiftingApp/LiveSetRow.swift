@@ -218,7 +218,7 @@ extension AppStore {
     /// can move to another exercise's set: in a superset or circuit, Next Set on reps logs this set and opens the
     /// reps of the set the workout moved on to.
     func liveEdit(exerciseID: UUID, setID id: UUID, field: SetField) -> NumericEdit? {
-        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == id }) else { return nil }
+        guard let item = activeExercise(exerciseID), let index = item.sets.firstIndex(where: { $0.id == id }) else { return nil }
         let set = item.sets[index]
         let unit = data.unit(for: item.exerciseID)
         let value: Double?
@@ -279,13 +279,13 @@ extension AppStore {
     /// The weight keypad for a pending set of a weighted lift that has no weight, which its check would otherwise log
     /// without one. Confirming a weight logs the set as the check would have. Nil when the set can be logged as it is.
     func weightBeforeLogging(exerciseID: UUID, setID: UUID) -> NumericEdit? {
-        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let set = item.sets.first(where: { $0.id == setID }),
+        guard let item = activeExercise(exerciseID), let set = item.sets.first(where: { $0.id == setID }),
               item.needsWeight(set), var edit = liveEdit(exerciseID: exerciseID, setID: setID, field: .weight) else { return nil }
         // A second tap on Done can arrive just after Reps switched to Weight.
         // Keep the prompt open until a load is present or the lifter cancels.
         edit.requiresValue = true
         edit.confirm = { [weak self] in
-            guard let self, let item = self.data.activeSession?.exercises.first(where: { $0.id == exerciseID }),
+            guard let self, let item = self.activeExercise(exerciseID),
                   let set = item.sets.first(where: { $0.id == setID }), set.isPending, !item.needsWeight(set) else { return nil }
             self.toggle(exerciseID, setID)
             return nil
@@ -302,7 +302,7 @@ extension AppStore {
             let columns = SetTableColumns(item: next.exercise)
             return liveEdit(exerciseID: next.exercise.id, setID: next.set.id, field: columns.fieldAfterReps)
         }
-        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }) else { return nil }
+        guard let item = activeExercise(exerciseID) else { return nil }
         return adjacentSetID(id, in: item, offset: 1, field: field).flatMap { liveEdit(exerciseID: exerciseID, setID: $0, field: field) }
     }
     /// The set Previous Set or Next Set on a keypad moves to. Skipped sets are passed over.

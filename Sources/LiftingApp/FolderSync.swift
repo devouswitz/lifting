@@ -167,10 +167,12 @@ extension AppStore {
             await syncNow()
         }
     }
-    var syncConfigURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent(FolderSyncConfiguration.fileName) }
-    var syncStateURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.json") }
+    /// A file kept beside the library, where the app's own sync files are.
+    private func libraryNeighbor(_ name: String) -> URL? { repository?.url.deletingLastPathComponent().appendingPathComponent(name) }
+    var syncConfigURL: URL? { libraryNeighbor(FolderSyncConfiguration.fileName) }
+    var syncStateURL: URL? { libraryNeighbor("sync-revisions.json") }
     /// The replica a merge writes before the merged library is saved, until the replica itself is written.
-    var syncStagingURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.pending.json") }
+    var syncStagingURL: URL? { libraryNeighbor("sync-revisions.pending.json") }
     /// Settles a merge a pass saved without its replica, before anything edits the library it read, so an edit made
     /// after the relaunch is never taken for the merge. A library the staged replica describes takes it as its
     /// replica. Otherwise the replica takes in each staged record the library holds, and the staged clock, so later
@@ -207,7 +209,7 @@ extension AppStore {
         }
     }
     /// The install marker. Device backups leave this file out.
-    var syncInstallURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-install") }
+    var syncInstallURL: URL? { libraryNeighbor("sync-install") }
     /// The workouts this device last synced that `library` lacks, counted from `replica(takingUp: copy)`. Device sync
     /// records a deletion of each, which the other devices apply; before the first sync there are none.
     func syncedWorkoutsMissing(from library: TrainingData, takingUp copy: DeviceSyncState?) -> Int {
@@ -429,7 +431,7 @@ extension AppStore {
                 // main thread like an edit; the replica that holds the merge is written after it.
                 if let staging, let bytes = pass.stateBytes { try bytes.write(to: staging, options: .atomic) }
                 data = merged; watchForForgottenWorkout()
-                saver?.schedule(merged) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
+                scheduleSave(merged)
             }
             syncState = pass.state
             if pull, remote != nil { syncMemory.resumed = true }
@@ -460,47 +462,49 @@ extension AppStore {
             showSyncStatus(data.activeSession != nil && configuration.deviceSync ? "Device merge waits until the workout ends." : "Saved")
         } catch {
             guard generation == syncGeneration else { return }
-            let message = error.localizedDescription
-            // A folder that can't be read or merged still gets this device's own changes and its backup; a replica
-            // that can't be captured still leaves the backup. The replica first takes up this device's own copy in
-            // the folder, if it hasn't yet; while that copy can't be read, or the library waits for recovery, only
-            // the backup is written.
-            if !syncing { syncing = true }
-            let configuration = syncConfiguration, snapshot = data, stateURL = syncStateURL, staging = syncStagingURL, saved = syncMemory.savedState, resumed = syncMemory.resumed
-            var state = syncState ?? DeviceSyncState(deviceID: configuration.deviceID), resumedNow = false
-            do {
-                if configuration.deviceSync && !resumed, let own = try? await Task.detached(priority: .utility, operation: { try SyncFolderIO.own(configuration) }).value {
-                    var resuming = state
-                    // A copy that holds workouts the library lacks waits for a pass that merges it, which brings them back.
-                    if !resuming.resume(from: own) || resuming.workoutsMissing(from: snapshot).isEmpty { state = resuming; resumedNow = true }
-                }
-                let pass = try? await Task.detached(priority: .utility) { [state, resumedNow] in
-                    try SyncPass(snapshot: snapshot, state: state, remote: nil, resumed: resumed || resumedNow, backup: backup, staging: staging)
-                }.value
-                guard generation == syncGeneration else { return }
-                if let pass {
-                    syncState = pass.state
-                    if resumedNow { syncMemory.resumed = true }
-                }
-                var target = syncConfiguration
-                let saver = self.saver
-                try await Task.detached(priority: .utility) {
-                    try saver?.flush()
-                    try pass?.saveState(to: stateURL, staging: staging, unless: saved)
-                }.value
-                if let pass, pass.stateBytes != nil { syncMemory.savedState = pass.state }
-                guard generation == syncGeneration else { return }
-                target.deviceID = try saveReplicaIdentity()
-                let written = try await Task.detached(priority: .utility) { [target] in
-                    let copy = pass == nil && backup ? try LocalRepository.encode(snapshot.withoutHealthData) : pass?.backup
-                    return try SyncFolderIO.write(target, state: target.deviceSync ? pass?.stateBytes : nil, backup: copy, recovery: nil)
-                }.value
-                guard generation == syncGeneration else { return }
-                renew(written.folder)
-                if backup { syncMemory.backup = Date() }
-                showSyncStatus(backup ? "Backup saved. Sync: \(message)" : message)
-            } catch { showSyncStatus(backup && error.localizedDescription != message ? "\(message) Backup: \(error.localizedDescription)" : message) }
+            await syncOwnChanges(after: error.localizedDescription, backup: backup, generation: generation)
         }
+    }
+    /// What a pass that failed still writes, `message` being why it failed. A folder that can't be read or merged
+    /// still gets this device's own changes and its backup; a replica that can't be captured still leaves the backup.
+    /// The replica first takes up this device's own copy in the folder, if it hasn't yet; while that copy can't be
+    /// read, or the library waits for recovery, only the backup is written.
+    private func syncOwnChanges(after message: String, backup: Bool, generation: Int) async {
+        if !syncing { syncing = true }
+        let configuration = syncConfiguration, snapshot = data, stateURL = syncStateURL, staging = syncStagingURL, saved = syncMemory.savedState, resumed = syncMemory.resumed
+        var state = syncState ?? DeviceSyncState(deviceID: configuration.deviceID), resumedNow = false
+        do {
+            if configuration.deviceSync && !resumed, let own = try? await Task.detached(priority: .utility, operation: { try SyncFolderIO.own(configuration) }).value {
+                var resuming = state
+                // A copy that holds workouts the library lacks waits for a pass that merges it, which brings them back.
+                if !resuming.resume(from: own) || resuming.workoutsMissing(from: snapshot).isEmpty { state = resuming; resumedNow = true }
+            }
+            let pass = try? await Task.detached(priority: .utility) { [state, resumedNow] in
+                try SyncPass(snapshot: snapshot, state: state, remote: nil, resumed: resumed || resumedNow, backup: backup, staging: staging)
+            }.value
+            guard generation == syncGeneration else { return }
+            if let pass {
+                syncState = pass.state
+                if resumedNow { syncMemory.resumed = true }
+            }
+            var target = syncConfiguration
+            let saver = self.saver
+            try await Task.detached(priority: .utility) {
+                try saver?.flush()
+                try pass?.saveState(to: stateURL, staging: staging, unless: saved)
+            }.value
+            if let pass, pass.stateBytes != nil { syncMemory.savedState = pass.state }
+            guard generation == syncGeneration else { return }
+            target.deviceID = try saveReplicaIdentity()
+            let written = try await Task.detached(priority: .utility) { [target] in
+                let copy = pass == nil && backup ? try LocalRepository.encode(snapshot.withoutHealthData) : pass?.backup
+                return try SyncFolderIO.write(target, state: target.deviceSync ? pass?.stateBytes : nil, backup: copy, recovery: nil)
+            }.value
+            guard generation == syncGeneration else { return }
+            renew(written.folder)
+            if backup { syncMemory.backup = Date() }
+            showSyncStatus(backup ? "Backup saved. Sync: \(message)" : message)
+        } catch { showSyncStatus(backup && error.localizedDescription != message ? "\(message) Backup: \(error.localizedDescription)" : message) }
     }
 }
 

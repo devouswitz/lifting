@@ -139,11 +139,7 @@ struct SwipeToDelete<Content: View>: View {
 
     /// The first direction decides, so a scroll never nudges the row sideways.
     private func changed(_ translation: CGSize) {
-        if axis == nil {
-            let x = abs(translation.width), y = abs(translation.height)
-            if x > y * 1.5 { axis = .horizontal }
-            else if y > x * 1.5 { axis = .vertical }
-        }
+        if axis == nil, let decided = dragAxis(translation) { axis = decided }
         guard axis == .horizontal else { return }
         hint = nil
         // A swipe back closes the open side. Overshooting must never run the opposite action.
@@ -246,6 +242,13 @@ private struct SwipeAccessibilityActions: ViewModifier {
             content.accessibilityActions { ForEach(Array(actions.enumerated()), id: \.offset) { _, action in Button(action.title) { used?(); action.run() } } }
         }
     }
+}
+
+/// The way a drag is going once it has moved half again as far along one axis as along the other; nil until then.
+/// A row or card that slides sideways keeps the first answer, so a scroll never nudges it.
+func dragAxis(_ translation: CGSize) -> Axis? {
+    let x = abs(translation.width), y = abs(translation.height)
+    return x > y * 1.5 ? .horizontal : y > x * 1.5 ? .vertical : nil
 }
 
 /// A sideways drag, reported as the finger's location and how far it has moved. On iOS it is a UIKit
