@@ -1100,10 +1100,14 @@ final class WorkoutEntryTests: XCTestCase {
         try await sync(phone)
         // The restored library's records are edits, not the values a stopped merge staged.
         let staging = try XCTUnwrap(phone.syncStagingURL)
-        try XCTUnwrap(phone.syncState).encoded().write(to: staging)
+        var staged = try XCTUnwrap(phone.syncState)
+        staged.clock += 50
+        try staged.encoded().write(to: staging)
         let restored = try await restore(.starter(unit: .kg), in: phone)
         XCTAssertTrue(restored)
         XCTAssertFalse(FileManager.default.fileExists(atPath: staging.path))
+        // The merge's clock still counts, so the restore's edits come after the revisions it took in.
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(phone.syncState).clock, staged.clock)
     }
 
     @MainActor func testAMergeStoppedBeforeTheLibraryWasSavedLeavesNothingAfterARelaunch() async throws {

@@ -99,11 +99,14 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         guard !changed.isEmpty else { captured = values; return }
         for key in changed where payloads[key] == nil { adopted[key] = stagedCopy(of: key, in: staged, where: { $0 == nil }) }
         let edited = changed.subtracting(adopted.keys)
-        guard edited.isEmpty || clock < Self.lastRevision else { throw TrainingError.invalid("Sync revision limit reached.") }
+        // Edits after a merge saved without its replica come after every revision that merge took in, as they would
+        // had the replica been saved: the staged replica holds the clock the merge raised.
+        let base = max(clock, adopted.values.map(\.revision.counter).max() ?? 0, edited.isEmpty ? 0 : staged?.clock ?? 0)
+        guard edited.isEmpty || base < Self.lastRevision else { throw TrainingError.invalid("Sync revision limit reached.") }
         let count = changed.reduce(into: records.count) { if records[$1] == nil { $0 += 1 } }
         guard count <= Self.recordLimit else { throw TrainingError.invalid("Too many sync records.") }
         records.merge(adopted) { $1 }
-        clock = max(clock, adopted.values.map(\.revision.counter).max() ?? 0)
+        clock = base
         if !edited.isEmpty { clock += 1 }
         for key in edited {
             let revision = SyncRevision(counter: seeds.contains(key) ? 0 : clock, device: deviceID)

@@ -814,6 +814,7 @@ final class AppStore: ObservableObject {
         commitPendingText()
         pendingSave = .restore
         let before = data
+        var stagedClock: Int64?
         // Apple Health is per device, so a restore keeps this device's Health choices and the copies it still has to
         // delete there.
         var next = preview.library
@@ -833,11 +834,16 @@ final class AppStore: ObservableObject {
                 }
                 try saver.restore(replacement, preserving: previous)
                 // A merge staged before an earlier stop no longer describes the library, whose records are all edits now.
-                if let staging = syncStagingURL { try? FileManager.default.removeItem(at: staging) }
+                // Its clock still counts: the restore's edits come after the revisions that merge took in.
+                if let staging = syncStagingURL {
+                    stagedClock = (try? Data(contentsOf: staging)).flatMap { try? DeviceSyncState.decode($0) }?.clock
+                    try? FileManager.default.removeItem(at: staging)
+                }
             } else {
                 _ = try next.validated()
             }
             syncState = replica(takingUp: preview.copy)
+            if let stagedClock, syncState != nil { syncState!.clock = max(syncState!.clock, stagedClock) }
             closingSession = nil
             weightRequest = nil
             autoFocusedExerciseID = nil

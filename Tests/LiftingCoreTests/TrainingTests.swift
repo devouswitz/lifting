@@ -8679,6 +8679,24 @@ extension TrainingTests {
         XCTAssertEqual(relaunched.records[key], setup.tablet.records[key])
     }
 
+    func testAnEditAfterAMergeSavedWithoutItsReplicaComesAfterTheMergedRevisions() throws {
+        var setup = try StoppedMerge(start: Date(timeIntervalSince1970: 1_800_000_000)) { try finishSession(&$0, day: 0, at: $1, minutes: 30) }
+        let workout = setup.workout, key = setup.key
+        // The tablet runs ahead of the phone's clock, and its newest edit is the workout.
+        for note in ["t1", "t2", "t3", "t4", "t5", "first"] { try setup.editOnTablet(note) }
+        XCTAssertGreaterThan(setup.tablet.clock, setup.phone.clock)
+        var (staged, library) = try setup.mergeOnPhone()
+        // After the relaunch, before any pass, the lifter corrects the merged workout on the phone.
+        library.sessions[library.sessions.firstIndex { $0.id == workout }!].notes = "phone"
+        var relaunched = try DeviceSyncState.decode(setup.phone.encoded())
+        try relaunched.capture(library, adopting: staged)
+        XCTAssertGreaterThan(try XCTUnwrap(relaunched.records[key]).revision, try XCTUnwrap(setup.tablet.records[key]).revision)
+        var tablet = setup.tablet
+        let tabletData = try tablet.synchronize(setup.tabletData, with: [relaunched])
+        XCTAssertEqual(tabletData.sessions.first { $0.id == workout }?.notes, "phone")
+        XCTAssertEqual(try relaunched.synchronize(library, with: [tablet]).sessions.first { $0.id == workout }?.notes, "phone")
+    }
+
     func testAMergeStoppedBeforeTheLibraryWasSavedPublishesNothingOfItsOwn() throws {
         var setup = try StoppedMerge(start: Date(timeIntervalSince1970: 1_800_000_000)) { try finishSession(&$0, day: 0, at: $1, minutes: 30) }
         let workout = setup.workout
@@ -12965,6 +12983,29 @@ extension TrainingTests {
         XCTAssertEqual(session.exercises.filter { $0.lastSwappedTo == true }.map(\.id), [cableCard])
         let place = try XCTUnwrap(session.exercises.firstIndex { $0.id == planned.id })
         XCTAssertEqual(session.exercises[session.currentCard(inPlaceOf: place)].id, cableCard)
+    }
+
+    func testARemovalCantBeUndoneOnceItsPlaceWasSwappedAgain() throws {
+        let bench = Exercise(name: "Bench press"), machine = Exercise(name: "Machine press"), cable = Exercise(name: "Cable press")
+        let dumbbell = Exercise(name: "Dumbbell press")
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)
+        var (data, day) = oneDayLibrary([bench, machine, cable, dumbbell], [plan])
+        try data.start(routineID: day.id)
+        let planned = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: planned.id, setID: planned.sets[0].id)
+        let machineCard = try XCTUnwrap(data.substitute(sessionExerciseID: planned.id, with: machine.id, future: false))
+        let machineSet = try XCTUnwrap(data.activeSession!.exercises.first { $0.id == machineCard }?.sets.first)
+        try data.toggleSet(exerciseID: machineCard, setID: machineSet.id)
+        let cableCard = try XCTUnwrap(data.substitute(sessionExerciseID: machineCard, with: cable.id, future: false))
+        let before = data.activeSession!
+        data.removeSessionExercise(cableCard)
+        let after = data.activeSession!
+        // A set added to the machine press, then swapped to dumbbells: the place has a card the removal never saw.
+        try data.addSessionSet(to: machineCard)
+        try data.substitute(sessionExerciseID: machineCard, with: dumbbell.id, future: false)
+        let swapped = data.activeSession!
+        XCTAssertThrowsError(try data.undoSessionChange(from: before, to: after, restBefore: data.restDeadline, restAfter: data.restDeadline))
+        XCTAssertEqual(data.activeSession, swapped)
     }
 
     func testAPlaceGivenADaysSlotStaysOnePlace() throws {

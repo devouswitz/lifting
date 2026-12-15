@@ -223,7 +223,11 @@ public extension TrainingData {
     /// back: it throws, and nothing changes.
     mutating func undoSessionChange(from before: Session, to after: Session, restBefore: Date?, restAfter: Date?) throws {
         let altered = after.exercises.filter { item in before.exercises.first { $0.id == item.id } != item }
-        guard let session = activeSession, !altered.contains(where: { session.swappedSince(after, card: $0.id) }) else {
+        // A card the change took out can't come back to a place swapped since: the swap made a card the change never saw.
+        let removed = before.exercises.filter { item in !after.exercises.contains { $0.id == item.id } }
+        let seen = Set(after.exercises.map(\.id))
+        guard let session = activeSession, !altered.contains(where: { session.swappedSince(after, card: $0.id) }),
+              !removed.contains(where: { item in session.exercises.contains { $0.place == item.place && !seen.contains($0.id) } }) else {
             throw TrainingError.invalid("The exercise has been swapped or removed since, so this can't be undone.")
         }
         let timerAsLeft = restDeadline == restAfter && activeSession?.pausedSince(after) == false
