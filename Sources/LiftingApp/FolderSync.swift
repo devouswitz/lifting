@@ -246,13 +246,19 @@ extension AppStore {
     /// of the one it came from, and both would write one replica. Its marker is left out of backups, so such a copy
     /// finds none and takes a new identity. The replica keeps its records and its clock, so this device's next edits
     /// are numbered above the counters it had reached and never repeat a revision the other device wrote.
+    /// On this install, a replica that names another identity than the configuration comes from a pass that moved
+    /// this device to a new identity and stopped before saving both. Build 46 saved the configuration first, so
+    /// either file can hold the newer one, and the replica's can be the identity another install still writes under.
+    /// It takes a new identity too, which no other install has.
     private func checkInstall() throws {
         // An earlier build's configuration stays with this install.
         guard let installMarker = syncConfiguration.installMarker else { try saveSyncConfiguration(syncConfiguration); return }
         let marker = syncInstallURL.flatMap { try? Data(contentsOf: $0) }.flatMap { UUID(uuidString: String(decoding: $0, as: UTF8.self)) }
-        guard marker != installMarker else { return }
+        let installed = marker == installMarker
+        guard !installed || syncState.map({ $0.deviceID != syncConfiguration.deviceID }) == true else { return }
         // The replica first, then the marker and the configuration: a launch stopped in between takes another identity.
-        var next = syncConfiguration; next.deviceID = try renewReplicaIdentity(); next.installMarker = nil
+        var next = syncConfiguration; next.deviceID = try renewReplicaIdentity()
+        if !installed { next.installMarker = nil }
         try saveSyncConfiguration(next)
     }
     /// A new identity for this device, written to its replica before anything else names it.
@@ -308,6 +314,14 @@ extension AppStore {
             let bookmark = try url.bookmarkData(options: SyncFolderIO.bookmarkOptions, includingResourceValuesForKeys: nil, relativeTo: nil)
             configureSync { $0.bookmark = bookmark; $0.name = url.lastPathComponent }
         } catch { syncStatus = error.localizedDescription }
+    }
+    /// Saves the configuration with the identity of the replica last written, once a pass has moved this device to a
+    /// new one, and returns this device's identity. The replica names it first, as `checkInstall` orders it.
+    private func saveReplicaIdentity() throws -> UUID {
+        if let id = syncMemory.savedState?.deviceID, id != syncConfiguration.deviceID {
+            var next = syncConfiguration; next.deviceID = id; try saveSyncConfiguration(next)
+        }
+        return syncConfiguration.deviceID
     }
     /// Keeps a bookmark renewed during a pass, with the folder's name, without starting sync over.
     private func renew(_ folder: (bookmark: Data, name: String)?) {
@@ -376,8 +390,6 @@ extension AppStore {
             // An edit made meanwhile isn't in the merge; applying it would lose that edit, and keeping the
             // captured state would later replay the older copy over the other device's change. Try again.
             if pass.merged != nil, data != snapshot { scheduleFolderSync(); return }
-            // Another install wrote under this device's identity, so the pass moved this device to a new one.
-            if pass.state.deviceID != syncConfiguration.deviceID { var next = syncConfiguration; next.deviceID = pass.state.deviceID; try saveSyncConfiguration(next) }
             if let merged = pass.merged {
                 // Saved off the main thread like an edit; the replica that holds the merge is written after it.
                 data = merged; watchForForgottenWorkout()
@@ -385,13 +397,18 @@ extension AppStore {
             }
             syncState = pass.state
             if pull, remote != nil { syncMemory.resumed = true }
-            let target = syncConfiguration, stateURL = syncStateURL, saver = self.saver, saved = syncMemory.savedState
-            let written = try await Task.detached(priority: .utility) {
+            var target = syncConfiguration
+            let stateURL = syncStateURL, saver = self.saver, saved = syncMemory.savedState
+            try await Task.detached(priority: .utility) {
                 try saver?.flush()
                 if let stateURL, let bytes = pass.stateBytes, pass.state != saved { try bytes.write(to: stateURL, options: .atomic) }
-                return try SyncFolderIO.write(target, state: target.deviceSync ? pass.stateBytes : nil, backup: pass.backup, recovery: pass.recovery)
             }.value
             if pass.stateBytes != nil { syncMemory.savedState = pass.state }
+            // Another install wrote under this device's identity, so the pass moved this device to a new one.
+            target.deviceID = try saveReplicaIdentity()
+            let written = try await Task.detached(priority: .utility) { [target] in
+                try SyncFolderIO.write(target, state: target.deviceSync ? pass.stateBytes : nil, backup: pass.backup, recovery: pass.recovery)
+            }.value
             guard generation == syncGeneration else { return }
             renew(written.folder)
             if pass.backup != nil { syncMemory.backup = Date() }
@@ -423,18 +440,21 @@ extension AppStore {
                 }.value
                 guard generation == syncGeneration else { return }
                 if let pass {
-                    if pass.state.deviceID != syncConfiguration.deviceID { var next = syncConfiguration; next.deviceID = pass.state.deviceID; try saveSyncConfiguration(next) }
                     syncState = pass.state
                     if resumedNow { syncMemory.resumed = true }
                 }
-                let target = syncConfiguration, saver = self.saver
-                let written = try await Task.detached(priority: .utility) {
+                var target = syncConfiguration
+                let saver = self.saver
+                try await Task.detached(priority: .utility) {
                     try saver?.flush()
                     if let pass, let stateURL, let bytes = pass.stateBytes, pass.state != saved { try bytes.write(to: stateURL, options: .atomic) }
+                }.value
+                if let pass, pass.stateBytes != nil { syncMemory.savedState = pass.state }
+                target.deviceID = try saveReplicaIdentity()
+                let written = try await Task.detached(priority: .utility) { [target] in
                     let copy = pass == nil && backup ? try LocalRepository.encode(snapshot.withoutHealthData) : pass?.backup
                     return try SyncFolderIO.write(target, state: target.deviceSync ? pass?.stateBytes : nil, backup: copy, recovery: nil)
                 }.value
-                if let pass, pass.stateBytes != nil { syncMemory.savedState = pass.state }
                 guard generation == syncGeneration else { return }
                 renew(written.folder)
                 if backup { syncMemory.backup = Date() }

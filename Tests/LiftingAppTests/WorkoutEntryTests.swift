@@ -963,6 +963,75 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(try SyncFolderIO.own(phone.syncConfiguration).first?.sessionIDs, [workout])
     }
 
+    @MainActor func testAPassMovingToANewIdentityNamesItInTheReplicaBeforeTheSettings() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: root) }
+        let phone = try syncingInstall("Phone", in: root)
+        defer { phone.pendingSync?.cancel() }
+        try await sync(phone)
+        let shared = phone.syncConfiguration.deviceID, directory = root.appendingPathComponent("Phone", isDirectory: true)
+        let stateURL = directory.appendingPathComponent("sync-revisions.json"), configURL = directory.appendingPathComponent(FolderSyncConfiguration.fileName)
+        func savedIDs() throws -> (settings: UUID, replica: UUID) {
+            (try JSONDecoder().decode(FolderSyncConfiguration.self, from: Data(contentsOf: configURL)).deviceID,
+             try DeviceSyncState.decode(Data(contentsOf: stateURL)).deviceID)
+        }
+        // Another install writes ahead under this device's identity, so the next pass moves this device to a new one.
+        var ahead = try XCTUnwrap(SyncFolderIO.own(phone.syncConfiguration).first)
+        ahead.clock += 5
+        try ahead.encoded().write(to: root.appendingPathComponent("Shared/Lifting Sync/Devices/\(shared.uuidString).json"))
+        // While the replica can't be written, the settings keep the identity it names.
+        let replica = try Data(contentsOf: stateURL)
+        try files.removeItem(at: stateURL)
+        try files.createDirectory(at: stateURL.appendingPathComponent("blocked"), withIntermediateDirectories: true)
+        phone.pendingSync?.cancel()
+        await phone.syncNow(force: true)
+        XCTAssertNotEqual(phone.syncState?.deviceID, shared)
+        XCTAssertEqual(try JSONDecoder().decode(FolderSyncConfiguration.self, from: Data(contentsOf: configURL)).deviceID, shared)
+        try files.removeItem(at: stateURL)
+        try replica.write(to: stateURL)
+        XCTAssertEqual(try savedIDs().settings, try savedIDs().replica)
+        // Once it can, the next pass saves the new identity in both.
+        try await sync(phone)
+        let moved = try XCTUnwrap(phone.syncState?.deviceID)
+        XCTAssertNotEqual(moved, shared)
+        XCTAssertEqual(phone.syncConfiguration.deviceID, moved)
+        XCTAssertEqual(try savedIDs().settings, moved)
+        XCTAssertEqual(try savedIDs().replica, moved)
+        XCTAssertNil(phone.syncPaused)
+    }
+
+    @MainActor func testALaunchWhoseSettingsMissTheReplicasNewIdentityTakesAnotherInsteadOfPausing() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let stateURL = folder.appendingPathComponent("sync-revisions.json"), configURL = folder.appendingPathComponent(FolderSyncConfiguration.fileName)
+        let installed = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { installed.pendingSync?.cancel() }
+        try installed.saveSyncConfiguration(.init(name: "Shared", automaticBackup: true, deviceSync: true))
+        let previous = installed.syncConfiguration.deviceID
+        // A pass moved the replica to a new identity and stopped before saving the settings, on this install.
+        let replica = DeviceSyncState(deviceID: UUID())
+        try replica.encoded().write(to: stateURL)
+        var identities: [UUID] = []
+        for _ in 0..<2 {
+            let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+            defer { store.pendingSync?.cancel() }
+            store.loadSyncConfiguration()
+            XCTAssertNil(store.syncPaused)
+            XCTAssertTrue(store.syncConfiguration.automaticBackup && store.syncConfiguration.deviceSync)
+            let id = store.syncConfiguration.deviceID
+            XCTAssertFalse([previous, replica.deviceID].contains(id))
+            XCTAssertEqual(store.syncState?.deviceID, id)
+            XCTAssertEqual(try JSONDecoder().decode(FolderSyncConfiguration.self, from: Data(contentsOf: configURL)).deviceID, id)
+            XCTAssertEqual(try DeviceSyncState.decode(Data(contentsOf: stateURL)).deviceID, id)
+            identities.append(id)
+        }
+        // The next launch finds the two agreeing and keeps that identity.
+        XCTAssertEqual(identities[0], identities[1])
+    }
+
     func testOtherFilesInTheDevicesFolderDoNotCountTowardItsLimit() throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
