@@ -52,23 +52,14 @@ struct WorkoutLiveActivity: Widget {
             }
             .widgetURL(workoutURL).keylineTint(tint)
         }
-        .smallFamily()
+        // The small layout is the one the Apple Watch Smart Stack shows.
+        .supplementalActivityFamilies([.small])
     }
     private var workoutURL: URL? { URL(string: "setform://workout") }
 }
 
-private extension WidgetConfiguration {
-    /// Adds the small layout, which the Apple Watch Smart Stack shows.
-    func smallFamily() -> some WidgetConfiguration { supplementalActivityFamilies([.small]) }
-}
-
 /// The Lock Screen layout, or the small one where the system asks for it.
-struct ActivityLayout: View {
-    let context: ActivityViewContext<WorkoutActivityAttributes>
-    var body: some View { FamilyContent(context: context) }
-}
-
-private struct FamilyContent: View {
+private struct ActivityLayout: View {
     @Environment(\.activityFamily) private var family
     let context: ActivityViewContext<WorkoutActivityAttributes>
     var body: some View {

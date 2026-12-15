@@ -177,10 +177,15 @@ struct CSVImportPreview: View {
         } label: { HStack { Text(day.name); Spacer(); Text(counted(day.slots.count, "exercise")).foregroundStyle(.secondary) } }
     }
     private func add(_ bundle: RoutineBundle, load: Bool) {
-        save { data in
-            let ids = try data.importRoutines(bundle, loadFirst: load)
-            if ids.count == 1, let name = data.program(ids[0])?.name { return name }
-            return ids.isEmpty ? counted(bundle.dayCount, "saved day") : counted(ids.count, "program")
+        Task {
+            let added = await store.saveAndPublish(.importCSV) { data in
+                let ids = try data.importRoutines(bundle, loadFirst: load)
+                if ids.count == 1, let name = data.program(ids[0])?.name { return name }
+                return ids.isEmpty ? counted(bundle.dayCount, "saved day") : counted(ids.count, "program")
+            }
+            guard let added else { return }
+            dismiss()
+            store.announce("Added \(added)")
         }
     }
     private func add(_ bundle: HistoryBundle, program: String?) {
@@ -196,13 +201,6 @@ struct CSVImportPreview: View {
                 return what
             }
             if added { dismiss() }
-        }
-    }
-    private func save(_ change: @escaping @Sendable (inout TrainingData) throws -> String?) {
-        Task {
-            guard let added = await store.saveAndPublish(.importCSV, change) else { return }
-            dismiss()
-            store.announce("Added \(added)")
         }
     }
 }
