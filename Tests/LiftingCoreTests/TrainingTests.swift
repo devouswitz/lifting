@@ -8610,6 +8610,97 @@ extension TrainingTests {
         XCTAssertEqual(same, phone)
     }
 
+    /// A phone ahead of a tablet, and a workout the tablet edits after taking it from the phone. Each pass's replica
+    /// is read back from its file.
+    private struct StoppedMerge {
+        let workout: UUID, key: String
+        var phone = DeviceSyncState(), tablet = DeviceSyncState()
+        var phoneData = TrainingData.starter(unit: .kg), tabletData = TrainingData.starter(unit: .kg)
+        init(start: Date, finish: (inout TrainingData, Date) throws -> UUID) throws {
+            workout = try finish(&phoneData, start); key = "session/\(workout.uuidString)"
+            phoneData = try phone.synchronize(phoneData, with: [])
+            tabletData = try tablet.synchronize(tabletData, with: [phone])
+            for note in ["a", "b", "c"] {
+                phoneData.routines[0].notes = note
+                phoneData = try phone.synchronize(phoneData, with: [])
+            }
+        }
+        mutating func editOnTablet(_ notes: String) throws {
+            tabletData.sessions[tabletData.sessions.firstIndex { $0.id == workout }!].notes = notes
+            try tablet.capture(tabletData)
+            tablet = try DeviceSyncState.decode(tablet.encoded())
+        }
+        /// The phone's pass merging the tablet's replica: its staged replica, and the library it saves.
+        func mergeOnPhone() throws -> (staged: DeviceSyncState, library: TrainingData) {
+            var staged = phone
+            let library = try staged.synchronize(phoneData, with: [tablet])
+            return (try DeviceSyncState.decode(staged.encoded()), library)
+        }
+    }
+
+    func testAMergeSavedWithoutItsReplicaKeepsTheOtherDevicesRevision() throws {
+        var setup = try StoppedMerge(start: Date(timeIntervalSince1970: 1_800_000_000)) { try finishSession(&$0, day: 0, at: $1, minutes: 30) }
+        let workout = setup.workout, key = setup.key
+        try setup.editOnTablet("first")
+        let tabletFirst = setup.tablet.records[key]
+        // The phone saves the merged library and stops before writing its replica. Its staged replica stays.
+        var (staged, library) = try setup.mergeOnPhone()
+        XCTAssertEqual(library.sessions.first { $0.id == workout }?.notes, "first")
+        try setup.editOnTablet("second")
+        let dayID = library.routines[1].id
+        library.routines[1].notes = "edited here"
+        // After the relaunch, the phone's first pass reads the folder, which already holds the tablet's second edit,
+        // or can't read it and captures alone. Either way the merged record keeps the tablet's first revision, and
+        // the phone's own edit gets a new one.
+        var read = try DeviceSyncState.decode(setup.phone.encoded()), alone = read
+        let readLibrary = try read.synchronize(library, with: [setup.tablet], adopting: staged)
+        try alone.capture(library, adopting: staged)
+        XCTAssertEqual(alone.records[key], tabletFirst)
+        for replica in [read, alone] {
+            XCTAssertEqual(replica.records["routine/\(dayID.uuidString)"]?.revision, SyncRevision(counter: setup.phone.clock + 1, device: setup.phone.deviceID))
+        }
+        // The tablet's second edit wins on both devices, by either path.
+        for (replica, synced) in [(read, readLibrary), (alone, library)] {
+            var phone = replica, tablet = setup.tablet
+            let tabletData = try tablet.synchronize(setup.tabletData, with: [phone])
+            let phoneData = try phone.synchronize(synced, with: [tablet])
+            for data in [tabletData, phoneData] {
+                XCTAssertEqual(data.sessions.first { $0.id == workout }?.notes, "second")
+                XCTAssertEqual(data.routine(dayID)?.notes, "edited here")
+            }
+            XCTAssertEqual(phone.records, tablet.records)
+        }
+        // A deletion merged the same way keeps the tablet's revision too.
+        setup.tabletData.sessions.removeAll { $0.id == workout }
+        try setup.tablet.capture(setup.tabletData)
+        (staged, library) = try setup.mergeOnPhone()
+        var relaunched = try DeviceSyncState.decode(setup.phone.encoded())
+        try relaunched.capture(library, adopting: staged)
+        XCTAssertEqual(relaunched.records[key], setup.tablet.records[key])
+    }
+
+    func testAMergeStoppedBeforeTheLibraryWasSavedPublishesNothingOfItsOwn() throws {
+        var setup = try StoppedMerge(start: Date(timeIntervalSince1970: 1_800_000_000)) { try finishSession(&$0, day: 0, at: $1, minutes: 30) }
+        let workout = setup.workout
+        try setup.editOnTablet("first")
+        // The phone stages the merge and stops before the library is saved.
+        let staged = try setup.mergeOnPhone().staged
+        var relaunched = try DeviceSyncState.decode(setup.phone.encoded())
+        try relaunched.capture(setup.phoneData, adopting: staged)
+        XCTAssertEqual(relaunched, setup.phone)
+        // The tablet keeps its edit, and the phone's next merge takes it.
+        var tablet = setup.tablet
+        XCTAssertEqual(try tablet.synchronize(setup.tabletData, with: [relaunched]).sessions.first { $0.id == workout }?.notes, "first")
+        XCTAssertEqual(try relaunched.synchronize(setup.phoneData, with: [tablet], adopting: staged).sessions.first { $0.id == workout }?.notes, "first")
+        // The same holds for a deletion the stopped merge staged.
+        setup.tabletData.sessions.removeAll { $0.id == workout }
+        try setup.tablet.capture(setup.tabletData)
+        let deletion = try setup.mergeOnPhone().staged
+        var again = try DeviceSyncState.decode(setup.phone.encoded())
+        try again.capture(setup.phoneData, adopting: deletion)
+        XCTAssertEqual(again, setup.phone)
+    }
+
     func testSyncSurvivesADayDeletedWhileAnotherDeviceTrains() throws {
         let original = TrainingData.starter()
         // Fixed device ids so the training device's program edit wins the revision tie.
