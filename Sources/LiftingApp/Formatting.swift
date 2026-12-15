@@ -29,7 +29,6 @@ func loadTextWithUnit(_ kilograms: Double?, mode: ExerciseMode, unit: WeightUnit
     loadText(kilograms, mode: mode, unit: unit).map { $0 == "BW" ? $0 : "\($0) \(unit.rawValue)" }
 }
 
-/// An estimate, whole: estimates are not exact.
 /// What a record beat: "up from 185 lb", "up from 190 × 7", or "est. 1RM 234 lb, up from 228".
 func recordBeatenText(_ record: RecordSet, unit: WeightUnit) -> String {
     switch record.kind {
@@ -39,6 +38,7 @@ func recordBeatenText(_ record: RecordSet, unit: WeightUnit) -> String {
     }
 }
 
+/// An estimate, whole: estimates are not exact.
 func estimateText(_ kilograms: Double, unit: WeightUnit) -> String { "\(number(unit.display(kilograms), decimals: 0)) \(unit.rawValue)" }
 
 /// A logged set's reps as History and Progress show them: its count, else for a set still to do the range it aims
