@@ -241,7 +241,8 @@ struct SettingsView: View {
                     let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                     guard size <= 100_000_000 else { throw TrainingError.invalid("The backup is too large.") }
                     let bytes = try Data(contentsOf: url)
-                    return PendingRestore(library: try LocalRepository.restoring(bytes, onto: local), base: LocalRepository.isReplica(bytes) ? local : nil)
+                    let restored = try LocalRepository.restoring(bytes, onto: local)
+                    return PendingRestore(library: restored.library, base: restored.isReplica ? local : nil)
                 }.value
                 if store.syncConfiguration.deviceSync {
                     await store.resumeSyncReplica()

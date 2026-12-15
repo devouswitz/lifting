@@ -345,10 +345,11 @@ final class WorkoutEntryTests: XCTestCase {
         var replica = DeviceSyncState()
         _ = try replica.synchronize(.starter(unit: .kg), with: [])
         let bytes = try replica.encoded()
-        XCTAssertTrue(LocalRepository.isReplica(bytes))
-        XCTAssertFalse(LocalRepository.isReplica(try LocalRepository.encode(.starter(unit: .kg))))
         let picked = store.data
-        let preview = try LocalRepository.restoring(bytes, onto: picked)
+        let read = try LocalRepository.restoring(bytes, onto: picked)
+        XCTAssertTrue(read.isReplica)
+        XCTAssertFalse(try LocalRepository.restoring(LocalRepository.encode(.starter(unit: .kg)), onto: picked).isReplica)
+        let preview = read.library
         // A change synced from another device lands while the confirmation is open; the merge does not have it.
         XCTAssertTrue(store.perform { $0.routines[0].notes = "Synced" })
         let refused = await store.importBackup(preview, mergedOnto: picked)
@@ -357,7 +358,7 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(store.data.routines[0].notes, "Synced")
         // Picked again, the replica is merged onto the library as it is now.
         let current = store.data
-        let restored = await store.importBackup(try LocalRepository.restoring(bytes, onto: current), mergedOnto: current)
+        let restored = await store.importBackup(try LocalRepository.restoring(bytes, onto: current).library, mergedOnto: current)
         XCTAssertTrue(restored)
     }
 
