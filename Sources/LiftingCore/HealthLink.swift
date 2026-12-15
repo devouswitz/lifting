@@ -350,17 +350,15 @@ public extension TrainingData {
                     let inside = pauses.filter { $0.start > gap.0 && $0.end < gap.1 && $0.duration > 0 }
                     plan.saves.append(HealthSave(sessionID: session.id, start: gap.0, end: gap.1, activity: activity(for: session, from: gap.0, to: gap.1), pauses: inside))
                 }
-                // An extra copy of kept time is deleted only by the device that saved it. Once another copy is kept,
-                // this device no longer lists it, so it is queued until Health has deleted it.
+                // An extra copy of kept time is deleted only by the device that saved it.
                 let saved = link.savedWorkoutIDs ?? []
                 for copy in copies where !kept.contains(copy.id) {
                     let extra = gaps.contains { matches(copy, $0) }
                     guard !extra || saved.contains(copy.id) else { continue }
-                    plan.deletions.append(copy.id)
-                    if extra { queueHealthCopiesForDeletion([copy.id]) }
+                    queueHealthCopiesForDeletion([copy.id])
                 }
             } else {
-                for copy in copies { if repeats(copy) || !fits(copy, session) { plan.deletions.append(copy.id) } else { kept.append(copy.id) } }
+                for copy in copies { if repeats(copy) || !fits(copy, session) { queueHealthCopiesForDeletion([copy.id]) } else { kept.append(copy.id) } }
             }
             link.savedWorkoutIDs = kept.isEmpty ? nil : kept
             sessions[index].health = link == HealthLink() ? nil : link
@@ -372,7 +370,7 @@ public extension TrainingData {
         for copy in own where !handled.contains(copy.id) {
             let index = sessions.firstIndex { $0.id == copy.sessionID }
             guard repeats(copy) || index.map({ !fits(copy, sessions[$0]) }) == true else { continue }
-            plan.deletions.append(copy.id)
+            queueHealthCopiesForDeletion([copy.id])
             if let index, var link = sessions[index].health {
                 link.savedWorkoutIDs = link.savedWorkoutIDs?.filter { $0 != copy.id }
                 if link.savedWorkoutIDs?.isEmpty == true { link.savedWorkoutIDs = nil }
@@ -380,11 +378,11 @@ public extension TrainingData {
             }
         }
         // A copy a session keeps is not deleted, even if an earlier pass queued it. The rest stay queued until a deletion
-        // succeeds, so a failed one is tried again.
+        // succeeds, so a failed one is tried again, even after its session no longer lists it.
         let kept = Set(sessions.flatMap { $0.health?.savedWorkoutIDs ?? [] })
         healthCopiesToDelete?.removeAll { kept.contains($0) }
         if healthCopiesToDelete?.isEmpty == true { healthCopiesToDelete = nil }
-        for id in healthCopiesToDelete ?? [] where !plan.deletions.contains(id) { plan.deletions.append(id) }
+        plan.deletions = healthCopiesToDelete ?? []
         return plan
     }
 

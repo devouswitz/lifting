@@ -813,8 +813,9 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(plan.deletions, [copy.id])
         XCTAssertEqual(plan.saves.map(\.start), [start + later])
         XCTAssertNil(data.sessions[index].health?.savedWorkoutIDs)
-        // While Health still has it, each pass deletes it again; once it is gone, nothing is left to do.
+        // While Health still has it, each pass deletes it again; once Health has deleted it, nothing is left to do.
         XCTAssertEqual(data.reconcileHealth([copy], now: now).deletions, [copy.id])
+        data.forgetDeletedHealthCopies([copy.id])
         XCTAssertEqual(data.reconcileHealth([], now: now).deletions, [])
     }
 
@@ -866,6 +867,27 @@ final class TrainingTests: XCTestCase {
         data.healthCopiesToDelete = [copy.id]
         XCTAssertEqual(data.reconcileHealth([copy], now: now), HealthPlan())
         XCTAssertNil(data.healthCopiesToDelete)
+    }
+
+    func testAHealthCopyChosenForDeletionStaysQueuedUntilHealthDeletesIt() throws {
+        var (data, id, start) = try healthLibrary()
+        let now = start.addingTimeInterval(3 * 3600)
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        let copy = HealthWorkout(start: start, end: start.addingTimeInterval(70 * 60), sourceName: "Setform", isOwn: true, sessionID: id, activityName: "Strength training")
+        data.recordSavedHealthWorkout(copy.id, for: id)
+        // The workout is shortened to 30 minutes, so its 70-minute copy is deleted and the 30 minutes saved.
+        let index = try XCTUnwrap(data.sessions.firstIndex { $0.id == id })
+        data.sessions[index].endedAt = start.addingTimeInterval(30 * 60)
+        let plan = data.reconcileHealth([copy], now: now)
+        XCTAssertEqual(plan.deletions, [copy.id])
+        XCTAssertEqual(plan.saves.map(\.end), [start.addingTimeInterval(30 * 60)])
+        XCTAssertNil(data.sessions[index].health?.savedWorkoutIDs)
+        // Health fails to delete it, and the workout is deleted before the next check. The copy is still deleted.
+        data.deleteSession(id)
+        XCTAssertEqual(data.reconcileHealth([copy], now: now).deletions, [copy.id])
+        // Once Health has deleted it, it is forgotten.
+        data.forgetDeletedHealthCopies([copy.id])
+        XCTAssertEqual(data.reconcileHealth([], now: now).deletions, [])
     }
 
     func testUndoingASkippedDayKeepsALaterChoiceOfNextWorkout() throws {
@@ -3777,7 +3799,8 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(plan, HealthPlan(deletions: [copy.id]))
         XCTAssertNil(data.sessions.last!.health?.savedWorkoutIDs)
         XCTAssertEqual(data.sessions.last!.health?.activeKcal ?? 0, 380, accuracy: 0.001)
-        // Once the watch recorded the time, Lifting never saves it again.
+        // Health deletes the copy. Once the watch recorded the time, Lifting never saves it again.
+        data.forgetDeletedHealthCopies([copy.id])
         XCTAssertEqual(data.reconcileHealth([watch], now: end.addingTimeInterval(3600)), HealthPlan())
         XCTAssertEqual(data.reconcileHealth([], now: end.addingTimeInterval(7200)), HealthPlan())
     }
@@ -3920,6 +3943,7 @@ final class TrainingTests: XCTestCase {
         // A full-length copy saved before the run arrived is replaced by the uncovered part.
         let full = HealthWorkout(start: start, end: end, sourceName: "Lifting", isOwn: true, sessionID: id)
         XCTAssertEqual(data.reconcileHealth([full, run], now: end.addingTimeInterval(20 * 60)), HealthPlan(deletions: [full.id], saves: [HealthSave(sessionID: id, start: start, end: start.addingTimeInterval(50 * 60), activity: .strength)]))
+        data.forgetDeletedHealthCopies([full.id])
         let trimmed = HealthWorkout(start: start, end: start.addingTimeInterval(50 * 60), sourceName: "Lifting", isOwn: true, sessionID: id)
         XCTAssertEqual(data.reconcileHealth([trimmed, run], now: end.addingTimeInterval(30 * 60)), HealthPlan())
         XCTAssertEqual(data.sessions.last!.health?.savedWorkoutIDs, [trimmed.id])

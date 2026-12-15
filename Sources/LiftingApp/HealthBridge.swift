@@ -248,15 +248,12 @@ extension AppStore {
                 workouts += try await health.ownWorkouts(data.healthCopiesToLookUp(among: workouts, now: now), near: windows)
                 var plan = HealthPlan()
                 guard perform({ plan = $0.reconcileHealth(workouts, now: now, saveDelay: delay) }) else { return }
-                let queued = plan.deletions.filter { data.healthCopiesToDelete?.contains($0) == true }
-                let deletions = plan.deletions.filter { !queued.contains($0) }
-                if !deletions.isEmpty { try await health.delete(deletions) }
                 for request in plan.saves {
                     let saved = try await health.save(request)
                     perform { $0.recordSavedHealthWorkout(saved, for: request.sessionID) }
                 }
                 healthStatus = nil
-                await deleteQueuedHealthCopies(queued)
+                await deleteQueuedHealthCopies(plan.deletions)
             } catch {
                 healthStatus = error.localizedDescription
                 return
