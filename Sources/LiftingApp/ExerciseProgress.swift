@@ -53,55 +53,19 @@ struct ExerciseProgress: View {
         let logged = resultSessions(history, plan: plan)
         let noted = logged.filter { hasNote($0, plan: plan) }
         let sessions = notesOnly ? noted : logged
-        let recordSessions = allPrograms.recordSessions(exerciseID)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if isLift, let exercise {
                     liftCard(exercise, history: history, plans: plans, plan: plan)
                     records(exercise)
                 } else {
-                let tracks = history.tracks(exerciseID: exerciseID, variantID: plan, metric: metric, range: range)
-                VStack(alignment: .leading, spacing: 16) {
-                    if !plans.isEmpty {
-                        trackPicker(plans, shown: plan)
-                    }
-                    HStack {
-                        Picker("Metric", selection: chosenMetric.animatedSet()) {
-                            ForEach(ProgressHistory.metrics(for: exercise?.mode ?? .strength)) { Text(metricTitle($0)).tag($0) }
-                        }
-                        .labelsHidden().pickerStyle(.menu).accessibilityIdentifier("progress.metric")
-                        Spacer()
-                        Text(progressUnit(metric, weightUnit: unit)).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    RangeMenu(range: $cardioRange)
-                    ProgressLineChart(tracks: tracks, metric: metric, unit: unit, height: 260, barMetrics: [.volume, .duration, .distance])
-                    if !tracks.isEmpty {
-                        Divider()
-                        ProgressStatistics(tracks: tracks, metric: metric)
-                    }
-                }
-                .card()
+                    cardioCard(history, plans: plans, plan: plan)
                 }
 
                 repRecords(plan: plan)
                 cardioBests(history, plan: plan)
 
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    SectionTitle(title: "Results")
-                    // Shown when a workout in the range has a note, or to switch the filter back off.
-                    if !noted.isEmpty || notesOnly { notesChip }
-                }
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    if sessions.isEmpty { EmptyState(symbol: notesOnly ? "note.text" : "clock", text: notesOnly ? "No notes in this range." : "No logged sets in this range.", compact: true) }
-                    ForEach(sessions) { session in
-                        NavigationLink { SessionDetail(sessionID: session.id) } label: {
-                            resultRow(session, history: history, plan: plan, namesPlans: !plans.isEmpty, record: recordSessions.contains(session.id))
-                        }
-                        .buttonStyle(.plain)
-                        if session.id != sessions.last?.id { Divider() }
-                    }
-                }
-                .card()
+                results(sessions, anyNoted: !noted.isEmpty, history: history, plan: plan, namesPlans: !plans.isEmpty)
             }
             .padding(16).padding(.bottom, tabBarRoom).readableWidth()
         }
@@ -144,6 +108,52 @@ struct ExerciseProgress: View {
             .sheetSize()
         }
         .sheet(item: $variantEditor) { SavedExerciseEditor(variantID: $0.id).environmentObject(store).sheetSize() }
+    }
+
+    /// A cardio exercise's chart: its plan picker, its measure and range, and the figures under the line.
+    private func cardioCard(_ history: ProgressHistory, plans: [ProgressPlan], plan: UUID?) -> some View {
+        let tracks = history.tracks(exerciseID: exerciseID, variantID: plan, metric: metric, range: range)
+        return VStack(alignment: .leading, spacing: 16) {
+            if !plans.isEmpty {
+                trackPicker(plans, shown: plan)
+            }
+            HStack {
+                Picker("Metric", selection: chosenMetric.animatedSet()) {
+                    ForEach(ProgressHistory.metrics(for: exercise?.mode ?? .strength)) { Text(metricTitle($0)).tag($0) }
+                }
+                .labelsHidden().pickerStyle(.menu).accessibilityIdentifier("progress.metric")
+                Spacer()
+                Text(progressUnit(metric, weightUnit: unit)).font(.subheadline).foregroundStyle(.secondary)
+            }
+            RangeMenu(range: $cardioRange)
+            ProgressLineChart(tracks: tracks, metric: metric, unit: unit, height: 260, barMetrics: [.volume, .duration, .distance])
+            if !tracks.isEmpty {
+                Divider()
+                ProgressStatistics(tracks: tracks, metric: metric)
+            }
+        }
+        .card()
+    }
+
+    /// Results: the workouts the exercise was logged in over the range, the newest first, each opening that workout.
+    @ViewBuilder private func results(_ sessions: [Session], anyNoted: Bool, history: ProgressHistory, plan: UUID?, namesPlans: Bool) -> some View {
+        let recordSessions = allPrograms.recordSessions(exerciseID)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            SectionTitle(title: "Results")
+            // Shown when a workout in the range has a note, or to switch the filter back off.
+            if anyNoted || notesOnly { notesChip }
+        }
+        LazyVStack(alignment: .leading, spacing: 16) {
+            if sessions.isEmpty { EmptyState(symbol: notesOnly ? "note.text" : "clock", text: notesOnly ? "No notes in this range." : "No logged sets in this range.", compact: true) }
+            ForEach(sessions) { session in
+                NavigationLink { SessionDetail(sessionID: session.id) } label: {
+                    resultRow(session, history: history, plan: plan, namesPlans: namesPlans, record: recordSessions.contains(session.id))
+                }
+                .buttonStyle(.plain)
+                if session.id != sessions.last?.id { Divider() }
+            }
+        }
+        .card()
     }
 
     /// The Progress card for this lift, without its lift menu, over the chosen day's plan.
