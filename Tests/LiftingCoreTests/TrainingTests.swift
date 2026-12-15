@@ -7050,6 +7050,43 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.sessions.map { $0.exercises[0].mode }, [.strength, .strength])
     }
 
+    func testAnUntypedLiftStaysOneExerciseWhenALaterExportReadsItAsAnotherType() throws {
+        let header = ["Date", "Workout Name", "Exercise Name", "Weight", "Reps"]
+        // Neither lift is in the catalog. The first reads as bodyweight until a weighted set makes it strength, the
+        // second as strength until an assisted set makes it bodyweight.
+        for (name, first, later) in [("Ring Muscle-Up Hold", "0", "10"), ("Banded Archer Pull", "20", "-10")] {
+            let rows = [["2026-11-01 18:02:11", "Pull", name, first, "8"]]
+            var data = TrainingData()
+            XCTAssertEqual(try data.importHistory(externalImport([header] + rows)), 1)
+            let lift = data.sessions[0].exercises[0].exerciseID, track = data.sessions[0].exercises[0].variantID
+            let type = try XCTUnwrap(data.exercise(lift)?.mode)
+            let longer = [header] + rows + [["2026-11-08 18:02:11", "Pull", name, later, "8"]]
+            XCTAssertNotEqual(try externalImport(longer).content.exercises[0].mode, type)
+            // The later export logs its new workout to the same exercise and track, as the library's type.
+            XCTAssertEqual(try data.importHistory(externalImport(longer)), 1)
+            XCTAssertEqual(data.exercises.filter { $0.name == name }.count, 1)
+            XCTAssertEqual(data.sessions.map { $0.exercises[0].exerciseID }, [lift, lift])
+            XCTAssertEqual(data.sessions.map { $0.exercises[0].variantID }, [track, track])
+            XCTAssertEqual(data.sessions.map { $0.exercises[0].mode }, [type, type])
+            // The same file again adds nothing.
+            XCTAssertEqual(try data.importHistory(externalImport(longer)), 0)
+        }
+    }
+
+    func testAFitNotesLiftBuild46ReadWithoutWeightsStaysOneExerciseOnceItsWeightsAreRead() throws {
+        let header = ["Date", "Exercise", "Category", "Weight (kgs)", "Reps"]
+        let first = ["2026-11-01", "Landmine Twist", "Abs", "20", "10"], later = ["2026-11-08", "Landmine Twist", "Abs", "25", "10"]
+        var data = TrainingData()
+        // Build 46 did not read the Weight (kgs) column, so it read the lift as reps only.
+        XCTAssertEqual(try data.importHistory(externalImport([header, first]) { $0.columns[.weight] = nil }), 1)
+        let lift = data.sessions[0].exercises[0].exerciseID
+        XCTAssertEqual(data.exercise(lift)?.mode, .bodyweight)
+        XCTAssertEqual(try data.importHistory(externalImport([header, first, later])), 1)
+        XCTAssertEqual(data.exercises.filter { $0.name == "Landmine Twist" }.count, 1)
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].exerciseID }, [lift, lift])
+        XCTAssertEqual(data.sessions[1].exercises[0].sets[0].weight, 25)
+    }
+
     func testABlankDurationOnSomeOfAWorkoutsRowsIsUnknownNotAConflict() throws {
         let header = ["Date", "Workout Name", "Duration", "Exercise Name", "Weight", "Reps"]
         let start = "2026-11-01 18:00:00"

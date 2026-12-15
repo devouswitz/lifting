@@ -397,8 +397,6 @@ private struct DateReader {
 private struct ImportedModes {
     /// The type of each lift whose type cells are blank, by `ExternalRow.lift`.
     private var lifts: [String: ExerciseMode] = [:]
-    /// The type Build 46 read such a lift as, where it differs.
-    private var earlierLifts: [String: ExerciseMode] = [:]
 
     init(_ rows: [ExternalRow]) {
         var measured: [String: ImportedMeasurements] = [:]
@@ -413,9 +411,7 @@ private struct ImportedModes {
             if let known = catalog.first(where: { $0.identity.name == identity.name && (identity.equipment.isEmpty || identity.equipment == $0.identity.equipment) }) {
                 lifts[row.lift] = known.exercise.mode; continue
             }
-            let measurements = measured[row.lift, default: .empty]
-            lifts[row.lift] = measurements.mode
-            if measurements.earlierMode != measurements.mode { earlierLifts[row.lift] = measurements.earlierMode }
+            lifts[row.lift] = measured[row.lift, default: .empty].mode
         }
     }
 
@@ -427,8 +423,6 @@ private struct ImportedModes {
         case .unknown: return nil
         }
     }
-    /// The type Build 46 read the row's lift as, when it read it as another type.
-    func earlierMode(of row: ExternalRow) -> ExerciseMode? { row.type == .blank ? earlierLifts[row.lift] : nil }
 }
 
 /// The ids an import gives what a row logs. They are made from the file's own cells, so the same file imported again,
@@ -468,16 +462,22 @@ private struct ExternalIdentity {
     /// The typed program name labels workouts from a file without one; it is not part of their identity, so
     /// importing the file again with another name, or none, still finds them.
     func variant(of row: ExternalRow, exercise: UUID) -> UUID { id("variant|\(exercise)|\(row.workout)|\(row.fileProgram)") }
-    /// Ids earlier builds gave the lift: under the type Build 46 read it as, and the logged-set reader's.
-    func earlierExercises(of row: ExternalRow, earlierExercise: UUID?) -> [UUID] {
-        [earlierExercise, row.loggedSetIDs?.exercise].compactMap { $0 }
+    /// The lift's ids under the other types, when the file names none: its type is read from its sets, so an
+    /// export with other sets, or an import that read other columns, gives it another.
+    private func otherTypeExercises(of row: ExternalRow, mode: ExerciseMode) -> [UUID] {
+        guard row.type == .blank else { return [] }
+        return ExerciseMode.allCases.filter { $0 != mode }.map { exercise(of: row, mode: $0) }
     }
-    /// Ids earlier builds gave the track: keyed by a typed program name, under the id Build 46 gave its exercise, and
-    /// the logged-set reader's.
-    func earlierVariants(of row: ExternalRow, exercise: UUID, earlierExercise: UUID?) -> [UUID] {
-        let exercises = [exercise] + (earlierExercise.map { [$0] } ?? [])
+    /// Ids other imports gave the lift: under the other types, and the logged-set reader's.
+    func earlierExercises(of row: ExternalRow, mode: ExerciseMode) -> [UUID] {
+        otherTypeExercises(of: row, mode: mode) + [row.loggedSetIDs?.exercise].compactMap { $0 }
+    }
+    /// Ids other imports gave the track: keyed by a typed program name, under the lift's ids for the other types,
+    /// and the logged-set reader's.
+    func earlierVariants(of row: ExternalRow, mode: ExerciseMode) -> [UUID] {
+        let others = otherTypeExercises(of: row, mode: mode), exercises = [exercise(of: row, mode: mode)] + others
         let typed = row.program == row.fileProgram ? [] : exercises.map { id("variant|\($0)|\(row.workout)|\(row.program)") }
-        return typed + [earlierExercise.map { variant(of: row, exercise: $0) }, row.loggedSetIDs?.variant].compactMap { $0 }
+        return typed + others.map { variant(of: row, exercise: $0) } + [row.loggedSetIDs?.variant].compactMap { $0 }
     }
     func item(of row: ExternalRow, session: UUID, variant: UUID) -> UUID { id("item|\(session)|\(variant)|\(row.group)") }
     mutating func set(of row: ExternalRow, session: UUID, variant: UUID) -> UUID {
@@ -503,8 +503,8 @@ private struct HistoryAssembly {
     private var unknownEnds: Set<UUID> = []
     private var previousSessions: [UUID: [UUID]] = [:], sourceDates: [UUID: SourceCell] = [:]
     private var previousVariants: [UUID: [UUID]] = [:], previousExercises: [UUID: [UUID]] = [:]
-    /// Lifts Build 46 read as another type.
-    private var retyped: Set<UUID> = []
+    /// Lifts whose type the file does not name.
+    private var untyped: Set<UUID> = []
     private var skipped = 0
     private var warnings: Set<String> = ["Workout history only. Exported files may not contain saved routines or progression rules."]
 
@@ -525,14 +525,13 @@ private struct HistoryAssembly {
         guard weight != nil || repValue != nil || row.seconds != nil || row.meters != nil || row.rpe != nil else { skipped += 1; return }
         guard let mode else { throw TrainingError.invalid("Unknown exercise type on row \(row.number).") }
         let exerciseID = identity.exercise(of: row, mode: mode)
-        let earlierExerciseID = modes.earlierMode(of: row).map { identity.exercise(of: row, mode: $0) }
+        if row.type == .blank { untyped.insert(exerciseID) }
         let lift = exerciseIndices[exerciseID] ?? data.exercises.count
         if lift == data.exercises.count {
             exerciseIndices[exerciseID] = lift
             data.exercises.append(Exercise(id: exerciseID, name: row.exercise, muscle: row.muscle.isEmpty ? "Other" : row.muscle, equipment: row.equipment, mode: mode))
-            let earlierExercises = identity.earlierExercises(of: row, earlierExercise: earlierExerciseID)
+            let earlierExercises = identity.earlierExercises(of: row, mode: mode)
             if !earlierExercises.isEmpty { previousExercises[exerciseID] = earlierExercises }
-            if earlierExerciseID != nil { retyped.insert(exerciseID) }
         }
         let variantID = identity.variant(of: row, exercise: exerciseID)
         let track = variantIndices[variantID] ?? data.variants.count
@@ -549,7 +548,7 @@ private struct HistoryAssembly {
             previousSessions[sessionID] = identity.earlierSessions(of: row)
             sourceDates[sessionID] = SourceCell(column: options.columns[.date] ?? "", value: identity.firstDate(of: row))
         }
-        let earlierVariants = identity.earlierVariants(of: row, exercise: exerciseID, earlierExercise: earlierExerciseID)
+        let earlierVariants = identity.earlierVariants(of: row, mode: mode)
         if !earlierVariants.isEmpty { previousVariants[variantID] = earlierVariants }
         let s = sessionIndices[sessionID]!
         if let ended = row.ended, unknownEnds.remove(sessionID) != nil { data.sessions[s].endedAt = ended }
@@ -592,6 +591,6 @@ private struct HistoryAssembly {
         if options.columns[.weight] == nil { warnings.insert("No column is mapped to Weight, so the sets have no weights.") }
         if skipped > 0 { warnings.insert(skipped == 1 ? "1 row with no values was left out." : "\(skipped) rows with no values were left out.") }
         return HistoryBundle(content: try data.validated(), warnings: warnings.sorted(), previousSessionIDs: previousSessions, sourceDates: sourceDates,
-                             previousVariantIDs: previousVariants, previousExerciseIDs: previousExercises, retypedExercises: retyped)
+                             previousVariantIDs: previousVariants, previousExerciseIDs: previousExercises, untypedExercises: untyped)
     }
 }

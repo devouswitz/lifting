@@ -4,13 +4,13 @@ import Foundation
 /// weakest to strongest evidence. For example, a single assisted set identifies
 /// a bodyweight lift even if its other sets have added weight.
 enum ImportedMeasurements: Int {
-    case empty, zeroWeight, timed, repsOnly, zeroWeightReps, weighted, assisted
+    case empty, zeroWeight, timed, reps, weighted, assisted
 
     mutating func include(weight: Double?, reps: Double?, seconds: Double?, meters: Double?) {
         let row: Self
         if let weight, weight < 0 { row = .assisted }
         else if (weight ?? 0) > 0 { row = .weighted }
-        else if (reps ?? 0) > 0 { row = weight == nil ? .repsOnly : .zeroWeightReps }
+        else if (reps ?? 0) > 0 { row = .reps }
         else if (seconds ?? 0) > 0 || (meters ?? 0) > 0 { row = .timed }
         else { row = weight == nil ? .empty : .zeroWeight }
         if row.rawValue > rawValue { self = row }
@@ -18,14 +18,11 @@ enum ImportedMeasurements: Int {
 
     var mode: ExerciseMode {
         switch self {
-        case .empty, .repsOnly, .zeroWeightReps, .assisted: return .bodyweight
+        case .empty, .reps, .assisted: return .bodyweight
         case .timed: return .cardio
         case .weighted, .zeroWeight: return .strength
         }
     }
-
-    /// The type Build 46 read the lift as: it took reps at a weight of 0 for a strength lift's.
-    var earlierMode: ExerciseMode { self == .zeroWeightReps ? .strength : mode }
 }
 
 /// A cell of an imported file: its column's name and its text.
@@ -44,16 +41,16 @@ public struct HistoryBundle: Sendable {
     public var sourceDates: [UUID: SourceCell]
     /// Ids earlier builds gave these tracks, by their id now, so a re-import still logs to the tracks they made.
     public var previousVariantIDs: [UUID: [UUID]]
-    /// Ids earlier builds gave these exercises, by their id now: the logged-set reader's, and Build 46's for a lift it
-    /// read as another type.
+    /// Ids other imports gave these exercises, by their id now: the logged-set reader's, and, for a lift whose type
+    /// the file does not name, its ids under the other types.
     public var previousExerciseIDs: [UUID: [UUID]]
-    /// Exercises the file names no type for that Build 46 read as another type, by their id now: it took reps at a
-    /// weight of 0 for a strength lift's.
-    public var retypedExercises: Set<UUID>
+    /// Exercises the file names no type for, by their id now. Their type is read from their sets, which a later
+    /// export can change, so one an import already made keeps the library's type.
+    public var untypedExercises: Set<UUID>
     public init(content: TrainingData, warnings: [String] = [], previousSessionIDs: [UUID: [UUID]] = [:], sourceDates: [UUID: SourceCell] = [:],
-                previousVariantIDs: [UUID: [UUID]] = [:], previousExerciseIDs: [UUID: [UUID]] = [:], retypedExercises: Set<UUID> = []) {
+                previousVariantIDs: [UUID: [UUID]] = [:], previousExerciseIDs: [UUID: [UUID]] = [:], untypedExercises: Set<UUID> = []) {
         self.content = content; self.warnings = warnings; self.previousSessionIDs = previousSessionIDs; self.sourceDates = sourceDates
-        self.previousVariantIDs = previousVariantIDs; self.previousExerciseIDs = previousExerciseIDs; self.retypedExercises = retypedExercises
+        self.previousVariantIDs = previousVariantIDs; self.previousExerciseIDs = previousExerciseIDs; self.untypedExercises = untypedExercises
     }
     /// The id the file gives an exercise, then the ids earlier builds gave it.
     func sourceIDs(ofExercise id: UUID) -> [UUID] { [id] + previousExerciseIDs[id, default: []] }
@@ -297,8 +294,7 @@ public enum HistoryCSV {
         }
         guard !data.sessions.isEmpty else { throw TrainingError.invalid("The CSV has no logged sets.") }
         let warnings = columns["ended_at"] != nil ? [] : ["Legacy CSV has no workout duration. Exercise types were inferred."]
-        let retyped = Set(inferred.filter { $0.value.earlierMode != $0.value.mode }.keys)
-        return HistoryBundle(content: try data.validated(), warnings: warnings, retypedExercises: retyped)
+        return HistoryBundle(content: try data.validated(), warnings: warnings, untypedExercises: Set(inferred.keys))
     }
 }
 
@@ -417,15 +413,14 @@ public extension TrainingData {
         let neededVariants = Set(incoming.flatMap(\.exercises).map(\.variantID))
         let neededExercises = Set(incoming.flatMap(\.exercises).map(\.exerciseID))
         var exerciseMap: [UUID: UUID] = [:], variantMap: [UUID: UUID] = [:]
-        // Exercises Build 46 read as another type: on every import, their new workouts take the type the library has
-        // for the exercise an import of them made.
+        // An exercise whose type the file does not name keeps the type the library has for the exercise an import of
+        // it made, under any type: the new workouts take that type.
         var keptTypes: [UUID: ExerciseMode] = [:]
         var catalog = next.catalogExercisesNotInLibrary()
         for exercise in source.exercises where neededExercises.contains(exercise.id) {
-            let imported = next.importedExercise(exercise.id)
-            let earlier = imported == nil ? bundle.previousExerciseIDs[exercise.id, default: []].lazy.compactMap(next.importedExercise).first : nil
-            if bundle.retypedExercises.contains(exercise.id), let made = imported ?? earlier { keptTypes[exercise.id] = made.mode }
-            if let existing = imported ?? earlier ?? ExerciseMatching.match(exercise, among: next.exercises) { exerciseMap[exercise.id] = existing.id }
+            let made = bundle.sourceIDs(ofExercise: exercise.id).lazy.compactMap(next.importedExercise).first
+            if bundle.untypedExercises.contains(exercise.id), let made { keptTypes[exercise.id] = made.mode }
+            if let existing = made ?? ExerciseMatching.match(exercise, among: next.exercises) { exerciseMap[exercise.id] = existing.id }
             // A catalog exercise joins the library with its own id, as it does when picked.
             else if let entry = ExerciseMatching.match(exercise, among: catalog) {
                 next.exercises.append(entry); exerciseMap[exercise.id] = entry.id; catalog.removeAll { $0.id == entry.id }
