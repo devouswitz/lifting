@@ -729,7 +729,6 @@ final class AppStore: ObservableObject {
         guard !demo else { return }
         Task { if await notifications.requestPermission() { refreshWorkoutReminders(); restAlerts.schedule(data.restDeadline) } }
     }
-    func pauseWorkout(_ paused: Bool) { perform { $0.setWorkoutPaused(paused) } }
     /// Replaces the library with a confirmed backup. `base` is the library a sync replica was merged onto when it was
     /// picked; a change to the library since then is not in the restore, so the restore is refused.
     @discardableResult func importBackup(_ incoming: TrainingData, mergedOnto base: TrainingData? = nil) async -> Bool {

@@ -45,7 +45,7 @@ struct WorkoutView: View {
                     LazyVStack(spacing: 12) {
                         WorkoutSummaryHeader(session: session)
                         if session.pausedAt != nil {
-                            Button { withAnimation(.snappy(duration: 0.35)) { store.pauseWorkout(false) } } label: { Label("Resume Workout", systemImage: "play.fill") }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.unpause")
+                            Button { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.setWorkoutPaused(false) } } } label: { Label("Resume Workout", systemImage: "play.fill") }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.unpause")
                         }
                         // The day's own note, read from the day: it is not this workout's note. A tap or a hold edits it for the day.
                         if let dayID = session.routineID, let day = store.data.routine(dayID), !day.notes.isEmpty || dayNoteEditing {
@@ -227,7 +227,7 @@ struct WorkoutView: View {
     }
     private var workoutMenu: some View {
         Menu {
-            Button(store.data.activeSession?.pausedAt == nil ? "Pause Workout" : "Resume Workout", systemImage: store.data.activeSession?.pausedAt == nil ? "pause" : "play") { withAnimation(.snappy(duration: 0.35)) { store.pauseWorkout(store.data.activeSession?.pausedAt == nil) } }
+            Button(store.data.activeSession?.pausedAt == nil ? "Pause Workout" : "Resume Workout", systemImage: store.data.activeSession?.pausedAt == nil ? "pause" : "play") { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.setWorkoutPaused($0.activeSession?.pausedAt == nil) } } }
             Button("Name and Note", systemImage: "note.text") { sessionNotes = true }.accessibilityIdentifier("workout.note")
             Button("Sets and Volume", systemImage: "chart.bar.xaxis") { summary = true }
                 .disabled(store.data.activeSession?.exercises.isEmpty != false).accessibilityIdentifier("workout.summary")
@@ -800,7 +800,7 @@ struct CardioTimer: View {
                 }
                 Spacer()
                 Button(item.timerStartedAt == nil ? "Start timer" : "Pause") {
-                    if item.timerStartedAt == nil, store.data.activeSession?.pausedAt != nil { store.pauseWorkout(false) }
+                    if item.timerStartedAt == nil, store.data.activeSession?.pausedAt != nil { store.perform { $0.setWorkoutPaused(false) } }
                     store.editExercise(exerciseID) { e in
                         if e.timerStartedAt == nil { e.timerStartedAt = Date() } else { e.pauseTimer(at: Date()) }
                     }
