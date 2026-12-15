@@ -8610,6 +8610,56 @@ extension TrainingTests {
         XCTAssertEqual(same, phone)
     }
 
+    func testAMergeSavedWithoutItsReplicaKeepsTheOtherDevicesRevision() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var phoneData = TrainingData.starter(unit: .kg)
+        let workout = try finishSession(&phoneData, day: 0, at: start, minutes: 30), key = "session/\(workout.uuidString)"
+        var phone = DeviceSyncState(), tablet = DeviceSyncState()
+        phoneData = try phone.synchronize(phoneData, with: [])
+        var tabletData = try tablet.synchronize(.starter(unit: .kg), with: [phone])
+        // The phone syncs on ahead of the tablet.
+        for note in ["a", "b", "c"] {
+            phoneData.routines[0].notes = note
+            phoneData = try phone.synchronize(phoneData, with: [])
+        }
+        func editWorkout(_ notes: String) throws {
+            tabletData.sessions[tabletData.sessions.firstIndex { $0.id == workout }!].notes = notes
+            try tablet.capture(tabletData)
+        }
+        try editWorkout("first")
+        let tabletFirst = try DeviceSyncState.decode(tablet.encoded())
+        // The phone merges that edit and saves the library, but stops before saving its replica.
+        let saved = try phone.encoded()
+        var stopped = phone
+        var library = try stopped.synchronize(phoneData, with: [tabletFirst])
+        XCTAssertEqual(library.sessions.first { $0.id == workout }?.notes, "first")
+        try editWorkout("second")
+        // After the relaunch, with an edit of its own, the phone reads the tablet's replica before its second edit.
+        var relaunched = try DeviceSyncState.decode(saved)
+        let dayID = library.routines[1].id
+        library.routines[1].notes = "edited here"
+        library = try relaunched.synchronize(library, with: [tabletFirst])
+        XCTAssertEqual(relaunched.records[key]?.revision, tabletFirst.records[key]?.revision)
+        XCTAssertEqual(relaunched.records["routine/\(dayID.uuidString)"]?.revision, SyncRevision(counter: phone.clock + 1, device: phone.deviceID))
+        // The tablet's second edit wins on both devices.
+        tabletData = try tablet.synchronize(tabletData, with: [relaunched])
+        library = try relaunched.synchronize(library, with: [tablet])
+        for data in [tabletData, library] {
+            XCTAssertEqual(data.sessions.first { $0.id == workout }?.notes, "second")
+            XCTAssertEqual(data.routine(dayID)?.notes, "edited here")
+        }
+        XCTAssertEqual(relaunched.records, tablet.records)
+        // A deletion merged the same way keeps the tablet's revision too.
+        let savedAgain = try relaunched.encoded()
+        tabletData.sessions.removeAll { $0.id == workout }
+        try tablet.capture(tabletData)
+        var stoppedAgain = relaunched
+        library = try stoppedAgain.synchronize(library, with: [tablet])
+        var relaunchedAgain = try DeviceSyncState.decode(savedAgain)
+        _ = try relaunchedAgain.synchronize(library, with: [tablet])
+        XCTAssertEqual(relaunchedAgain.records[key], tablet.records[key])
+    }
+
     func testSyncSurvivesADayDeletedWhileAnotherDeviceTrains() throws {
         let original = TrainingData.starter()
         // Fixed device ids so the training device's program edit wins the revision tie.
