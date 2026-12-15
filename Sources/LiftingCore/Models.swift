@@ -353,6 +353,8 @@ public struct LoggedSet: Identifiable, Codable, Equatable, Sendable {
 public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
     public var slotID: UUID?
+    /// The id of the card an exercise added today was added on, kept by each card a swap makes from it (`place`).
+    public var addedCardID: UUID?
     public var variantID: UUID
     public var exerciseID: UUID
     public var name: String
@@ -415,6 +417,9 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
             return set
         }
     }
+    /// The place in the workout the card stands in: its slot in the day, or for an exercise added today, the card it
+    /// was added on. A swap keeps the place, so the cards of one place are one exercise of the workout.
+    var place: UUID { slotID ?? addedCardID ?? id }
     /// Every set is done or skipped, so nothing is left to do. False for an exercise with no sets.
     public var isSettled: Bool { !sets.isEmpty && sets.allSatisfy { !$0.isPending } }
     /// Nothing was logged and every set was skipped.

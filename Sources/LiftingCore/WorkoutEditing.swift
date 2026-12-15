@@ -645,65 +645,95 @@ extension Session {
     func pausedSince(_ earlier: Session) -> Bool { pausedAt != earlier.pausedAt || pauses != earlier.pauses }
 
     /// Whether the card with `id` was swapped or taken out since the workout stood as `earlier`: it is gone, or a
-    /// swap took the sets it had still to do to another card of the same planned exercise in the same place, a new
-    /// card below it or the plan's own card a swap back rejoined, leaving it the sets done.
+    /// swap took the sets it had still to do to another card of its place (`SessionExercise.place`), a new card below
+    /// it or the plan's own card a swap back rejoined. Cards of other places are not read.
     func swappedSince(_ earlier: Session, card id: UUID) -> Bool {
         guard let item = exercises.first(where: { $0.id == id }) else { return true }
+        let toDo = Set(earlier.exercises.first { $0.id == id }?.sets.filter { $0.completedAt == nil }.map(\.id) ?? [])
+        guard !toDo.isEmpty, !item.sets.contains(where: { toDo.contains($0.id) }) else { return false }
         let known = Set(earlier.exercises.flatMap(\.sets).map(\.id))
-        return item.isSettled && exercises.contains { other in
-            other.id != id && other.slotID == item.slotID && (other.substitutedFrom ?? other.name) == (item.substitutedFrom ?? item.name)
-                && other.sets.contains { !known.contains($0.id) }
-        }
+        return exercises.contains { other in other.id != id && other.place == item.place && other.sets.contains { !known.contains($0.id) } }
     }
 
     /// The cards right above an exercise that hold the sets done before it was swapped in: settled, in the same
-    /// place in the day, for the same planned exercise. They open and close with it.
+    /// place (`SessionExercise.place`). They open and close with it.
     func swapParts(above index: Int) -> [Int] {
-        let item = exercises[index]
+        let place = exercises[index].place
         var parts: [Int] = []
         for above in exercises.indices.prefix(index).reversed() {
             let part = exercises[above]
-            guard part.isSettled, part.slotID == item.slotID, (part.substitutedFrom ?? part.name) == (item.substitutedFrom ?? item.name) else { break }
+            guard part.isSettled, part.place == place else { break }
             parts.append(above)
         }
         return parts
     }
 
-    /// The cards a planned exercise is on, in workout order: its own, and when it was swapped with sets done, the
-    /// ones holding the sets done before each swap. An exercise added today has only its own.
-    func slotParts(of index: Int) -> [Int] {
-        guard let slotID = exercises[index].slotID else { return [index] }
-        return exercises.indices.filter { exercises[$0].slotID == slotID }
+    /// The cards of the place the card at `index` stands in (`SessionExercise.place`), in workout order: its own, and
+    /// when the exercise was swapped with sets done, the ones holding the sets done before each swap.
+    func placeParts(of index: Int) -> [Int] {
+        let place = exercises[index].place
+        return exercises.indices.filter { exercises[$0].place == place }
     }
 
-    /// The card on the plan `planID` among the cards of the slot of the card at `index` (`slotParts`): the one an
-    /// exercise swapped away from that plan left, which a swap back to it rejoins. A slot holds one card per plan.
-    func card(on planID: UUID, inSlotOf index: Int) -> Int? {
-        slotParts(of: index).first { exercises[$0].variantID == planID }
+    /// The card of the place of the card at `index` that the place's last swap went to. A swap takes every set not
+    /// done to that card, so it is the one holding a set still to do or skipped, else the one holding the set done last.
+    func currentCard(inPlaceOf index: Int) -> Int {
+        func rank(_ part: Int) -> (Int, Date) {
+            let sets = exercises[part].sets
+            return (sets.contains { $0.completedAt == nil } ? 1 : 0, sets.compactMap(\.completedAt).max() ?? .distantPast)
+        }
+        return placeParts(of: index).max { rank($0) < rank($1) }!
     }
 
-    /// Joins each later card of a plan in a slot to the first (`card(on:inSlotOf:)`, `SessionExercise.join`), as a
+    /// The cards in the order Save All saves them: each place at its first card, its current card
+    /// (`currentCard(inPlaceOf:)`) after its others, so the day takes the exercise the place was last swapped to.
+    var saveOrder: [UUID] {
+        exercises.indices.flatMap { index -> [UUID] in
+            let parts = placeParts(of: index)
+            guard parts.first == index else { return [] }
+            let current = currentCard(inPlaceOf: index)
+            return (parts.filter { $0 != current } + [current]).map { exercises[$0].id }
+        }
+    }
+
+    /// The card on the plan `planID` among the cards of the place of the card at `index` (`placeParts`): the one an
+    /// exercise swapped away from that plan left, which a swap back to it rejoins. A place holds one card per plan.
+    func card(on planID: UUID, inPlaceOf index: Int) -> Int? {
+        placeParts(of: index).first { exercises[$0].variantID == planID }
+    }
+
+    /// Joins each later card of a plan in a place to the first (`card(on:inPlaceOf:)`, `SessionExercise.join`), as a
     /// swap back does. Builds before 47 left an exercise swapped away and back on a second card of its plan.
     /// `plan` gives a plan's sets by its id.
     mutating func joinSplitExercises(plan: (UUID) -> [SetPlan]) {
         var e = 0
         while e < exercises.count {
-            guard let first = card(on: exercises[e].variantID, inSlotOf: e), first < e else { e += 1; continue }
+            guard let first = card(on: exercises[e].variantID, inPlaceOf: e), first < e else { e += 1; continue }
             let later = exercises.remove(at: e)
             exercises[first].join(later, plan: plan(later.variantID))
         }
     }
 
-    /// The set of a plan that each set on a card of another plan in the slot stands in for, by the id of the set
+    /// The plan's sets the place of the card at `index` has done: those the plan's own card holds and those a set on
+    /// another card stands in for (`standIns`). The sets still to do on the card at `index` are left out, as a swap
+    /// takes them away.
+    func planSetsDone(inPlaceOf index: Int, for planID: UUID, plan: [SetPlan]) -> Set<UUID> {
+        let toDo = Set(exercises[index].sets.filter { $0.completedAt == nil }.map(\.id))
+        let own = card(on: planID, inPlaceOf: index).map { exercises[$0].setsAsPlanned.map(\.plan.id) } ?? []
+        let stoodIn = standIns(inPlaceOf: index, for: planID, plan: plan).filter { !toDo.contains($0.key) }.values.map(\.id)
+        return Set(own + stoodIn)
+    }
+
+    /// The set of a plan that each set on a card of another plan in the place stands in for, by the id of the set
     /// standing in: in workout order, the next of the plan's sets of its type that the plan's own card does not hold.
     /// Cards count their sets as planned, so a cluster a miss ended still stands in for the whole cluster. `plan`
     /// holds the plan's sets.
-    func standIns(inSlotOf index: Int, for planID: UUID, plan: [SetPlan]) -> [UUID: SetPlan] {
-        let slot = slotParts(of: index).flatMap { part in exercises[part].setsAsPlanned.map { (set: $0, planID: exercises[part].variantID) } }
-        let held = Set(slot.filter { $0.planID == planID }.map(\.set.plan.id))
+    func standIns(inPlaceOf index: Int, for planID: UUID, plan: [SetPlan]) -> [UUID: SetPlan] {
+        let place = placeParts(of: index).flatMap { part in exercises[part].setsAsPlanned.map { (set: $0, planID: exercises[part].variantID) } }
+        let held = Set(place.filter { $0.planID == planID }.map(\.set.plan.id))
         var free = Dictionary(grouping: plan.filter { !held.contains($0.id) }, by: \.kind)
         var standIns: [UUID: SetPlan] = [:]
-        for entry in slot where entry.planID != planID {
+        for entry in place where entry.planID != planID {
             guard let next = free[entry.set.plan.kind]?.first else { continue }
             free[entry.set.plan.kind]?.removeFirst()
             standIns[entry.set.id] = next
@@ -713,6 +743,14 @@ extension Session {
 }
 
 extension TrainingData {
+    /// Brings a library an earlier build wrote up to this build's rules. A file read and a sync merge both call it,
+    /// so a rule added here reaches both. Each step derives what it makes from what it reads, so every device and
+    /// every read tidies a library the same way.
+    mutating func tidyAfterReading() {
+        joinSplitExercises()
+        separateSharedPlans()
+    }
+
     /// Joins the exercises an earlier build split across two cards, in every workout, finished or running
     /// (`Session.joinSplitExercises`).
     mutating func joinSplitExercises() {

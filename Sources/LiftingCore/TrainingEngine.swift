@@ -225,8 +225,9 @@ public extension TrainingData {
 
     /// Swaps an exercise of the workout for another, today and, with `future`, in the day. The sets done stay on the
     /// card as they are. The sets still to do go to the exercise swapped in: on a new card below, or, swapped back to
-    /// a plan the exercise left in its slot, on the card that holds the sets done on that plan, so one exercise in one
-    /// slot is one card. Returns that card's id, or nil when the exercise is already the one asked for.
+    /// a plan the exercise left in its place (`SessionExercise.place`), on the card that holds the sets done on that
+    /// plan, so one exercise in one place is one card. Returns that card's id, or nil when the exercise is already
+    /// the one asked for.
     @discardableResult mutating func substitute(sessionExerciseID: UUID, with exerciseID: UUID, future: Bool) throws -> UUID? {
         guard let index = activeSession?.exercises.firstIndex(where: { $0.id == sessionExerciseID }),
               let exercise = exercise(exerciseID), let source = variant(activeSession!.exercises[index].variantID) else { throw TrainingError.invalid("Exercise unavailable.") }
@@ -235,56 +236,85 @@ public extension TrainingData {
         guard old.sets.contains(where: { $0.completedAt == nil }) else { throw TrainingError.invalid("All sets are complete. Add another exercise instead.") }
         let replacement = substitutionVariant(from: source, to: exercise)
         if variant(replacement.id) == nil { addWorkoutPlan(replacement) }
-        let home = activeSession!.card(on: replacement.id, inSlotOf: index).map { activeSession!.exercises[$0] }
-        let plates = plateSet(for: exercise.id)
-        var item = SessionExercise(variant: replacement, exercise: exercise, slotID: old.slotID, plates: plates)
+        let home = activeSession!.card(on: replacement.id, inPlaceOf: index).map { activeSession!.exercises[$0].id }
+        var item = swapCard(for: old, to: exercise, plan: replacement)
+        if exercise.mode == old.mode {
+            carrySetsToDo(from: index, onto: &item, plan: replacement)
+        } else if home != nil {
+            // Back from an exercise of another type, only the plan's sets the place has not done yet come back.
+            let done = activeSession!.planSetsDone(inPlaceOf: index, for: replacement.id, plan: item.sets.map(\.plan))
+            item.sets.removeAll { done.contains($0.plan.id) }
+        }
+        let target = placeSwap(item, from: index, home: home, plan: replacement)
+        // A percentage is of the working set before it, as when the exercise starts, not of the working weight.
+        if exercise.mode == old.mode || home != nil { reworkPercentages(target) }
+        // The exercise swapped in arrives open, and as when a card is opened, the others close. The sets already
+        // done stay open right above a new card, where they were, until the exercise swapped in is finished.
+        let card = activeSession!.exercises[target].id
+        setExerciseExpanded(card, expanded: true, focus: true)
+        if future, let day = daySlot(of: old) { routines[day.routine].slots[day.slot].variantID = replacement.id }
+        return card
+    }
+
+    /// The card `exercise` starts on when swapped in for `old`, on `plan`, with the plan's sets: in `old`'s place and
+    /// link, naming the exercise planned there. It takes today's note when no set was done yet.
+    private func swapCard(for old: SessionExercise, to exercise: Exercise, plan: Variant) -> SessionExercise {
+        var item = SessionExercise(variant: plan, exercise: exercise, slotID: old.slotID, plates: plateSet(for: exercise.id))
+        if old.slotID == nil { item.addedCardID = old.place }
         item.group = old.group; item.groupRestSeconds = old.groupRestSeconds; item.transitionSeconds = old.transitionSeconds
         // History names the planned exercise, however many swaps it took, and nothing once it is back.
         let planned = old.substitutedFrom ?? old.name
         item.substitutedFrom = planned == exercise.name ? nil : planned
-        let completed = old.sets.filter { $0.completedAt != nil }
-        if completed.isEmpty { item.notes = old.notes }
-        if exercise.mode == old.mode {
-            // Preserve today's structure, including edited targets, drop sets, and MYO mini-sets. Each set still to
-            // do takes the replacement's set it stands in for across the slot's cards (`standIns`), never one the
-            // replacement's own card holds. Finish and Save to Plan use those plan IDs to carry each weight.
-            let replacementSets = Dictionary(item.sets.map { ($0.plan.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let standIns = activeSession!.standIns(inSlotOf: index, for: replacement.id, plan: item.sets.map(\.plan))
-            item.sets = old.sets.compactMap { logged in
-                guard logged.completedAt == nil else { return nil }
-                let match = standIns[logged.id].flatMap { replacementSets[$0.id] }
-                var plan = logged.plan
-                plan.id = match?.plan.id ?? UUID()
-                plan.clearWeightEntry()
-                plan.seconds = logged.seconds; plan.meters = logged.meters
-                if plan.load == .fixed { plan.fixedWeight = 0 }
-                if let match, match.plan.load == plan.load || exercise.mode == .bodyweight {
-                    plan.load = match.plan.load
-                    plan.fixedWeight = match.plan.fixedWeight
-                    plan.weightOverride = match.plan.weightOverride
-                    plan.bodyweightEntry = match.plan.bodyweightEntry
-                }
-                var replacementSet = LoggedSet(plan: plan, variant: replacement, plates: plates)
-                if let match, plan.load == .working { replacementSet.weight = match.weight }
-                if let match, exercise.mode == .bodyweight { replacementSet.weightIsEdited = match.weightIsEdited }
-                replacementSet.repCount = logged.repCount; replacementSet.rpe = logged.rpe
-                replacementSet.repSource = logged.repSource
-                replacementSet.skipped = logged.skipped
-                // A substitute with no working weight yet has an unknown load, not an empty bar.
-                if replacementSet.weight == 0 { replacementSet.weight = nil }
-                return replacementSet
-            }
-            item.restSeconds = old.restSeconds
-            // A clock whose time a set checked by hand already took stays with that set.
-            if !old.timerIsAccountedFor { item.continueTimer(of: old) }
-        } else if let home {
-            // Back from an exercise of another type: the plan's sets its card holds were done there, so only the rest
-            // come back.
-            let held = Set(home.setsAsPlanned.map(\.plan.id))
-            item.sets.removeAll { held.contains($0.plan.id) }
-        }
+        let started = old.sets.contains { $0.completedAt != nil }
+        if !started { item.notes = old.notes }
         // An exercise swapped with sets done is not judged for progression on either card, swapped back or not.
-        item.progressionEligible = old.progressionEligible && completed.isEmpty
+        item.progressionEligible = old.progressionEligible && !started
+        return item
+    }
+
+    /// Gives `item`, an exercise of the same type swapped in on `plan`, the sets still to do of the card at `index`,
+    /// with their rest and clock. Today's structure stays, including edited targets, drop sets, and MYO mini-sets.
+    /// Each set takes the plan's set it stands in for across the place's cards (`standIns`), never one the plan's own
+    /// card holds. Finish and Save to Plan use those plan IDs to carry each weight.
+    private func carrySetsToDo(from index: Int, onto item: inout SessionExercise, plan: Variant) {
+        let old = activeSession!.exercises[index], plates = plateSet(for: item.exerciseID)
+        let planSets = Dictionary(item.sets.map { ($0.plan.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let standIns = activeSession!.standIns(inPlaceOf: index, for: plan.id, plan: item.sets.map(\.plan))
+        let bodyweight = item.mode == .bodyweight
+        item.sets = old.sets.compactMap { logged in
+            guard logged.completedAt == nil else { return nil }
+            let match = standIns[logged.id].flatMap { planSets[$0.id] }
+            var setPlan = logged.plan
+            setPlan.id = match?.plan.id ?? UUID()
+            setPlan.clearWeightEntry()
+            setPlan.seconds = logged.seconds; setPlan.meters = logged.meters
+            if setPlan.load == .fixed { setPlan.fixedWeight = 0 }
+            if let match, match.plan.load == setPlan.load || bodyweight {
+                setPlan.load = match.plan.load
+                setPlan.fixedWeight = match.plan.fixedWeight
+                setPlan.weightOverride = match.plan.weightOverride
+                setPlan.bodyweightEntry = match.plan.bodyweightEntry
+            }
+            var set = LoggedSet(plan: setPlan, variant: plan, plates: plates)
+            if let match, setPlan.load == .working { set.weight = match.weight }
+            if let match, bodyweight { set.weightIsEdited = match.weightIsEdited }
+            set.repCount = logged.repCount; set.rpe = logged.rpe
+            set.repSource = logged.repSource
+            set.skipped = logged.skipped
+            // A substitute with no working weight yet has an unknown load, not an empty bar.
+            if set.weight == 0 { set.weight = nil }
+            return set
+        }
+        item.restSeconds = old.restSeconds
+        // A clock whose time a set checked by hand already took stays with that set.
+        if !old.timerIsAccountedFor { item.continueTimer(of: old) }
+    }
+
+    /// Puts `item`, swapped in for the card at `index`, on the card `home` of its plan (`SessionExercise.join`), or on
+    /// a new card in that card's place, or right below it when it keeps the sets done. Returns the index of the card
+    /// `item` went to.
+    private mutating func placeSwap(_ item: SessionExercise, from index: Int, home: UUID?, plan: Variant) -> Int {
+        let completed = activeSession!.exercises[index].sets.filter { $0.completedAt != nil }
         if completed.isEmpty {
             activeSession!.exercises.remove(at: index)
         } else {
@@ -293,22 +323,13 @@ public extension TrainingData {
             // With no set left to do, the card has nothing to time.
             activeSession!.exercises[index].resetTimer()
         }
-        let target: Int
-        if let home {
-            target = activeSession!.exercises.firstIndex { $0.id == home.id }!
-            activeSession!.exercises[target].join(item, plan: replacement.sets)
-        } else {
-            target = completed.isEmpty ? index : index + 1
-            activeSession!.exercises.insert(item, at: target)
+        if let home, let target = activeSession!.exercises.firstIndex(where: { $0.id == home }) {
+            activeSession!.exercises[target].join(item, plan: plan.sets)
+            return target
         }
-        // A percentage is of the working set before it, as when the exercise starts, not of the working weight.
-        if exercise.mode == old.mode || home != nil { reworkPercentages(target) }
-        // The exercise swapped in arrives open, and as when a card is opened, the others close. The sets already
-        // done stay open right above a new card, where they were, until the exercise swapped in is finished.
-        let card = activeSession!.exercises[target].id
-        setExerciseExpanded(card, expanded: true, focus: true)
-        if future, let place = daySlot(of: old) { routines[place.routine].slots[place.slot].variantID = replacement.id }
-        return card
+        let target = completed.isEmpty ? index : index + 1
+        activeSession!.exercises.insert(item, at: target)
+        return target
     }
 
     /// A swap of the workout's exercise can change future sessions: it has a place in the workout's saved day. An

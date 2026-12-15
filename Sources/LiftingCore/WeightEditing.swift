@@ -403,11 +403,13 @@ public extension TrainingData {
     }
 
     /// Save to Plan for every exercise in the workout, in workout order, so an exercise added after another one
-    /// lands after it in the day. All or nothing: one that cannot be saved leaves the plan as it was.
+    /// lands after it in the day. A place swapped with sets done saves its current card last (`Session.saveOrder`),
+    /// so the day takes the exercise it was last swapped to. All or nothing: one that cannot be saved leaves the plan
+    /// as it was.
     mutating func saveSessionPlans() throws {
         guard let session = activeSession, !session.exercises.isEmpty else { throw TrainingError.invalid("Add an exercise first.") }
         var next = self
-        for item in session.exercises { try next.saveSessionPlan(item.id) }
+        for id in session.saveOrder { try next.saveSessionPlan(id) }
         self = next
     }
 
@@ -445,12 +447,15 @@ public extension TrainingData {
                         if activeSession!.removedExercises!.isEmpty { activeSession!.removedExercises = nil }
                     }
                 } else {
-                    let before = exercises.prefix(position).compactMap(\.slotID).last.flatMap { id in routines[r].slots.firstIndex { $0.id == id } }
+                    // A place is where its first card is.
+                    let first = activeSession!.placeParts(of: position)[0]
+                    let before = exercises.prefix(first).compactMap(\.slotID).last.flatMap { id in routines[r].slots.firstIndex { $0.id == id } }
                     let slot = RoutineSlot(variantID: item.variantID)
                     routines[r].slots.insert(slot, at: before.map { $0 + 1 } ?? 0)
                     slotID = slot.id
                 }
-                activeSession!.exercises[position].slotID = slotID
+                // The cards of the exercise's place (`Session.placeParts`) all take the slot, so they stay one place.
+                for part in activeSession!.placeParts(of: position) { activeSession!.exercises[part].slotID = slotID }
             }
         }
         guard let index = variants.firstIndex(where: { $0.id == item.variantID }) else {
@@ -459,7 +464,7 @@ public extension TrainingData {
         // An exercise swapped away and back is saved whole: its card's sets, and in place of each set done on a card
         // of another plan, the plan's own set it stood in for, as it was (`standIns`), in the plan's order. The
         // card's sets carry the ids of `source`, the plan before any copy.
-        let stoodIn = Set(activeSession!.standIns(inSlotOf: position, for: item.variantID, plan: source.sets).values.map(\.id))
+        let stoodIn = Set(activeSession!.standIns(inPlaceOf: position, for: item.variantID, plan: source.sets).values.map(\.id))
         let places = source.sets.placesByID
         let entries: [(logged: LoggedSet?, plan: SetPlan)] = item.setsAsPlanned.map { ($0, $0.plan) }
             .inserting(source.sets.filter { stoodIn.contains($0.id) }.map { (nil, $0) }) { places[$0.plan.id] }
