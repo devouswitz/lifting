@@ -17,15 +17,6 @@ public struct RecordSet: Equatable, Identifiable, Sendable {
     public var id: UUID { setID }
 }
 
-/// How a lift's top set moved from an earlier workout.
-public enum LiftDifference: Equatable, Sendable {
-    /// A different top load, in kilograms.
-    case load(Double)
-    /// The same top load, and this many more (or fewer) reps in the top set.
-    case reps(Double)
-    case same
-}
-
 /// The set to do next in a workout, and where it falls among the exercise's sets of its kind.
 public struct NextSet: Equatable, Sendable {
     public var exercise: SessionExercise
@@ -141,40 +132,5 @@ public extension TrainingData {
             return RecordSet(exerciseID: record.exerciseID, setID: record.id, name: item.name, mode: item.mode, weight: record.set.weight, reps: record.set.reps,
                              kind: record.kind, value: record.value, previous: record.previous)
         }
-    }
-
-    /// The same lift in an earlier workout: the same track, else the same exercise.
-    static func sameLift(as item: SessionExercise, in session: Session) -> SessionExercise? {
-        let logged = session.exercises.filter { $0.mode == item.mode && $0.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup } }
-        return logged.first { $0.variantID == item.variantID } ?? logged.first { $0.exerciseID == item.exerciseID }
-    }
-
-    /// The difference between two workouts' top sets. A different load is the change in load; the same load
-    /// is the change in the top set's reps, so a workout cut short reads as the best set it did, not as fewer
-    /// total reps. A lift with no load compares its set with the most reps. Nil when either has no working set
-    /// with reps.
-    static func difference(_ item: SessionExercise, from earlier: SessionExercise) -> LiftDifference? {
-        guard item.mode == earlier.mode, let top = topSet(item.comparableSets), let previous = topSet(earlier.comparableSets) else { return nil }
-        let load = (top.weight ?? 0) - (previous.weight ?? 0)
-        if !sameWeight(top.weight ?? 0, previous.weight ?? 0) { return .load(load) }
-        let reps = (top.repCount ?? 0) - (previous.repCount ?? 0)
-        return reps == 0 ? .same : .reps(reps)
-    }
-
-    private static func topSet(_ sets: [LoggedSet]) -> LoggedSet? {
-        var top: LoggedSet?
-        for set in sets {
-            guard let held = top else { top = set; continue }
-            let weight = set.weight ?? 0, heldWeight = held.weight ?? 0
-            if weight > heldWeight + 0.001 || (sameWeight(weight, heldWeight) && (set.repCount ?? 0) > (held.repCount ?? 0)) { top = set }
-        }
-        return top
-    }
-}
-
-public extension SessionExercise {
-    /// Completed working sets with a rep count. Drops and MYO mini-sets are done fatigued and left out.
-    var comparableSets: [LoggedSet] {
-        sets.filter { $0.completedAt != nil && ![.warmup, .drop, .myoMini].contains($0.plan.kind) && ($0.reps ?? 0) > 0 }
     }
 }

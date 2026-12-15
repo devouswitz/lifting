@@ -527,7 +527,6 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(TrainingData.liftBests(sessions, mode: .strength).volume?.value, 550)
         // Under one rep is still no set for the top weight, estimate or records.
         XCTAssertEqual(sessions[0].sets.count, 1)
-        XCTAssertEqual(sessions[0].setsWithoutReps, 1)
     }
     func testAWeightBestFromBeforeATypeChangeKeepsTheTypeItWasLoggedAs() throws {
         // Two workouts as Strength, then the exercise becomes Bodyweight and two more are logged with added weight.
@@ -5511,7 +5510,6 @@ final class TrainingTests: XCTestCase {
         let (data, id) = history([8, 8.5])
         XCTAssertEqual(data.sessions[1].volume, 850)
         let sessions = data.liftSessions(exerciseID: id)
-        XCTAssertEqual(sessions.map(\.mostReps), [8, 8.5])
         XCTAssertEqual(sessions[1].estimatedMax ?? 0, 128.333, accuracy: 0.001)
         XCTAssertEqual(data.points(exerciseID: id, metric: .topReps).map(\.value), [8, 8.5])
         XCTAssertEqual(data.points(exerciseID: id, metric: .volume).map(\.value), [800, 850])
@@ -5624,11 +5622,13 @@ final class TrainingTests: XCTestCase {
     }
 
     func testLightDaysOnEstimatesTellADeloadFromAHigherRepDay() {
-        let (deload, id) = liftHistory([[(100, 5, .working)], [(100, 5, .working)], [(60, 5, .working)]])
-        let points = TrainingData.liftPoints(deload.liftSessions(exerciseID: id), basis: .estimatedMax)
-        XCTAssertEqual(points.map(\.light), [false, false, true])
-        let (volume, other) = liftHistory([[(100, 5, .working)], [(100, 5, .working)], [(80, 12, .working)]])
-        XCTAssertEqual(TrainingData.liftPoints(volume.liftSessions(exerciseID: other), basis: .estimatedMax).map(\.light), [false, false, false])
+        func light(_ history: (data: TrainingData, id: UUID)) -> [Bool] {
+            let points = history.data.points(exerciseID: history.id, metric: .estimatedMax)
+            let light = TrainingData.lightSessions(values: points.map { ($0.id, $0.date, $0.value) })
+            return points.map { light.contains($0.id) }
+        }
+        XCTAssertEqual(light(liftHistory([[(100, 5, .working)], [(100, 5, .working)], [(60, 5, .working)]])), [false, false, true])
+        XCTAssertEqual(light(liftHistory([[(100, 5, .working)], [(100, 5, .working)], [(80, 12, .working)]])), [false, false, false])
     }
 
     func testLightDaysAcceptASustainedLowerBaseline() {
@@ -5674,19 +5674,6 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(summary.map(\.kind), [.reps]); XCTAssertEqual(summary.first?.reps, 6)
     }
 
-    func testSessionsSinceBestAndChangeSkipLightDays() {
-        let day = Date(timeIntervalSince1970: 0)
-        func points(_ values: [Double], light: Set<Int> = []) -> [LiftPoint] {
-            values.enumerated().map { LiftPoint(id: UUID(), date: day.addingTimeInterval(Double($0.offset) * 86_400), value: $0.element, light: light.contains($0.offset)) }
-        }
-        XCTAssertEqual(TrainingData.sessionsSinceBest(points([100, 110, 105, 108])), 2)
-        XCTAssertEqual(TrainingData.sessionsSinceBest(points([100, 110, 60, 108], light: [2])), 1)
-        XCTAssertEqual(TrainingData.sessionsSinceBest(points([100, 110])), 0)
-        XCTAssertEqual(TrainingData.liftChange(points([100, 110, 60, 108], light: [2]), basis: .estimatedMax) ?? 0, 0.08, accuracy: 0.0001)
-        XCTAssertEqual(TrainingData.liftChange(points([8, 10]), basis: .reps), 2)
-        XCTAssertNil(TrainingData.liftChange(points([100]), basis: .estimatedMax))
-    }
-
     func testChangeAndBestPointLeaveOutLightDays() {
         // 100 × 5, 110 × 5, a deload at 60 × 5, then 105 × 5: estimated 1RM from sets of 12 or fewer.
         let (data, id) = liftHistory([[(100, 5, .working)], [(110, 5, .working)], [(60, 5, .working)], [(105, 5, .working)]])
@@ -5706,24 +5693,6 @@ final class TrainingTests: XCTestCase {
         // Most reps for a bodyweight lift: the difference in reps.
         let (chins, chinID) = liftHistory([[(nil, 8, .working), (nil, 6, .working)], [(nil, 10, .working)]], exercise: "Chin-up")
         XCTAssertEqual(TrainingData.change(chins.points(exerciseID: chinID, metric: .topReps)), 2)
-    }
-
-    func testLastTimeComparesTopSetsThenReps() {
-        let (data, _) = liftHistory([[(lb(190), 7, .working), (lb(190), 7, .working)], [(lb(190), 8, .working), (lb(190), 7, .working)],
-                                     [(lb(195), 5, .working), (lb(150), 12, .drop)], [(lb(195), 5, .working)]])
-        let items = data.sessions.map { $0.exercises[0] }
-        XCTAssertEqual(TrainingData.difference(items[1], from: items[0]), .reps(1))
-        if case .load(let change)? = TrainingData.difference(items[2], from: items[1]) { XCTAssertEqual(change, lb(5), accuracy: 0.001) } else { XCTAssertTrue(false) }
-        XCTAssertEqual(TrainingData.difference(items[3], from: items[2]), .same)
-        XCTAssertEqual(TrainingData.sameLift(as: items[1], in: data.sessions[0])?.id, items[0].id)
-        // One set of three done at the same weight compares its best set: a rep more, not 27 fewer.
-        let (raises, _) = liftHistory([[(lb(20), 14, .working), (lb(20), 14, .working), (lb(20), 14, .working)], [(lb(20), 15, .working)]], exercise: "Cable lateral raise")
-        let raised = raises.sessions.map { $0.exercises[0] }
-        XCTAssertEqual(TrainingData.difference(raised[1], from: raised[0]), .reps(1))
-        // A lift with no load compares its set with the most reps.
-        let (chins, _) = liftHistory([[(nil, 10, .working), (nil, 9, .working)], [(nil, 8, .working), (nil, 11, .working)]], exercise: "Chin-up")
-        let pulled = chins.sessions.map { $0.exercises[0] }
-        XCTAssertEqual(TrainingData.difference(pulled[1], from: pulled[0]), .reps(1))
     }
 
     func testMuscleAveragesUseWholeWeeksBeforeTheWeekInProgress() {

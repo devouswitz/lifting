@@ -5,7 +5,6 @@ public func estimatedMax(load: Double, reps: Double, cap: Int = 12) -> Double? {
     guard load > 0, reps >= 1, reps <= Double(cap) else { return nil }
     return reps == 1 ? load : load * (1 + reps / 30)
 }
-public func estimatedMax(load: Double, reps: Int, cap: Int = 12) -> Double? { estimatedMax(load: load, reps: Double(reps), cap: cap) }
 
 /// A completed working set of a lift, with a rep count.
 public struct LiftSet: Equatable, Sendable {
@@ -29,15 +28,12 @@ public struct LiftSession: Identifiable, Equatable, Sendable {
     public var sets: [LiftSet]
     /// Completed, not warm-up, with or without reps.
     public var setCount: Int
-    public var setsWithoutReps: Int
     /// Load × reps where the load is known.
     public var volume: Double
-    /// Estimated 1RM from sets of 12 reps or fewer. This and the figures below leave out drop and MYO mini-sets.
+    /// Estimated 1RM from sets of 12 reps or fewer. This and `highRepMax` leave out drop and MYO mini-sets.
     public var estimatedMax: Double?
     /// The same formula over sets of up to 30 reps, for lifts trained above 12.
     public var highRepMax: Double?
-    /// Most reps in one set; 0 when no set has reps.
-    public var mostReps: Double
 }
 
 /// What a lift's trend measures. A lift has one basis for its whole history, so a line never mixes measures.
@@ -48,16 +44,6 @@ public enum LiftBasis: Sendable {
     case highRep
     /// Most reps in a set, for lifts with no known load.
     case reps
-}
-
-public struct LiftPoint: Identifiable, Equatable, Sendable {
-    /// The session.
-    public var id: UUID
-    public var date: Date
-    /// Kilograms for an estimate, a rep count for `.reps`.
-    public var value: Double
-    public var light: Bool
-    public init(id: UUID, date: Date, value: Double, light: Bool) { self.id = id; self.date = date; self.value = value; self.light = light }
 }
 
 public enum RecordKind: String, Codable, Sendable {
@@ -111,7 +97,7 @@ public extension TrainingData {
     /// bar weights and bodyweight loads apart after the exercise's type changes.
     func liftSessions(exerciseID: UUID, variantID: UUID? = nil, mode: ExerciseMode? = nil) -> [LiftSession] {
         sessions.filter { $0.skipped != true }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
-            var lift = LiftSession(id: session.id, date: session.startedAt, sets: [], setCount: 0, setsWithoutReps: 0, volume: 0, mostReps: 0)
+            var lift = LiftSession(id: session.id, date: session.startedAt, sets: [], setCount: 0, volume: 0)
             for item in session.exercises where item.exerciseID == exerciseID && (mode == nil || item.mode == mode)
                 && (variantID == nil || item.variantID == variantID) {
                 for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup {
@@ -119,18 +105,15 @@ public extension TrainingData {
                     let load = item.load(of: set, bodyWeight: session.bodyWeight)
                     // Volume counts a half rep, as the workout's total and the volume chart do.
                     if let load, let reps = set.repCount { lift.volume += load * reps }
-                    guard let reps = set.repCount, reps >= 1 else { lift.setsWithoutReps += 1; continue }
+                    guard let reps = set.repCount, reps >= 1 else { continue }
                     lift.sets.append(LiftSet(setID: set.id, weight: set.weight, load: load, reps: reps, kind: set.plan.kind, mode: item.mode))
                 }
             }
             guard lift.setCount > 0 else { return nil }
             // Drop and MYO mini-sets are done fatigued; a 12-rep drop after sets of 15 would read as the estimate.
             for set in lift.sets where !set.kind.isFatigued {
-                if let load = set.load, load > 0 {
-                    if let estimate = TrainingData.estimate(set, cap: 12), estimate > (lift.estimatedMax ?? 0) + 0.001 { lift.estimatedMax = estimate }
-                    if let estimate = TrainingData.estimate(set, cap: 30), estimate > (lift.highRepMax ?? 0) + 0.001 { lift.highRepMax = estimate }
-                }
-                lift.mostReps = max(lift.mostReps, set.reps)
+                if let estimate = TrainingData.estimate(set, cap: 12), estimate > (lift.estimatedMax ?? 0) + 0.001 { lift.estimatedMax = estimate }
+                if let estimate = TrainingData.estimate(set, cap: 30), estimate > (lift.highRepMax ?? 0) + 0.001 { lift.highRepMax = estimate }
             }
             return lift
         }
@@ -163,22 +146,6 @@ public extension TrainingData {
         return measures.contains(preferred) ? preferred : measures.first ?? .topReps
     }
 
-    /// The trend's points. Sessions with no value for the basis are left off. Light days are judged on the
-    /// estimates, so a deload reads light and a higher-rep day at a lighter weight does not.
-    static func liftPoints(_ sessions: [LiftSession], basis: LiftBasis) -> [LiftPoint] {
-        let values: [(id: UUID, date: Date, value: Double)] = sessions.compactMap { session in
-            let value: Double?
-            switch basis {
-            case .estimatedMax: value = session.estimatedMax
-            case .highRep: value = session.highRepMax
-            case .reps: value = session.mostReps > 0 ? session.mostReps : nil
-            }
-            return value.map { (session.id, session.date, $0) }
-        }
-        let light = basis == .reps ? [] : lightSessions(values: values)
-        return values.map { LiftPoint(id: $0.id, date: $0.date, value: $0.value, light: light.contains($0.id)) }
-    }
-
     /// Deloads and light days: values under `threshold` of the highest of the three sessions before them,
     /// light or not, within six weeks. Three light sessions in a row make the next one the baseline, and a
     /// return from a long break reads as the drop it is rather than as weeks of light days.
@@ -189,28 +156,6 @@ public extension TrainingData {
             if let reference = window.map(\.value).max(), values[index].value < reference * threshold { light.insert(values[index].id) }
         }
         return light
-    }
-
-    /// The change over the regular points from `since`: a fraction for an estimate, a rep difference for `.reps`.
-    /// Nil with fewer than two regular points.
-    static func liftChange(_ points: [LiftPoint], basis: LiftBasis, since: Date = .distantPast) -> Double? {
-        let regular = points.filter { !$0.light && $0.date >= since }
-        guard regular.count >= 2, let first = regular.first, let last = regular.last else { return nil }
-        if basis == .reps { return last.value - first.value }
-        return first.value > 0 ? (last.value - first.value) / first.value : nil
-    }
-
-    /// Regular points after the best one, so 0 means the latest is the best. A lift trained five times since
-    /// its best is stuck, whatever range is on screen. Nil with no regular points.
-    static func sessionsSinceBest(_ points: [LiftPoint], lowerIsBetter: Bool = false) -> Int? {
-        let regular = points.filter { !$0.light }
-        guard var best = regular.first else { return nil }
-        var since = 0
-        for point in regular.dropFirst() {
-            let better = lowerIsBetter ? point.value <= best.value + 0.001 : point.value >= best.value - 0.001
-            if better { best = point; since = 0 } else { since += 1 }
-        }
-        return since
     }
 
     /// The lift's bests over `sessions` (`liftSessions`), each kept by the first workout that reached it.
