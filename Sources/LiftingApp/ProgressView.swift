@@ -1268,20 +1268,16 @@ struct ExerciseProgress: View {
 
     /// The day's plan charted, or all of them. A lift's plans are named in Plan Settings.
     @ViewBuilder private func trackPicker(_ plans: [ProgressPlan], shown: UUID?) -> some View {
-        if plans.count <= 2 {
-            Picker("Plan", selection: chosenTrack(shown).animatedSet()) {
-                Text("All").tag(UUID?.none)
-                ForEach(plans) { plan in Text(plan.label).tag(Optional(plan.id)) }
-            }
-            .pickerStyle(.segmented).labelsHidden()
-            .accessibilityIdentifier("progress.track")
+        // Two plans fit side by side with All; more go in a menu.
+        let segmented = plans.count <= 2
+        let picker = Picker("Plan", selection: chosenTrack(shown).animatedSet()) {
+            Text(segmented ? "All" : "All plans").tag(UUID?.none)
+            ForEach(plans) { plan in Text(plan.label).tag(Optional(plan.id)) }
+        }
+        if segmented {
+            picker.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("progress.track")
         } else {
-            Picker("Plan", selection: chosenTrack(shown).animatedSet()) {
-                Text("All plans").tag(UUID?.none)
-                ForEach(plans) { plan in Text(plan.label).tag(Optional(plan.id)) }
-            }
-            .pickerStyle(.menu)
-            .accessibilityIdentifier("progress.track")
+            picker.pickerStyle(.menu).accessibilityIdentifier("progress.track")
         }
     }
 
