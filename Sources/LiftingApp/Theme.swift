@@ -352,7 +352,7 @@ struct ChipStyle: ButtonStyle {
 
 /// Lays out children in rows, wrapping to a new row when one is full.
 struct FlowLayout: Layout {
-    var spacing: CGFloat = 8
+    private let spacing: CGFloat = 8
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let frames = arrange(width: proposal.width ?? .infinity, subviews: subviews)
         return CGSize(width: proposal.width ?? frames.map(\.maxX).max() ?? 0, height: frames.map(\.maxY).max() ?? 0)

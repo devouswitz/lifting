@@ -158,7 +158,7 @@ struct WarmupsSheet: View {
     private var targets: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Apply to").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 4)
-            FlowLayout(spacing: 8) {
+            FlowLayout {
                 ForEach(items) { item in
                     let on = selected.contains(item.id)
                     Button { if on { selected.remove(item.id) } else { selected.insert(item.id) } } label: {
