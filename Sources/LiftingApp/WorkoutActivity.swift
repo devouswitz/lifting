@@ -15,7 +15,7 @@ final class WorkoutActivity {
     }
     private var wanted: Target?
     private var applied: Target?
-    private var running = false
+    /// The task sending states to the activity, nil when none is running.
     private var applying: Task<Void, Never>?
     /// Asks the store to show the workout again. Called when a rest runs out, to send the "Rest done" state.
     var restEnded: (() -> Void)?
@@ -28,15 +28,14 @@ final class WorkoutActivity {
     func show(_ data: TrainingData, restStartedAt: Date?, fill: Double? = nil) {
         wanted = data.activeSession.map { Target(attributes: Self.attributes(data.settings), state: Self.state($0, data, restStartedAt, fill)) }
         timeRestEnd(wanted?.state.restDone == false ? wanted?.state.restEnd : nil)
-        guard !running else { return }
-        running = true
+        guard applying == nil else { return }
         applying = Task {
             while true {
                 let target = wanted
                 await apply(target)
                 if wanted == target { break }
             }
-            running = false
+            applying = nil
         }
     }
 
