@@ -162,8 +162,7 @@ extension ProgressView {
                 }.buttonStyle(.plain).accessibilityIdentifier("progress.hidden")
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 4)
-        .background(palette.card, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+        .padding(.horizontal, 16).padding(.vertical, 4).card(padding: 0)
     }
 
     /// The name, the latest top set and its date, and the change over the card's range in the lift's measure.
@@ -1188,8 +1187,7 @@ struct ExerciseProgress: View {
                     if row.title != rows.last?.title { Divider() }
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 4)
-            .background(palette.card, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+            .padding(.horizontal, 16).padding(.vertical, 4).card(padding: 0)
             .accessibilityIdentifier("progress.records")
         }
     }
@@ -1235,8 +1233,7 @@ struct ExerciseProgress: View {
                     if record.reps != records.last?.reps { Divider() }
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 4)
-            .background(palette.card, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+            .padding(.horizontal, 16).padding(.vertical, 4).card(padding: 0)
         }
     }
 
