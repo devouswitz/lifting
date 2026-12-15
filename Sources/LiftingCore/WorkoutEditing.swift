@@ -82,24 +82,17 @@ public extension TrainingData {
         return plan
     }
 
-    /// Takes an exercise out of the workout and returns it with its place, so the removal can be undone.
-    /// A planned exercise is remembered by name for History.
+    /// Takes an exercise out of the workout and returns it with its place, so the removal can be undone
+    /// (`Session.removeExercise`).
     @discardableResult mutating func removeSessionExercise(_ exerciseID: UUID) -> (item: SessionExercise, index: Int)? {
-        guard let index = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return nil }
-        cancelRest(forRemovedSets: Set(activeSession!.exercises[index].sets.map(\.id)))
-        let item = activeSession!.exercises.remove(at: index)
-        if item.slotID != nil { activeSession!.removedExercises = (activeSession!.removedExercises ?? []) + [item.substitutedFrom ?? item.name] }
-        return (item, index)
+        guard let item = activeSession?.exercises.first(where: { $0.id == exerciseID }) else { return nil }
+        cancelRest(forRemovedSets: Set(item.sets.map(\.id)))
+        return activeSession!.removeExercise(exerciseID)
     }
 
     /// Puts back an exercise taken out with `removeSessionExercise`.
     mutating func restoreSessionExercise(_ item: SessionExercise, at index: Int) {
-        guard activeSession != nil, !activeSession!.exercises.contains(where: { $0.id == item.id }) else { return }
-        activeSession!.exercises.insert(item, at: min(index, activeSession!.exercises.count))
-        if item.slotID != nil, let last = activeSession!.removedExercises?.lastIndex(of: item.substitutedFrom ?? item.name) {
-            activeSession!.removedExercises!.remove(at: last)
-            if activeSession!.removedExercises!.isEmpty { activeSession!.removedExercises = nil }
-        }
+        activeSession?.restoreExercise(item, at: index)
     }
 
     mutating func setExerciseExpanded(_ exerciseID: UUID, expanded: Bool, focus: Bool = false) {

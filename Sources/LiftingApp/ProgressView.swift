@@ -1752,7 +1752,7 @@ private struct ProgressStatistics: View {
     }
     let data: TrainingData
     let exercises: [Exercise]
-    /// Each exercise's logged plans, in track order: by plan name, then id.
+    /// Each exercise's plans logged as its type now, in track order: by plan name, then id.
     private let descriptors: [UUID: [Descriptor]]
     /// Each plan's name in a picker, numbered when an exercise has two plans of one name (`trackLabel`).
     private let trackLabels: [UUID: String]
@@ -1818,20 +1818,24 @@ private struct ProgressStatistics: View {
         }
         data.sessions = data.sessions(inProgram: programID)
         self.data = data
-        var observed: [UUID: SessionExercise] = [:]
+        let measuredModes = Dictionary(data.exercises.map { ($0.id, data.measuredMode(of: $0.id)) }, uniquingKeysWith: { first, _ in first })
+        var loggedIDs: Set<UUID> = []
+        // Each plan's latest exercise logged as its lift's type now. A plan's measures read only those sets, so a plan
+        // logged only as an earlier type has no chart and is left out.
+        var measuredPlans: [UUID: SessionExercise] = [:]
         var sessions: [UUID: [Session]] = [:], planSessions: [UUID: [Session]] = [:]
         for session in data.sessions {
             for id in Set(session.exercises.map(\.exerciseID)) { sessions[id, default: []].append(session) }
             for id in Set(session.exercises.map(\.variantID)) { planSessions[id, default: []].append(session) }
             for item in session.exercises where item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
-                observed[item.variantID] = item
+                loggedIDs.insert(item.exerciseID)
+                if item.logs(item.exerciseID, as: measuredModes[item.exerciseID] ?? nil) { measuredPlans[item.variantID] = item }
             }
         }
         scoped = sessions.mapValues { list in var copy = data; copy.sessions = list; return copy }
         scopedPlans = planSessions.mapValues { list in var copy = data; copy.sessions = list; return copy }
-        let loggedIDs = Set(observed.values.map(\.exerciseID))
         exercises = data.exercises.filter { loggedIDs.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        let logged = observed.values.compactMap { item -> Descriptor? in
+        let logged = measuredPlans.values.compactMap { item -> Descriptor? in
             guard let exercise = data.exercise(item.exerciseID) else { return nil }
             return Descriptor(id: item.variantID, exercise: exercise, label: data.variant(item.variantID)?.label ?? item.label)
         }

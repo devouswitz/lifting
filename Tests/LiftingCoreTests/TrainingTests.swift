@@ -2944,6 +2944,39 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(saved.exercises[1].sets.filter { $0.completedAt != nil }.count, 2)
     }
 
+    func testAPlannedExerciseIsLeftOutOnlyOnceNoCardOfItsPlaceRemains() throws {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let bench = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: bench.id, setID: bench.sets[0].id)
+        let inclineID = try XCTUnwrap(data.substitute(sessionExerciseID: bench.id, with: data.exercises.first { $0.name == "Incline dumbbell press" }!.id, future: false))
+        let swapped = data.activeSession!
+        XCTAssertEqual(swapped.exercises.filter { $0.place == bench.place }.map(\.id), [bench.id, inclineID])
+        // Taking out either card leaves the other in the place, so nothing is left out; taking out both leaves the
+        // planned exercise out once. Each undo puts the list back as it was.
+        for order in [[inclineID, bench.id], [bench.id, inclineID]] {
+            let first = try XCTUnwrap(data.removeSessionExercise(order[0]))
+            XCTAssertNil(data.activeSession!.removedExercises)
+            let second = try XCTUnwrap(data.removeSessionExercise(order[1]))
+            XCTAssertEqual(data.activeSession!.removedExercises, ["Bench press"])
+            data.restoreSessionExercise(second.item, at: second.index)
+            XCTAssertNil(data.activeSession!.removedExercises)
+            data.restoreSessionExercise(first.item, at: first.index)
+            XCTAssertNil(data.activeSession!.removedExercises)
+            XCTAssertEqual(data.activeSession!.exercises.map(\.id), swapped.exercises.map(\.id))
+        }
+        // In History, the same: the incline press taken out of the finished workout leaves Bench press in its place.
+        data.removeSessionExercise(inclineID)
+        try data.finish()
+        let finished = try XCTUnwrap(data.sessions.last)
+        XCTAssertEqual(finished.planChanges.removed, [])
+        var edited = swapped
+        edited.removeExercise(inclineID)
+        XCTAssertNil(edited.removedExercises)
+        edited.removeExercise(bench.id)
+        XCTAssertEqual(edited.removedExercises, ["Bench press"])
+    }
+
     func testPlanChangesRecordAddedSwappedAndRemovedExercises() throws {
         var data = TrainingData.starter()
         try data.start(routineID: data.routines[0].id)
@@ -11521,15 +11554,41 @@ extension TrainingTests {
         }
     }
 
+    func testAnExerciseTakenOutOfAnImportedDayBeforeAnotherIsNotBroughtBack() throws {
+        let header = ["Date", "Exercise", "Category", "Weight (kgs)", "Reps"]
+        let day = [["2026-12-01", "Squat", "Legs", "100", "5"], ["2026-12-01", "Bench Press", "Chest", "80", "5"], ["2026-12-01", "Barbell Row", "Back", "60", "8"]]
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(externalImport([header] + day)), 1)
+        data.sessions[0].removeExercise(data.sessions[0].exercises[1].id)
+        let kept = data.sessions[0]
+        // The same file again, and a later export with a set logged that evening: the bench press was taken out.
+        for rows in [day, day + [["2026-12-01", "Barbell Row", "Back", "60", "7"]]] {
+            let later = try externalImport([header] + rows)
+            let additions = data.historyAdditions(in: later)
+            XCTAssertEqual([additions.daySets, additions.daysLeftOut], [0, 1])
+            var imported = data
+            XCTAssertEqual(try imported.importHistory(later), 0)
+            XCTAssertEqual(imported.sessions, [kept])
+        }
+        // An exercise logged after the day's others is still added.
+        var morning = TrainingData()
+        XCTAssertEqual(try morning.importHistory(externalImport([header] + day.prefix(2))), 1)
+        let later = try externalImport([header] + day)
+        XCTAssertEqual([morning.historyAdditions(in: later).daySets, morning.historyAdditions(in: later).daysLeftOut], [1, 0])
+        XCTAssertEqual(try morning.importHistory(later), 0)
+        XCTAssertEqual(morning.sessions[0].exercises.map(\.name), ["Squat", "Bench Press", "Barbell Row"])
+    }
+
     func testADayWhoseAdditionsWouldRepeatAnExerciseIDDiffers() throws {
         let header = ["Date", "Exercise", "Category", "Weight (kgs)", "Reps"], row = ["2026-12-01", "Squat", "Legs", "100", "5"]
         var data = TrainingData()
         XCTAssertEqual(try data.importHistory(externalImport([header, row])), 1)
         let day = data.sessions[0], squat = day.exercises[0]
-        var file = try externalImport([header, row, row]).content.sessions[0]
+        let bundle = try externalImport([header, row, row])
+        var file = bundle.content.sessions[0]
         let fileTrack = file.exercises[0].variantID
         let track = { (id: UUID) in id == fileTrack ? squat.variantID : nil }
-        func continues() -> Bool { if case .continues = day.continuation(in: file, track: track) { return true } else { return false } }
+        func continues() -> Bool { if case .continues = day.continuation(in: file, track: track, notes: bundle.notes(of:afterSets:)) { return true } else { return false } }
         XCTAssertTrue(continues())
         // An exercise new to the day, under the id the day's squat has.
         var extra = file.exercises[0]; extra.variantID = UUID()
@@ -11558,18 +11617,72 @@ extension TrainingTests {
             let leftOut = edited.historyAdditions(in: later)
             XCTAssertEqual([leftOut.daySets, leftOut.daysLeftOut], [0, 1])
         }
-        // The day's first comment, on a set logged later, joins notes that were empty on a line of its own.
+        // The day's first comment, on a set logged later, becomes notes that were empty.
         let plain = [["2026-12-01", "Bench Press", "Chest", "80", "5", ""]]
         let commented = try externalImport([header] + plain + [["2026-12-01", "Bench Press", "Chest", "80", "4", "Shoulder twinge"]])
-        XCTAssertEqual(commented.content.sessions[0].exercises[0].notes, "\nShoulder twinge")
+        XCTAssertEqual(commented.content.sessions[0].exercises[0].notes, "Shoulder twinge")
         var quiet = TrainingData()
         XCTAssertEqual(try quiet.importHistory(externalImport([header] + plain)), 1)
         XCTAssertEqual(quiet.sessions[0].exercises[0].notes, "")
         let first = quiet.historyAdditions(in: commented)
         XCTAssertEqual([first.daySets, first.daysLeftOut], [1, 0])
         XCTAssertEqual(try quiet.importHistory(commented), 0)
-        XCTAssertEqual(quiet.sessions[0].exercises[0].notes, "\nShoulder twinge")
+        XCTAssertEqual(quiet.sessions[0].exercises[0].notes, "Shoulder twinge")
         XCTAssertEqual(quiet.sessions[0].exercises[0].sets.compactMap(\.repCount), [5, 4])
+    }
+
+    func testALaterExportDoesNotBringBackANoteLineDeletedFromAnImportedDay() throws {
+        let header = ["Date", "Exercise", "Category", "Weight (kgs)", "Reps", "Comment"]
+        let day = [["2026-12-01", "Bench Press", "Chest", "80", "5", "A"], ["2026-12-01", "Bench Press", "Chest", "80", "5", ""],
+                   ["2026-12-01", "Bench Press", "Chest", "80", "4", "B"]]
+        let later = try externalImport([header] + day + [["2026-12-01", "Bench Press", "Chest", "80", "3", ""]])
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(externalImport([header] + day)), 1)
+        XCTAssertEqual(data.sessions[0].exercises[0].notes, "A\nB")
+        // "B" deleted, or every line deleted from notes an earlier import began with a blank line.
+        for notes in ["A", ""] {
+            var edited = data
+            edited.sessions[0].exercises[0].notes = notes
+            let additions = edited.historyAdditions(in: later)
+            XCTAssertEqual([additions.daySets, additions.daysLeftOut], [0, 1])
+            XCTAssertEqual(try edited.importHistory(later), 0)
+            XCTAssertEqual(edited.sessions[0].exercises[0].notes, notes)
+            XCTAssertEqual(edited.sessions[0].exercises[0].sets.count, 3)
+        }
+        let plain = [["2026-12-01", "Bench Press", "Chest", "80", "5", ""], ["2026-12-01", "Bench Press", "Chest", "80", "4", "B"]]
+        var cleared = TrainingData()
+        XCTAssertEqual(try cleared.importHistory(externalImport([header] + plain)), 1)
+        cleared.sessions[0].exercises[0].notes = ""
+        let clearedLater = try externalImport([header] + plain + [["2026-12-01", "Bench Press", "Chest", "80", "3", ""]])
+        XCTAssertEqual(cleared.historyAdditions(in: clearedLater).daysLeftOut, 1)
+        XCTAssertEqual(try cleared.importHistory(clearedLater), 0)
+        XCTAssertEqual(cleared.sessions[0].exercises[0].notes, "")
+    }
+
+    func testNotesAnEarlierImportStartedWithABlankLineStillMatchTheFile() throws {
+        let header = ["date", "workout_id", "workout", "exercise", "weight", "reps", "notes"]
+        let rows = [["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5", ""], ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "4", "Grind"]]
+        let bundle = try externalImport([header] + rows)
+        XCTAssertEqual(bundle.content.sessions[0].exercises[0].notes, "Grind")
+        // Build 46 and earlier copies of this build joined a first comment on a later set after a blank line.
+        var phone = TrainingData(), pad = TrainingData()
+        try phone.importHistory(bundle); try pad.importHistory(bundle)
+        let earlier = ExternalHistoryCSV.stableID("csv|session|1")
+        var copy = build46Copy(of: phone.sessions[0], id: earlier)
+        copy.exercises[0].notes = "\nGrind"
+        XCTAssertEqual(ExternalHistoryCSV.exactDuplicateImports(in: [copy] + pad.sessions), [earlier])
+        // A day's workout stored that way still takes the sets a later export adds.
+        let dayHeader = ["Date", "Exercise", "Category", "Weight (kgs)", "Reps", "Comment"]
+        let day = [["2026-12-01", "Bench Press", "Chest", "80", "5", ""], ["2026-12-01", "Bench Press", "Chest", "80", "4", "Grind"]]
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(externalImport([dayHeader] + day)), 1)
+        data.sessions[0].exercises[0].notes = "\nGrind"
+        let later = try externalImport([dayHeader] + day + [["2026-12-01", "Bench Press", "Chest", "80", "3", "Elbow"]])
+        let additions = data.historyAdditions(in: later)
+        XCTAssertEqual([additions.daySets, additions.daysLeftOut], [1, 0])
+        XCTAssertEqual(try data.importHistory(later), 0)
+        XCTAssertEqual(data.sessions[0].exercises[0].notes, "Grind\nElbow")
+        XCTAssertEqual(data.sessions[0].exercises[0].sets.compactMap(\.repCount), [5, 4, 3])
     }
 
     func testAWorkoutWithATimeIsNotGivenBackASetDeletedSinceItsImport() throws {
