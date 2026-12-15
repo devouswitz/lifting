@@ -357,8 +357,11 @@ final class WorkoutEntryTests: XCTestCase {
         defer { store.pendingSync?.cancel() }
         store.start(try XCTUnwrap(store.data.routines.first))
         let preview = try await store.previewRestore(LocalRepository.encode(store.data))
-        let running = Task { await store.saveAndPublish(.importCSV) { _ in true } }
-        while store.pendingSave == nil { await Task.yield() }
+        // The import's edit holds until the test releases it, so the import is still saving whatever the timing.
+        let started = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        let running = Task { await store.saveAndPublish(.importCSV) { _ in started.signal(); release.wait(); return true } }
+        await withCheckedContinuation { done in DispatchQueue.global().async { started.wait(); done.resume() } }
+        XCTAssertEqual(store.pendingSave, .importCSV)
         store.error = nil
         let finished = await store.finish()
         XCTAssertFalse(finished)
@@ -367,7 +370,9 @@ final class WorkoutEntryTests: XCTestCase {
         let restored = await store.importBackup(preview)
         XCTAssertFalse(restored)
         XCTAssertEqual(store.error, "Still saving. Try again in a moment.")
+        release.signal()
         _ = await running.value
+        XCTAssertNil(store.pendingSave)
     }
 
     @MainActor func testAnUnreadableSyncConfigurationPausesSyncUntilTheFolderIsChosenAgain() throws {
