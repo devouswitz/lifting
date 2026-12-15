@@ -44,7 +44,8 @@ public struct HistoryBundle: Sendable {
     public var sourceDates: [UUID: SourceCell]
     /// Ids earlier builds gave these tracks, by their id now, so a re-import still logs to the tracks they made.
     public var previousVariantIDs: [UUID: [UUID]]
-    /// Ids Build 46 gave these exercises, by their id now, for a lift it read as another type.
+    /// Ids earlier builds gave these exercises, by their id now: the logged-set reader's, and Build 46's for a lift it
+    /// read as another type.
     public var previousExerciseIDs: [UUID: [UUID]]
     public init(content: TrainingData, warnings: [String] = [], previousSessionIDs: [UUID: [UUID]] = [:], sourceDates: [UUID: SourceCell] = [:],
                 previousVariantIDs: [UUID: [UUID]] = [:], previousExerciseIDs: [UUID: [UUID]] = [:]) {
@@ -121,11 +122,38 @@ public enum HistoryCSV {
         return CSVCodec.byteOrderMark + CSVCodec.render(rows)
     }
 
+    /// The columns every logged-set CSV has.
+    static let requiredColumns: Set<String> = ["date", "workout", "exercise", "weight_kg"]
+
+    /// A file's columns by the names this reader reads them under; it refuses a file without the required columns.
+    static func columns(_ titles: [String]) throws -> [String: Int] {
+        let header = titles.map(CSVImport.columnKey)
+        try CSVCodec.requireDistinctColumns(header, titles: titles)
+        guard requiredColumns.isSubset(of: header) else { throw TrainingError.invalid("Use a Setform day/program CSV or logged-set CSV with date, workout, exercise, and weight_kg columns.") }
+        return Dictionary(uniqueKeysWithValues: zip(header, header.indices))
+    }
+
+    /// The ids this reader gives what a row logs: the ones its id columns give, else ones made from its cells as
+    /// written. Build 46 read a file with the required columns with this reader when it could, so the column mapper
+    /// gives these as earlier ids.
+    struct RowIDs {
+        let session: UUID, exercise: UUID, variant: UUID
+        init(_ row: CSVRow) throws {
+            session = try row.uuid("session_id") ?? ExternalHistoryCSV.stableID("session|\(row.text("date"))|\(row.text("workout"))")
+            exercise = try HistoryCSV.exerciseID(of: row)
+            variant = try row.uuid("variant_id") ?? ExternalHistoryCSV.stableID("variant|\(exercise)|\(HistoryCSV.label(of: row))")
+        }
+    }
+    /// The row's lift alone, for inferring each lift's type before the rows are read.
+    static func exerciseID(of row: CSVRow) throws -> UUID {
+        try row.uuid("exercise_id") ?? ExternalHistoryCSV.stableID("exercise|\(row.text("exercise"))|\(row.text("equipment"))")
+    }
+    /// A track's name: the row's variant, else its workout.
+    static func label(of row: CSVRow) -> String { row.text("variant").isEmpty ? row.text("workout") : row.text("variant") }
+
     public static func decode(_ bytes: Data) throws -> HistoryBundle {
         let table = try CSVCodec.parse(bytes)
-        let header = table[0].map(CSVImport.columnKey)
-        try CSVCodec.requireDistinctColumns(header, titles: table[0])
-        guard ["date", "workout", "exercise", "weight_kg"].allSatisfy(header.contains) else { throw TrainingError.invalid("Use a Setform day/program CSV or logged-set CSV with date, workout, exercise, and weight_kg columns.") }
+        let columns = try Self.columns(table[0])
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .millisecondsSince1970
         let formatter = ISO8601DateFormatter()
         let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -140,14 +168,10 @@ public enum HistoryCSV {
             guard let date = fractional.date(from: value) ?? formatter.date(from: value) else { throw TrainingError.invalid("Invalid date on CSV row \(row).") }
             return date
         }
-        let columns = Dictionary(uniqueKeysWithValues: zip(header, header.indices))
         let rows = table.dropFirst().enumerated().lazy.map { CSVRow(columns: columns, fields: $0.element, number: $0.offset + 2) }
-        func exerciseKey(_ row: CSVRow) throws -> UUID {
-            try row.uuid("exercise_id") ?? ExternalHistoryCSV.stableID("exercise|\(row.text("exercise"))|\(row.text("equipment"))")
-        }
         var inferred: [UUID: ImportedMeasurements] = [:]
         for row in rows where row.text("mode").isEmpty {
-            try inferred[exerciseKey(row), default: .empty].include(
+            try inferred[Self.exerciseID(of: row), default: .empty].include(
                 weight: row.double("weight_kg", minimum: -10_000_000), reps: row.double("reps"),
                 seconds: row.double("seconds"), meters: row.double("meters"))
         }
@@ -163,8 +187,8 @@ public enum HistoryCSV {
             let started = try date(r.text("date"), row: r.number)
             let ended = r.text("ended_at").isEmpty ? started : try date(r.text("ended_at"), row: r.number)
             let pauses = r.text("pause_intervals").isEmpty ? nil : try decoder.decode([PauseInterval].self, from: Data(r.text("pause_intervals").utf8)).map(\.interval)
-            let sessionID = try r.uuid("session_id") ?? ExternalHistoryCSV.stableID("session|\(r.text("date"))|\(workout)")
-            let exerciseID = try exerciseKey(r)
+            let ids = try RowIDs(r)
+            let sessionID = ids.session, exerciseID = ids.exercise
             let mode: ExerciseMode
             if r.text("mode").isEmpty { mode = inferred[exerciseID]?.mode ?? .strength }
             else { guard let parsed = ExerciseMode(rawValue: r.text("mode")) else { throw TrainingError.invalid("Invalid mode on row \(r.number).") }; mode = parsed }
@@ -179,8 +203,7 @@ public enum HistoryCSV {
                 exerciseIndices[exerciseID] = lift
                 data.exercises.append(exercise)
             }
-            let label = r.text("variant").isEmpty ? workout : r.text("variant")
-            let variantID = try r.uuid("variant_id") ?? ExternalHistoryCSV.stableID("variant|\(exerciseID)|\(label)")
+            let label = Self.label(of: r), variantID = ids.variant
             let recurring = r.text("recurring_notes")
             let rest = try r.int("exercise_rest_seconds") ?? 90
             let v: Int
@@ -270,7 +293,7 @@ public enum HistoryCSV {
             }
         }
         guard !data.sessions.isEmpty else { throw TrainingError.invalid("The CSV has no logged sets.") }
-        let warnings = header.contains("ended_at") ? [] : ["Legacy CSV has no workout duration. Exercise types were inferred."]
+        let warnings = columns["ended_at"] != nil ? [] : ["Legacy CSV has no workout duration. Exercise types were inferred."]
         return HistoryBundle(content: try data.validated(), warnings: warnings)
     }
 }
@@ -390,7 +413,7 @@ public extension TrainingData {
         let neededVariants = Set(incoming.flatMap(\.exercises).map(\.variantID))
         let neededExercises = Set(incoming.flatMap(\.exercises).map(\.exerciseID))
         var exerciseMap: [UUID: UUID] = [:], variantMap: [UUID: UUID] = [:]
-        // Exercises an earlier build imported as another type: their new workouts take the type the library has.
+        // Exercises an earlier build imported under another id: their new workouts take the type the library has.
         var keptTypes: [UUID: ExerciseMode] = [:]
         var catalog = next.catalogExercisesNotInLibrary()
         for exercise in source.exercises where neededExercises.contains(exercise.id) {

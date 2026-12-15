@@ -6763,6 +6763,26 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try reader([["date", "workout", "exercise", "weight_kg", "reps", "kind"], ["2026-12-01T12:00:00Z", "Push", "Bench press", "40", "10", "warmup"]]), "history")
     }
 
+    func testALogBuild46ReadWithTheLoggedSetReaderIsFoundAgainThroughTheMapper() throws {
+        let header = ["date", "workout", "exercise", "weight_kg", "reps", "set_type"]
+        let first = ["2026-01-01T10:00:00Z", "Push", "Bench press", "60", "5", "working"], later = ["2026-01-08T10:00:00Z", "Push", "Bench press", "62.5", "5", "working"]
+        // Build 46 read this file with the logged-set reader; Build 47 sends it to the mapper for its set_type column.
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(HistoryCSV.decode(CSVCodec.render([header, first]))), 1)
+        let lift = data.sessions[0].exercises[0].exerciseID, track = data.sessions[0].exercises[0].variantID, tracks = data.variants.count
+        // Imported again, its workout is already in the library.
+        let again = try externalImport([header, first])
+        XCTAssertEqual(data.newSessions(in: again).count, 0)
+        XCTAssertEqual(try data.importHistory(again), 0)
+        // A longer log adds only its new workout, to the same exercise and track.
+        XCTAssertEqual(try data.importHistory(externalImport([header, first, later])), 1)
+        XCTAssertEqual(data.variants.count, tracks)
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].exerciseID }, [lift, lift])
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].variantID }, [track, track])
+        // Another workout of that name on another day is new.
+        XCTAssertEqual(try data.importHistory(externalImport([header, ["2026-01-15T10:00:00Z", "Push", "Bench press", "65", "5", "working"]])), 1)
+    }
+
     func testRemappingAWeightOrDistanceColumnReadsTheUnitItsNameGives() throws {
         let bytes = CSVCodec.render([["date", "exercise", "weight_kg", "weight_lb", "Weight", "reps", "distance_km", "Distance"],
                                      ["2026-12-01", "Sled push", "45.359", "100", "100", "5", "1", "1"]])
