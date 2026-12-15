@@ -41,26 +41,7 @@ struct WorkoutView: View {
             ScrollViewReader { reader in
             ScrollView {
                 if let session = store.workoutSession {
-                    LazyVStack(spacing: 12) {
-                        WorkoutSummaryHeader(session: session)
-                        if session.pausedAt != nil {
-                            Button { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.setWorkoutPaused(false) } } } label: { Label("Resume Workout", systemImage: "play.fill") }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.unpause")
-                        }
-                        // The day's own note, read from the day: it is not this workout's note. A tap or a hold edits it for the day.
-                        if let dayID = session.routineID, let day = store.data.routine(dayID), !day.notes.isEmpty || dayNoteEditing {
-                            PinnedNote(text: day.notes, editing: $dayNoteEditing, identifier: "workout.dayNote", name: "Day note",
-                                       read: { [store] in store.data.routine(dayID)?.notes ?? "" }) { [store] value in
-                                store.perform { data in if let r = data.routines.firstIndex(where: { $0.id == dayID }) { data.routines[r].notes = value } }
-                            }.padding(.horizontal, 4)
-                        }
-                        if !session.exercises.isEmpty {
-                            let lifts = session.exercises.contains { $0.mode != .cardio }
-                            GestureHintRow(hints: GestureHint.workout(lifts: lifts, moves: session.exercises.count > 1), lifts: lifts)
-                        }
-                        ForEach(session.exercises) { exercise in WorkoutExerciseCard(exerciseID: exercise.id, reordering: reordering, closeSheets: closeCardSheets).id(exercise.id) }
-                        Button { adding = true } label: { Label("Add Exercise", systemImage: "plus") }.buttonStyle(FieldButtonStyle()).padding(.top, 4)
-                    }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24).readableWidth()
-                    .reorderingStack("workout")
+                    cards(session)
                 }
             }.reorderingScroll().background(palette.background)
             .onPreferenceChange(CardSheetKey.self) { cardSheetOpen = $0 }
@@ -96,62 +77,18 @@ struct WorkoutView: View {
                 #endif
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    // The one undo, above the rest bar and within reach of a thumb.
-                    ZStack {
-                        if let step = store.undoStep, step.onWorkoutScreen { UndoPill(step: step) }
-                    }.animation(.snappy, value: store.undoStep)
-                    RestBar().animation(.snappy, value: store.data.restDeadline).dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    #if os(iOS)
-                    // Keep Done with the inset as the keyboard slides. SwiftUI's keyboard
-                    // toolbar can receive a negative frame while a note gains focus.
-                    if dayNoteEditing || cardNoteFocused {
-                        HStack {
-                            Spacer()
-                            Button {
-                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                            } label: {
-                                Text("Done").fontWeight(.semibold).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                            }
-                        }.padding(.horizontal, 16).background(.bar)
-                    }
-                    #elseif os(macOS)
-                    HStack { minimizeButton; workoutMenu; Spacer(); finishButton }.padding(12).background(.bar)
-                    #endif
-                }
+                bottomBar
             }
             .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.addExercisesToSession(exercises.map(\.id)) } } }).environmentObject(store).sheetSize() }
             .sheet(item: $weightEntry) { NumberEditor(edit: $0).environmentObject(store) }
-            .task(id: store.weightRequest) {
-                guard let request = store.weightRequest else { return }
-                // A sheet already open in the workout closes first, since the keypad would not be shown over it.
-                let covered = adding || sessionNotes || summary || finishing != nil || cancelling || weightEntry != nil || cardSheetOpen
-                adding = false; sessionNotes = false; summary = false; finishing = nil; cancelling = false; weightEntry = nil
-                if cardSheetOpen { closeCardSheets += 1 }
-                // Let the workout screen finish coming up, or the sheet finish closing, before a keypad is put over it.
-                do { try await Task.sleep(for: .milliseconds(covered ? 900 : 500)) } catch { return }
-                guard store.weightRequest == request else { return }
-                store.perform { $0.setExerciseExpanded(request.exerciseID, expanded: true, focus: true) }
-                store.focusExercise(request.exerciseID)
-                weightEntry = store.weightBeforeLogging(exerciseID: request.exerciseID, setID: request.setID)
-                store.weightRequest = nil
-            }
+            .task(id: store.weightRequest) { await enterRequestedWeight() }
             .sheet(item: $finishing) { finishSheet(at: $0.date) }
             .alert("Cancel this workout?", isPresented: $cancelling) {
                 Button("Cancel Workout", role: .destructive) { Task { await store.discard() } }
                 Button("Keep Workout", role: .cancel) {}
             }
             .sheet(isPresented: $summary) { PlanSummarySheet(source: .workout).sheetSize() }
-            .sheet(isPresented: $sessionNotes) {
-                NavigationStack {
-                    ThemedForm {
-                        Section("Name") { DeferredTextField(title: "Name", value: store.data.activeSession?.name ?? "", accepts: isValidName) { value in store.editActive { $0.name = value } } }
-                        Section("Note") { DeferredTextField(title: "Workout note", value: store.data.activeSession?.notes ?? "", axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(5...12) }
-                    }.formStyle(.grouped).navigationTitle("Workout").inlineTitle()
-                        // Both fields save as they are typed; Done closes the sheet, as a swipe down does.
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton().accessibilityIdentifier("workout.note.done") } }
-                }.sheetSize()
-            }
+            .sheet(isPresented: $sessionNotes) { nameAndNoteSheet }
         }.tint(palette.action)
         #if os(iOS)
         .offset(y: reduceMotion ? 0 : min(96, pull * 0.45))
@@ -183,6 +120,80 @@ struct WorkoutView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             #endif
         }
+    }
+    /// The page that scrolls: the workout's totals, the day's note, a card for each exercise and Add Exercise.
+    private func cards(_ session: Session) -> some View {
+        LazyVStack(spacing: 12) {
+            WorkoutSummaryHeader(session: session)
+            if session.pausedAt != nil {
+                Button { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.setWorkoutPaused(false) } } } label: { Label("Resume Workout", systemImage: "play.fill") }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.unpause")
+            }
+            // The day's own note, read from the day: it is not this workout's note. A tap or a hold edits it for the day.
+            if let dayID = session.routineID, let day = store.data.routine(dayID), !day.notes.isEmpty || dayNoteEditing {
+                PinnedNote(text: day.notes, editing: $dayNoteEditing, identifier: "workout.dayNote", name: "Day note",
+                           read: { [store] in store.data.routine(dayID)?.notes ?? "" }) { [store] value in
+                    store.perform { data in if let r = data.routines.firstIndex(where: { $0.id == dayID }) { data.routines[r].notes = value } }
+                }.padding(.horizontal, 4)
+            }
+            if !session.exercises.isEmpty {
+                let lifts = session.exercises.contains { $0.mode != .cardio }
+                GestureHintRow(hints: GestureHint.workout(lifts: lifts, moves: session.exercises.count > 1), lifts: lifts)
+            }
+            ForEach(session.exercises) { exercise in WorkoutExerciseCard(exerciseID: exercise.id, reordering: reordering, closeSheets: closeCardSheets).id(exercise.id) }
+            Button { adding = true } label: { Label("Add Exercise", systemImage: "plus") }.buttonStyle(FieldButtonStyle()).padding(.top, 4)
+        }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24).readableWidth()
+        .reorderingStack("workout")
+    }
+    /// What sits over the foot of the workout: the undo pill, the rest bar and, while a note is typed, its Done.
+    private var bottomBar: some View {
+        VStack(spacing: 0) {
+            // The one undo, above the rest bar and within reach of a thumb.
+            ZStack {
+                if let step = store.undoStep, step.onWorkoutScreen { UndoPill(step: step) }
+            }.animation(.snappy, value: store.undoStep)
+            RestBar().animation(.snappy, value: store.data.restDeadline).dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            #if os(iOS)
+            // Keep Done with the inset as the keyboard slides. SwiftUI's keyboard
+            // toolbar can receive a negative frame while a note gains focus.
+            if dayNoteEditing || cardNoteFocused {
+                HStack {
+                    Spacer()
+                    Button {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    } label: {
+                        Text("Done").fontWeight(.semibold).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                }.padding(.horizontal, 16).background(.bar)
+            }
+            #elseif os(macOS)
+            HStack { minimizeButton; workoutMenu; Spacer(); finishButton }.padding(12).background(.bar)
+            #endif
+        }
+    }
+    /// Opens the keypad for a weight the workout asked for before logging a set.
+    private func enterRequestedWeight() async {
+        guard let request = store.weightRequest else { return }
+        // A sheet already open in the workout closes first, since the keypad would not be shown over it.
+        let covered = adding || sessionNotes || summary || finishing != nil || cancelling || weightEntry != nil || cardSheetOpen
+        adding = false; sessionNotes = false; summary = false; finishing = nil; cancelling = false; weightEntry = nil
+        if cardSheetOpen { closeCardSheets += 1 }
+        // Let the workout screen finish coming up, or the sheet finish closing, before a keypad is put over it.
+        do { try await Task.sleep(for: .milliseconds(covered ? 900 : 500)) } catch { return }
+        guard store.weightRequest == request else { return }
+        store.perform { $0.setExerciseExpanded(request.exerciseID, expanded: true, focus: true) }
+        store.focusExercise(request.exerciseID)
+        weightEntry = store.weightBeforeLogging(exerciseID: request.exerciseID, setID: request.setID)
+        store.weightRequest = nil
+    }
+    private var nameAndNoteSheet: some View {
+        NavigationStack {
+            ThemedForm {
+                Section("Name") { DeferredTextField(title: "Name", value: store.data.activeSession?.name ?? "", accepts: isValidName) { value in store.editActive { $0.name = value } } }
+                Section("Note") { DeferredTextField(title: "Workout note", value: store.data.activeSession?.notes ?? "", axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(5...12) }
+            }.formStyle(.grouped).navigationTitle("Workout").inlineTitle()
+                // Both fields save as they are typed; Done closes the sheet, as a swipe down does.
+                .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton().accessibilityIdentifier("workout.note.done") } }
+        }.sheetSize()
     }
     private var reordering: Reordering {
         let exercises = store.data.activeSession?.exercises ?? []
