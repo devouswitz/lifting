@@ -675,14 +675,17 @@ extension Session {
         return exercises.indices.filter { exercises[$0].place == place }
     }
 
-    /// The card of the place of the card at `index` that the place's last swap went to. A swap takes every set not
-    /// done to that card, so it is the one holding a set still to do or skipped, else the one holding the set done last.
+    /// The card of the place of the card at `index` that the place's last swap went to (`lastSwappedTo`). A workout
+    /// saved before that was recorded reads it from the sets: a swap takes every set not done to that card, so it is
+    /// the one holding a set still to do or skipped, else the one holding the set done last.
     func currentCard(inPlaceOf index: Int) -> Int {
+        let parts = placeParts(of: index)
+        if let swappedTo = parts.first(where: { exercises[$0].lastSwappedTo == true }) { return swappedTo }
         func rank(_ part: Int) -> (Int, Date) {
             let sets = exercises[part].sets
             return (sets.contains { $0.completedAt == nil } ? 1 : 0, sets.compactMap(\.completedAt).max() ?? .distantPast)
         }
-        return placeParts(of: index).max { rank($0) < rank($1) }!
+        return parts.max { rank($0) < rank($1) }!
     }
 
     /// The cards in the order Save All saves them: each place at its first card, its current card

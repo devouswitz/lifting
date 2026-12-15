@@ -23,7 +23,8 @@ struct LinkedExerciseEditor: View {
                 return Member(id: slot.id, name: e.name, group: slot.group, rest: slot.groupRestSeconds, transition: slot.transitionSeconds)
             }
         }
-        return (store.data.activeSession?.exercises ?? []).map { Member(id: $0.id, name: $0.name, group: $0.group ?? "", rest: $0.groupRestSeconds, transition: $0.transitionSeconds) }
+        // One row per exercise of the workout: a swap with sets done leaves its place two cards.
+        return (store.data.activeSession?.linkChoices ?? []).map { Member(id: $0.id, name: $0.name, group: $0.group ?? "", rest: $0.groupRestSeconds, transition: $0.transitionSeconds) }
     }
     var body: some View {
         DraftEditor(valid: selection.count >= 2 && (0...86400).contains(rest) && (0...86400).contains(transition), changed: loaded && (selection != initialSelection || rest != initialRest || transition != initialTransition || future), saveID: "link.save", confirmation: originalGroup == nil ? "Link" : nil, save: {
@@ -68,8 +69,9 @@ struct LinkedExerciseEditor: View {
             }.formStyle(.grouped).navigationTitle(selection.count > 2 ? "Circuit" : "Superset").inlineTitle()
         }.onAppear {
             guard !loaded else { return }
-            if let exerciseID, let member = members.first(where: { $0.id == exerciseID }) {
-                selection = [exerciseID]
+            let start = routineID == nil ? exerciseID.flatMap { store.data.activeSession?.currentCard(of: $0)?.id } : exerciseID
+            if let start, let member = members.first(where: { $0.id == start }) {
+                selection = [start]
                 if !member.group.isEmpty {
                     originalGroup = member.group; selection = Set(members.filter { $0.group == member.group }.map(\.id))
                     rest = member.rest ?? 90; transition = member.transition ?? 0

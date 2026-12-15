@@ -355,6 +355,9 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     public var slotID: UUID?
     /// The id of the card an exercise added today was added on, kept by each card a swap makes from it (`place`).
     public var addedCardID: UUID?
+    /// True on the card its place's last swap went to (`Session.currentCard(inPlaceOf:)`), nil on the place's other
+    /// cards and in workouts saved before Build 47 recorded it. Kept only while the workout runs.
+    var lastSwappedTo: Bool?
     public var variantID: UUID
     public var exerciseID: UUID
     public var name: String
@@ -658,7 +661,8 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Muscles the lifter moved to another area on the Muscles screen, keyed by `ExerciseCategory.key`: the area's
     /// name. A muscle not here is in the area its name gives (`MuscleGroups.area(of:)`).
     public var muscleAreas: [String: String]?
-    /// Secondary muscles count as half a set. Nil is on.
+    /// Unused: kept so settings older builds wrote still decode and save back. The Muscles and Plan Summary screens
+    /// keep their own secondary-muscle switch on the device (`muscles.secondary`).
     public var countsSecondary: Bool?
     /// The set table's RPE column shows only on an exercise with a planned or logged RPE. Nil shows it always.
     public var rpeOnlyWhenUsed: Bool?

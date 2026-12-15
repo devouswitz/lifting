@@ -355,8 +355,8 @@ final class AppStore: ObservableObject {
     /// Links an exercise with the one above it for this workout: a new superset, or one more in that exercise's
     /// superset or circuit. The undo pill unlinks it.
     func linkToAbove(_ id: UUID) {
-        guard let exercises = data.activeSession?.exercises, let index = exercises.firstIndex(where: { $0.id == id }), index > 0 else { return }
-        withAnimation(.snappy) { _ = undoable("Linked with \(exercises[index - 1].name)", feel: .light) { try $0.linkSessionExerciseToAbove(id) } }
+        guard let above = data.activeSession?.exerciseAbove(id) else { return }
+        withAnimation(.snappy) { _ = undoable("Linked with \(above.name)", feel: .light) { try $0.linkSessionExerciseToAbove(id) } }
     }
     /// Takes an exercise out of its superset or circuit for this workout; the undo pill links it again.
     func unlink(_ id: UUID) {
