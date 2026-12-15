@@ -8,7 +8,6 @@ import LiftingCore
 /// figure into that week's own.
 struct MuscleAnalyticsView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.palette) var palette
     @Environment(\.colorScheme) var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -537,7 +536,7 @@ struct MuscleAnalyticsView: View {
     /// The chevron's column, which muscle rows leave clear so the shares line up.
     private var chevronWidth: CGFloat { 20 }
 
-    private func share(_ value: Double, of total: Double) -> String? {
+    private func share(_ value: Double, of total: Double) -> String {
         "\(number(total > 0 ? value / total * 100 : 0, decimals: 0))%"
     }
 
@@ -557,7 +556,7 @@ struct MuscleAnalyticsView: View {
                             Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit().padding(.leading, 18)
                         }
                         Spacer()
-                        if let share { Text(share).font(.title3.weight(.semibold)).monospacedDigit() }
+                        Text(share).font(.title3.weight(.semibold)).monospacedDigit()
                     }
                     // Every area takes the band's height once targets show, so rows with and without one line up.
                     bar(value, target: target, scale: board.areaScale, color: color, banded: !board.areaTargets.isEmpty).padding(.leading, 18)
@@ -567,7 +566,7 @@ struct MuscleAnalyticsView: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(area.name)
-            .accessibilityValue([share.map { $0.replacingOccurrences(of: "%", with: " percent") }, detail, target.map(spokenTarget)].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityValue(spokenValue(share, detail: detail, target: target))
             .accessibilityHint(chosen ? "Shows every muscle in the chart" : "Shows only \(area.name) in the chart")
             .accessibilityAddTraits(chosen ? .isSelected : [])
             .accessibilityIdentifier("muscles.area.\(area.name)")
@@ -610,6 +609,11 @@ struct MuscleAnalyticsView: View {
         .frame(height: banded ? 14 : 6)
     }
 
+    /// A row's value as VoiceOver reads it: its share, its figure, and its target when it has one.
+    private func spokenValue(_ share: String, detail: String, target: MuscleTarget?) -> String {
+        [share.replacingOccurrences(of: "%", with: " percent"), detail, target.map(spokenTarget)].compactMap { $0 }.joined(separator: ", ")
+    }
+
     /// "target 10 to 20 sets a week" or "target 8000 to 12000 lb a week", as VoiceOver reads a row's target.
     private func spokenTarget(_ target: MuscleTarget) -> String {
         "target \(number(target.low)) to \(number(target.high)) \(volume ? unit.rawValue : "sets") a week"
@@ -635,7 +639,7 @@ struct MuscleAnalyticsView: View {
         let detail = detail(value, previous: row.previous, board: board)
         let chosen = board.selection == .muscle(row.name)
         let target = board.targets[row.name]
-        let spoken = [share.map { $0.replacingOccurrences(of: "%", with: " percent") }, detail, target.map(spokenTarget)].compactMap { $0 }.joined(separator: ", ")
+        let spoken = spokenValue(share, detail: detail, target: target)
         return Button { choose(.muscle(row.name), chosen: chosen) } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -644,7 +648,7 @@ struct MuscleAnalyticsView: View {
                         Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     }
                     Spacer(minLength: 8)
-                    if let share { Text(share).font(.subheadline).monospacedDigit().foregroundStyle(.secondary) }
+                    Text(share).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                 }
                 // Every row takes the band's height once targets show, so rows with and without one line up.
                 bar(value, target: target, scale: board.scale, color: color, banded: !board.targets.isEmpty)

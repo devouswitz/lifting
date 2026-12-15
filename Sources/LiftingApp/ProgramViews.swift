@@ -76,7 +76,6 @@ struct ProgramsView: View {
 /// Every exercise, with New Exercise and editing for ones not yet logged.
 struct ExerciseLibraryView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.palette) var palette
     @State private var search = ""
     @State private var creating = false
     @State private var editing: Exercise?
