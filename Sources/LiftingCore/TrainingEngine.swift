@@ -153,6 +153,7 @@ public extension TrainingData {
         session.createdPlans = nil
         for index in session.exercises.indices {
             session.exercises[index].removedMiniSets = nil
+            session.exercises[index].lastSwappedTo = nil
             session.exercises[index].endedClusters = nil
             session.exercises[index].resetTimer()
             // A set still unchecked was not done: it is saved as skipped, so History shows one look for both.
@@ -323,12 +324,15 @@ public extension TrainingData {
             // With no set left to do, the card has nothing to time.
             activeSession!.exercises[index].resetTimer()
         }
-        if let home, let target = activeSession!.exercises.firstIndex(where: { $0.id == home }) {
+        let target: Int
+        if let home, let card = activeSession!.exercises.firstIndex(where: { $0.id == home }) {
+            target = card
             activeSession!.exercises[target].join(item, plan: plan.sets)
-            return target
+        } else {
+            target = completed.isEmpty ? index : index + 1
+            activeSession!.exercises.insert(item, at: target)
         }
-        let target = completed.isEmpty ? index : index + 1
-        activeSession!.exercises.insert(item, at: target)
+        for part in activeSession!.placeParts(of: target) { activeSession!.exercises[part].lastSwappedTo = part == target ? true : nil }
         return target
     }
 

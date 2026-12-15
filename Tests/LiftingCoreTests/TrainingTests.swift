@@ -12549,6 +12549,25 @@ extension TrainingTests {
         }
     }
 
+    func testSaveAllKeepsTheExerciseASwapBackWentToWhenItBroughtNoSets() throws {
+        let pullUp = Exercise(name: "Pull-up", equipment: "Bodyweight", mode: .bodyweight)
+        let machine = Exercise(name: "Machine pull-up", equipment: "Machine")
+        let plan = Variant(exerciseID: pullUp.id, label: "Pull", sets: (0..<3).map { _ in SetPlan(load: .none, reps: 8, repCeiling: nil) })
+        var (data, day) = oneDayLibrary([pullUp, machine], [plan])
+        try data.start(routineID: day.id)
+        let planned = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: planned.id, setID: planned.sets[0].id)
+        // Two machine sets stand in for the pull-ups' other two, so the swap back brings no set to do.
+        let swapped = try XCTUnwrap(data.substitute(sessionExerciseID: planned.id, with: machine.id, future: false))
+        for set in data.activeSession!.exercises[1].sets.prefix(2) { try data.toggleSet(exerciseID: swapped, setID: set.id) }
+        let back = try data.substitute(sessionExerciseID: swapped, with: pullUp.id, future: false)
+        XCTAssertEqual(back, planned.id)
+        XCTAssertFalse(data.activeSession!.exercises.contains { $0.sets.contains { $0.completedAt == nil } })
+        XCTAssertEqual(data.activeSession!.currentCard(of: swapped)?.id, planned.id)
+        try data.saveSessionPlans()
+        XCTAssertEqual(data.routines[0].slots.map(\.variantID), [plan.id])
+    }
+
     func testSaveAllPutsAnAddedExerciseSwappedBackWhereItsFirstCardIs() throws {
         let bench = Exercise(name: "Bench press")
         let row = Exercise(name: "Row")

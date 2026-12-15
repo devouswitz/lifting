@@ -355,6 +355,9 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     public var slotID: UUID?
     /// The id of the card an exercise added today was added on, kept by each card a swap makes from it (`place`).
     public var addedCardID: UUID?
+    /// True on the card its place's last swap went to (`Session.currentCard(inPlaceOf:)`), nil on the place's other
+    /// cards and in workouts saved before Build 47 recorded it. Kept only while the workout runs.
+    var lastSwappedTo: Bool?
     public var variantID: UUID
     public var exerciseID: UUID
     public var name: String
