@@ -96,6 +96,11 @@ public extension Session {
         guard let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return nil }
         let item = exercises.remove(at: index)
         if let planned = leftOut(item) { removedExercises = (removedExercises ?? []) + [planned] }
+        // The card its place ended as passes that on to the card the place reads as without it, so later set times
+        // do not decide it.
+        if item.lastSwappedTo == true, let left = exercises.firstIndex(where: { $0.place == item.place }), placeParts(of: left).count > 1 {
+            exercises[currentCard(inPlaceOf: left)].lastSwappedTo = true
+        }
         return (item, index)
     }
 
@@ -106,6 +111,8 @@ public extension Session {
             removedExercises!.remove(at: listed)
             if removedExercises!.isEmpty { removedExercises = nil }
         }
+        // Put back as the card its place ended as, it takes that back from the card it passed it to.
+        if item.lastSwappedTo == true { for e in exercises.indices where exercises[e].place == item.place { exercises[e].lastSwappedTo = nil } }
         exercises.insert(item, at: min(index, exercises.count))
     }
 

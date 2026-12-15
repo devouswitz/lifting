@@ -12832,6 +12832,65 @@ extension TrainingTests {
         XCTAssertEqual(changes.removed, [])
     }
 
+    func testAFinishedWorkoutKeepsTheExerciseEachPlaceEndedAsThroughHistoryEdits() throws {
+        let bench = Exercise(name: "Bench press"), dumbbell = Exercise(name: "Dumbbell press"), machine = Exercise(name: "Machine press")
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)
+        let (library, day) = oneDayLibrary([bench, dumbbell, machine], [plan])
+        /// Logs a set on the place's current card, then swaps it to each of `chain` in turn, logging a set after each
+        /// swap and every set left on the last card, and finishes.
+        func finished(swapping chain: [Exercise]) throws -> TrainingData {
+            var data = library
+            try data.start(routineID: day.id)
+            var card = data.activeSession!.exercises[0].id
+            func log(all: Bool) throws {
+                let sets = data.activeSession!.exercises.first { $0.id == card }!.sets.filter { $0.completedAt == nil }
+                for set in all ? sets : Array(sets.prefix(1)) { try data.toggleSet(exerciseID: card, setID: set.id) }
+            }
+            for exercise in chain {
+                try log(all: false)
+                card = try XCTUnwrap(data.substitute(sessionExerciseID: card, with: exercise.id, future: false))
+            }
+            try log(all: true)
+            try data.finish()
+            return data
+        }
+        func swaps(_ data: TrainingData) -> [String] { data.sessions.last!.planChanges.swapped.map { "\($0.from) for \($0.name)" } }
+        func card(_ exercise: Exercise, in data: TrainingData) -> SessionExercise { data.sessions.last!.exercises.first { $0.exerciseID == exercise.id }! }
+
+        // Add Set and the Completed toggle time a set at the workout's end, after every set of the card it ended as.
+        var data = try finished(swapping: [machine])
+        let id = data.sessions.last!.id, benchCard = card(bench, in: data)
+        XCTAssertEqual(swaps(data), ["Bench press for Machine press"])
+        data.editSavedSession(id) { _ = $0.addSet(to: benchCard.id) }
+        XCTAssertEqual(swaps(data), ["Bench press for Machine press"])
+        data.editSavedSession(id) { session in
+            let end = session.endedAt
+            session.exercises[0].sets[0].completedAt = nil; session.exercises[0].sets[0].skipped = true
+            session.exercises[0].sets[0].completedAt = end; session.exercises[0].sets[0].skipped = nil
+        }
+        XCTAssertEqual(swaps(data), ["Bench press for Machine press"])
+
+        // Swapped there and back, the workout ended as planned, whatever is added to the card it left.
+        data = try finished(swapping: [machine, bench])
+        XCTAssertEqual(swaps(data), [])
+        data.editSavedSession(data.sessions.last!.id) { [machineCard = card(machine, in: data)] in _ = $0.addSet(to: machineCard.id) }
+        XCTAssertEqual(swaps(data), [])
+
+        // Taking out the card it ended as leaves the card swapped to before it, which set times then do not change,
+        // and putting it back restores the swap it ended with.
+        data = try finished(swapping: [dumbbell, machine])
+        XCTAssertEqual(swaps(data), ["Bench press for Machine press"])
+        var session = data.sessions.last!
+        let removed = try XCTUnwrap(session.removeExercise(card(machine, in: data).id))
+        XCTAssertEqual(session.planChanges.swapped.map(\.name), [dumbbell.name])
+        session.addSet(to: card(bench, in: data).id)
+        XCTAssertEqual(session.planChanges.swapped.map(\.name), [dumbbell.name])
+        session.restoreExercise(removed.item, at: removed.index)
+        XCTAssertEqual(session.planChanges.swapped.map(\.name), [machine.name])
+        // Kept through a save and reload.
+        XCTAssertEqual(swaps(try LocalRepository.decode(LocalRepository.encode(data))), ["Bench press for Machine press"])
+    }
+
     func testSaveAllPutsAnAddedExerciseSwappedBackWhereItsFirstCardIs() throws {
         let bench = Exercise(name: "Bench press")
         let row = Exercise(name: "Row")

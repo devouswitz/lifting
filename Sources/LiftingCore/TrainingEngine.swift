@@ -151,9 +151,9 @@ public extension TrainingData {
         session.endedAt = end
         session.interruptedRest = nil
         session.createdPlans = nil
+        session.keepEndedCards()
         for index in session.exercises.indices {
             session.exercises[index].removedMiniSets = nil
-            session.exercises[index].lastSwappedTo = nil
             session.exercises[index].endedClusters = nil
             session.exercises[index].resetTimer()
             // A set still unchecked was not done: it is saved as skipped, so History shows one look for both.
