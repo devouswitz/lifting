@@ -507,17 +507,11 @@ private struct LiftCard: View {
     private func goalLine(_ goal: LiftGoal, metric: Metric) -> some View {
         let target = goal.shown(in: unit)
         let name = metric == measure ? "Goal" : "\(metric == .estimatedMax ? "Est. 1RM" : metric.title) goal"
-        let lead = Text("\(name) \(measureText(target, metric: metric, unit: unit))").foregroundStyle(palette.best)
         let best = goalBest(ProgressHistory.current(store.data).series(lift.id, metric: metric))
-        let text: Text
-        switch best.map({ GoalProgress(goal: target, best: $0, lowerIsBetter: metric.lowerIsBetter) }) {
-        // What rounds to nothing as shown reads as reached, as the figures above round.
-        case .remaining(let left)? where measureFigure(left, metric: metric) != "0":
-            text = Text("\(lead)\(Text(" · \(measureText(left, metric: metric, unit: unit)) to go").foregroundStyle(Color.secondary))")
-        case .some: text = Text("\(lead)\(Text(" · reached").foregroundStyle(palette.completed))")
-        case nil: text = lead
-        }
-        return text.contentTransition(.numericText()).accessibilityIdentifier("progress.goal")
+        return GoalLine(title: "\(name) \(measureText(target, metric: metric, unit: unit))",
+                        progress: best.map { GoalProgress(goal: target, best: $0, lowerIsBetter: metric.lowerIsBetter) },
+                        left: { measureFigure($0, metric: metric) == "0" ? nil : measureText($0, metric: metric, unit: unit) })
+            .accessibilityIdentifier("progress.goal")
     }
 
     private var liftMenu: some View {
@@ -917,26 +911,11 @@ private struct LiftGoalSheet: View {
     var body: some View {
         let goal = exercise?.goal
         let shown = goal.flatMap { $0.metric == measure ? $0.shown(in: unit) : nil }
-        NavigationStack {
-            ThemedForm {
-                Section {
-                    Picker("Measure", selection: $measure) { ForEach(measures) { Text($0.title).tag($0) } }
-                        .accessibilityIdentifier("goal.measure")
-                    GoalValueRow(value: shown.map { measureText($0, metric: measure, unit: unit) }, edit: edit)
-                }
-                if goal != nil {
-                    Section {
-                        Button("Remove Goal", role: .destructive) {
-                            withAnimation(.snappy(duration: 0.35)) { _ = store.perform { try $0.setGoal(nil, exerciseID: request.id) } }
-                        }
-                        .accessibilityIdentifier("goal.remove")
-                    }
-                }
-            }
-            .formStyle(.grouped).navigationTitle(exercise?.name ?? "Goal").inlineTitle()
-            .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton().accessibilityIdentifier("goal.done") } }
+        GoalSheet(title: exercise?.name ?? "Goal", hasGoal: goal != nil, remove: { _ = store.perform { try $0.setGoal(nil, exerciseID: request.id) } }) {
+            Picker("Measure", selection: $measure) { ForEach(measures) { Text($0.title).tag($0) } }
+                .accessibilityIdentifier("goal.measure")
+            GoalValueRow(value: shown.map { measureText($0, metric: measure, unit: unit) }, edit: edit)
         }
-        .presentationDetents([.medium, .large])
     }
 
     /// The goal in the chosen measure. Clearing it takes the goal away only when the goal is in that measure.
@@ -960,6 +939,54 @@ private struct LiftGoalSheet: View {
             guard goal != nil || store.data.exercise(id)?.goal?.metric == measure else { return true }
             return withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.setGoal(goal, exerciseID: id) } }
         }
+    }
+}
+
+/// A goal under the figures it is judged on: "Goal 315 lb · 20 lb to go", or "reached" once the best so far is at it
+/// or past it.
+struct GoalLine: View {
+    @Environment(\.palette) private var palette
+    /// "Goal 315 lb", "Est. 1RM goal 315 lb".
+    let title: String
+    /// Nil before there is anything to judge it on.
+    let progress: GoalProgress?
+    /// What is left as shown, "20 lb"; nil when it rounds to nothing, which reads as reached, as the figures round.
+    let left: (Double) -> String?
+    var body: some View {
+        let lead = Text(title).foregroundStyle(palette.best)
+        let text: Text
+        if case .remaining(let value)? = progress, let shown = left(value) {
+            text = Text("\(lead)\(Text(" · \(shown) to go").foregroundStyle(Color.secondary))")
+        } else if progress != nil {
+            text = Text("\(lead)\(Text(" · reached").foregroundStyle(palette.completed))")
+        } else {
+            text = lead
+        }
+        return text.contentTransition(.numericText())
+    }
+}
+
+/// A goal's sheet: what sets it, Remove Goal while there is one, and Done.
+struct GoalSheet<Content: View>: View {
+    let title: String
+    let hasGoal: Bool
+    let remove: () -> Void
+    @ViewBuilder let content: Content
+    var body: some View {
+        NavigationStack {
+            ThemedForm {
+                Section { content }
+                if hasGoal {
+                    Section {
+                        Button("Remove Goal", role: .destructive) { withAnimation(.snappy(duration: 0.35)) { remove() } }
+                            .accessibilityIdentifier("goal.remove")
+                    }
+                }
+            }
+            .formStyle(.grouped).navigationTitle(title).inlineTitle()
+            .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton().accessibilityIdentifier("goal.done") } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
