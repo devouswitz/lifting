@@ -204,10 +204,10 @@ public enum ExternalHistoryCSV {
         try CSVCodec.requireDistinctColumns(headers, titles: headers)
         try requireColumnNamesFit(headers, rows: table.count - 1)
         guard options.columns[.date] != nil, options.columns[.exercise] != nil else { throw TrainingError.invalid("Map the date and exercise columns before importing.") }
-        var reader = try RowReader(options: options)
+        var reader = try RowReader(options: options, headers: headers)
         var rows: [ExternalRow] = [], notes: [String: [String]] = [:]
         for (offset, values) in table.dropFirst().enumerated() {
-            switch try reader.read(Dictionary(uniqueKeysWithValues: zip(headers, values)), number: offset + 2) {
+            switch try reader.read(values, number: offset + 2) {
             case .set(let row): rows.append(row)
             case .other(let place, let note): if !note.isEmpty { notes[place, default: []].append(note) }
             }
@@ -253,6 +253,8 @@ private struct ExternalRow {
     let weight: Double?, reps: Double?, repCeiling: Double?, seconds: Double?, meters: Double?, rpe: Double?
     /// The exercise's place in its workout as the cells give it, which Strong's note rows for it give too.
     let place: String
+    /// The ids the logged-set reader gives what the row logs, when the file has that reader's columns.
+    let loggedSetIDs: HistoryCSV.RowIDs?
     /// The lift the row logs, by name and equipment.
     var lift: String { "\(exercise)|\(equipment)" }
 }
@@ -271,16 +273,21 @@ private enum ReadRow {
 /// Reads each row's mapped cells into an `ExternalRow`.
 private struct RowReader {
     private let options: ExternalCSVOptions
+    private let headers: [String]
+    /// The columns as the logged-set reader finds them, when the file has that reader's columns.
+    private let loggedSetColumns: [String: Int]?
     private var dates: DateReader
     private let durationPattern: NSRegularExpression
 
-    init(options: ExternalCSVOptions) throws {
-        self.options = options
+    init(options: ExternalCSVOptions, headers: [String]) throws {
+        self.options = options; self.headers = headers
+        loggedSetColumns = try? HistoryCSV.columns(headers)
         dates = DateReader(format: options.dateFormat)
         durationPattern = try NSRegularExpression(pattern: "([0-9]+(?:[.,][0-9]+)?)\\s*([hms])", options: .caseInsensitive)
     }
 
-    mutating func read(_ cells: [String: String], number: Int) throws -> ReadRow {
+    mutating func read(_ values: [String], number: Int) throws -> ReadRow {
+        let cells = Dictionary(uniqueKeysWithValues: zip(headers, values))
         let row = MappedCells(cells: cells, columns: options.columns, row: number, durationPattern: durationPattern)
         let place = [ImportField.sessionID, .date, .workout, .program, .exercise, .equipment].map(row.text).joined(separator: "|")
         // Strong gives an exercise's rest timer and its note rows of their own, named in the set type column.
@@ -309,7 +316,8 @@ private struct RowReader {
             dateText: row.text(.date), started: started, ended: ended, workout: row.text(.workout).isEmpty ? "Imported workout" : row.text(.workout),
             fileProgram: fileProgram, program: fileProgram.isEmpty ? options.programName : fileProgram,
             workoutID: row.text(.sessionID), workoutNotes: row.text(.workoutNotes), group: row.text(.group), setIndex: row.text(.setIndex), notes: row.text(.notes),
-            kind: kind ?? .working, unknownKind: kind == nil, weight: weight, reps: reps, repCeiling: ceiling, seconds: seconds, meters: meters, rpe: rpe, place: place))
+            kind: kind ?? .working, unknownKind: kind == nil, weight: weight, reps: reps, repCeiling: ceiling, seconds: seconds, meters: meters, rpe: rpe, place: place,
+            loggedSetIDs: loggedSetColumns.flatMap { try? HistoryCSV.RowIDs(CSVRow(columns: $0, fields: values, number: number)) }))
     }
 }
 
@@ -445,11 +453,12 @@ private struct ExternalIdentity {
     }
     /// The date the first row of the row's workout gives, as written.
     func firstDate(of row: ExternalRow) -> String { workoutDates[row.workoutID] ?? row.dateText }
-    /// Ids earlier builds gave the workout: keyed by its workout id alone, or by its parsed time and by a typed
-    /// program name.
+    /// Ids earlier builds gave the workout: the logged-set reader's, and one keyed by its workout id alone, or ones
+    /// keyed by its parsed time and by a typed program name.
     func earlierSessions(of row: ExternalRow) -> [UUID] {
-        guard row.workoutID.isEmpty else { return [ExternalHistoryCSV.undatedWorkoutID(namespace: namespace, number: row.workoutID)] }
-        var earlier = [id("session|\(row.started.timeIntervalSince1970)|\(row.workout)|\(row.program)")]
+        let loggedSet = row.loggedSetIDs.map { [$0.session] } ?? []
+        guard row.workoutID.isEmpty else { return loggedSet + [ExternalHistoryCSV.undatedWorkoutID(namespace: namespace, number: row.workoutID)] }
+        var earlier = loggedSet + [id("session|\(row.started.timeIntervalSince1970)|\(row.workout)|\(row.program)")]
         if row.program != row.fileProgram {
             earlier += [id("session|\(row.dateText)|\(row.workout)|\(row.program)"), id("session|\(row.started.timeIntervalSince1970)|\(row.workout)|\(row.fileProgram)")]
         }
@@ -459,11 +468,16 @@ private struct ExternalIdentity {
     /// The typed program name labels workouts from a file without one; it is not part of their identity, so
     /// importing the file again with another name, or none, still finds them.
     func variant(of row: ExternalRow, exercise: UUID) -> UUID { id("variant|\(exercise)|\(row.workout)|\(row.fileProgram)") }
-    /// Ids earlier builds gave the track: keyed by a typed program name, and under the id Build 46 gave its exercise.
+    /// Ids earlier builds gave the lift: under the type Build 46 read it as, and the logged-set reader's.
+    func earlierExercises(of row: ExternalRow, earlierExercise: UUID?) -> [UUID] {
+        [earlierExercise, row.loggedSetIDs?.exercise].compactMap { $0 }
+    }
+    /// Ids earlier builds gave the track: keyed by a typed program name, under the id Build 46 gave its exercise, and
+    /// the logged-set reader's.
     func earlierVariants(of row: ExternalRow, exercise: UUID, earlierExercise: UUID?) -> [UUID] {
         let exercises = [exercise] + (earlierExercise.map { [$0] } ?? [])
         let typed = row.program == row.fileProgram ? [] : exercises.map { id("variant|\($0)|\(row.workout)|\(row.program)") }
-        return typed + (earlierExercise.map { [variant(of: row, exercise: $0)] } ?? [])
+        return typed + [earlierExercise.map { variant(of: row, exercise: $0) }, row.loggedSetIDs?.variant].compactMap { $0 }
     }
     func item(of row: ExternalRow, session: UUID, variant: UUID) -> UUID { id("item|\(session)|\(variant)|\(row.group)") }
     mutating func set(of row: ExternalRow, session: UUID, variant: UUID) -> UUID {
@@ -489,6 +503,8 @@ private struct HistoryAssembly {
     private var unknownEnds: Set<UUID> = []
     private var previousSessions: [UUID: [UUID]] = [:], sourceDates: [UUID: SourceCell] = [:]
     private var previousVariants: [UUID: [UUID]] = [:], previousExercises: [UUID: [UUID]] = [:]
+    /// Lifts Build 46 read as another type.
+    private var retyped: Set<UUID> = []
     private var skipped = 0
     private var warnings: Set<String> = ["Workout history only. Exported files may not contain saved routines or progression rules."]
 
@@ -514,7 +530,9 @@ private struct HistoryAssembly {
         if lift == data.exercises.count {
             exerciseIndices[exerciseID] = lift
             data.exercises.append(Exercise(id: exerciseID, name: row.exercise, muscle: row.muscle.isEmpty ? "Other" : row.muscle, equipment: row.equipment, mode: mode))
-            if let earlierExerciseID { previousExercises[exerciseID] = [earlierExerciseID] }
+            let earlierExercises = identity.earlierExercises(of: row, earlierExercise: earlierExerciseID)
+            if !earlierExercises.isEmpty { previousExercises[exerciseID] = earlierExercises }
+            if earlierExerciseID != nil { retyped.insert(exerciseID) }
         }
         let variantID = identity.variant(of: row, exercise: exerciseID)
         let track = variantIndices[variantID] ?? data.variants.count
@@ -574,6 +592,6 @@ private struct HistoryAssembly {
         if options.columns[.weight] == nil { warnings.insert("No column is mapped to Weight, so the sets have no weights.") }
         if skipped > 0 { warnings.insert(skipped == 1 ? "1 row with no values was left out." : "\(skipped) rows with no values were left out.") }
         return HistoryBundle(content: try data.validated(), warnings: warnings.sorted(), previousSessionIDs: previousSessions, sourceDates: sourceDates,
-                             previousVariantIDs: previousVariants, previousExerciseIDs: previousExercises)
+                             previousVariantIDs: previousVariants, previousExerciseIDs: previousExercises, retypedExercises: retyped)
     }
 }

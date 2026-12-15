@@ -143,7 +143,7 @@ public enum CSVImport: Sendable {
         // This app's own logged-set CSV says what is wrong with it; read by the mapper, its workouts would come in a
         // second time under new ids.
         let own = header.contains("session_exercise_id")
-        if header.isSuperset(of: ["date", "workout", "exercise", "weight_kg"]), own || !mapperReadsMore(detected) {
+        if header.isSuperset(of: HistoryCSV.requiredColumns), own || !mapperReadsMore(detected) {
             do { return .history(try HistoryCSV.decode(bytes)) }
             catch { if own { throw error } }
         }

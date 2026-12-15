@@ -6763,6 +6763,26 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try reader([["date", "workout", "exercise", "weight_kg", "reps", "kind"], ["2026-12-01T12:00:00Z", "Push", "Bench press", "40", "10", "warmup"]]), "history")
     }
 
+    func testALogBuild46ReadWithTheLoggedSetReaderIsFoundAgainThroughTheMapper() throws {
+        let header = ["date", "workout", "exercise", "weight_kg", "reps", "set_type"]
+        let first = ["2026-01-01T10:00:00Z", "Push", "Bench press", "60", "5", "working"], later = ["2026-01-08T10:00:00Z", "Push", "Bench press", "62.5", "5", "working"]
+        // Build 46 read this file with the logged-set reader; Build 47 sends it to the mapper for its set_type column.
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(HistoryCSV.decode(CSVCodec.render([header, first]))), 1)
+        let lift = data.sessions[0].exercises[0].exerciseID, track = data.sessions[0].exercises[0].variantID, tracks = data.variants.count
+        // Imported again, its workout is already in the library.
+        let again = try externalImport([header, first])
+        XCTAssertEqual(data.newSessions(in: again).count, 0)
+        XCTAssertEqual(try data.importHistory(again), 0)
+        // A longer log adds only its new workout, to the same exercise and track.
+        XCTAssertEqual(try data.importHistory(externalImport([header, first, later])), 1)
+        XCTAssertEqual(data.variants.count, tracks)
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].exerciseID }, [lift, lift])
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].variantID }, [track, track])
+        // Another workout of that name on another day is new.
+        XCTAssertEqual(try data.importHistory(externalImport([header, ["2026-01-15T10:00:00Z", "Push", "Bench press", "65", "5", "working"]])), 1)
+    }
+
     func testRemappingAWeightOrDistanceColumnReadsTheUnitItsNameGives() throws {
         let bytes = CSVCodec.render([["date", "exercise", "weight_kg", "weight_lb", "Weight", "reps", "distance_km", "Distance"],
                                      ["2026-12-01", "Sled push", "45.359", "100", "100", "5", "1", "1"]])
@@ -7135,6 +7155,25 @@ final class TrainingTests: XCTestCase {
         // A program built from it plans that track.
         try data.createProgramFromHistory(again, name: "Imported")
         XCTAssertEqual(data.activeProgram?.dayIDs.compactMap(data.routine).flatMap(\.slots).map(\.variantID), [track])
+        // Every later export keeps that type, through the link the second import made.
+        XCTAssertEqual(try data.importHistory(externalImport([header, first, later, ["2026-11-15 18:02:11", "Pull", "Ring Muscle-Up Hold", "0", "8"]])), 1)
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].variantID }, [track, track, track])
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].mode }, [.strength, .strength, .strength])
+    }
+
+    func testALiftBuild46ReadAsStrengthAtWeightZeroKeepsThatTypeInALoggedSetCSV() throws {
+        let header = ["date", "workout", "exercise", "weight_kg", "reps"]
+        let first = ["2026-11-01T18:02:11Z", "Pull", "Ring Muscle-Up Hold", "0", "12"], later = ["2026-11-08T18:02:11Z", "Pull", "Ring Muscle-Up Hold", "0", "10"]
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(HistoryCSV.decode(CSVCodec.render([header, first]))), 1)
+        // As Build 46 left it: it read the lift as strength. This reader's ids do not hold the type.
+        let lift = data.sessions[0].exercises[0].exerciseID
+        data.exercises[try XCTUnwrap(data.exercises.firstIndex { $0.id == lift })].mode = .strength
+        data.sessions[0].exercises[0].mode = .strength
+        // A longer log adds its new workout to that exercise, read as that type.
+        XCTAssertEqual(try data.importHistory(HistoryCSV.decode(CSVCodec.render([header, first, later]))), 1)
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].exerciseID }, [lift, lift])
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].mode }, [.strength, .strength])
     }
 
     func testABlankDurationOnSomeOfAWorkoutsRowsIsUnknownNotAConflict() throws {
