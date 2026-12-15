@@ -348,6 +348,16 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(session.duration(), 4200)
     }
 
+    func testAWorkoutSavedToEndLaterCanStillBeShortened() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        // Saved to run from two to three hours from now: its hour is the most it can last, and anything shorter is allowed.
+        let later = Session(name: "Test", startedAt: now.addingTimeInterval(7200), endedAt: now.addingTimeInterval(10800), exercises: [])
+        XCTAssertEqual(later.longestDuration(endingBy: now), 3600)
+        // An hour that ended two hours ago can run on until now.
+        let earlier = Session(name: "Test", startedAt: now.addingTimeInterval(-10800), endedAt: now.addingTimeInterval(-7200), exercises: [])
+        XCTAssertEqual(earlier.longestDuration(endingBy: now), 10800)
+    }
+
     func testEditingAFinishedWorkoutAddsAnExerciseAsOneDoneSetOfItsPlan() throws {
         var data = TrainingData.starter()
         let start = Date(timeIntervalSince1970: 1_800_000_000)
@@ -4754,6 +4764,27 @@ final class TrainingTests: XCTestCase {
         items = data.activeSession!.exercises
         data.moveSessionExercise(items[0].id, relativeTo: items[1].id, after: true)
         XCTAssertEqual(data.activeSession!.exercises.prefix(3).map(\.id), [items[1].id, items[2].id, items[0].id])
+    }
+
+    func testAnExerciseTakenOutOfADayComesBackInItsPlaceOnlyOnce() throws {
+        var data = TrainingData.starter()
+        let day = try XCTUnwrap(data.routines.first { $0.slots.count > 2 })
+        let first = day.slots[0], second = day.slots[1], last = day.slots[day.slots.count - 1]
+        data.removeSlot(second.id, from: day.id)
+        try data.restoreSlot(second, at: 1, in: day.id)
+        XCTAssertEqual(data.routine(day.id)?.slots, day.slots)
+        // An exercise in the day again is not added twice.
+        XCTAssertThrowsError(try data.restoreSlot(second, at: 1, in: day.id))
+        XCTAssertEqual(data.routine(day.id)?.slots, day.slots)
+        // In a day that is shorter now, the last exercise still goes last.
+        data.removeSlot(last.id, from: day.id)
+        data.removeSlot(first.id, from: day.id)
+        try data.restoreSlot(last, at: day.slots.count - 1, in: day.id)
+        XCTAssertEqual(data.routine(day.id)?.slots.last, last)
+        // A deleted day brings nothing back.
+        data.removeDay(day.id)
+        XCTAssertThrowsError(try data.restoreSlot(first, at: 0, in: day.id))
+        XCTAssertNil(data.routine(day.id))
     }
 
     func testMoveUpAndDownStepPastAnExerciseBetweenASupersetsMembers() throws {

@@ -115,4 +115,61 @@ final class SetEditingTests: XCTestCase {
         XCTAssertEqual(loggedSetSummary(set, mode: .bodyweight, unit: .kg), "BW · 8 reps · RPE 8.5")
         XCTAssertEqual(setText(set, mode: .bodyweight, unit: .kg), "BW × 8 · RPE 8.5")
     }
+
+    func testGoalRepsOnAFailureSetNeverLeavesAHiddenMaximum() {
+        // An 8-12 set made a Failure set aims at 8+ and keeps its range behind the goal.
+        var plan = SetPlan(reps: 8, repCeiling: 12)
+        plan.changeType(to: .failure)
+        let fields = RepTargetFields(plan: Binding(get: { plan }, set: { plan = $0 }))
+        // Set Details saves each digit as it is typed: 1, then 15, past the range.
+        fields.goalReps.wrappedValue = 1
+        fields.goalReps.wrappedValue = 15
+        XCTAssertTrue(plan.isValid)
+        XCTAssertEqual(plan.repTarget, "15+")
+        // A goal within the range keeps it, so leaving Failure brings it back.
+        var within = SetPlan(reps: 8, repCeiling: 12)
+        within.changeType(to: .failure)
+        RepTargetFields(plan: Binding(get: { within }, set: { within = $0 })).goalReps.wrappedValue = 10
+        within.changeType(to: .working)
+        XCTAssertEqual(within.repTarget, "10-12")
+        // A cleared goal leaves no range either.
+        fields.goalReps.wrappedValue = nil
+        XCTAssertTrue(plan.isValid)
+        XCTAssertNil(plan.repCeiling)
+    }
+
+    @MainActor func testRemovingAnExerciseFromADayOffersUndoOnlyForWhatWasRemoved() throws {
+        let store = AppStore(arguments: ["--showcase"])
+        let day = try XCTUnwrap(store.data.routines.first { $0.slots.count > 1 })
+        let slot = day.slots[1]
+        // A removal the store refuses leaves the day as it was and offers nothing to undo.
+        store.storageBlocked = true
+        store.removeSlot(slot.id, from: day.id)
+        XCTAssertEqual(store.data.routine(day.id)?.slots, day.slots)
+        XCTAssertNil(store.undoStep)
+        store.storageBlocked = false
+        store.error = nil
+        // Undo puts the exercise back in its place.
+        store.removeSlot(slot.id, from: day.id)
+        XCTAssertEqual(store.data.routine(day.id)?.slots.count, day.slots.count - 1)
+        store.undo()
+        XCTAssertEqual(store.data.routine(day.id)?.slots, day.slots)
+        XCTAssertNil(store.error)
+        // Once the day is deleted, Undo brings nothing back and says why.
+        store.removeSlot(slot.id, from: day.id)
+        store.perform { $0.removeDay(day.id) }
+        store.undo()
+        XCTAssertNil(store.data.routine(day.id))
+        XCTAssertNotNil(store.error)
+    }
+
+    @MainActor func testAddDayOpensOnlyADayThatWasSaved() throws {
+        let store = AppStore(arguments: ["--showcase"])
+        let program = try XCTUnwrap(store.data.programs.first)
+        // An edit refused after the day is made, here by a name too long to save, leaves no day to open.
+        XCTAssertNil(store.create { try $0.addDay(to: program.id, name: String(repeating: "A", count: 201)) })
+        XCTAssertEqual(store.data.program(program.id)?.dayIDs, program.dayIDs)
+        let day = try XCTUnwrap(store.create { try $0.addDay(to: program.id, name: "Arms") })
+        XCTAssertEqual(store.data.routine(day)?.name, "Arms")
+    }
 }
