@@ -12403,6 +12403,35 @@ extension TrainingTests {
         XCTAssertNoThrow(try data.validated())
     }
 
+    func testAWorkoutAnEarlierBuildSplitIsOneCardAgainAfterASyncAndEveryDeviceJoinsItAlike() throws {
+        let bench = Exercise(name: "Bench press")
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100, sets: [SetPlan(reps: 5), SetPlan(reps: 6), SetPlan(reps: 7)])
+        var (data, day) = oneDayLibrary([bench], [plan])
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        // A finished workout as Build 46 synced it after the second set was done first and the bench swapped away and
+        // back: that set on one card, and on the card below it the first and third, the first under the second's plan id.
+        try data.start(routineID: day.id, now: now)
+        let done = data.activeSession!.exercises[0]
+        for set in done.sets { try data.toggleSet(exerciseID: done.id, setID: set.id, now: now + 60) }
+        try data.finish(now: now + 600)
+        var rest = data.sessions[0].exercises[0]
+        rest.id = UUID(); rest.sets = [rest.sets[0], rest.sets[2]]
+        rest.sets[0].plan.id = plan.sets[1].id
+        data.sessions[0].exercises[0].sets = [data.sessions[0].exercises[0].sets[1]]
+        data.sessions[0].exercises.append(rest)
+        var sent = DeviceSyncState(); try sent.capture(data)
+        let replica = try DeviceSyncState.decode(sent.encoded())
+        // Two devices merge it, one of them twice. Each reads one card, and all read the same library.
+        var phone = DeviceSyncState(), ipad = DeviceSyncState()
+        let onPhone = try phone.merge([replica], into: TrainingData())
+        let onIPad = try ipad.merge([replica], into: TrainingData())
+        XCTAssertEqual(onPhone.sessions[0].exercises.count, 1)
+        XCTAssertEqual(onPhone.sessions[0].exercises[0].sets.map(\.id), [done.sets[1].id, done.sets[0].id, done.sets[2].id])
+        XCTAssertEqual(Set(onPhone.sessions[0].exercises[0].sets.map(\.plan.id)).count, 3)
+        XCTAssertEqual(onPhone, onIPad)
+        XCTAssertEqual(try phone.merge([replica], into: onPhone), onPhone)
+    }
+
     func testUndoingAPinPutsTodaysNoteBackAndKeepsEditsMadeSince() throws {
         var data = TrainingData.starter()
         let variantID = data.routines[0].slots[0].variantID

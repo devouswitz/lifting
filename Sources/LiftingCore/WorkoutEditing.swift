@@ -712,6 +712,14 @@ extension Session {
 }
 
 extension TrainingData {
+    /// Brings a library an earlier build wrote up to this build's rules. A file read and a sync merge both call it,
+    /// so a rule added here reaches both. Each step derives what it makes from what it reads, so every device and
+    /// every read tidies a library the same way.
+    mutating func tidyAfterReading() {
+        joinSplitExercises()
+        separateSharedPlans()
+    }
+
     /// Joins the exercises an earlier build split across two cards, in every workout, finished or running
     /// (`Session.joinSplitExercises`).
     mutating func joinSplitExercises() {

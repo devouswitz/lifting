@@ -274,7 +274,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         let kept = result.keepDeletedInUse(variant: { local.variant($0) ?? Self.lastCopy(of: $0, kind: "variant", in: incoming, as: Variant.self) },
                                            exercise: { local.exercise($0) ?? Self.lastCopy(of: $0, kind: "exercise", in: incoming, as: Exercise.self) })
         result.refreshSessionBodyWeights()
-        result.separateSharedPlans()
+        result.tidyAfterReading()
         result.settleConcurrentEdits()
         // Anything still broken is a damaged replica, not two ordinary edits. Reject that merge
         // atomically instead of discarding a workout or silently repairing history.
