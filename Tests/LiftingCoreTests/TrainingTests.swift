@@ -12784,6 +12784,32 @@ extension TrainingTests {
         XCTAssertEqual(data.routines[0].slots.map(\.variantID), [plan.id])
     }
 
+    func testPlanChangesListEachExerciseOnceAsTheExerciseItEndedAs() throws {
+        let bench = Exercise(name: "Bench press")
+        let dumbbell = Exercise(name: "Dumbbell press")
+        let machine = Exercise(name: "Machine press")
+        let curl = Exercise(name: "Curl")
+        let hammer = Exercise(name: "Hammer curl")
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)
+        var (data, day) = oneDayLibrary([bench, dumbbell, machine, curl, hammer], [plan])
+        try data.start(routineID: day.id)
+        try data.addExerciseToSession(curl.id)
+        let planned = data.activeSession!.exercises[0], added = data.activeSession!.exercises[1]
+        // The planned press is swapped twice with a set done before each swap; the added curls once.
+        try data.toggleSet(exerciseID: planned.id, setID: planned.sets[0].id)
+        let first = try XCTUnwrap(data.substitute(sessionExerciseID: planned.id, with: dumbbell.id, future: false))
+        let card = try XCTUnwrap(data.activeSession!.exercises.first { $0.id == first })
+        try data.toggleSet(exerciseID: first, setID: card.sets[0].id)
+        try data.substitute(sessionExerciseID: first, with: machine.id, future: false)
+        try data.toggleSet(exerciseID: added.id, setID: added.sets[0].id)
+        try data.substitute(sessionExerciseID: added.id, with: hammer.id, future: false)
+        let changes = data.activeSession!.planChanges
+        XCTAssertEqual(changes.added, [hammer.name])
+        XCTAssertEqual(changes.swapped.map(\.name), [machine.name])
+        XCTAssertEqual(changes.swapped.map(\.from), [bench.name])
+        XCTAssertEqual(changes.removed, [])
+    }
+
     func testSaveAllPutsAnAddedExerciseSwappedBackWhereItsFirstCardIs() throws {
         let bench = Exercise(name: "Bench press")
         let row = Exercise(name: "Row")
