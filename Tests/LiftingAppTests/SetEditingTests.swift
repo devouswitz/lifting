@@ -133,11 +133,11 @@ final class SetEditingTests: XCTestCase {
         // Done without a count, History, History > Edit and Progress show a dash.
         pending.completedAt = .now
         XCTAssertEqual(loggedRepsText(pending), "–")
-        XCTAssertEqual(loggedSetSummary(pending, unit: .lb), "135 lb · – reps")
+        XCTAssertEqual(loggedSetSummary(pending, unit: .lb), "135 lb")
         XCTAssertEqual(setText(pending, mode: .strength, unit: .lb), "135 lb × –")
         var item = SessionExercise(variant: variant, exercise: exercise)
         item.sets = [set(), set()].map { var done = $0; done.completedAt = .now; return done }
-        XCTAssertEqual(loggedExerciseSummary(item, unit: .lb), "2 × – · 135 lb")
+        XCTAssertEqual(loggedExerciseSummary(item, unit: .lb), "2 sets · 135 lb")
     }
 
     func testOneRepAndOneSetAreSingular() throws {

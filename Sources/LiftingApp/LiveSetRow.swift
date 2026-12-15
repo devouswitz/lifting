@@ -388,8 +388,8 @@ func untypedTarget(_ plan: SetPlan) -> String? { plan.repRange != nil || plan.am
 func loggedSetSummary(_ set: LoggedSet, mode: ExerciseMode = .strength, unit: WeightUnit) -> String {
     var parts: [String] = []
     if let load = loadTextWithUnit(set.weight, mode: mode, unit: unit) { parts.append(load) }
-    // "AMRAP" stands alone.
-    if let count = loggedRepsText(set) { parts.append(set.repCount == nil && set.completedAt == nil && set.plan.amrap && set.plan.reps == nil ? count : repsCounted(count)) }
+    // "AMRAP" stands alone, and a set done without a count shows its load alone.
+    if let count = loggedRepsText(set), count != "–" { parts.append(set.repCount == nil && set.completedAt == nil && set.plan.amrap && set.plan.reps == nil ? count : repsCounted(count)) }
     if let seconds = set.seconds { parts.append(clockText(seconds)) }
     if let meters = set.meters { parts.append(distanceText(meters)) }
     if let rpe = set.rpe { parts.append("RPE \(number(rpe))") }

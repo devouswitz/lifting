@@ -2167,7 +2167,8 @@ func loggedExerciseSummary(_ exercise: SessionExercise, unit: WeightUnit) -> Str
     return groups.map { group in
         guard let set = group.first else { return "" }
         var parts: [String] = []
-        if let count = loggedRepsText(set) { parts.append("\(group.count) × \(count)") }
+        // Sets done without a count read as sets: "2 sets · 135 lb".
+        if let count = loggedRepsText(set), count != "–" { parts.append("\(group.count) × \(count)") }
         else if group.count > 1 || (set.seconds == nil && set.meters == nil && set.weight == nil) { parts.append(counted(group.count, "set")) }
         if let weight = set.weight, let load = loadText(weight, mode: exercise.mode, unit: unit), load != "BW" { parts.append("\(load) \(unit.rawValue)") }
         if let seconds = set.seconds { parts.append(clockText(seconds)) }
