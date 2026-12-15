@@ -90,11 +90,30 @@ public struct HistoryPeriodStats {
 
 /// Editing a finished workout from History.
 public extension Session {
-    /// Takes an exercise out of the workout. A planned one is listed as left out, as when it is removed live.
-    mutating func removeExercise(_ exerciseID: UUID) {
-        guard let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+    /// Takes an exercise out of the workout, live or from History, and returns it with its place so it can be put
+    /// back. The exercise planned in its place is listed as left out once no card of the place is left.
+    @discardableResult mutating func removeExercise(_ exerciseID: UUID) -> (item: SessionExercise, index: Int)? {
+        guard let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return nil }
         let item = exercises.remove(at: index)
-        if item.slotID != nil { removedExercises = (removedExercises ?? []) + [item.substitutedFrom ?? item.name] }
+        if let planned = leftOut(item) { removedExercises = (removedExercises ?? []) + [planned] }
+        return (item, index)
+    }
+
+    /// Puts back an exercise taken out with `removeExercise`, and with it the planned exercise it listed as left out.
+    mutating func restoreExercise(_ item: SessionExercise, at index: Int) {
+        guard !exercises.contains(where: { $0.id == item.id }) else { return }
+        if let planned = leftOut(item), let listed = removedExercises?.lastIndex(of: planned) {
+            removedExercises!.remove(at: listed)
+            if removedExercises!.isEmpty { removedExercises = nil }
+        }
+        exercises.insert(item, at: min(index, exercises.count))
+    }
+
+    /// The planned exercise `item`, a card out of the workout, leaves out: the one planned in its slot, while no other
+    /// card of its place (`SessionExercise.place`) is in the workout. Nil for an exercise added on the day.
+    private func leftOut(_ item: SessionExercise) -> String? {
+        guard item.slotID != nil, !exercises.contains(where: { $0.place == item.place }) else { return nil }
+        return item.substitutedFrom ?? item.name
     }
 
     /// Deletes sets from an exercise. An exercise left with no sets is taken out of the workout.

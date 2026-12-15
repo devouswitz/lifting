@@ -2944,6 +2944,39 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(saved.exercises[1].sets.filter { $0.completedAt != nil }.count, 2)
     }
 
+    func testAPlannedExerciseIsLeftOutOnlyOnceNoCardOfItsPlaceRemains() throws {
+        var data = TrainingData.starter()
+        try data.start(routineID: data.routines[0].id)
+        let bench = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: bench.id, setID: bench.sets[0].id)
+        let inclineID = try XCTUnwrap(data.substitute(sessionExerciseID: bench.id, with: data.exercises.first { $0.name == "Incline dumbbell press" }!.id, future: false))
+        let swapped = data.activeSession!
+        XCTAssertEqual(swapped.exercises.filter { $0.place == bench.place }.map(\.id), [bench.id, inclineID])
+        // Taking out either card leaves the other in the place, so nothing is left out; taking out both leaves the
+        // planned exercise out once. Each undo puts the list back as it was.
+        for order in [[inclineID, bench.id], [bench.id, inclineID]] {
+            let first = try XCTUnwrap(data.removeSessionExercise(order[0]))
+            XCTAssertNil(data.activeSession!.removedExercises)
+            let second = try XCTUnwrap(data.removeSessionExercise(order[1]))
+            XCTAssertEqual(data.activeSession!.removedExercises, ["Bench press"])
+            data.restoreSessionExercise(second.item, at: second.index)
+            XCTAssertNil(data.activeSession!.removedExercises)
+            data.restoreSessionExercise(first.item, at: first.index)
+            XCTAssertNil(data.activeSession!.removedExercises)
+            XCTAssertEqual(data.activeSession!.exercises.map(\.id), swapped.exercises.map(\.id))
+        }
+        // In History, the same: the incline press taken out of the finished workout leaves Bench press in its place.
+        data.removeSessionExercise(inclineID)
+        try data.finish()
+        let finished = try XCTUnwrap(data.sessions.last)
+        XCTAssertEqual(finished.planChanges.removed, [])
+        var edited = swapped
+        edited.removeExercise(inclineID)
+        XCTAssertNil(edited.removedExercises)
+        edited.removeExercise(bench.id)
+        XCTAssertEqual(edited.removedExercises, ["Bench press"])
+    }
+
     func testPlanChangesRecordAddedSwappedAndRemovedExercises() throws {
         var data = TrainingData.starter()
         try data.start(routineID: data.routines[0].id)
