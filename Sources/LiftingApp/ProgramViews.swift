@@ -56,7 +56,7 @@ struct ProgramsView: View {
     }
 }
 
-/// Every exercise, with New Exercise and editing for ones not yet logged.
+/// Every exercise, with New Exercise; a tap on one edits it.
 struct ExerciseLibraryView: View {
     @EnvironmentObject var store: AppStore
     @State private var search = ""

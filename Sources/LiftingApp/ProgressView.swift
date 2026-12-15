@@ -794,7 +794,7 @@ private struct LiftChart: View {
     }
 }
 
-/// One lift's values for one measure: a point per workout across all its tracks, oldest first, in the lift's unit.
+/// One lift's values for one measure: a point per workout across all its tracks, oldest first, in the app's unit.
 struct LiftSeries {
     let metric: Metric
     let points: [ProgressPoint]
@@ -1930,7 +1930,7 @@ private struct ProgressStatistics: View {
     }
 
     /// The compare chart's lines: one for each compared lift that is switched on, across all its tracks, colored
-    /// by its slot. Lifts sharing one chart share the app's unit.
+    /// by its slot.
     func liftTracks(_ lifts: [ComparedLift], metric: Metric, range: ProgressRange) -> [ProgressTrack] {
         let shown = lifts.filter(\.on)
         let key = TrackKey(lifts: shown.map { "\($0.slot) \($0.exercise.id)" }, metric: metric, range: range)
@@ -1945,7 +1945,7 @@ private struct ProgressStatistics: View {
         return tracks
     }
 
-    /// A lift's values for one measure: a point per workout across all its tracks, in the lift's own unit.
+    /// A lift's values for one measure: a point per workout across all its tracks, in the app's unit.
     func series(_ exerciseID: UUID, variantID: UUID? = nil, metric: Metric) -> LiftSeries {
         let key = SeriesKey(exerciseID: exerciseID, variantID: variantID, metric: metric)
         if let cached = seriesCache[key] { return cached }
