@@ -150,6 +150,7 @@ public extension TrainingData {
         }
         session.endedAt = end
         session.interruptedRest = nil
+        session.createdPlans = nil
         for index in session.exercises.indices {
             session.exercises[index].removedMiniSets = nil
             session.exercises[index].endedClusters = nil
@@ -161,8 +162,8 @@ public extension TrainingData {
         // so the outcome does not depend on which copy comes first.
         // History keeps the mode used in this session. If the library changed
         // mid-workout, its new plan must not take the old kind of load.
-        let current = session.exercises.filter { exercise($0.exerciseID)?.mode == $0.mode }
-        let eligible = current.filter { $0.progressionEligible && $0.mode == .strength }
+        let current = session.exercises.indices.filter { exercise(session.exercises[$0].exerciseID)?.mode == session.exercises[$0].mode }
+        let eligible = current.map { session.exercises[$0] }.filter { $0.progressionEligible && $0.mode == .strength }
         var progressed = Set<UUID>()
         for variantID in eligible.map(\.variantID).reduce(into: [UUID](), { if !$0.contains($1) { $0.append($1) } }) {
             guard let v = variants.firstIndex(where: { $0.id == variantID }), variants[v].progression.mode != .manual else { continue }
@@ -205,11 +206,13 @@ public extension TrainingData {
         // Progression judges only sets done at the planned weight and moves the working sets with it. Every other plan
         // takes the weights lifted today, set by set, so the next workout starts as the Previous column reads; a plan
         // that progressed or deloaded takes only its fixed loads, which are not judged. A plan done twice takes them
-        // once, from the day's own copy, or from the first copy done when that one was not.
+        // once, from the day's own copy, or from the first copy done when that one was not. An exercise swapped away
+        // and back gives the weights done on all of its cards on the plan (`wholeExercise`).
         var taken = Set<UUID>()
-        for item in current.filter({ $0.slotID != nil }) + current.filter({ $0.slotID == nil })
-        where !taken.contains(item.variantID) && item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
-            guard let v = variants.firstIndex(where: { $0.id == item.variantID }) else { continue }
+        for e in current.filter({ session.exercises[$0].slotID != nil }) + current.filter({ session.exercises[$0].slotID == nil }) {
+            let item = session.wholeExercise(at: e).item
+            guard !taken.contains(item.variantID), item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }),
+                  let v = variants.firstIndex(where: { $0.id == item.variantID }) else { continue }
             if progressed.contains(item.variantID) { variants[v].takeFixedLoadsLifted(in: item) } else { variants[v].takeWeightsLifted(in: item) }
             taken.insert(item.variantID)
         }
@@ -229,6 +232,7 @@ public extension TrainingData {
         guard old.exerciseID != exerciseID else { return }
         guard old.sets.contains(where: { $0.completedAt == nil }) else { throw TrainingError.invalid("All sets are complete. Add another exercise instead.") }
         let replacement = substitutionVariant(from: source, to: exercise)
+        if variant(replacement.id) == nil { addWorkoutPlan(replacement) }
         let plates = plateSet(for: exercise.id)
         var item = SessionExercise(variant: replacement, exercise: exercise, slotID: old.slotID, plates: plates)
         item.group = old.group; item.groupRestSeconds = old.groupRestSeconds; item.transitionSeconds = old.transitionSeconds
@@ -238,19 +242,14 @@ public extension TrainingData {
         let completed = old.sets.filter { $0.completedAt != nil }
         if completed.isEmpty { item.notes = old.notes }
         if exercise.mode == old.mode {
-            // Preserve today's structure, including edited targets, drop sets, and MYO mini-sets.
-            // Match each kind by its position in the full exercise, including sets already
-            // done, here and on the cards above that hold the sets done before an earlier swap.
-            // Finish and Save to Plan use the replacement's plan IDs to carry each weight forward.
-            let replacementSets = Dictionary(grouping: item.sets, by: { $0.plan.kind })
-            let doneBefore = activeSession!.slotParts(of: index).filter { $0 < index }.flatMap { activeSession!.exercises[$0].sets }
-            var counts = Dictionary(doneBefore.map { ($0.plan.kind, 1) }, uniquingKeysWith: +)
+            // Preserve today's structure, including edited targets, drop sets, and MYO mini-sets. Each set still to
+            // do takes the replacement's set it stands in for across the exercise's cards (`standIns`), never one a
+            // card of the replacement already holds. Finish and Save to Plan use those plan IDs to carry each weight.
+            let replacementSets = Dictionary(item.sets.map { ($0.plan.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let standIns = activeSession!.standIns(inSlotOf: index, for: replacement.id, plan: item.sets.map(\.plan))
             item.sets = old.sets.compactMap { logged in
-                let kind = logged.plan.kind
-                let position = counts[kind, default: 0]
-                counts[kind] = position + 1
                 guard logged.completedAt == nil else { return nil }
-                let match = replacementSets[kind].flatMap { $0.indices.contains(position) ? $0[position] : nil }
+                let match = standIns[logged.id].flatMap { replacementSets[$0.id] }
                 var plan = logged.plan
                 plan.id = match?.plan.id ?? UUID()
                 plan.clearWeightEntry()
@@ -272,10 +271,9 @@ public extension TrainingData {
                 if replacementSet.weight == 0 { replacementSet.weight = nil }
                 return replacementSet
             }
-            // A percentage is of the working set before it, as when the exercise starts, not of the working weight.
-            item.resolvePendingPercentages(fallback: replacement.workingWeight, plates: plates)
             item.restSeconds = old.restSeconds
-            item.continueTimer(of: old)
+            // A clock whose time a set checked by hand already took stays with that set.
+            if !old.timerIsAccountedFor { item.continueTimer(of: old) }
         }
         // An exercise split by a swap is not judged for progression in any of its parts, swapped back or not.
         item.progressionEligible = old.progressionEligible && completed.isEmpty
@@ -286,6 +284,8 @@ public extension TrainingData {
             activeSession!.exercises[index].resetTimer()
             activeSession!.exercises.insert(item, at: index + 1)
         } else { activeSession!.exercises[index] = item }
+        // A percentage is of the working set before it, as when the exercise starts, not of the working weight.
+        if exercise.mode == old.mode { reworkPercentages(completed.isEmpty ? index : index + 1) }
         // The exercise swapped in arrives open, and as when a card is opened, the others close. The sets already
         // done stay open right above it, where they were, until the exercise swapped in is finished.
         setExerciseExpanded(item.id, expanded: true, focus: true)
@@ -305,9 +305,9 @@ public extension TrainingData {
         return (r, s)
     }
 
-    /// The track an exercise uses when it stands in for another. Returning to an exercise resumes
-    /// its own track, so each substitute keeps one variant per original.
-    mutating func substitutionVariant(from source: Variant, to exercise: Exercise) -> Variant {
+    /// The track an exercise uses when it stands in for another, or a new one for the caller to add. Returning to
+    /// an exercise resumes its own track, so each substitute keeps one variant per original.
+    func substitutionVariant(from source: Variant, to exercise: Exercise) -> Variant {
         let originID = source.substitutionSourceID ?? source.id
         if let existing = variants.first(where: { $0.exerciseID == exercise.id && ($0.substitutionSourceID ?? $0.id) == originID }) { return existing }
         let sourceMode = self.exercise(source.exerciseID)?.mode
@@ -321,7 +321,6 @@ public extension TrainingData {
                 return copy
             }
         }
-        variants.append(replacement)
         return replacement
     }
 
@@ -330,7 +329,9 @@ public extension TrainingData {
         guard let r = routines.firstIndex(where: { $0.id == routineID }), let s = routines[r].slots.firstIndex(where: { $0.id == slotID }),
               let source = variant(routines[r].slots[s].variantID), let exercise = exercise(exerciseID) else { throw TrainingError.invalid("Exercise unavailable.") }
         guard source.exerciseID != exerciseID else { return }
-        routines[r].slots[s].variantID = substitutionVariant(from: source, to: exercise).id
+        let replacement = substitutionVariant(from: source, to: exercise)
+        if variant(replacement.id) == nil { variants.append(replacement) }
+        routines[r].slots[s].variantID = replacement.id
     }
 
     /// One value per session for a metric. `repCap` is the most reps an estimated 1RM is drawn from.

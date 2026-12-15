@@ -460,17 +460,16 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
         if let own = set.plan.restSeconds, !((own == 0 || myo) && onlySkipped(myo ? .myoMini : .drop, after: set)) { return own }
         return dropFollows(set) ? 0 : nil
     }
+    /// The rest a set was given of its own that still holds: none when it only led into drops or MYO mini-sets
+    /// that were all skipped (`setRest`).
+    public func ownRest(after set: LoggedSet) -> Int? {
+        set.plan.restSeconds.flatMap { own in setRest(after: set) == own ? own : nil }
+    }
     /// A drop comes straight after the set before it, so that set has no rest unless it was given its own.
     /// Drops skipped today do not follow it.
     public func dropFollows(_ set: LoggedSet) -> Bool {
         guard set.plan.restSeconds == nil, set.plan.kind != .warmup, let index = sets.firstIndex(where: { $0.id == set.id }) else { return false }
         return sets[(index + 1)...].prefix { $0.plan.kind == .drop }.contains { !$0.isSkipped }
-    }
-    /// The set before `index` gave up its rest to lead straight into a drop there. With no drop there any more, it
-    /// rests as usual again.
-    mutating func giveBackRest(before index: Int) {
-        guard index > 0, sets[index - 1].plan.restSeconds == 0, sets.dropFirst(index).first?.plan.kind != .drop else { return }
-        sets[index - 1].plan.restSeconds = nil
     }
     /// The sets of a kind straight after a set were all skipped. False when none follow it.
     private func onlySkipped(_ kind: SetKind, after set: LoggedSet) -> Bool {
@@ -531,6 +530,9 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
     public var exercises: [SessionExercise]
     /// Planned exercises taken out during the workout, by name, so History can show what changed.
     public var removedExercises: [String]?
+    /// The plans made for this workout, for exercises added or swapped in, that it has not saved. Cancel Workout
+    /// removes the ones nothing else uses. Kept only while the workout runs.
+    var createdPlans: [UUID]?
     public init(id: UUID = UUID(), routineID: UUID? = nil, name: String, startedAt: Date = Date(), endedAt: Date? = nil, exercises: [SessionExercise] = []) {
         self.id = id; self.routineID = routineID; self.name = name; self.startedAt = startedAt; self.endedAt = endedAt; self.exercises = exercises; notes = ""
     }

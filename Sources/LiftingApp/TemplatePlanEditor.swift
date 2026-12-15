@@ -11,7 +11,7 @@ struct TemplatePlanEditor: View {
     /// Deleting saves the day without the set; the draft then has nothing left to save.
     private func remove() {
         guard var edited = store.data.variant(variant.id) else { return }
-        edited.sets.removeAll { $0.id == plan.id }
+        edited.removeSet(plan.id)
         if save(edited) { variant = edited }
     }
 

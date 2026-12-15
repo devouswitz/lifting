@@ -271,16 +271,23 @@ final class AppStore: ObservableObject {
 
     /// Offers one change to take back, in place of any offered before. `workout` is true for a change to the
     /// running workout, whose pill shows on the workout screen; the rest show on the app's other screens. `run`
-    /// returns false when the change could not be taken back, having shown why.
+    /// returns false when the change could not be taken back, having shown why; one that ran and changed nothing
+    /// is reported by `undo`.
     func offerUndo(_ text: String, workout: Bool, run: @escaping () -> Bool) {
         undoStep = UndoStep(text: text, workout: workout, run: run)
         AccessibilityNotification.Announcement("\(text). Undo available.").post()
     }
-    /// Takes back the offered change.
+    /// Takes back the offered change. A step that left the library as it was, as when what it would put back has
+    /// changed since, says so instead of "Undone".
     func undo() {
         guard let step = undoStep else { return }
         undoStep = nil
+        let before = data
         guard withAnimation(.snappy, { step.run() }) else { return }
+        guard data != before else {
+            if error == nil { error = "This has changed since, so it can't be undone." }
+            return
+        }
         Haptic.light.play()
         AccessibilityNotification.Announcement("Undone").post()
     }
@@ -381,7 +388,7 @@ final class AppStore: ObservableObject {
         guard changed, pinned != old || data.activeSession?.exercises.first(where: { $0.id == exerciseID })?.notes != today else { return }
         Haptic.light.play()
         offerUndo("Pinned note", workout: true) { [weak self] in
-            self?.perform { $0.undoPin(variantID: variantID, before: old, pinned: pinned, today: text == nil ? today : nil, exerciseID: exerciseID) } ?? false
+            self?.perform { try $0.undoPin(variantID: variantID, before: old, pinned: pinned, today: text == nil ? today : nil, exerciseID: exerciseID) } ?? false
         }
     }
     /// Passes over a set still to do: it stays in its place, struck through, and leaves the counts. No rest starts

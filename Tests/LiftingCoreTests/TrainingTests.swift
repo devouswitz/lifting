@@ -803,15 +803,36 @@ final class TrainingTests: XCTestCase {
         // Skip A, then make C next: undoing the skip removes its workout and leaves C next.
         let skip = try data.skipNextDay(in: programID)
         try data.selectNextDay(days[2], in: programID)
-        data.undoSkip(skip)
+        try data.undoSkip(skip)
         XCTAssertFalse(data.sessions.contains { $0.id == skip.sessionID })
         XCTAssertEqual(data.program(programID)?.nextDayID, days[2])
         // With Next as the skip left it, undo makes the skipped day next again, also after the days were reordered.
         let again = try data.skipNextDay(in: programID)
         try data.reorderDays(days.reversed(), in: programID)
-        data.undoSkip(again)
+        try data.undoSkip(again)
         XCTAssertEqual(data.program(programID)?.nextDayID, days[2])
         XCTAssertFalse(data.sessions.contains { $0.id == again.sessionID })
+    }
+
+    func testUndoingASkipKeepsAWorkoutLoggedOnTheSkippedDaySince() throws {
+        var data = TrainingData.starter()
+        try data.createProgram(name: "Test", templateIDs: data.dayTemplates.map(\.id))
+        let programID = data.programs.last!.id
+        let skip = try data.skipNextDay(in: programID)
+        let next = data.program(programID)?.nextDayID
+        // A set logged on the skipped day in History makes it a workout, which the undo keeps, with Next as it is.
+        data.editSavedSession(skip.sessionID) { session in
+            session.exercises[0].sets[0].completedAt = session.endedAt
+            session.exercises[0].sets[0].skipped = nil
+        }
+        let logged = data.sessions
+        XCTAssertThrowsError(try data.undoSkip(skip))
+        XCTAssertEqual(data.sessions, logged)
+        XCTAssertEqual(data.program(programID)?.nextDayID, next)
+        // So does a skipped workout deleted since: Next stays where the skip moved it.
+        data.sessions.removeAll { $0.id == skip.sessionID }
+        XCTAssertThrowsError(try data.undoSkip(skip))
+        XCTAssertEqual(data.program(programID)?.nextDayID, next)
     }
 
     func testAnUnreadablePreviousSaveWithoutALibraryGivesTheRecoveryMessage() throws {
@@ -9305,7 +9326,7 @@ extension TrainingTests {
         data.clearExerciseUnits()
         XCTAssertEqual(data.variants, variants)
         var fresh = Exercise(name: "Fresh kettlebell", equipment: "Kettlebell"); fresh.unit = .kg
-        XCTAssertEqual(data.newVariant(for: fresh, label: "Day").rounding, lb.defaultRounding)
+        XCTAssertEqual(data.newVariant(for: fresh, label: "Day", done: DonePlans(data.sessions)).rounding, lb.defaultRounding)
     }
 
     func testSavesAndFilesWithALiftsOwnUnitStillLoad() throws {
@@ -11982,6 +12003,95 @@ extension TrainingTests {
         XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [100, 125, 100])
     }
 
+    func testSwappingBackAfterLoggingASetOutOfOrderGivesEachSetOfThePlanOnce() throws {
+        let bench = Exercise(name: "Bench press")
+        let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100, sets: [SetPlan(reps: 5), SetPlan(reps: 6), SetPlan(reps: 7)])
+        var (data, day) = oneDayLibrary([bench, dumbbell], [plan])
+        try data.start(routineID: day.id)
+        let planned = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: planned.id, setID: planned.sets[1].id)
+        try data.substitute(sessionExerciseID: planned.id, with: dumbbell.id, future: false)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[1].id, with: bench.id, future: false)
+        // The second set was done before the swap, so the bench is back for the first and the third.
+        XCTAssertEqual(data.activeSession!.exercises[1].sets.map(\.plan.id), [plan.sets[0].id, plan.sets[2].id])
+        let swappedBack = data
+        try data.saveSessionPlan(data.activeSession!.exercises[1].id)
+        XCTAssertEqual(data.variant(plan.id)?.sets.map(\.id), [plan.sets[1].id, plan.sets[0].id, plan.sets[2].id])
+        XCTAssertNoThrow(try data.validated())
+        // Build 46 gave the first set back the second one's plan id. Save to Plan still keeps three sets, each once.
+        data = swappedBack
+        data.activeSession!.exercises[1].sets[0].plan.id = plan.sets[1].id
+        try data.saveSessionPlans()
+        let saved = try XCTUnwrap(data.variant(plan.id))
+        XCTAssertEqual(saved.sets.map(\.reps), [6, 5, 7])
+        XCTAssertEqual(Set(saved.sets.map(\.id)).count, 3)
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testSaveToPlanAfterSwappingAwayAndBackKeepsTheSetDoneOnTheSubstitute() throws {
+        for saveFrom in [0, 2, nil] as [Int?] {
+            let bench = Exercise(name: "Bench press")
+            let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")
+            let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100, sets: [SetPlan(reps: 5), SetPlan(reps: 6), SetPlan(reps: 7)])
+            var (data, day) = oneDayLibrary([bench, dumbbell], [plan])
+            try data.start(routineID: day.id)
+            let planned = data.activeSession!.exercises[0]
+            try data.toggleSet(exerciseID: planned.id, setID: planned.sets[0].id)
+            try data.substitute(sessionExerciseID: planned.id, with: dumbbell.id, future: false)
+            let substitute = data.activeSession!.exercises[1]
+            try data.setLoggedWeight(30, exerciseID: substitute.id, setID: substitute.sets[0].id)
+            try data.toggleSet(exerciseID: substitute.id, setID: substitute.sets[0].id)
+            try data.substitute(sessionExerciseID: substitute.id, with: bench.id, future: false)
+            XCTAssertEqual(data.activeSession!.exercises[2].sets.map(\.plan.id), [plan.sets[2].id])
+            if let saveFrom { try data.saveSessionPlan(data.activeSession!.exercises[saveFrom].id) } else { try data.saveSessionPlans() }
+            // The second set, done on dumbbells, stays in the bench plan as it was.
+            let saved = try XCTUnwrap(data.variant(plan.id))
+            XCTAssertEqual(saved.sets.map(\.id), plan.sets.map(\.id))
+            XCTAssertEqual(saved.sets.map(\.reps), [5, 6, 7])
+            // The dumbbell plan keeps the first and third sets, which the bench stood in for.
+            if saveFrom == nil { XCTAssertEqual(data.variant(substitute.variantID)?.sets.count, 3) }
+            XCTAssertNoThrow(try data.validated())
+        }
+    }
+
+    func testThePartOfAnExerciseSwappedBackWorksADropFromTheSetsDoneBeforeTheSwap() throws {
+        let bench = Exercise(name: "Bench press")
+        let machine = Exercise(name: "Machine press", equipment: "Machine")
+        var held = SetPlan(); held.weightOverride = 125
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100, rounding: 2.5,
+                           sets: [SetPlan(), held, SetPlan(kind: .drop, load: .percent, percent: 80)])
+        var (data, day) = oneDayLibrary([bench, machine], [plan])
+        try data.start(routineID: day.id)
+        let started = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: started.id, setID: started.sets[0].id)
+        try data.toggleSet(exerciseID: started.id, setID: started.sets[1].id)
+        try data.substitute(sessionExerciseID: started.id, with: machine.id, future: false)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[1].id, with: bench.id, future: false)
+        // 80% of the 125 done before the swap, not of the working weight.
+        XCTAssertEqual(data.activeSession!.exercises[1].sets.map(\.weight), [100])
+        // A correction to that set reaches the drop on the other card, as it would on one card.
+        try data.setLoggedWeight(130, exerciseID: started.id, setID: started.sets[1].id)
+        XCTAssertEqual(data.activeSession!.exercises[1].sets.map(\.weight), [102.5])
+    }
+
+    func testFinishCarriesTheWeightsDoneOnEveryCardOfAnExerciseSwappedAwayAndBack() throws {
+        let bench = Exercise(name: "Bench press")
+        let machine = Exercise(name: "Machine press", equipment: "Machine")
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100, rounding: 2.5)
+        var (data, day) = oneDayLibrary([bench, machine], [plan])
+        try data.start(routineID: day.id)
+        let started = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: started.id, setID: started.sets[0].id)
+        try data.substitute(sessionExerciseID: started.id, with: machine.id, future: false)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[1].id, with: bench.id, future: false)
+        let back = data.activeSession!.exercises[1]
+        try data.setLoggedWeight(105, exerciseID: back.id, setID: back.sets[0].id)
+        for set in back.sets { try data.toggleSet(exerciseID: back.id, setID: set.id) }
+        try data.finish()
+        XCTAssertEqual(data.variant(plan.id)?.resolvedWeights, [100, 105, 105])
+    }
+
     func testUndoingAPinPutsTodaysNoteBackAndKeepsEditsMadeSince() throws {
         var data = TrainingData.starter()
         let variantID = data.routines[0].slots[0].variantID
@@ -11993,7 +12103,7 @@ extension TrainingTests {
         let pinned = try XCTUnwrap(data.variant(variantID)?.notes)
         // A note written after the pin stays, under the one the undo puts back.
         data.activeSession!.exercises[0].notes = "Elbow sore"
-        data.undoPin(variantID: variantID, before: before, pinned: pinned, today: "Seat 4", exerciseID: item.id)
+        try data.undoPin(variantID: variantID, before: before, pinned: pinned, today: "Seat 4", exerciseID: item.id)
         XCTAssertEqual(data.variant(variantID)?.notes, before)
         XCTAssertEqual(data.activeSession!.exercises[0].recurringNotes, before)
         XCTAssertEqual(data.activeSession!.exercises[0].notes, "Seat 4\nElbow sore")
@@ -12001,9 +12111,25 @@ extension TrainingTests {
         data.pinSessionNote(item.id)
         let again = try XCTUnwrap(data.variant(variantID)?.notes)
         data.setPinnedNote("Pause at the bottom", variantID: variantID)
-        data.undoPin(variantID: variantID, before: before, pinned: again, today: "Seat 4\nElbow sore", exerciseID: item.id)
+        try data.undoPin(variantID: variantID, before: before, pinned: again, today: "Seat 4\nElbow sore", exerciseID: item.id)
         XCTAssertEqual(data.variant(variantID)?.notes, "Pause at the bottom")
         XCTAssertEqual(data.activeSession!.exercises[0].notes, "Seat 4\nElbow sore")
+    }
+
+    func testUndoingAPinAfterTheExerciseWasSwappedKeepsThePinnedNote() throws {
+        var data = TrainingData.starter()
+        let variantID = data.routines[0].slots[0].variantID
+        let other = try XCTUnwrap(data.exercises.first { $0.id != data.variant(variantID)?.exerciseID && $0.mode == .strength })
+        try data.start(routineID: data.routines[0].id)
+        let item = data.activeSession!.exercises[0]
+        let before = try XCTUnwrap(data.variant(variantID)?.notes)
+        data.activeSession!.exercises[0].notes = "Seat 4"
+        data.pinSessionNote(item.id)
+        let pinned = try XCTUnwrap(data.variant(variantID)?.notes)
+        // Swapped before a set was logged, the exercise has a new card, and today's note has no field to go back to.
+        try data.substitute(sessionExerciseID: item.id, with: other.id, future: false)
+        XCTAssertThrowsError(try data.undoPin(variantID: variantID, before: before, pinned: pinned, today: "Seat 4", exerciseID: item.id))
+        XCTAssertEqual(data.variant(variantID)?.notes, pinned)
     }
 
     func testLoggingASetOnASkippedDayInHistoryMakesItAWorkout() throws {
@@ -12045,9 +12171,37 @@ extension TrainingTests {
         data.skipSessionSet(exerciseID: skipped.id, setID: skipped.sets[0].id)
         try data.toggleSet(exerciseID: logged.id, setID: logged.sets[0].id, now: start.addingTimeInterval(86_400))
         try data.finish(now: start.addingTimeInterval(87_000))
-        let plan = data.newVariant(for: bench, label: "C")
+        let plan = data.newVariant(for: bench, label: "C", done: DonePlans(data.sessions))
         XCTAssertEqual(plan.workingWeight, 100)
         XCTAssertEqual(plan.sets.map(\.reps), [5])
+    }
+
+    func testAnExerciseAddedToADayTakesThePlanItWasLastDoneWithNotOneSkippedThere() throws {
+        let bench = Exercise(name: "Bench press"), row = Exercise(name: "Row")
+        let heavy = Variant(exerciseID: bench.id, label: "A", workingWeight: 100, sets: [SetPlan(reps: 5)])
+        let rows = Variant(exerciseID: row.id, label: "B", workingWeight: 50, sets: [SetPlan()])
+        var data = TrainingData()
+        data.exercises = [bench, row]; data.variants = [heavy, rows]
+        let a = Routine(name: "A", slots: [RoutineSlot(variantID: heavy.id)]), b = Routine(name: "B", slots: [RoutineSlot(variantID: rows.id)])
+        data.routines = [a, b]
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        try data.start(routineID: a.id, now: start)
+        let done = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: done.id, setID: done.sets[0].id, now: start)
+        try data.finish(now: start.addingTimeInterval(600))
+        // Day B adds the bench, skips it and logs the row.
+        try data.start(routineID: b.id, now: start.addingTimeInterval(86_400))
+        try data.addExercisesToSession([bench.id])
+        let added = data.activeSession!.exercises[1], logged = data.activeSession!.exercises[0]
+        data.skipSessionSet(exerciseID: added.id, setID: added.sets[0].id)
+        try data.toggleSet(exerciseID: logged.id, setID: logged.sets[0].id, now: start.addingTimeInterval(86_400))
+        try data.finish(now: start.addingTimeInterval(87_000))
+        data.variants[0].workingWeight = 110
+        // The next day B takes the plan the bench was last done with, as a new plan does, not the one skipped.
+        try data.start(routineID: b.id, now: start.addingTimeInterval(2 * 86_400))
+        try data.addExercisesToSession([bench.id])
+        XCTAssertNotEqual(data.activeSession!.exercises[1].variantID, added.variantID)
+        XCTAssertEqual(data.activeSession!.exercises[1].workingWeight, 110)
     }
 
     func testDeletingADropGivesTheSetBeforeItsRestBack() throws {
@@ -12072,6 +12226,73 @@ extension TrainingTests {
         XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.restSeconds), before.exercises[0].sets.map(\.plan.restSeconds))
     }
 
+    func testTheSetBeforeADropRestsAgainOnceNoDropFollowsItInADayAndInAWorkout() throws {
+        let press = Exercise(name: "Press")
+        var given = SetPlan(); given.restSeconds = 75
+        var plan = Variant(exerciseID: press.id, label: "Day", workingWeight: 50, restSeconds: 90, sets: [given, SetPlan()])
+        plan.addTechnique(.drop, plans: [SetPlan(kind: .drop, load: .percent, percent: 80)], replacing: false)
+        let drop = plan.sets[2].id, second = plan.sets[1].id
+        XCTAssertEqual(plan.sets.map(\.restSeconds), [75, 0, nil])
+        // Moved up, the drop follows the first set, which keeps the rest given to it; the second rests again.
+        var moved = plan
+        moved.moveSet(drop, by: -1)
+        XCTAssertEqual(moved.sets.map(\.restSeconds), [75, nil, nil])
+        // Deleted, or with a copy of the second set between them, the same.
+        var removed = plan
+        removed.removeSet(drop)
+        XCTAssertEqual(removed.sets.map(\.restSeconds), [75, nil])
+        var copied = plan
+        copied.duplicateSet(second)
+        XCTAssertEqual(copied.sets.map(\.restSeconds), [75, nil, 0, nil])
+        // A workout moving its drop works the same way.
+        var (data, day) = oneDayLibrary([press], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        data.moveSessionSet(exerciseID: item.id, setID: item.sets[2].id, offset: -1)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.restSeconds), [75, nil, nil])
+        let live = data.activeSession!.exercises[0]
+        XCTAssertEqual(live.rest(after: live.sets[2], settings: data.settings), 90)
+    }
+
+    func testASetMadeAWarmupJoinsTheWarmupsInADayAndInAWorkout() throws {
+        let press = Exercise(name: "Press")
+        let plan = Variant(exerciseID: press.id, label: "Day", workingWeight: 50, sets: [SetPlan(reps: 5), SetPlan(reps: 6), SetPlan(reps: 7)])
+        var warmup = plan.sets[1]; warmup.kind = .warmup
+        var saved = plan
+        saved.replaceSet(warmup)
+        XCTAssertEqual(saved.sets.map(\.reps), [6, 5, 7])
+        var (data, day) = oneDayLibrary([press], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        warmup = item.sets[1].plan; warmup.kind = .warmup
+        try data.replaceSetPlan(exerciseID: item.id, setID: item.sets[1].id, plan: warmup)
+        // Stored as the table shows it, so Next Set and the Lock Screen offer the warm-up first.
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.id), [item.sets[1].id, item.sets[0].id, item.sets[2].id])
+    }
+
+    func testSkippingRestoringOrRetypingASetWorksTheDropAfterItAgain() throws {
+        let press = Exercise(name: "Press")
+        let plan = Variant(exerciseID: press.id, label: "Day", workingWeight: 100, rounding: 2.5,
+                           sets: [SetPlan(), SetPlan(), SetPlan(kind: .drop, load: .percent, percent: 80)])
+        var (data, day) = oneDayLibrary([press], [plan])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0], second = item.sets[1].id
+        func drop() -> Double? { data.activeSession!.exercises[0].sets[2].weight }
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        try data.setLoggedWeight(120, exerciseID: item.id, setID: second)
+        XCTAssertEqual(drop(), 95)
+        // Skipped, the second set no longer leads the drop: the first, done at 100, does.
+        data.skipSessionSet(exerciseID: item.id, setID: second)
+        XCTAssertEqual(drop(), 80)
+        data.restoreSessionSet(exerciseID: item.id, setID: second)
+        XCTAssertEqual(drop(), 95)
+        // Made a fixed load, it no longer leads it either.
+        var fixed = data.activeSession!.exercises[0].sets[1].plan
+        fixed.load = .fixed; fixed.fixedWeight = 120; fixed.clearWeightEntry()
+        try data.replaceSetPlan(exerciseID: item.id, setID: second, plan: fixed)
+        XCTAssertEqual(drop(), 80)
+    }
+
     func testUndoBringsASkippedRestBackOnlyIfTheWorkoutWasNotPausedSince() throws {
         let start = Date(timeIntervalSince1970: 1_790_000_000), rest = start.addingTimeInterval(180)
         var data = TrainingData.starter()
@@ -12091,6 +12312,43 @@ extension TrainingTests {
         data.setWorkoutPaused(false, now: start.addingTimeInterval(20))
         try data.undoSessionChange(from: before, to: after, restBefore: rest, restAfter: nil)
         XCTAssertNil(data.restDeadline)
+    }
+
+    func testUndoDoesNotBringBackARestAPauseEndedUnderANewerSet() throws {
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        let bench = Exercise(name: "Bench press")
+        var (data, day) = oneDayLibrary([bench], [Variant(exerciseID: bench.id, label: "Push", workingWeight: 100, restSeconds: 180)])
+        try data.start(routineID: day.id, now: start)
+        let item = data.activeSession!.exercises[0]
+        // The second set, logged during the first one's rest, holds that rest under it.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start)
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: start.addingTimeInterval(60))
+        let before = data.activeSession!, restBefore = data.restDeadline
+        data.removeSessionSet(exerciseID: item.id, setID: item.sets[1].id)
+        let after = data.activeSession!
+        data.setWorkoutPaused(true, now: start.addingTimeInterval(70))
+        data.setWorkoutPaused(false, now: start.addingTimeInterval(80))
+        try data.undoSessionChange(from: before, to: after, restBefore: restBefore, restAfter: data.restDeadline)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.count, item.sets.count)
+        // The pause ended the first set's rest, so unchecking the second does not bring it back.
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[1].id, now: start.addingTimeInterval(90))
+        XCTAssertNil(data.restDeadline)
+    }
+
+    func testUndoOfASetChangeRefusesOnceASwapTookTheSetsStillToDo() throws {
+        let bench = Exercise(name: "Bench press"), dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")
+        var (data, day) = oneDayLibrary([bench, dumbbell], [Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)])
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
+        let before = data.activeSession!
+        data.removeSessionSet(exerciseID: item.id, setID: item.sets[1].id)
+        let after = data.activeSession!
+        // The swap leaves the bench card the set done and gives the set still to do to the dumbbells.
+        try data.substitute(sessionExerciseID: item.id, with: dumbbell.id, future: false)
+        let swapped = data.activeSession!
+        XCTAssertThrowsError(try data.undoSessionChange(from: before, to: after, restBefore: data.restDeadline, restAfter: data.restDeadline))
+        XCTAssertEqual(data.activeSession, swapped)
     }
 
     func testAnExerciseSwappedAwayAndBackIsNotJudgedOnTheSetsAfterTheSwap() throws {
@@ -12175,6 +12433,23 @@ extension TrainingTests {
         }
     }
 
+    func testASwapLeavesBehindAClockWhoseTimeASetCheckedByHandTook() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let run = Exercise(name: "Run", mode: .cardio), bike = Exercise(name: "Bike", mode: .cardio)
+        let plan = Variant(exerciseID: run.id, label: "Intervals", sets: [.standard(for: .cardio), .standard(for: .cardio)])
+        var (data, day) = oneDayLibrary([run, bike], [plan])
+        try data.start(routineID: day.id, now: start)
+        data.activeSession!.exercises[0].timerStartedAt = start
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(600))
+        try data.substitute(sessionExerciseID: item.id, with: bike.id, future: false)
+        XCTAssertFalse(data.activeSession!.exercises.contains(where: \.hasTimer))
+        // The bike's interval was not timed, so Finish leaves it skipped.
+        try data.finish(now: start.addingTimeInterval(900))
+        XCTAssertEqual(data.sessions[0].completedSets, 1)
+        XCTAssertEqual(data.sessions[0].exercises.last?.sets.first?.skipped, true)
+    }
+
     func testOnlyAnExerciseWithAPlaceInTheDayCanBeSwappedForFutureSessions() throws {
         let bench = Exercise(name: "Bench press"), fly = Exercise(name: "Cable fly", equipment: "Cable")
         let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")
@@ -12224,6 +12499,42 @@ extension TrainingTests {
         XCTAssertNil(data.activeSession)
         XCTAssertEqual(Set(data.variants.map(\.id)), Set(kept.map(\.id) + [saved]))
         XCTAssertNoThrow(try data.validated())
+    }
+
+    func testCancellingAWorkoutKeepsThePlansFromBeforeItAndDropsEveryPlanItMade() throws {
+        let bench = Exercise(name: "Bench press"), fly = Exercise(name: "Cable fly", equipment: "Cable")
+        let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell"), machine = Exercise(name: "Machine press", equipment: "Machine")
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)
+        var (data, day) = oneDayLibrary([bench, fly, dumbbell, machine], [plan])
+        // The day's bench was swapped to dumbbells and back in the day editor, which leaves the dumbbell plan.
+        try data.swapSlotExercise(routineID: day.id, slotID: day.slots[0].id, to: dumbbell.id)
+        try data.swapSlotExercise(routineID: day.id, slotID: day.slots[0].id, to: bench.id)
+        let before = Set(data.variants.map(\.id)), library = data
+        XCTAssertEqual(before.count, 2)
+        // Cancelled while on the dumbbell plan from before, the workout keeps it.
+        try data.start(routineID: day.id)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[0].id, with: dumbbell.id, future: false)
+        data.discardWorkout()
+        XCTAssertEqual(Set(data.variants.map(\.id)), before)
+        data = library
+        try data.start(routineID: day.id)
+        // Swapped to the dumbbell plan from before, on to a machine, and back, all with nothing logged.
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[0].id, with: dumbbell.id, future: false)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[0].id, with: machine.id, future: false)
+        try data.substitute(sessionExerciseID: data.activeSession!.exercises[0].id, with: bench.id, future: false)
+        // An exercise added and taken out again.
+        try data.addExerciseToSession(fly.id)
+        data.removeSessionExercise(data.activeSession!.exercises[1].id)
+        XCTAssertEqual(data.variants.count, 4)
+        let started = data
+        data.discardWorkout()
+        XCTAssertEqual(Set(data.variants.map(\.id)), before)
+        XCTAssertNoThrow(try data.validated())
+        // A workout from Build 46 does not say which plans it made, so cancelling it removes none.
+        data = started
+        data.activeSession!.createdPlans = nil
+        data.discardWorkout()
+        XCTAssertEqual(data.variants.count, 4)
     }
 
     /// The sample program's days in order, each muscle's sets grouped by area as the Muscles screen lists them.

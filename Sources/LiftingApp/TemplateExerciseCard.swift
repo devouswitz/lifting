@@ -88,7 +88,7 @@ struct TemplateExerciseCard: View {
                     } else if index > 0 && plan.kind != .warmup && variant.sets[index - 1].kind == .warmup {
                         SetGroupLabel(title: "Working sets", color: .secondary).padding(.top, 6)
                     }
-                    SwipeToDelete(action: { variant.sets.removeAll { $0.id == plan.id } }) { row(plan, index: index, weight: weights[index], badgeWidth: badgeWidth) }
+                    SwipeToDelete(action: { variant.removeSet(plan.id) }) { row(plan, index: index, weight: weights[index], badgeWidth: badgeWidth) }
                         .reorderRow(plan.id, setReordering)
                 }
             }.reorderingStack("sets.\(slotID)")
@@ -141,7 +141,7 @@ struct TemplateExerciseCard: View {
                 // Hold the badge and drag to move the set; hold without moving for Set Details.
                 SetTypeButton(plan: plan, preceding: variant.sets.prefix(index).last, change: { edited in update(plan.id) { $0 = edited } }, convert: { technique in
                     withAnimation(.snappy) { var edited = variant; edited.convertSet(plan.id, to: technique, defaults: store.data.techniqueDefaults(for: variant.exerciseID)); variant = edited }
-                }, details: { sheet = .details(plan) }, duplicate: { withAnimation(.snappy) { duplicate(plan) } }, delete: { withAnimation(.snappy) { variant.sets.removeAll { $0.id == plan.id } } },
+                }, details: { sheet = .details(plan) }, duplicate: { withAnimation(.snappy) { duplicate(plan) } }, delete: { withAnimation(.snappy) { variant.removeSet(plan.id) } },
                     group: groupTitle.flatMap { title in plan.canLeaveGroup ? (title, plan.isOutOfGroup, { withAnimation(.snappy) { _ = update(plan.id) { $0.setOutOfGroup(!plan.isOutOfGroup) } } }) : nil },
                     reorder: (plan.id, setReordering, canMoveUp || canMoveDown)) {
                     SetBadge(text: badge, plan: plan, out: groupTitle != nil && plan.isOutOfGroup)
@@ -232,9 +232,7 @@ struct TemplateExerciseCard: View {
         var changed = variant; changed.setRepTarget(edited); return store.saveVariant(changed)
     }
     private func duplicate(_ plan: SetPlan) {
-        guard let index = variant.sets.firstIndex(where: { $0.id == plan.id }) else { return }
-        var edited = variant; var copy = plan; copy.id = UUID()
-        edited.sets.insert(copy, at: index + 1); variant = edited
+        var edited = variant; edited.duplicateSet(plan.id); variant = edited
     }
     private func moveSet(_ id: UUID, by offset: Int) {
         var edited = variant; edited.moveSet(id, by: offset); variant = edited

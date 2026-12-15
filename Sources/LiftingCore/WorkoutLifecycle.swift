@@ -35,12 +35,16 @@ public extension SessionExercise {
         return sets[index].id
     }
 
+    /// A set checked by hand since the clock started has taken its time. The clock may have stopped and started
+    /// again since that check.
+    var timerIsAccountedFor: Bool {
+        guard let start = timerOrigin ?? timerStartedAt else { return false }
+        return sets.contains { $0.completedAt.map { $0 >= start } == true }
+    }
+
     /// Finish takes the time only if no manual check has already accounted for it.
-    /// The clock may have stopped and started again since that check.
     func timedSet(at end: Date) -> LoggedSet? {
-        guard hasTimer, var set = sets.first(where: \.isPending) else { return nil }
-        if let start = timerOrigin ?? timerStartedAt,
-           sets.contains(where: { $0.completedAt.map { $0 >= start } == true }) { return nil }
+        guard hasTimer, !timerIsAccountedFor, var set = sets.first(where: \.isPending) else { return nil }
         let elapsed = timerDuration(at: end)
         guard elapsed > 0 else { return nil }
         set.seconds = elapsed
@@ -105,15 +109,14 @@ public extension TrainingData {
         try finish(now: activeSession?.forgottenSince(at: now) ?? now)
     }
 
-    /// Throws the running workout away, with the plans made for it that nothing else uses, such as one for an
-    /// exercise added, or swapped in or out: no day, workout in History, import, or plan swapped in for it refers to
-    /// it.
+    /// Throws the running workout away, with the plans it made (`Session.createdPlans`) that nothing else uses: no
+    /// day, workout in History, import, or plan swapped in for it refers to it. A plan that was there before the
+    /// workout stays.
     mutating func discardWorkout() {
         guard let session = activeSession else { return }
         activeSession = nil; restDeadline = nil
-        let plans = session.exercises.compactMap { variant($0.variantID) }
         let used = Set(routines.flatMap { $0.slots.map(\.variantID) } + sessions.flatMap { $0.exercises.map(\.variantID) } + historyImports.map(\.variantID))
-        let unused = Set(plans.map(\.id) + plans.compactMap(\.substitutionSourceID)).subtracting(used)
+        let unused = Set(session.createdPlans ?? []).subtracting(used)
         let sources = Set(variants.filter { !unused.contains($0.id) }.compactMap(\.substitutionSourceID))
         variants.removeAll { unused.contains($0.id) && !sources.contains($0.id) }
     }
@@ -166,10 +169,11 @@ public extension TrainingData {
         guard let index = routines.firstIndex(where: { $0.id == routineID }),
               exerciseIDs.allSatisfy({ exercise($0) != nil }) else { throw TrainingError.invalid("Day or exercise unavailable.") }
         let base = [programForDay(routineID)?.name, routines[index].name].compactMap { $0 }.joined(separator: " · ")
+        let done = DonePlans(sessions)
         for id in exerciseIDs {
             guard let exercise = exercise(id) else { continue }
             let label = Self.uniqueName(base, among: variants.filter { $0.exerciseID == id }.map(\.label))
-            let variant = newVariant(for: exercise, label: label)
+            let variant = newVariant(for: exercise, label: label, done: done)
             variants.append(variant)
             routines[index].slots.append(RoutineSlot(variantID: variant.id))
         }
@@ -225,6 +229,22 @@ extension Array where Element: Identifiable, Element.ID == UUID {
     /// Warm-ups ahead of the work, each in the order it had: the order the set tables show.
     func warmupsFirst(_ isWarmup: (Element) -> Bool) -> [Element] {
         filter(isWarmup) + filter { !isWarmup($0) }
+    }
+
+    /// An exercise's sets after one was taken out, moved, copied or given another type, laid out by the rules a
+    /// workout and a saved day share: warm-ups ahead of the work (`warmupsFirst`), and a set that gave up its rest to
+    /// lead straight into a drop (a rest of 0), with no drop after it any more, rests as usual again. A rest given to
+    /// a set that led into no drop stays. `before` is the sets before the change; `plan` reads a set's plan.
+    func settled(since before: [Element], plan: WritableKeyPath<Element, SetPlan>) -> [Element] {
+        func leadingIntoDrops(_ sets: [Element]) -> Set<UUID> {
+            Set(zip(sets, sets.dropFirst()).filter { $0.1[keyPath: plan].kind == .drop }.map { $0.0.id })
+        }
+        var sets = warmupsFirst { $0[keyPath: plan].kind == .warmup }
+        let ledIntoDrops = leadingIntoDrops(before).subtracting(leadingIntoDrops(sets))
+        for s in sets.indices where ledIntoDrops.contains(sets[s].id) && sets[s][keyPath: plan].restSeconds == 0 {
+            sets[s][keyPath: plan].restSeconds = nil
+        }
+        return sets
     }
 }
 

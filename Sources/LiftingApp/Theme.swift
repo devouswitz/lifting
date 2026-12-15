@@ -521,10 +521,10 @@ struct PinnedNote: View {
             editing = false
             let before = original, after = read()
             guard after != before else { return }
-            // An edit made elsewhere since, such as in the day editor, stays. A save that failed leaves the edit.
+            // An edit made elsewhere since, such as in the day editor, stays, and the undo puts nothing back.
             store.offerUndo("Edited \(name.lowercased())", workout: true) {
                 if read() == after { save(before) }
-                return read() != after
+                return true
             }
         }
     }
