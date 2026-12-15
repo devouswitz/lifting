@@ -106,21 +106,24 @@ public enum ExternalHistoryCSV {
         .exercise: ["exercise_title", "exercise_name", "exercise", "movement"], .weight: ["weight_kg", "weight_kgs", "weight_kilograms", "weight_lb", "weight_lbs", "weight_pounds", "weight", "load"],
         .mode: ["exercise_type", "exercise_mode", "mode"],
         .weightUnit: ["weight_unit", "weight_units", "unit"], .reps: ["reps", "repetitions", "rep_min", "min_reps"], .repMaximum: ["rep_max", "max_reps", "rep_ceiling"],
-        .seconds: ["duration_seconds", "duration_sec", "duration_secs", "seconds", "time", "time_seconds", "time_sec", "set_duration"], .distance: ["distance_km", "distance_miles", "distance_meters", "distance_m", "distance_mi", "distance", "meters"], .distanceUnit: ["distance_unit", "distance_units"],
+        .seconds: ["seconds", "time", "time_seconds", "time_sec", "set_duration", "duration_seconds", "duration_sec", "duration_secs"], .distance: ["distance_km", "distance_miles", "distance_meters", "distance_m", "distance_mi", "distance", "meters"], .distanceUnit: ["distance_unit", "distance_units"],
         .rpe: ["rpe"], .kind: ["set_type", "kind", "type", "set_order"], .setIndex: ["set_index", "set_order", "set_number", "set"],
         .notes: ["exercise_notes", "notes", "comment"], .workoutNotes: ["description", "workout_notes", "session_notes"],
-        .endedAt: ["end_time", "ended_at", "end"], .workoutDuration: ["workout_duration", "duration"], .program: ["program", "program_name", "plan"],
+        .endedAt: ["end_time", "ended_at", "end"], .workoutDuration: ["workout_duration", "duration", "duration_seconds", "duration_sec", "duration_secs"], .program: ["program", "program_name", "plan"],
         .muscle: ["muscle", "muscle_group", "category"], .equipment: ["equipment"], .group: ["superset_id", "superset", "group", "circuit"], .sessionID: ["workout_id", "session_id"]
     ]
-    public static func detect(_ headers: [String]) -> ExternalCSVOptions {
+    /// The columns a file's headers give each field, and the units their names give. A weight column whose name
+    /// gives no unit, or none at all, starts in `appUnit`, so one picked by hand does too.
+    public static func detect(_ headers: [String], appUnit: WeightUnit = .kg) -> ExternalCSVOptions {
         let lookup = Dictionary(headers.map { (normalized($0), $0) }, uniquingKeysWith: { first, _ in first })
         var options = ExternalCSVOptions()
+        options.weightUnit = appUnit
         if lookup["exercisetitle"] != nil && lookup["starttime"] != nil { options.source = "Hevy" }
         else if lookup["workoutname"] != nil && lookup["exercisename"] != nil { options.source = "Strong" }
         else if lookup["category"] != nil && lookup["date"] != nil && lookup["exercise"] != nil { options.source = "FitNotes" }
-        for (field, names) in aliases { options.columns[field] = names.compactMap { lookup[normalized($0)] }.first }
-        if let unit = ExternalCSVOptions.weightUnit(named: options.columns[.weight]) { options.weightUnit = unit }
-        if let unit = ExternalCSVOptions.distanceUnit(named: options.columns[.distance]) { options.distanceUnit = unit }
+        for (field, names) in aliases { options.map(field, to: names.compactMap { lookup[normalized($0)] }.first, appUnit: appUnit) }
+        // A duration column is each set's time, unless another column gives that; then it is the workout's length.
+        if options.columns[.workoutDuration] == options.columns[.seconds] { options.columns[.workoutDuration] = nil }
         return options
     }
     public static func stableID(_ value: String) -> UUID {
@@ -241,6 +244,8 @@ private struct ExternalRow {
     let exercise: String, equipment: String, muscle: String
     let type: TypeCell
     let dateText: String, started: Date, ended: Date?
+    /// Whether the date cell gives a time of day, not only the day.
+    let timed: Bool
     /// The workout's name, "Imported workout" when the file gives none.
     let workout: String
     /// The program the file names, and the one the workout goes under: the file's, else the name typed for the import.
@@ -313,7 +318,7 @@ private struct RowReader {
         let fileProgram = row.text(.program)
         return .set(ExternalRow(
             number: number, cells: cells, exercise: exercise, equipment: row.text(.equipment), muscle: row.text(.muscle), type: type,
-            dateText: row.text(.date), started: started, ended: ended, workout: row.text(.workout).isEmpty ? "Imported workout" : row.text(.workout),
+            dateText: row.text(.date), started: started, ended: ended, timed: !dates.isDay(row.text(.date)), workout: row.text(.workout).isEmpty ? "Imported workout" : row.text(.workout),
             fileProgram: fileProgram, program: fileProgram.isEmpty ? options.programName : fileProgram,
             workoutID: row.text(.sessionID), workoutNotes: row.text(.workoutNotes), group: row.text(.group), setIndex: row.text(.setIndex), notes: row.text(.notes),
             kind: kind ?? .working, unknownKind: kind == nil, weight: weight, reps: reps, repCeiling: ceiling, seconds: seconds, meters: meters, rpe: rpe, place: place,
@@ -361,6 +366,8 @@ private struct MappedCells {
 /// Reads the file's dates. Every set of a workout repeats its date, so each is read once.
 private struct DateReader {
     private var parsed: [String: Date] = [:]
+    /// The texts read as a day with no time.
+    private var dayTexts: Set<String> = []
     private let formatter = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
     private let dates = DateFormatter(), days = DateFormatter()
     private var utc = Calendar(identifier: .gregorian), local = Calendar(identifier: .gregorian)
@@ -386,19 +393,21 @@ private struct DateReader {
             if format.contains(where: { "Hhm".contains($0) }) { dates.dateFormat = format; if let value = dates.date(from: text) { parsed[text] = value; return value } }
             else {
                 days.dateFormat = format
-                if let day = days.date(from: text), let value = local.date(from: utc.dateComponents([.year, .month, .day], from: day)) { parsed[text] = value; return value }
+                if let day = days.date(from: text), let value = local.date(from: utc.dateComponents([.year, .month, .day], from: day)) {
+                    parsed[text] = value; dayTexts.insert(text); return value
+                }
             }
         }
         throw TrainingError.invalid("Unrecognized date on row \(row). Choose its date format in Import options.")
     }
+    /// Whether `text`, already read, gives a day with no time.
+    func isDay(_ text: String) -> Bool { dayTexts.contains(text) }
 }
 
 /// The type each set row is read as: the one it names, else its lift's.
 private struct ImportedModes {
     /// The type of each lift whose type cells are blank, by `ExternalRow.lift`.
     private var lifts: [String: ExerciseMode] = [:]
-    /// The type Build 46 read such a lift as, where it differs.
-    private var earlierLifts: [String: ExerciseMode] = [:]
 
     init(_ rows: [ExternalRow]) {
         var measured: [String: ImportedMeasurements] = [:]
@@ -413,9 +422,7 @@ private struct ImportedModes {
             if let known = catalog.first(where: { $0.identity.name == identity.name && (identity.equipment.isEmpty || identity.equipment == $0.identity.equipment) }) {
                 lifts[row.lift] = known.exercise.mode; continue
             }
-            let measurements = measured[row.lift, default: .empty]
-            lifts[row.lift] = measurements.mode
-            if measurements.earlierMode != measurements.mode { earlierLifts[row.lift] = measurements.earlierMode }
+            lifts[row.lift] = measured[row.lift, default: .empty].mode
         }
     }
 
@@ -427,8 +434,6 @@ private struct ImportedModes {
         case .unknown: return nil
         }
     }
-    /// The type Build 46 read the row's lift as, when it read it as another type.
-    func earlierMode(of row: ExternalRow) -> ExerciseMode? { row.type == .blank ? earlierLifts[row.lift] : nil }
 }
 
 /// The ids an import gives what a row logs. They are made from the file's own cells, so the same file imported again,
@@ -468,16 +473,22 @@ private struct ExternalIdentity {
     /// The typed program name labels workouts from a file without one; it is not part of their identity, so
     /// importing the file again with another name, or none, still finds them.
     func variant(of row: ExternalRow, exercise: UUID) -> UUID { id("variant|\(exercise)|\(row.workout)|\(row.fileProgram)") }
-    /// Ids earlier builds gave the lift: under the type Build 46 read it as, and the logged-set reader's.
-    func earlierExercises(of row: ExternalRow, earlierExercise: UUID?) -> [UUID] {
-        [earlierExercise, row.loggedSetIDs?.exercise].compactMap { $0 }
+    /// The lift's ids under the other types, when the file names none: its type is read from its sets, so an
+    /// export with other sets, or an import that read other columns, gives it another.
+    private func otherTypeExercises(of row: ExternalRow, mode: ExerciseMode) -> [UUID] {
+        guard row.type == .blank else { return [] }
+        return ExerciseMode.allCases.filter { $0 != mode }.map { exercise(of: row, mode: $0) }
     }
-    /// Ids earlier builds gave the track: keyed by a typed program name, under the id Build 46 gave its exercise, and
-    /// the logged-set reader's.
-    func earlierVariants(of row: ExternalRow, exercise: UUID, earlierExercise: UUID?) -> [UUID] {
-        let exercises = [exercise] + (earlierExercise.map { [$0] } ?? [])
+    /// Ids other imports gave the lift: under the other types, and the logged-set reader's.
+    func earlierExercises(of row: ExternalRow, mode: ExerciseMode) -> [UUID] {
+        otherTypeExercises(of: row, mode: mode) + [row.loggedSetIDs?.exercise].compactMap { $0 }
+    }
+    /// Ids other imports gave the track: keyed by a typed program name, under the lift's ids for the other types,
+    /// and the logged-set reader's.
+    func earlierVariants(of row: ExternalRow, mode: ExerciseMode) -> [UUID] {
+        let others = otherTypeExercises(of: row, mode: mode), exercises = [exercise(of: row, mode: mode)] + others
         let typed = row.program == row.fileProgram ? [] : exercises.map { id("variant|\($0)|\(row.workout)|\(row.program)") }
-        return typed + [earlierExercise.map { variant(of: row, exercise: $0) }, row.loggedSetIDs?.variant].compactMap { $0 }
+        return typed + others.map { variant(of: row, exercise: $0) } + [row.loggedSetIDs?.variant].compactMap { $0 }
     }
     func item(of row: ExternalRow, session: UUID, variant: UUID) -> UUID { id("item|\(session)|\(variant)|\(row.group)") }
     mutating func set(of row: ExternalRow, session: UUID, variant: UUID) -> UUID {
@@ -503,8 +514,9 @@ private struct HistoryAssembly {
     private var unknownEnds: Set<UUID> = []
     private var previousSessions: [UUID: [UUID]] = [:], sourceDates: [UUID: SourceCell] = [:]
     private var previousVariants: [UUID: [UUID]] = [:], previousExercises: [UUID: [UUID]] = [:]
-    /// Lifts Build 46 read as another type.
-    private var retyped: Set<UUID> = []
+    /// Lifts whose type the file does not name.
+    private var untyped: Set<UUID> = []
+    private var dayWorkouts: Set<UUID> = []
     private var skipped = 0
     private var warnings: Set<String> = ["Workout history only. Exported files may not contain saved routines or progression rules."]
 
@@ -525,14 +537,13 @@ private struct HistoryAssembly {
         guard weight != nil || repValue != nil || row.seconds != nil || row.meters != nil || row.rpe != nil else { skipped += 1; return }
         guard let mode else { throw TrainingError.invalid("Unknown exercise type on row \(row.number).") }
         let exerciseID = identity.exercise(of: row, mode: mode)
-        let earlierExerciseID = modes.earlierMode(of: row).map { identity.exercise(of: row, mode: $0) }
+        if row.type == .blank { untyped.insert(exerciseID) }
         let lift = exerciseIndices[exerciseID] ?? data.exercises.count
         if lift == data.exercises.count {
             exerciseIndices[exerciseID] = lift
             data.exercises.append(Exercise(id: exerciseID, name: row.exercise, muscle: row.muscle.isEmpty ? "Other" : row.muscle, equipment: row.equipment, mode: mode))
-            let earlierExercises = identity.earlierExercises(of: row, earlierExercise: earlierExerciseID)
+            let earlierExercises = identity.earlierExercises(of: row, mode: mode)
             if !earlierExercises.isEmpty { previousExercises[exerciseID] = earlierExercises }
-            if earlierExerciseID != nil { retyped.insert(exerciseID) }
         }
         let variantID = identity.variant(of: row, exercise: exerciseID)
         let track = variantIndices[variantID] ?? data.variants.count
@@ -543,13 +554,14 @@ private struct HistoryAssembly {
         if sessionIndices[sessionID] == nil {
             var session = Session(id: sessionID, name: row.workout, startedAt: row.started, endedAt: row.ended ?? row.started)
             if row.ended == nil { unknownEnds.insert(sessionID) }
+            if row.workoutID.isEmpty && !row.timed { dayWorkouts.insert(sessionID) }
             session.notes = row.workoutNotes; session.programName = row.program.isEmpty ? nil : row.program
             session.programID = row.program.isEmpty ? nil : identity.program(named: row.program)
             sessionIndices[sessionID] = data.sessions.count; data.sessions.append(session)
             previousSessions[sessionID] = identity.earlierSessions(of: row)
             sourceDates[sessionID] = SourceCell(column: options.columns[.date] ?? "", value: identity.firstDate(of: row))
         }
-        let earlierVariants = identity.earlierVariants(of: row, exercise: exerciseID, earlierExercise: earlierExerciseID)
+        let earlierVariants = identity.earlierVariants(of: row, mode: mode)
         if !earlierVariants.isEmpty { previousVariants[variantID] = earlierVariants }
         let s = sessionIndices[sessionID]!
         if let ended = row.ended, unknownEnds.remove(sessionID) != nil { data.sessions[s].endedAt = ended }
@@ -592,6 +604,6 @@ private struct HistoryAssembly {
         if options.columns[.weight] == nil { warnings.insert("No column is mapped to Weight, so the sets have no weights.") }
         if skipped > 0 { warnings.insert(skipped == 1 ? "1 row with no values was left out." : "\(skipped) rows with no values were left out.") }
         return HistoryBundle(content: try data.validated(), warnings: warnings.sorted(), previousSessionIDs: previousSessions, sourceDates: sourceDates,
-                             previousVariantIDs: previousVariants, previousExerciseIDs: previousExercises, retypedExercises: retyped)
+                             previousVariantIDs: previousVariants, previousExerciseIDs: previousExercises, untypedExercises: untyped, dayWorkouts: dayWorkouts)
     }
 }

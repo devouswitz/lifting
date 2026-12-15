@@ -1468,7 +1468,7 @@ final class TrainingTests: XCTestCase {
         }
         let olderTracks = older.variants.count
         let again = try bundle([old, lower, new], program: "PPL")
-        XCTAssertEqual(older.newSessions(in: again).count, 1)
+        XCTAssertEqual(older.historyAdditions(in: again).workouts.count, 1)
         XCTAssertEqual(try older.importHistory(again), 1)
         XCTAssertEqual(older.variants.count, olderTracks)
         XCTAssertEqual(Set(older.sessions.filter { $0.name == "Upper" }.flatMap(\.exercises).map(\.variantID)).count, 1)
@@ -6670,7 +6670,7 @@ final class TrainingTests: XCTestCase {
         let lift = data.sessions[0].exercises[0].exerciseID, track = data.sessions[0].exercises[0].variantID, tracks = data.variants.count
         // Imported again, its workout is already in the library.
         let again = try externalImport([header, first])
-        XCTAssertEqual(data.newSessions(in: again).count, 0)
+        XCTAssertEqual(data.historyAdditions(in: again).workouts.count, 0)
         XCTAssertEqual(try data.importHistory(again), 0)
         // A longer log adds only its new workout, to the same exercise and track.
         XCTAssertEqual(try data.importHistory(externalImport([header, first, later])), 1)
@@ -6804,6 +6804,38 @@ final class TrainingTests: XCTestCase {
         XCTAssertTrue(try externalImport([["Date", "Exercise", "Reps"], ["2026-12-01", "Curl", "10"]]).warnings.contains("No column is mapped to Weight, so the sets have no weights."))
     }
 
+    func testADurationColumnBesideASetTimeColumnIsTheWorkoutsLength() throws {
+        let options = ExternalHistoryCSV.detect(["Date", "Exercise", "Weight", "Reps", "Duration (sec)", "Seconds"])
+        XCTAssertEqual(options.columns[.seconds], "Seconds")
+        XCTAssertEqual(options.columns[.workoutDuration], "Duration (sec)")
+        let session = try externalImport([["Date", "Workout Name", "Exercise Name", "Weight", "Reps", "Duration (sec)", "Seconds"],
+                                          ["2026-12-01 09:00:00", "Carry", "Farmer carry", "40", "0", "3600", "45"]]).content.sessions[0]
+        XCTAssertEqual(session.exercises[0].sets[0].seconds, 45)
+        XCTAssertEqual(session.endedAt?.timeIntervalSince(session.startedAt), 3600)
+        // Alone, a duration column is each set's time.
+        XCTAssertNil(ExternalHistoryCSV.detect(["Date", "Exercise", "Duration (sec)"]).columns[.workoutDuration])
+        XCTAssertNil(ExternalHistoryCSV.detect(try CSVCodec.header(ExternalHistoryJSON.csv(Data("""
+        {"workouts":[{"title":"Run","start_time":"2026-12-01T09:00:00Z","exercises":[{"title":"Run","sets":[{"duration_seconds":900}]}]}]}
+        """.utf8)))).columns[.workoutDuration])
+    }
+
+    func testAWeightColumnWhoseNameGivesNoUnitStartsInTheLiftersUnit() throws {
+        for unit in WeightUnit.allCases {
+            // Detected, or picked by hand when none was detected.
+            XCTAssertEqual(ExternalHistoryCSV.detect(["Date", "Exercise", "Weight", "Reps"], appUnit: unit).weightUnit, unit)
+            var picked = ExternalHistoryCSV.detect(["Date", "Exercise", "Weight Lifted", "Reps"], appUnit: unit)
+            XCTAssertNil(picked.columns[.weight])
+            picked.map(.weight, to: "Weight Lifted", appUnit: unit)
+            XCTAssertEqual(picked.weightUnit, unit)
+            // A column named with a unit uses that unit.
+            XCTAssertEqual(ExternalHistoryCSV.detect(["Date", "Exercise", "Weight (kgs)", "Reps"], appUnit: unit).weightUnit, .kg)
+        }
+        let bytes = CSVCodec.render([["Date", "Exercise", "Weight Lifted", "Reps"], ["2026-12-01", "Squat", "225", "5"]])
+        var options = ExternalHistoryCSV.detect(try CSVCodec.header(bytes), appUnit: .lb)
+        options.map(.weight, to: "Weight Lifted", appUnit: .lb)
+        XCTAssertEqual(try XCTUnwrap(ExternalHistoryCSV.decode(bytes, options: options).content.sessions[0].exercises[0].sets[0].weight), WeightUnit.lb.kilograms(225), accuracy: 0.001)
+    }
+
     func testProgramBuiltFromLoggedSetsKeepsTheirCustomSetTypes() throws {
         let csv = CSVCodec.render([["date", "workout", "exercise", "weight_kg", "reps", "set_type_name"], ["2026-12-01T09:00:00Z", "Push", "Bench", "60", "5", "Tempo"]])
         let bundle = try HistoryCSV.decode(csv)
@@ -6854,12 +6886,12 @@ final class TrainingTests: XCTestCase {
         let legs = try externalImport([header, ["2026-02-02T10:00:00Z", "1", "Legs", "Squat", "90", "5"]])
         var data = TrainingData()
         XCTAssertEqual(try data.importHistory(push), 1)
-        XCTAssertEqual(data.newSessions(in: legs).count, 1)
+        XCTAssertEqual(data.historyAdditions(in: legs).workouts.count, 1)
         // The same export again is still found.
-        XCTAssertEqual(data.newSessions(in: push).count, 0)
+        XCTAssertEqual(data.historyAdditions(in: push).workouts.count, 0)
         // As is a workout an earlier build keyed by its workout id alone.
         data.sessions[0].id = ExternalHistoryCSV.stableID("csv|session|1")
-        XCTAssertEqual(data.newSessions(in: push).count, 0)
+        XCTAssertEqual(data.historyAdditions(in: push).workouts.count, 0)
         // Rows of one workout id with another date still conflict.
         XCTAssertEqual(failure { try externalImport([header, ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5"], ["2026-01-02T10:00:00Z", "1", "Push", "Press", "50", "5"]]) }, "Conflicting workout times on row 3.")
     }
@@ -6940,7 +6972,7 @@ final class TrainingTests: XCTestCase {
         let earlier = ExternalHistoryCSV.stableID("csv|session|1")
         data.sessions[0].id = earlier
         // Another app's workout 1, on another day, is counted, added, and not given the first workout's day.
-        XCTAssertEqual(data.newSessions(in: legs).count, 1)
+        XCTAssertEqual(data.historyAdditions(in: legs).workouts.count, 1)
         XCTAssertEqual(try data.importHistory(legs), 1)
         try data.createProgramFromHistory(legs, name: "Imported")
         XCTAssertNil(data.sessions.first { $0.id == earlier }?.routineID)
@@ -6949,7 +6981,7 @@ final class TrainingTests: XCTestCase {
         // the same date.
         let s = try XCTUnwrap(data.sessions.firstIndex { $0.id == earlier })
         data.sessions[s].startedAt.addTimeInterval(3600); data.sessions[s].endedAt?.addTimeInterval(3600)
-        XCTAssertEqual(data.newSessions(in: push).count, 0)
+        XCTAssertEqual(data.historyAdditions(in: push).workouts.count, 0)
         try data.createProgramFromHistory(push, name: "Push")
         XCTAssertNotNil(data.sessions[s].routineID)
     }
@@ -7072,6 +7104,43 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try data.importHistory(HistoryCSV.decode(CSVCodec.render([header, first, later]))), 1)
         XCTAssertEqual(data.sessions.map { $0.exercises[0].exerciseID }, [lift, lift])
         XCTAssertEqual(data.sessions.map { $0.exercises[0].mode }, [.strength, .strength])
+    }
+
+    func testAnUntypedLiftStaysOneExerciseWhenALaterExportReadsItAsAnotherType() throws {
+        let header = ["Date", "Workout Name", "Exercise Name", "Weight", "Reps"]
+        // Neither lift is in the catalog. The first reads as bodyweight until a weighted set makes it strength, the
+        // second as strength until an assisted set makes it bodyweight.
+        for (name, first, later) in [("Ring Muscle-Up Hold", "0", "10"), ("Banded Archer Pull", "20", "-10")] {
+            let rows = [["2026-11-01 18:02:11", "Pull", name, first, "8"]]
+            var data = TrainingData()
+            XCTAssertEqual(try data.importHistory(externalImport([header] + rows)), 1)
+            let lift = data.sessions[0].exercises[0].exerciseID, track = data.sessions[0].exercises[0].variantID
+            let type = try XCTUnwrap(data.exercise(lift)?.mode)
+            let longer = [header] + rows + [["2026-11-08 18:02:11", "Pull", name, later, "8"]]
+            XCTAssertNotEqual(try externalImport(longer).content.exercises[0].mode, type)
+            // The later export logs its new workout to the same exercise and track, as the library's type.
+            XCTAssertEqual(try data.importHistory(externalImport(longer)), 1)
+            XCTAssertEqual(data.exercises.filter { $0.name == name }.count, 1)
+            XCTAssertEqual(data.sessions.map { $0.exercises[0].exerciseID }, [lift, lift])
+            XCTAssertEqual(data.sessions.map { $0.exercises[0].variantID }, [track, track])
+            XCTAssertEqual(data.sessions.map { $0.exercises[0].mode }, [type, type])
+            // The same file again adds nothing.
+            XCTAssertEqual(try data.importHistory(externalImport(longer)), 0)
+        }
+    }
+
+    func testAFitNotesLiftBuild46ReadWithoutWeightsStaysOneExerciseOnceItsWeightsAreRead() throws {
+        let header = ["Date", "Exercise", "Category", "Weight (kgs)", "Reps"]
+        let first = ["2026-11-01", "Landmine Twist", "Abs", "20", "10"], later = ["2026-11-08", "Landmine Twist", "Abs", "25", "10"]
+        var data = TrainingData()
+        // Build 46 did not read the Weight (kgs) column, so it read the lift as reps only.
+        XCTAssertEqual(try data.importHistory(externalImport([header, first]) { $0.columns[.weight] = nil }), 1)
+        let lift = data.sessions[0].exercises[0].exerciseID
+        XCTAssertEqual(data.exercise(lift)?.mode, .bodyweight)
+        XCTAssertEqual(try data.importHistory(externalImport([header, first, later])), 1)
+        XCTAssertEqual(data.exercises.filter { $0.name == "Landmine Twist" }.count, 1)
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].exerciseID }, [lift, lift])
+        XCTAssertEqual(data.sessions[1].exercises[0].sets[0].weight, 25)
     }
 
     func testABlankDurationOnSomeOfAWorkoutsRowsIsUnknownNotAConflict() throws {
@@ -11279,10 +11348,59 @@ extension TrainingTests {
         XCTAssertEqual(try data.importHistory(old), 1)
         data.sessions[0].id = try XCTUnwrap(old.previousSessionIDs[data.sessions[0].id]?.first)
         let bundle = try ExternalHistoryCSV.decode(later, options: options)
-        let new = data.newSessions(in: bundle)
+        let new = data.historyAdditions(in: bundle).workouts
         XCTAssertEqual(new.map(\.startedAt), [bundle.content.sessions.map(\.startedAt).max()!])
         XCTAssertEqual(try data.importHistory(bundle), new.count)
-        XCTAssertEqual(data.newSessions(in: bundle).count, 0)
+        XCTAssertEqual(data.historyAdditions(in: bundle).workouts.count, 0)
+    }
+
+    func testALaterExportOfADayAddsTheSetsLoggedLaterThatDay() throws {
+        let header = ["Date", "Exercise", "Category", "Weight (kgs)", "Reps"]
+        let morning = [["2026-12-01", "Squat", "Legs", "100", "5"], ["2026-12-01", "Squat", "Legs", "100", "5"], ["2026-12-01", "Ring Muscle-Up Hold", "Back", "0", "6"]]
+        // The evening adds a squat set, a weighted set that reads the uncatalogued lift as strength, and a new lift.
+        let evening = [["2026-12-01", "Squat", "Legs", "100", "4"], ["2026-12-01", "Ring Muscle-Up Hold", "Back", "10", "5"], ["2026-12-01", "Landmine Twist", "Abs", "20", "10"]]
+        var data = TrainingData()
+        let first = try externalImport([header] + morning)
+        XCTAssertEqual(try data.importHistory(first), 1)
+        // A program built from it places the workout on a day, which the later sets still join.
+        try data.createProgramFromHistory(first, name: "Imported")
+        let imported = data, lifts = data.sessions[0].exercises.map(\.exerciseID), exercises = data.exercises.count
+        let later = try externalImport([header] + morning + evening)
+        let additions = data.historyAdditions(in: later)
+        XCTAssertEqual([additions.workouts.count, additions.daySets, additions.daysLeftOut], [0, 3, 0])
+        XCTAssertEqual(try data.importHistory(later), 0)
+        XCTAssertEqual(data.sessions.count, 1)
+        let day = data.sessions[0]
+        XCTAssertEqual(day.exercises.map { $0.sets.compactMap(\.repCount) }, [[5, 5, 4], [6, 5], [10]])
+        XCTAssertEqual(Array(day.exercises.map(\.exerciseID).prefix(2)), lifts)
+        XCTAssertEqual(day.exercises[1].mode, .bodyweight)
+        XCTAssertEqual(day.routineID, imported.sessions[0].routineID)
+        XCTAssertEqual(data.exercises.count, exercises + 1)
+        // The same file again adds nothing.
+        XCTAssertTrue(data.historyAdditions(in: later).isEmpty)
+        XCTAssertEqual(try data.importHistory(later), 0)
+        XCTAssertEqual(data.sessions, [day])
+        // A workout edited since its import keeps its sets, and the preview says the later ones are left out.
+        var edited = imported
+        edited.sessions[0].exercises[0].sets[0].repCount = 6
+        let leftOut = edited.historyAdditions(in: later)
+        XCTAssertEqual([leftOut.workouts.count, leftOut.daySets, leftOut.daysLeftOut], [0, 0, 1])
+        XCTAssertTrue(leftOut.isEmpty)
+        XCTAssertEqual(try edited.importHistory(later), 0)
+        XCTAssertEqual(edited.sessions[0].exercises.map { $0.sets.compactMap(\.repCount) }, [[6, 5], [6]])
+    }
+
+    func testAWorkoutWithATimeIsNotGivenBackASetDeletedSinceItsImport() throws {
+        let header = ["Date", "Workout Name", "Exercise Name", "Weight", "Reps"]
+        let rows = [["2026-12-01 09:00:00", "Legs", "Squat", "100", "5"], ["2026-12-01 09:00:00", "Legs", "Squat", "100", "4"]]
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(externalImport([header] + rows)), 1)
+        data.sessions[0].exercises[0].sets.removeLast()
+        let again = try externalImport([header] + rows)
+        XCTAssertTrue(data.historyAdditions(in: again).isEmpty)
+        XCTAssertEqual(data.historyAdditions(in: again).daysLeftOut, 0)
+        XCTAssertEqual(try data.importHistory(again), 0)
+        XCTAssertEqual(data.sessions[0].exercises[0].sets.count, 1)
     }
 
     func testTwoDevicesImportingOneFileMakeOneExerciseAndTrack() throws {
