@@ -56,7 +56,6 @@ extension SetPlan {
 /// Built-in and custom set types. Which two are the quick-add buttons is chosen by holding a button in a workout or a day.
 struct SetTypesView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.palette) var palette
     @State private var editing: CustomSetType?
     @State private var setup: Technique?
     var body: some View {

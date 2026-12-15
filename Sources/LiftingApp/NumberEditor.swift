@@ -100,7 +100,6 @@ enum KeypadValue: Equatable {
 /// A keypad stays open while moving through sets. Only edited values become overrides.
 struct NumberEditor: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.palette) private var palette
     @State private var edit: NumericEdit
     @State private var entry: KeypadValue
     @State private var resolved = false

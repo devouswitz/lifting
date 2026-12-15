@@ -6,7 +6,6 @@ import UIKit
 
 struct WorkoutView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.colorScheme) var scheme
     @Environment(\.palette) var palette
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize

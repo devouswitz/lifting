@@ -3,7 +3,6 @@ import LiftingCore
 
 struct HistoryView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     @State private var search = ""
     /// The view chosen; searching shows the log without changing it.
@@ -245,7 +244,6 @@ private struct HistoryWorkoutRow: View {
 struct SessionDetail: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
     let sessionID: UUID
@@ -493,7 +491,6 @@ struct SessionDetail: View {
 }
 
 private struct HistorySetTable: View {
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     let sets: [LoggedSet]
     let mode: ExerciseMode
