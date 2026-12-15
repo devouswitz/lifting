@@ -20,8 +20,7 @@ struct ProgressView: View {
     @AppStorage("progress.view") private var view = ProgressMode.exercises
     /// The lift in the Exercises card; one no longer listed reads as the most recently trained.
     @AppStorage("progress.lift") private var savedLiftID = ""
-    /// Each lift's measure as "id=metric" pairs; a measure a lift no longer has reads as its default.
-    @AppStorage("progress.liftMeasures") private var savedMeasures = ""
+    private var liftMeasures = LiftMeasures()
     @AppStorage("progress.liftRange") private var liftRange = ProgressRange.quarter
     /// Whether the card compares several lifts on one chart instead of showing one.
     @AppStorage("progress.compare") private var comparing = false
@@ -111,7 +110,7 @@ extension ProgressView {
                 } else {
                     LiftCard(lift: lift, lifts: history.lifts, history: history, unit: store.data.unit(for: lift.id), programID: selectedProgramID,
                              liftID: Binding(get: { lift.id }, set: { savedLiftID = $0.uuidString }),
-                             measure: Binding(get: { measure(for: lift, in: history) }, set: { setMeasure($0, for: lift.id) }),
+                             measure: Binding(get: { measure(for: lift, in: history) }, set: { liftMeasures.set($0, for: lift.id, in: store.data) }),
                              range: $liftRange, compare: { withAnimation(.snappy(duration: 0.35)) { comparing = true } },
                              allTime: allPrograms.series(lift.id, metric: measure(for: lift, in: history)))
                 }
@@ -222,23 +221,33 @@ extension ProgressView {
         withAnimation { scroller.scrollTo(Self.liftCard, anchor: .top) }
     }
 
-    private var savedMeasureIDs: [UUID: Metric] {
-        Dictionary(savedMeasures.split(separator: ",").compactMap { pair -> (UUID, Metric)? in
+    private func measure(for lift: Exercise, in history: ProgressHistory) -> Metric { liftMeasures.measure(for: lift, in: history) }
+}
+
+/// Each lift's measure on the Progress card, kept as sorted "id=metric" pairs. The lift's own screen reads and sets the
+/// same one, so its chart is the card's.
+@MainActor struct LiftMeasures: DynamicProperty {
+    @AppStorage("progress.liftMeasures") private var saved = ""
+
+    /// The measure kept for the lift; one it no longer has reads as its default.
+    func measure(for lift: Exercise, in history: ProgressHistory) -> Metric {
+        if let kept = kept[lift.id], history.measures(for: lift).contains(kept) { return kept }
+        return history.defaultMeasure(for: lift)
+    }
+
+    /// Keeps `metric` for the lift and drops lifts no longer in `data`.
+    func set(_ metric: Metric, for id: UUID, in data: TrainingData) {
+        var measures = kept.filter { data.exercise($0.key) != nil }
+        measures[id] = metric
+        saved = measures.map { "\($0.key.uuidString)=\($0.value.rawValue)" }.sorted().joined(separator: ",")
+    }
+
+    private var kept: [UUID: Metric] {
+        Dictionary(saved.split(separator: ",").compactMap { pair -> (UUID, Metric)? in
             let parts = pair.split(separator: "=")
             guard parts.count == 2, let id = UUID(uuidString: String(parts[0])), let metric = Metric(rawValue: String(parts[1])) else { return nil }
             return (id, metric)
         }, uniquingKeysWith: { _, last in last })
-    }
-
-    private func measure(for lift: Exercise, in history: ProgressHistory) -> Metric {
-        if let saved = savedMeasureIDs[lift.id], history.measures(for: lift).contains(saved) { return saved }
-        return history.defaultMeasure(for: lift)
-    }
-
-    private func setMeasure(_ metric: Metric, for id: UUID) {
-        var measures = savedMeasureIDs.filter { store.data.exercise($0.key) != nil }
-        measures[id] = metric
-        savedMeasures = measures.map { "\($0.key.uuidString)=\($0.value.rawValue)" }.sorted().joined(separator: ",")
     }
 }
 
@@ -459,7 +468,7 @@ private struct LiftCard: View {
                 figureRow(series)
                 figures(series, points: points).padding(.top, -12)
             } else {
-                liftMenu(lines: nil)
+                liftMenu
                 VStack(alignment: .leading, spacing: 4) {
                     // The measure's name sits beside the figure it names; tapping the figure moves to the next measure.
                     figureRow(series)
@@ -498,20 +507,14 @@ private struct LiftCard: View {
     private func goalLine(_ goal: LiftGoal, metric: Metric) -> some View {
         let target = goal.shown(in: unit)
         let name = metric == measure ? "Goal" : "\(metric == .estimatedMax ? "Est. 1RM" : metric.title) goal"
-        let lead = Text("\(name) \(measureText(target, metric: metric, unit: unit))").foregroundStyle(palette.best)
         let best = goalBest(ProgressHistory.current(store.data).series(lift.id, metric: metric))
-        let text: Text
-        switch best.map({ GoalProgress(goal: target, best: $0, lowerIsBetter: metric.lowerIsBetter) }) {
-        // What rounds to nothing as shown reads as reached, as the figures above round.
-        case .remaining(let left)? where measureFigure(left, metric: metric) != "0":
-            text = Text("\(lead)\(Text(" · \(measureText(left, metric: metric, unit: unit)) to go").foregroundStyle(Color.secondary))")
-        case .some: text = Text("\(lead)\(Text(" · reached").foregroundStyle(palette.completed))")
-        case nil: text = lead
-        }
-        return text.contentTransition(.numericText()).accessibilityIdentifier("progress.goal")
+        return GoalLine(title: "\(name) \(measureText(target, metric: metric, unit: unit))",
+                        progress: best.map { GoalProgress(goal: target, best: $0, lowerIsBetter: metric.lowerIsBetter) },
+                        left: { measureFigure($0, metric: metric) == "0" ? nil : measureText($0, metric: metric, unit: unit) })
+            .accessibilityIdentifier("progress.goal")
     }
 
-    private func liftMenu(lines: Int?) -> some View {
+    private var liftMenu: some View {
         Menu {
             if let compare {
                 Button("Compare Lifts", systemImage: "chart.line.uptrend.xyaxis", action: compare)
@@ -521,7 +524,7 @@ private struct LiftCard: View {
             Picker("Lift", selection: $liftID.animatedSet()) { ForEach(lifts) { Text($0.name).tag($0.id) } }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(lift.name).font(.title3.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(lines).multilineTextAlignment(.leading)
+                Text(lift.name).font(.title3.weight(.semibold)).foregroundStyle(Color.primary).multilineTextAlignment(.leading)
                 Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary)
             }
         }
@@ -791,7 +794,7 @@ private struct LiftChart: View {
     }
 }
 
-/// One lift's values for one measure: a point per workout across all its tracks, oldest first, in the lift's unit.
+/// One lift's values for one measure: a point per workout across all its tracks, oldest first, in the app's unit.
 struct LiftSeries {
     let metric: Metric
     let points: [ProgressPoint]
@@ -809,7 +812,6 @@ struct LiftSeries {
         best = regular.count >= 2 ? TrainingData.bestPoint(regular) : nil
     }
 
-    var latestIsBest: Bool { best != nil && best?.id == latest?.id }
     func points(since: Date) -> [ProgressPoint] { points.filter { $0.date >= since } }
 }
 
@@ -909,26 +911,11 @@ private struct LiftGoalSheet: View {
     var body: some View {
         let goal = exercise?.goal
         let shown = goal.flatMap { $0.metric == measure ? $0.shown(in: unit) : nil }
-        NavigationStack {
-            ThemedForm {
-                Section {
-                    Picker("Measure", selection: $measure) { ForEach(measures) { Text($0.title).tag($0) } }
-                        .accessibilityIdentifier("goal.measure")
-                    GoalValueRow(value: shown.map { measureText($0, metric: measure, unit: unit) }, edit: edit)
-                }
-                if goal != nil {
-                    Section {
-                        Button("Remove Goal", role: .destructive) {
-                            withAnimation(.snappy(duration: 0.35)) { _ = store.perform { try $0.setGoal(nil, exerciseID: request.id) } }
-                        }
-                        .accessibilityIdentifier("goal.remove")
-                    }
-                }
-            }
-            .formStyle(.grouped).navigationTitle(exercise?.name ?? "Goal").inlineTitle()
-            .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton().accessibilityIdentifier("goal.done") } }
+        GoalSheet(title: exercise?.name ?? "Goal", hasGoal: goal != nil, remove: { _ = store.perform { try $0.setGoal(nil, exerciseID: request.id) } }) {
+            Picker("Measure", selection: $measure) { ForEach(measures) { Text($0.title).tag($0) } }
+                .accessibilityIdentifier("goal.measure")
+            GoalValueRow(value: shown.map { measureText($0, metric: measure, unit: unit) }, edit: edit)
         }
-        .presentationDetents([.medium, .large])
     }
 
     /// The goal in the chosen measure. Clearing it takes the goal away only when the goal is in that measure.
@@ -955,6 +942,54 @@ private struct LiftGoalSheet: View {
     }
 }
 
+/// A goal under the figures it is judged on: "Goal 315 lb · 20 lb to go", or "reached" once the best so far is at it
+/// or past it.
+struct GoalLine: View {
+    @Environment(\.palette) private var palette
+    /// "Goal 315 lb", "Est. 1RM goal 315 lb".
+    let title: String
+    /// Nil before there is anything to judge it on.
+    let progress: GoalProgress?
+    /// What is left as shown, "20 lb"; nil when it rounds to nothing, which reads as reached, as the figures round.
+    let left: (Double) -> String?
+    var body: some View {
+        let lead = Text(title).foregroundStyle(palette.best)
+        let text: Text
+        if case .remaining(let value)? = progress, let shown = left(value) {
+            text = Text("\(lead)\(Text(" · \(shown) to go").foregroundStyle(Color.secondary))")
+        } else if progress != nil {
+            text = Text("\(lead)\(Text(" · reached").foregroundStyle(palette.completed))")
+        } else {
+            text = lead
+        }
+        return text.contentTransition(.numericText())
+    }
+}
+
+/// A goal's sheet: what sets it, Remove Goal while there is one, and Done.
+struct GoalSheet<Content: View>: View {
+    let title: String
+    let hasGoal: Bool
+    let remove: () -> Void
+    @ViewBuilder let content: Content
+    var body: some View {
+        NavigationStack {
+            ThemedForm {
+                Section { content }
+                if hasGoal {
+                    Section {
+                        Button("Remove Goal", role: .destructive) { withAnimation(.snappy(duration: 0.35)) { remove() } }
+                            .accessibilityIdentifier("goal.remove")
+                    }
+                }
+            }
+            .formStyle(.grouped).navigationTitle(title).inlineTitle()
+            .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton().accessibilityIdentifier("goal.done") } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 /// A goal's value in a form row; a tap opens the keypad.
 struct GoalValueRow: View {
     @EnvironmentObject private var store: AppStore
@@ -978,7 +1013,6 @@ struct GoalValueRow: View {
 
 struct ExerciseProgress: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     let exerciseID: UUID
     let programID: UUID?
@@ -988,7 +1022,7 @@ struct ExerciseProgress: View {
     /// A cardio exercise's range. A lift shares the Progress card's measure and range, so its chart here is the
     /// card's chart.
     @AppStorage("progress.detailRange") private var cardioRange = ProgressRange.all
-    @AppStorage("progress.liftMeasures") private var savedMeasures = ""
+    private var liftMeasures = LiftMeasures()
     @AppStorage("progress.liftRange") private var liftRange = ProgressRange.quarter
     /// Results lists only the workouts with a note. Kept until it is changed, for every lift.
     @AppStorage("progress.detail.notesOnly") private var notesOnly = false
@@ -1001,7 +1035,8 @@ struct ExerciseProgress: View {
         _selectedVariant = State(initialValue: initialVariantID)
     }
 
-    /// The metric and track last picked for this lift, so its screen opens the way it was left.
+    /// The plan, and a cardio exercise's measure, last picked here, so the screen opens the way it was left. A lift's
+    /// measure is the Progress card's (`LiftMeasures`).
     private var metricKey: String { "progress.detail.metric.\(exerciseID.uuidString)" }
     private var trackKey: String { "progress.detail.track.\(exerciseID.uuidString)" }
     private var chosenMetric: Binding<Metric> {
@@ -1019,22 +1054,6 @@ struct ExerciseProgress: View {
     /// History over every program, which records and bests are judged on, as History's are.
     private var allPrograms: ProgressHistory { ProgressHistory.current(store.data) }
 
-    /// The card's measure for this lift, kept with the Progress card's.
-    private func liftMeasure(_ lift: Exercise, in history: ProgressHistory) -> Metric {
-        let saved = Dictionary(savedMeasures.split(separator: ",").compactMap { pair -> (UUID, Metric)? in
-            let parts = pair.split(separator: "=")
-            guard parts.count == 2, let id = UUID(uuidString: String(parts[0])), let metric = Metric(rawValue: String(parts[1])) else { return nil }
-            return (id, metric)
-        }, uniquingKeysWith: { _, last in last })
-        if let kept = saved[lift.id], history.measures(for: lift).contains(kept) { return kept }
-        return history.defaultMeasure(for: lift)
-    }
-    private func setLiftMeasure(_ metric: Metric, for id: UUID) {
-        var pairs = savedMeasures.split(separator: ",").map(String.init).filter { !$0.hasPrefix(id.uuidString) && store.data.exercise(UUID(uuidString: String($0.prefix(36))) ?? UUID()) != nil }
-        pairs.append("\(id.uuidString)=\(metric.rawValue)")
-        savedMeasures = pairs.sorted().joined(separator: ",")
-    }
-    /// One lift, so its own unit.
     private var unit: WeightUnit { store.data.unit(for: exerciseID) }
 
     var body: some View {
@@ -1056,7 +1075,10 @@ struct ExerciseProgress: View {
                         trackPicker(plans, shown: plan)
                     }
                     HStack {
-                        ProgressMetricPicker(metric: chosenMetric, metrics: ProgressHistory.metrics(for: exercise?.mode ?? .strength))
+                        Picker("Metric", selection: chosenMetric.animatedSet()) {
+                            ForEach(ProgressHistory.metrics(for: exercise?.mode ?? .strength)) { Text(metricTitle($0)).tag($0) }
+                        }
+                        .labelsHidden().pickerStyle(.menu).accessibilityIdentifier("progress.metric")
                         Spacer()
                         Text(progressUnit(metric, weightUnit: unit)).font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -1064,7 +1086,7 @@ struct ExerciseProgress: View {
                     ProgressLineChart(tracks: tracks, metric: metric, unit: unit, height: 260, barMetrics: [.volume, .duration, .distance])
                     if !tracks.isEmpty {
                         Divider()
-                        ProgressStatistics(tracks: tracks, metric: metric, unit: unit)
+                        ProgressStatistics(tracks: tracks, metric: metric)
                     }
                 }
                 .card()
@@ -1100,12 +1122,12 @@ struct ExerciseProgress: View {
             initialized = true
             // A track opened from History wins; otherwise the one last picked for this lift.
             if selectedVariant == nil { selectedVariant = UserDefaults.standard.string(forKey: trackKey).flatMap(UUID.init(uuidString:)) }
-            if let exercise, let saved = UserDefaults.standard.string(forKey: metricKey).flatMap(Metric.init(rawValue:)),
-               ProgressHistory.metrics(for: exercise.mode).contains(saved) {
+            // A cardio exercise's measure: the one last picked, otherwise the first with values. A lift charts the card's.
+            guard let exercise, exercise.mode == .cardio else { return }
+            if let saved = UserDefaults.standard.string(forKey: metricKey).flatMap(Metric.init(rawValue:)), ProgressHistory.metrics(for: .cardio).contains(saved) {
                 metric = saved
-            } else if let exercise {
-                metric = history.preferredMetric(for: exercise, variantID: history.shownPlan(selectedVariant, exerciseID: exerciseID),
-                                                 preferred: exercise.mode == .cardio ? .distance : .weight)
+            } else {
+                metric = history.preferredCardioMetric(for: exercise, variantID: history.shownPlan(selectedVariant, exerciseID: exerciseID))
             }
         }
         .toolbar {
@@ -1135,11 +1157,11 @@ struct ExerciseProgress: View {
 
     /// The Progress card for this lift, without its lift menu, over the chosen day's plan.
     @ViewBuilder private func liftCard(_ lift: Exercise, history: ProgressHistory, plans: [ProgressPlan], plan: UUID?) -> some View {
-        let measure = liftMeasure(lift, in: history)
+        let measure = liftMeasures.measure(for: lift, in: history)
         VStack(alignment: .leading, spacing: 12) {
             if !plans.isEmpty { trackPicker(plans, shown: plan) }
             LiftCard(lift: lift, lifts: [], history: history, unit: unit, programID: programID, liftID: .constant(lift.id),
-                     measure: Binding(get: { measure }, set: { setLiftMeasure($0, for: lift.id) }), range: $liftRange,
+                     measure: Binding(get: { measure }, set: { liftMeasures.set($0, for: lift.id, in: store.data) }), range: $liftRange,
                      variantID: plan, allTime: allPrograms.series(lift.id, variantID: plan, metric: measure), standalone: true)
         }
     }
@@ -1397,17 +1419,6 @@ struct RangeMenu: View {
     }
 }
 
-private struct ProgressMetricPicker: View {
-    @Binding var metric: Metric
-    let metrics: [Metric]
-    var body: some View {
-        Picker("Metric", selection: $metric.animatedSet()) { ForEach(metrics) { Text(metricTitle($0)).tag($0) } }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .accessibilityIdentifier("progress.metric")
-    }
-}
-
 /// A plan an exercise was logged with, named as its plan picker names it.
 struct ProgressPlan: Identifiable {
     let id: UUID
@@ -1416,7 +1427,6 @@ struct ProgressPlan: Identifiable {
 
 struct ProgressTrack: Identifiable {
     let id: UUID
-    let exerciseID: UUID
     let label: String
     let colorIndex: Int
     let points: [ProgressPoint]
@@ -1674,7 +1684,6 @@ private struct ProgressStatistics: View {
     @Environment(\.palette) private var palette
     let tracks: [ProgressTrack]
     let metric: Metric
-    let unit: WeightUnit
 
     var body: some View {
         if tracks.count == 1, let track = tracks.first {
@@ -1909,10 +1918,9 @@ private struct ProgressStatistics: View {
         let tracks = descriptors[exerciseID, default: []].enumerated().compactMap { index, descriptor -> ProgressTrack? in
             guard variantID == nil || descriptor.id == variantID,
                   Self.metrics(for: descriptor.exercise.mode).contains(metric) else { return nil }
-            // One lift's tracks read in its own unit.
             let points = points(exerciseID: exerciseID, variantID: descriptor.id, metric: metric, since: range.since, unit: data.unit(for: exerciseID))
             guard !points.isEmpty else { return nil }
-            return ProgressTrack(id: descriptor.id, exerciseID: exerciseID, label: trackLabel(descriptor.id, fallback: descriptor.label), colorIndex: index,
+            return ProgressTrack(id: descriptor.id, label: trackLabel(descriptor.id, fallback: descriptor.label), colorIndex: index,
                                  points: points, light: lightSessions(exerciseID: exerciseID, variantID: descriptor.id, metric: metric))
         }
         trackCache[key] = tracks
@@ -1920,7 +1928,7 @@ private struct ProgressStatistics: View {
     }
 
     /// The compare chart's lines: one for each compared lift that is switched on, across all its tracks, colored
-    /// by its slot. Lifts sharing one chart share the app's unit.
+    /// by its slot.
     func liftTracks(_ lifts: [ComparedLift], metric: Metric, range: ProgressRange) -> [ProgressTrack] {
         let shown = lifts.filter(\.on)
         let key = TrackKey(lifts: shown.map { "\($0.slot) \($0.exercise.id)" }, metric: metric, range: range)
@@ -1928,14 +1936,14 @@ private struct ProgressStatistics: View {
         let tracks = shown.compactMap { lift -> ProgressTrack? in
             let points = points(exerciseID: lift.exercise.id, metric: metric, since: range.since, unit: data.settings.unit)
             guard !points.isEmpty else { return nil }
-            return ProgressTrack(id: lift.exercise.id, exerciseID: lift.exercise.id, label: lift.exercise.name,
+            return ProgressTrack(id: lift.exercise.id, label: lift.exercise.name,
                                  colorIndex: lift.slot, points: points, light: lightSessions(exerciseID: lift.exercise.id, metric: metric))
         }
         trackCache[key] = tracks
         return tracks
     }
 
-    /// A lift's values for one measure: a point per workout across all its tracks, in the lift's own unit.
+    /// A lift's values for one measure: a point per workout across all its tracks, in the app's unit.
     func series(_ exerciseID: UUID, variantID: UUID? = nil, metric: Metric) -> LiftSeries {
         let key = SeriesKey(exerciseID: exerciseID, variantID: variantID, metric: metric)
         if let cached = seriesCache[key] { return cached }
@@ -1989,12 +1997,9 @@ private struct ProgressStatistics: View {
         return light
     }
 
-    func preferredMetric(for exercise: Exercise, variantID: UUID? = nil, preferred: Metric) -> Metric {
-        let choices: [Metric] = exercise.mode == .cardio ? [preferred, .distance, .duration, .rpe] : [preferred, .weight, .reps, .duration, .distance, .rpe]
-        for choice in choices where Self.metrics(for: exercise.mode).contains(choice) {
-            if !tracks(exerciseID: exercise.id, variantID: variantID, metric: choice).isEmpty { return choice }
-        }
-        return exercise.mode == .cardio ? .duration : .weight
+    /// A cardio exercise's first measure with values: distance, then time, then RPE.
+    func preferredCardioMetric(for exercise: Exercise, variantID: UUID?) -> Metric {
+        [Metric.distance, .duration, .rpe].first { !tracks(exerciseID: exercise.id, variantID: variantID, metric: $0).isEmpty } ?? .duration
     }
 
     /// A lift's records across all its tracks (`TrainingData.liftRecords`), the ones a workout's summary lists.
@@ -2095,6 +2100,12 @@ private func displayed(_ value: Double, metric: Metric, unit: WeightUnit) -> Dou
     case .pace: return value * DistanceDisplay.unit.meters / 1000
     default: return value
     }
+}
+
+/// A week or a month as the Muscles and Cardio charts name it: "This week so far", "Week of Nov 22", or "November 2026".
+func periodCaption(start: Date, inProgress: Bool, monthly: Bool) -> String {
+    if inProgress { return monthly ? "This month so far" : "This week so far" }
+    return monthly ? start.formatted(.dateTime.month(.wide).year()) : "Week of \(start.formatted(.dateTime.month(.abbreviated).day()))"
 }
 
 /// Date labels on a chart: days, or months with the year once the span passes a year, so "Mar 2025" never

@@ -5,16 +5,6 @@ import LiftingCore
 struct ProgramsView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
-    #if os(iOS)
-    @State private var editMode = EditMode.inactive
-    #endif
-    private var isEditing: Bool {
-        #if os(iOS)
-        editMode == .active
-        #else
-        false
-        #endif
-    }
     @State private var creatingProgram = false
     @State private var detail: UUID?
     @State private var deleting: TrainingProgram?
@@ -55,14 +45,7 @@ struct ProgramsView: View {
             }
         }
         .formStyle(.grouped).navigationTitle("Programs")
-        #if os(iOS)
-        .environment(\.editMode, $editMode)
-        #endif
-        .toolbar {
-            #if os(iOS)
-            ToolbarItem(placement: .primaryAction) { if store.data.programs.count > 1 || isEditing { Button(isEditing ? "Done" : "Reorder") { withAnimation { editMode = isEditing ? .inactive : .active } } } }
-            #endif
-        }
+        .reorderToolbar(canReorder: store.data.programs.count > 1)
         .navigationDestination(item: $detail) { ProgramEditor(programID: $0) }
         // A new program has no days yet, so it opens on its own screen, where Add Day and Copy Day are.
         .sheet(isPresented: $creatingProgram) { NewProgramView { detail = $0 }.environmentObject(store).sheetSize() }
@@ -73,10 +56,9 @@ struct ProgramsView: View {
     }
 }
 
-/// Every exercise, with New Exercise and editing for ones not yet logged.
+/// Every exercise, with New Exercise; a tap on one edits it.
 struct ExerciseLibraryView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.palette) var palette
     @State private var search = ""
     @State private var creating = false
     @State private var editing: Exercise?
@@ -148,9 +130,6 @@ struct ProgramEditor: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// The day numbers' column, which grows with the text so a two-digit day still fits.
     @ScaledMetric(relativeTo: .subheadline) private var dayNumberWidth = 20.0
-    #if os(iOS)
-    @State private var editMode = EditMode.inactive
-    #endif
     let programID: UUID
     @State private var addingBlank = false
     @State private var copyingDay = false
@@ -209,14 +188,7 @@ struct ProgramEditor: View {
                 Section { Button("Delete Program", role: .destructive) { deleting = true } }
             }
         }.formStyle(.grouped).titleInContent(program?.name ?? "Program")
-        #if os(iOS)
-        .environment(\.editMode, $editMode)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                if (program?.dayIDs.count ?? 0) > 1 || editMode == .active { Button(editMode == .active ? "Done" : "Reorder") { withAnimation { editMode = editMode == .active ? .inactive : .active } } }
-            }
-        }
-        #endif
+        .reorderToolbar(canReorder: (program?.dayIDs.count ?? 0) > 1)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("Sets and Volume", systemImage: "chart.bar.xaxis") { summary = .program(programID, at: nil) }
@@ -243,4 +215,31 @@ struct ProgramEditor: View {
         guard var ids = program?.dayIDs, let i = ids.firstIndex(of: id), ids.indices.contains(i + offset) else { return }
         ids.swapAt(i, i + offset); store.perform { try $0.reorderDays(ids, in: programID) }
     }
+}
+
+/// Reorder in the toolbar turns on dragging the rows, and Done turns it off. It shows while there is more than one row
+/// to reorder, or while reordering. Deleting stays a swipe.
+private struct ReorderToolbar: ViewModifier {
+    let canReorder: Bool
+    #if os(iOS)
+    @State private var editMode = EditMode.inactive
+    #endif
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        let editing = editMode == .active
+        content
+            .environment(\.editMode, $editMode)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    if canReorder || editing { Button(editing ? "Done" : "Reorder") { withAnimation { editMode = editing ? .inactive : .active } } }
+                }
+            }
+        #else
+        content
+        #endif
+    }
+}
+
+extension View {
+    func reorderToolbar(canReorder: Bool) -> some View { modifier(ReorderToolbar(canReorder: canReorder)) }
 }

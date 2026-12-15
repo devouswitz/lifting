@@ -56,20 +56,10 @@ struct DayImportPicker: View {
 
 struct SavedDaysView: View {
     @EnvironmentObject private var store: AppStore
-    #if os(iOS)
-    @State private var editMode = EditMode.inactive
-    #endif
     @State private var creating = false
     @State private var name = ""
     @State private var createdDay: UUID?
     @State private var deleting: Routine?
-    private var isEditing: Bool {
-        #if os(iOS)
-        editMode == .active
-        #else
-        false
-        #endif
-    }
     var body: some View {
         ThemedForm {
             ForEach(store.data.dayTemplates) { day in
@@ -91,15 +81,7 @@ struct SavedDaysView: View {
             }
             AddRow(title: "New Saved Day") { name = ""; creating = true }
         }.navigationTitle("Saved Days")
-        #if os(iOS)
-        .environment(\.editMode, $editMode)
-        .toolbar {
-            // Reorder only, as on Programs; delete is a swipe.
-            ToolbarItem(placement: .primaryAction) {
-                if store.data.dayTemplates.count > 1 || isEditing { Button(isEditing ? "Done" : "Reorder") { withAnimation { editMode = isEditing ? .inactive : .active } } }
-            }
-        }
-        #endif
+        .reorderToolbar(canReorder: store.data.dayTemplates.count > 1)
         .navigationDestination(item: $createdDay) { RoutineEditor(routineID: $0) }
         .alert("New Saved Day", isPresented: $creating) {
             TextField("Name", text: $name)

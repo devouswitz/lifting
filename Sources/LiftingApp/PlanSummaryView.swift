@@ -21,10 +21,8 @@ struct PlanSummarySheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The Muscles screen's switch, so both count a secondary muscle alike.
     @AppStorage("muscles.secondary") private var secondary = false
-    /// Areas folded to their own row, each as its card's id and the area's name, joined by newlines; kept on the device.
-    @AppStorage("planSummary.folded") private var foldedSaved = ""
-    /// The same, as state, so a fold animates its rows rather than putting them in place.
-    @State private var foldedNow = UserDefaults.standard.string(forKey: "planSummary.folded") ?? ""
+    /// Areas folded to their own row, each as its card's id and the area's name (`foldKey`).
+    @AnimatedStorage("planSummary.folded") private var folds: String
     let source: PlanSummarySource
     /// The widest name in any card's first column, so every card's bars start at one edge.
     @State private var nameWidth: CGFloat = 0
@@ -100,17 +98,9 @@ struct PlanSummarySheet: View {
 
     // MARK: A card
 
-    private var folded: Set<String> { Set(foldedNow.split(separator: "\n").map(String.init)) }
     private func foldKey(_ card: Card, _ area: String) -> String { "\(card.id)|\(area)" }
-    private func isOpen(_ card: Card, _ area: PlannedArea) -> Bool { !folded.contains(foldKey(card, area.name)) }
-    private func toggleFold(_ card: Card, _ area: String) {
-        var names = folded
-        let key = foldKey(card, area)
-        if names.contains(key) { names.remove(key) } else { names.insert(key) }
-        let saved = names.sorted().joined(separator: "\n")
-        withAnimation(.smooth(duration: 0.3)) { foldedNow = saved }
-        foldedSaved = saved
-    }
+    private func isOpen(_ card: Card, _ area: PlannedArea) -> Bool { !$folds.names.contains(foldKey(card, area.name)) }
+    private func toggleFold(_ card: Card, _ area: String) { $folds.toggle(foldKey(card, area)) }
     /// The muscles' rows as they fold away under their area and come back from under it.
     private var rowTransition: AnyTransition { reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -10)) }
 
@@ -144,7 +134,7 @@ struct PlanSummarySheet: View {
     private func grid(_ areas: [PlannedArea], card: Card, scale: Double) -> some View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
             ForEach(areas) { area in
-                let color = areaColor(area.name)
+                let color = MuscleGroups.color(of: area.name, scheme: scheme)
                 if area.isOneMuscle {
                     GridRow {
                         nameCell(areaName(area.name, color: color)).modifier(Spoken(name: area.name, sets: area.sets, id: "planSummary.\(card.key).\(area.name)"))
@@ -184,7 +174,7 @@ struct PlanSummarySheet: View {
     private func stacked(_ areas: [PlannedArea], card: Card, scale: Double) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(areas) { area in
-                let color = areaColor(area.name)
+                let color = MuscleGroups.color(of: area.name, scheme: scheme)
                 let open = area.isOneMuscle || isOpen(card, area)
                 VStack(alignment: .leading, spacing: 6) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -275,11 +265,6 @@ struct PlanSummarySheet: View {
         }
         .frame(height: 6).frame(minWidth: 40)
         .accessibilityHidden(true)
-    }
-
-    /// One fixed color per area, as on the Muscles screen; Other is grey.
-    private func areaColor(_ area: String) -> Color {
-        MuscleGroups.areas.firstIndex(of: area).map { progressColor($0, scheme: scheme) } ?? Color.secondary.opacity(0.5)
     }
 
     private func setsText(_ sets: Double) -> String { "\(number(sets, decimals: 1)) \(number(sets, decimals: 1) == "1" ? "set" : "sets")" }

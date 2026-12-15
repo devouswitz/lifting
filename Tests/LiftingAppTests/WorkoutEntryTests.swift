@@ -99,16 +99,17 @@ final class WorkoutEntryTests: XCTestCase {
         let csv = folder.appendingPathComponent("workout.csv")
         let json = folder.appendingPathComponent("history.JSON")
         try Data("program,day,exercise\nUpper,Push,Bench Press".utf8).write(to: csv)
-        XCTAssertEqual(try CSVPreview(url: csv).routines?.dayCount, 1)
+        guard case .routines(let bundle) = try CSVPreview(url: csv).file else { return XCTFail("Not read as days") }
+        XCTAssertEqual(bundle.dayCount, 1)
         try Data("Date,Exercise,Weight,,,\n2026-10-18,Curl,20,12,,".utf8).write(to: csv)
-        let external = try XCTUnwrap(CSVPreview(url: csv).external)
-        XCTAssertEqual(external.headers, ["Date", "Exercise", "Weight", "Column 4"])
+        guard case .external(_, let headers) = try CSVPreview(url: csv).file else { return XCTFail("Not read as another app's export") }
+        XCTAssertEqual(headers, ["Date", "Exercise", "Weight", "Column 4"])
         try Data("""
         {"workouts":[{"title":"Upper","start_time":"2026-10-18T09:00:00Z","exercises":[{"title":"Curl","sets":[{"weight_kg":20,"reps":12}]}]}]}
         """.utf8).write(to: json)
-        let converted = try XCTUnwrap(CSVPreview(url: json).external)
-        let options = ExternalHistoryCSV.detect(converted.headers)
-        let imported = try ExternalHistoryCSV.decode(converted.bytes, options: options)
+        guard case .external(let bytes, let convertedHeaders) = try CSVPreview(url: json).file else { return XCTFail("Not read as another app's export") }
+        let options = ExternalHistoryCSV.detect(convertedHeaders)
+        let imported = try ExternalHistoryCSV.decode(bytes, options: options)
         let set = try XCTUnwrap(imported.content.sessions.first?.exercises.first?.sets.first)
         XCTAssertEqual(set.weight, 20)
         XCTAssertEqual(set.reps, 12)

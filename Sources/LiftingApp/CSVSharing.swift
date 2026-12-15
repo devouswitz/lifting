@@ -28,10 +28,9 @@ struct CSVExportModifier: ViewModifier {
 }
 
 struct CSVPreview: Identifiable, Sendable {
-    var id = UUID()
-    var routines: RoutineBundle?
-    var history: HistoryBundle?
-    var external: (bytes: Data, headers: [String])?
+    enum File: Sendable { case routines(RoutineBundle), history(HistoryBundle), external(bytes: Data, headers: [String]) }
+    let id = UUID()
+    let file: File
     init(url: URL) throws {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -44,9 +43,9 @@ struct CSVPreview: Identifiable, Sendable {
     /// Reads a day or program CSV, a logged-set CSV, or another app's export (CSV or JSON).
     init(bytes: Data, json: Bool = false) throws {
         switch try CSVImport.read(json ? try ExternalHistoryJSON.csv(bytes) : bytes) {
-        case .routines(let bundle): routines = bundle
-        case .history(let bundle): history = bundle
-        case .external(let bytes): external = (bytes, try ExternalHistoryCSV.mappingHeaders(bytes))
+        case .routines(let bundle): file = .routines(bundle)
+        case .history(let bundle): file = .history(bundle)
+        case .external(let bytes): file = .external(bytes: bytes, headers: try ExternalHistoryCSV.mappingHeaders(bytes))
         }
     }
 }
@@ -74,10 +73,11 @@ struct CSVImportModifier: ViewModifier {
         }
         .sheet(item: $preview) { item in
             Group {
-                if let file = item.external {
-                    ExternalImportSetup(bytes: file.bytes, headers: file.headers, unit: store.data.settings.unit)
+                switch item.file {
+                case .routines(let bundle): CSVImportPreview(routines: bundle)
+                case .history(let bundle): CSVImportPreview(history: bundle)
+                case .external(let bytes, let headers): ExternalImportSetup(bytes: bytes, headers: headers, unit: store.data.settings.unit)
                 }
-                else { CSVImportPreview(routines: item.routines, history: item.history) }
             }.environmentObject(store).sheetSize()
         }
         }
@@ -150,7 +150,7 @@ struct CSVImportPreview: View {
                                 ForEach(session.exercises) { exercise in
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text(exercise.name).font(.headline)
-                                        Text(setsText(exercise, unit: bundle.content.exercise(exercise.exerciseID)?.unit ?? store.data.settings.unit)).font(.subheadline).monospacedDigit()
+                                        Text(setsText(exercise, unit: store.data.settings.unit)).font(.subheadline).monospacedDigit()
                                         if !exercise.notes.isEmpty { Text(exercise.notes).font(.caption).foregroundStyle(.secondary) }
                                     }
                                 }
@@ -171,16 +171,21 @@ struct CSVImportPreview: View {
             if day.slots.isEmpty { Text("No exercises").foregroundStyle(.secondary) }
             ForEach(day.slots) { slot in
                 if let variant = data.variant(slot.variantID), let exercise = data.exercise(variant.exerciseID) {
-                    VStack(alignment: .leading, spacing: 4) { Text(exercise.name); Text(planSummary(variant, mode: exercise.mode, unit: exercise.unit ?? store.data.settings.unit)).font(.caption).foregroundStyle(.secondary) }
+                    VStack(alignment: .leading, spacing: 4) { Text(exercise.name); Text(planSummary(variant, mode: exercise.mode, unit: store.data.settings.unit)).font(.caption).foregroundStyle(.secondary) }
                 }
             }
         } label: { HStack { Text(day.name); Spacer(); Text(counted(day.slots.count, "exercise")).foregroundStyle(.secondary) } }
     }
     private func add(_ bundle: RoutineBundle, load: Bool) {
-        save { data in
-            let ids = try data.importRoutines(bundle, loadFirst: load)
-            if ids.count == 1, let name = data.program(ids[0])?.name { return name }
-            return ids.isEmpty ? counted(bundle.dayCount, "saved day") : counted(ids.count, "program")
+        Task {
+            let added = await store.saveAndPublish(.importCSV) { data in
+                let ids = try data.importRoutines(bundle, loadFirst: load)
+                if ids.count == 1, let name = data.program(ids[0])?.name { return name }
+                return ids.isEmpty ? counted(bundle.dayCount, "saved day") : counted(ids.count, "program")
+            }
+            guard let added else { return }
+            dismiss()
+            store.announce("Added \(added)")
         }
     }
     private func add(_ bundle: HistoryBundle, program: String?) {
@@ -196,13 +201,6 @@ struct CSVImportPreview: View {
                 return what
             }
             if added { dismiss() }
-        }
-    }
-    private func save(_ change: @escaping @Sendable (inout TrainingData) throws -> String?) {
-        Task {
-            guard let added = await store.saveAndPublish(.importCSV, change) else { return }
-            dismiss()
-            store.announce("Added \(added)")
         }
     }
 }

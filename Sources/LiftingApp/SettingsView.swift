@@ -385,44 +385,24 @@ struct PlateInventoryView: View {
     }
 }
 
-/// Plate calculator as a sheet, opened from a workout.
-struct PlateView: View {
-    @Environment(\.dismiss) var dismiss
-    var initialWeight: Double? = nil
-    /// The exercise's unit when opened from one; nil is the app's.
-    var unit: WeightUnit? = nil
-    var body: some View {
-        NavigationStack { PlateCalculatorView(initialWeight: initialWeight, exerciseUnit: unit).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
-    }
-}
-
-/// Plates per side for a target weight.
+/// Plates per side for a target weight, from the bar and plates in Settings.
 struct PlateCalculatorView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
-    /// The weight to start from, in the display unit. Without one it starts from a loaded bar: 135 lb or 60 kg.
-    var initialWeight: Double? = nil
-    /// Plates and bar in an exercise's own unit (`Settings.plates(in:)`, `bar(in:)`); nil is the app's unit.
-    var exerciseUnit: WeightUnit? = nil
+    /// In the app's unit, starting from a loaded bar: 135 lb or 60 kg.
     @State private var target = 135.0
-    var unit: WeightUnit { exerciseUnit ?? store.data.settings.unit }
-    private var bar: Double { store.data.settings.bar(in: unit) }
+    private var unit: WeightUnit { store.data.settings.unit }
+    private var bar: Double { store.data.settings.barWeight }
     /// The plates on each side for the target, and what they leave out.
-    var result: PlateSet.Loading? {
+    private var result: PlateSet.Loading? {
         PlateSet(bar: bar, plates: store.data.settings.plates(in: unit), unit: unit).loading(unit.kilograms(target))
     }
     var body: some View {
         ThemedForm {
             Section {
                 NumberRow("Target (\(unit.rawValue))", value: $target)
-                // The bar in Settings, typed here as in Bar Weight. A lift in the other unit uses that unit's
-                // standard bar (`Settings.bar(in:)`), which is not a setting.
-                if unit == store.data.settings.unit {
-                    NumberRow("Bar (\(unit.rawValue))", value: Binding(get: { store.data.settings.barWeight }, set: { value in store.perform { $0.settings.barWeight = value } }),
-                              factor: unit.kilograms(1))
-                } else {
-                    LabeledContent("Bar", value: "\(weightNumber(unit.display(bar))) \(unit.rawValue)")
-                }
+                // The bar in Settings, typed here as in Bar Weight.
+                NumberRow("Bar (\(unit.rawValue))", value: Binding(get: { bar }, set: { value in store.perform { $0.settings.barWeight = value } }), factor: unit.kilograms(1))
             }
             Section("Per side") {
                 if let result {
@@ -445,6 +425,6 @@ struct PlateCalculatorView: View {
                 }
             }
         }.formStyle(.grouped).navigationTitle("Plate Calculator").inlineTitle()
-        .onAppear { target = initialWeight ?? (unit == .kg ? 60 : 135) }
+        .onAppear { target = unit == .kg ? 60 : 135 }
     }
 }

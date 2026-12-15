@@ -114,18 +114,11 @@ struct BodyWeightView: View {
 
     private var goalAction: String { store.data.settings.bodyWeightGoal == nil ? "Set Goal" : "Edit Goal" }
 
-    /// "Goal 180 lb · 3.2 lb to go" from the 7-day average, or "reached" once it is at the goal or past it.
+    /// "Goal 180 lb · 3.2 lb to go" from the 7-day average.
     private func goalLine(_ goal: BodyWeightGoal, current: Double?, unit: WeightUnit) -> some View {
-        let lead = Text("Goal \(number(unit.display(goal.kilograms))) \(unit.rawValue)").foregroundStyle(palette.best)
-        let text: Text
-        switch current.map(goal.progress) {
-        // What rounds to nothing as shown reads as reached, as the average above rounds.
-        case .remaining(let left)? where number(unit.display(left)) != "0":
-            text = Text("\(lead)\(Text(" · \(number(unit.display(left))) \(unit.rawValue) to go").foregroundStyle(Color.secondary))")
-        case .some: text = Text("\(lead)\(Text(" · reached").foregroundStyle(palette.completed))")
-        case nil: text = lead
-        }
-        return text.font(.subheadline).contentTransition(.numericText()).accessibilityIdentifier("body.goal")
+        GoalLine(title: "Goal \(number(unit.display(goal.kilograms))) \(unit.rawValue)", progress: current.map(goal.progress),
+                 left: { number(unit.display($0)) == "0" ? nil : "\(number(unit.display($0))) \(unit.rawValue)" })
+            .font(.subheadline).accessibilityIdentifier("body.goal")
     }
 
     /// The weigh-ins' dates; a lone weigh-in is drawn inside the range (or the two weeks before it) rather than alone.
@@ -176,31 +169,16 @@ private struct BodyWeightGoalSheet: View {
     var body: some View {
         let unit = store.data.settings.unit
         let goal = store.data.settings.bodyWeightGoal
-        NavigationStack {
-            ThemedForm {
-                Section {
-                    GoalValueRow(value: goal.map { "\(number(unit.display($0.kilograms))) \(unit.rawValue)" }) {
-                        let store = self.store, step = unit == .kg ? 0.5 : 1
-                        // The step keys start from the 7-day average, on the step.
-                        let average = store.data.currentBodyWeight.map { (unit.display($0) / step).rounded() * step }
-                        return NumericEdit(title: "Goal", value: goal.map { unit.display($0.kilograms) }, base: average, step: step, maximum: unit.display(1000)) { value in
-                            withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.setBodyWeightGoal(value.map(unit.kilograms)) } }
-                        }
-                    }
-                }
-                if goal != nil {
-                    Section {
-                        Button("Remove Goal", role: .destructive) {
-                            withAnimation(.snappy(duration: 0.35)) { _ = store.perform { try $0.setBodyWeightGoal(nil) } }
-                        }
-                        .accessibilityIdentifier("goal.remove")
-                    }
+        GoalSheet(title: "Body Weight", hasGoal: goal != nil, remove: { _ = store.perform { try $0.setBodyWeightGoal(nil) } }) {
+            GoalValueRow(value: goal.map { "\(number(unit.display($0.kilograms))) \(unit.rawValue)" }) {
+                let store = self.store, step = unit == .kg ? 0.5 : 1
+                // The step keys start from the 7-day average, on the step.
+                let average = store.data.currentBodyWeight.map { (unit.display($0) / step).rounded() * step }
+                return NumericEdit(title: "Goal", value: goal.map { unit.display($0.kilograms) }, base: average, step: step, maximum: unit.display(1000)) { value in
+                    withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.setBodyWeightGoal(value.map(unit.kilograms)) } }
                 }
             }
-            .formStyle(.grouped).navigationTitle("Body Weight").inlineTitle()
-            .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton().accessibilityIdentifier("goal.done") } }
         }
-        .presentationDetents([.medium, .large])
     }
 }
 
