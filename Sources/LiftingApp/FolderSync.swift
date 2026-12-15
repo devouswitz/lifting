@@ -171,21 +171,41 @@ extension AppStore {
     var syncStateURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.json") }
     /// The install marker. Device backups leave this file out.
     var syncInstallURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-install") }
-    /// The workouts this device last synced that `library` lacks. Device sync records a deletion of each, which the
-    /// other devices apply; before the first sync there are none.
-    func syncedWorkoutsMissing(from library: TrainingData) -> Int {
-        syncState?.workoutsMissing(from: library).count ?? 0
+    /// The workouts this device last synced that `library` lacks, counted from `replica(takingUp: copy)`. Device sync
+    /// records a deletion of each, which the other devices apply; before the first sync there are none.
+    func syncedWorkoutsMissing(from library: TrainingData, takingUp copy: DeviceSyncState?) -> Int {
+        replica(takingUp: copy)?.workoutsMissing(from: library).count ?? 0
     }
-    /// A replica that starts over, because its file was lost or could not be read, takes up this device's own copy in
-    /// the folder, as the next sync would, so that `syncedWorkoutsMissing` counts the workouts that sync deletes. A copy
-    /// that can't be read now leaves the replica as it is; that sync then keeps the copy's workouts.
-    func resumeSyncReplica() async {
+    /// This device's own copy in the folder, as a replica that starts over takes it up, because its file was lost or
+    /// could not be read. Nil while the replica holds records, and while the copy can't be read; the next sync then
+    /// keeps the copy's workouts. Nothing is installed here: a confirmation counts from the copy and installs it only
+    /// once confirmed.
+    func syncCopyToTakeUp() async -> DeviceSyncState? {
         let configuration = syncConfiguration
         guard syncState?.records.isEmpty ?? true,
-              let own = try? await Task.detached(priority: .userInitiated, operation: { try SyncFolderIO.own(configuration) }).value,
-              syncState?.records.isEmpty ?? true, configuration.deviceID == syncConfiguration.deviceID else { return }
+              let own = try? await Task.detached(priority: .userInitiated, operation: { try SyncFolderIO.own(configuration) }).value else { return nil }
         var state = DeviceSyncState(deviceID: configuration.deviceID)
-        if state.resume(from: own) { syncState = state }
+        return state.resume(from: own) ? state : nil
+    }
+    /// The replica once `copy` is taken up: `copy` while the replica still holds no records under the same identity,
+    /// otherwise the replica as it is.
+    func replica(takingUp copy: DeviceSyncState?) -> DeviceSyncState? {
+        guard let copy, syncState?.records.isEmpty ?? true, copy.deviceID == syncConfiguration.deviceID else { return syncState }
+        return copy
+    }
+    /// What turning Sync Between Devices on deletes from the other devices, and the copy that count took up.
+    struct DeviceSyncPreview: Sendable {
+        let lost: Int
+        fileprivate let copy: DeviceSyncState?
+    }
+    func previewDeviceSync() async -> DeviceSyncPreview {
+        let copy = await syncCopyToTakeUp()
+        return DeviceSyncPreview(lost: syncedWorkoutsMissing(from: data, takingUp: copy), copy: copy)
+    }
+    /// Turns Sync Between Devices on once its deletions are confirmed, taking up the copy they were counted from.
+    func turnOnDeviceSync(_ preview: DeviceSyncPreview) {
+        syncState = replica(takingUp: preview.copy)
+        configureSync { $0.deviceSync = true }
     }
     func loadSyncConfiguration() {
         guard let url = syncConfigURL else { return }

@@ -706,7 +706,7 @@ final class WorkoutEntryTests: XCTestCase {
         store.pendingSync?.cancel()
         await store.syncNow(force: true)
         XCTAssertEqual(store.syncState?.sessionIDs.count, 1)
-        XCTAssertEqual(store.syncedWorkoutsMissing(from: store.data), 0)
+        XCTAssertEqual(store.syncState?.workoutsMissing(from: store.data), [])
         store.configureSync { $0.deviceSync = false }
         let restored = try await restore(library, in: store)
         XCTAssertTrue(restored)
@@ -716,14 +716,23 @@ final class WorkoutEntryTests: XCTestCase {
     @MainActor func testARestoreWithDeviceSyncOffCountsTheWorkoutsTurningItOnDeletes() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let (store, _) = try await phoneRestoredToBeforeItsSyncedWorkout(in: root)
+        let (store, workout) = try await phoneRestoredToBeforeItsSyncedWorkout(in: root)
         defer { store.pendingSync?.cancel() }
-        XCTAssertEqual(store.syncedWorkoutsMissing(from: store.data), 1)
+        let counted = await store.previewDeviceSync()
+        XCTAssertEqual(counted.lost, 1)
         // With the replica file lost, its count comes from this device's copy in the folder, as the sync takes it up.
+        // Cancel leaves the replica as it was.
         store.syncState = nil
-        XCTAssertEqual(store.syncedWorkoutsMissing(from: store.data), 0)
-        await store.resumeSyncReplica()
-        XCTAssertEqual(store.syncedWorkoutsMissing(from: store.data), 1)
+        let preview = await store.previewDeviceSync()
+        XCTAssertEqual(preview.lost, 1)
+        XCTAssertNil(store.syncState)
+        // Turn On takes the copy up, so the sync deletes the workout it counted.
+        store.turnOnDeviceSync(preview)
+        XCTAssertEqual(store.syncState?.sessionIDs, [workout])
+        store.pendingSync?.cancel()
+        await store.syncNow(force: true)
+        XCTAssertEqual(store.data.sessions, [])
+        XCTAssertEqual(try SyncFolderIO.own(store.syncConfiguration).first?.sessionIDs, [])
     }
 
     @MainActor func testSyncTurnedOnUncountedKeepsTheWorkoutsInThisDevicesCopy() async throws {
@@ -745,17 +754,69 @@ final class WorkoutEntryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let (store, workout) = try await phoneRestoredToBeforeItsSyncedWorkout(in: root)
         defer { store.pendingSync?.cancel() }
-        // A newer build's replica stops the folder from being read, so the pass reads only this device's copy.
-        var newer = DeviceSyncState()
-        try newer.capture(.starter(unit: .kg))
-        newer.version = 2
-        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970
-        try encoder.encode(newer).write(to: root.appendingPathComponent("Shared/Lifting Sync/Devices/\(newer.deviceID.uuidString).json"))
+        try blockFolderRead(in: root)
         store.syncState = nil
         store.configureSync { $0.deviceSync = true }
         store.pendingSync?.cancel()
         await store.syncNow(force: true)
         XCTAssertEqual(try SyncFolderIO.own(store.syncConfiguration).first?.sessionIDs, [workout])
+    }
+
+    @MainActor func testCancellingARestoreLeavesTheSyncToKeepTheWorkoutsInThisDevicesCopy() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (store, workout) = try await phoneRestoredToBeforeItsSyncedWorkout(in: root)
+        defer { store.pendingSync?.cancel() }
+        // Sync is on and the replica file is lost. The confirmation counts the workout this device's copy holds.
+        try loseReplicaWithSyncOn(store)
+        let preview = try await store.previewRestore(LocalRepository.encode(store.data))
+        XCTAssertEqual(preview.lost, 1)
+        // Cancel. A pass that reads only this device's copy waits; the next full pass takes it up and keeps the workout.
+        XCTAssertNil(store.syncState)
+        let blocker = try blockFolderRead(in: root)
+        await store.syncNow(force: true)
+        XCTAssertEqual(try SyncFolderIO.own(store.syncConfiguration).first?.sessionIDs, [workout])
+        try FileManager.default.removeItem(at: blocker)
+        await store.syncNow(force: true)
+        XCTAssertEqual(store.data.sessions.map(\.id), [workout])
+        XCTAssertEqual(try SyncFolderIO.own(store.syncConfiguration).first?.sessionIDs, [workout])
+    }
+
+    @MainActor func testAConfirmedRestoreTakesUpThisDevicesCopyItCountedFrom() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (store, workout) = try await phoneRestoredToBeforeItsSyncedWorkout(in: root)
+        defer { store.pendingSync?.cancel() }
+        try loseReplicaWithSyncOn(store)
+        let preview = try await store.previewRestore(LocalRepository.encode(store.data))
+        XCTAssertEqual(preview.lost, 1)
+        let restored = await store.importBackup(preview)
+        XCTAssertTrue(restored)
+        XCTAssertEqual(store.syncState?.sessionIDs, [workout])
+        // The sync deletes the workout the confirmation counted.
+        store.pendingSync?.cancel()
+        await store.syncNow(force: true)
+        XCTAssertEqual(store.data.sessions, [])
+        XCTAssertEqual(try SyncFolderIO.own(store.syncConfiguration).first?.sessionIDs, [])
+    }
+
+    /// Loses `store`'s replica file and turns Sync Between Devices on without starting a pass.
+    @MainActor private func loseReplicaWithSyncOn(_ store: AppStore) throws {
+        store.syncState = nil
+        var on = store.syncConfiguration; on.deviceSync = true
+        try store.saveSyncConfiguration(on)
+    }
+
+    /// Writes a newer build's replica to `root`/Shared, which stops the folder from being read, so a pass reads only
+    /// this device's copy. Returns that file.
+    @discardableResult private func blockFolderRead(in root: URL) throws -> URL {
+        var newer = DeviceSyncState()
+        try newer.capture(.starter(unit: .kg))
+        newer.version = 2
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970
+        let file = root.appendingPathComponent("Shared/Lifting Sync/Devices/\(newer.deviceID.uuidString).json")
+        try encoder.encode(newer).write(to: file)
+        return file
     }
 
     /// An install with a starter library and Sync Between Devices on, syncing through `root`/Shared.
