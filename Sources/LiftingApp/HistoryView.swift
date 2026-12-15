@@ -170,8 +170,7 @@ struct HistoryView: View {
         let key = ComparisonKey(period: period, month: month, today: calendar.startOfDay(for: now))
         if let known = comparisons[key] { return known }
         let ranges = period.ranges(month: month, now: now, calendar: calendar)
-        let current = HistoryPeriodStats(interval: ranges.current, sessions: data.sessions, calendar: calendar, now: now)
-        let previous = HistoryPeriodStats(interval: ranges.previous, sessions: data.sessions, calendar: calendar, now: now)
+        let (current, previous) = HistoryPeriodStats.compared(ranges, sessions: data.sessions, calendar: calendar, now: now)
         func averages(_ interval: DateInterval, workouts: Int) -> [String: Double] {
             guard workouts > 0 else { return [:] }
             let rows = credits.summary(since: interval.start, until: interval.end).filter { $0.volume > 0 }
