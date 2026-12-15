@@ -154,9 +154,7 @@ public extension TrainingData {
         if previous.completedAt == nil {
             if !previous.plan.hasSameLoad(as: plan), !(keepsEntry && previous.weightIsEdited == true) {
                 let increment = item.roundingIncrement ?? variant.rounding, plates = plateSet(for: item.exerciseID)
-                let whole = activeSession!.wholeExercise(at: e, plan: variant.sets)
-                let place = whole.sets.firstIndex { $0.id == setID }!
-                let weight = whole.plannedWeight(for: plan, at: place, fallback: variant.workingWeight, increment: increment, plates: plates)
+                let weight = item.plannedWeight(for: plan, at: s, fallback: variant.workingWeight, increment: increment, plates: plates)
                 let entered = (plan.load == .working && plan.weightOverride != nil)
                     || (item.mode == .bodyweight && (plan.load == .fixed || plan.load == .none))
                 try updateWeight(weight, exerciseID: exerciseID, setID: setID, entered: entered)
@@ -487,7 +485,7 @@ public extension TrainingData {
     }
 
     /// `note` with `text` on a new line under it, or as it is when the text is empty or already in it.
-    private static func adding(_ text: String, to note: String) -> String {
+    static func adding(_ text: String, to note: String) -> String {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines), held = note.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty, !noteHolds(note, line) else { return note }
         return held.isEmpty ? line : held + "\n" + line
@@ -647,11 +645,15 @@ extension Session {
     func pausedSince(_ earlier: Session) -> Bool { pausedAt != earlier.pausedAt || pauses != earlier.pauses }
 
     /// Whether the card with `id` was swapped or taken out since the workout stood as `earlier`: it is gone, or a
-    /// swap took the sets it had still to do to a new card below it, leaving it the sets done (`swapParts`).
+    /// swap took the sets it had still to do to another card of the same planned exercise in the same place, a new
+    /// card below it or the plan's own card a swap back rejoined, leaving it the sets done.
     func swappedSince(_ earlier: Session, card id: UUID) -> Bool {
-        guard let index = exercises.firstIndex(where: { $0.id == id }) else { return true }
-        let known = Set(earlier.exercises.map(\.id))
-        return exercises.indices.dropFirst(index + 1).contains { !known.contains(exercises[$0].id) && swapParts(above: $0).contains(index) }
+        guard let item = exercises.first(where: { $0.id == id }) else { return true }
+        let known = Set(earlier.exercises.flatMap(\.sets).map(\.id))
+        return item.isSettled && exercises.contains { other in
+            other.id != id && other.slotID == item.slotID && (other.substitutedFrom ?? other.name) == (item.substitutedFrom ?? item.name)
+                && other.sets.contains { !known.contains($0.id) }
+        }
     }
 
     /// The cards right above an exercise that hold the sets done before it was swapped in: settled, in the same
@@ -674,50 +676,30 @@ extension Session {
         return exercises.indices.filter { exercises[$0].slotID == slotID }
     }
 
-    /// One exercise's sets across its cards (`slotParts`), each with the plan of the card it is on. An exercise
-    /// swapped away and back is one exercise split across cards; the same plan in another slot is another exercise.
-    /// `sets` reads each card's sets: as they stand, or as planned (`setsAsPlanned`).
-    /// The sets come in workout order, except the ones `place` gives a place in a plan. A swap leaves the sets done
-    /// before it on one card and the rest on another, whatever order they were done in, so those go back in the
-    /// plan's order, as on one card: each card keeps the order of its own, and together they fill the places they
-    /// took in workout order. Any other set keeps its place.
-    func slotSets(at index: Int, _ sets: KeyPath<SessionExercise, [LoggedSet]> = \.sets,
-                  place: ((set: LoggedSet, planID: UUID)) -> Int? = { _ in nil }) -> [(set: LoggedSet, planID: UUID)] {
-        let cards = slotParts(of: index).map { part in
-            exercises[part][keyPath: sets].map { set in (entry: (set: set, planID: exercises[part].variantID), place: place((set, exercises[part].variantID))) }
-        }
-        // Of the placed sets at the head of each card, the first in the plan goes next; on a tie, the earlier card's.
-        var queues = cards.map { $0.filter { $0.place != nil } }
-        var placed: [(set: LoggedSet, planID: UUID)] = []
-        while let next = queues.indices.filter({ !queues[$0].isEmpty }).min(by: { queues[$0][0].place! < queues[$1][0].place! }) {
-            placed.append(queues[next].removeFirst().entry)
-        }
-        var inPlanOrder = placed.makeIterator()
-        return cards.joined().map { $0.place == nil ? $0.entry : inPlanOrder.next()! }
+    /// The card on the plan `planID` among the cards of the slot of the card at `index` (`slotParts`): the one an
+    /// exercise swapped away from that plan left, which a swap back to it rejoins. A slot holds one card per plan.
+    func card(on planID: UUID, inSlotOf index: Int) -> Int? {
+        slotParts(of: index).first { exercises[$0].variantID == planID }
     }
 
-    /// The cards of the slot of the card at `index` that are on its plan, in workout order.
-    func planParts(of index: Int) -> [Int] {
-        slotParts(of: index).filter { exercises[$0].variantID == exercises[index].variantID }
-    }
-
-    /// The card at `index` holding every set of its plan in its slot, in the plan's order (`slotSets`), `plan` being
-    /// the plan's sets. A percentage on it is then of the working set before it in the plan, done before a swap or
-    /// after it, as on one card.
-    func wholeExercise(at index: Int, plan: [SetPlan]) -> SessionExercise {
-        var whole = exercises[index]
-        let places = plan.placesByID
-        whole.sets = slotSets(at: index) { $0.planID == whole.variantID ? places[$0.set.plan.id] : nil }
-            .filter { $0.planID == whole.variantID }.map(\.set)
-        return whole
+    /// Joins each later card of a plan in a slot to the first (`card(on:inSlotOf:)`, `SessionExercise.join`), as a
+    /// swap back does. Builds before 47 left an exercise swapped away and back on a second card of its plan.
+    /// `plan` gives a plan's sets by its id.
+    mutating func joinSplitExercises(plan: (UUID) -> [SetPlan]) {
+        var e = 0
+        while e < exercises.count {
+            guard let first = card(on: exercises[e].variantID, inSlotOf: e), first < e else { e += 1; continue }
+            let later = exercises.remove(at: e)
+            exercises[first].join(later, plan: plan(later.variantID))
+        }
     }
 
     /// The set of a plan that each set on a card of another plan in the slot stands in for, by the id of the set
-    /// standing in: in workout order, the next of the plan's sets of its type that no card on the plan holds. Cards
-    /// count their sets as planned, so a cluster a miss ended still stands in for the whole cluster. `plan` holds the
-    /// plan's sets.
+    /// standing in: in workout order, the next of the plan's sets of its type that the plan's own card does not hold.
+    /// Cards count their sets as planned, so a cluster a miss ended still stands in for the whole cluster. `plan`
+    /// holds the plan's sets.
     func standIns(inSlotOf index: Int, for planID: UUID, plan: [SetPlan]) -> [UUID: SetPlan] {
-        let slot = slotSets(at: index, \.setsAsPlanned)
+        let slot = slotParts(of: index).flatMap { part in exercises[part].setsAsPlanned.map { (set: $0, planID: exercises[part].variantID) } }
         let held = Set(slot.filter { $0.planID == planID }.map(\.set.plan.id))
         var free = Dictionary(grouping: plan.filter { !held.contains($0.id) }, by: \.kind)
         var standIns: [UUID: SetPlan] = [:]
@@ -727,6 +709,54 @@ extension Session {
             standIns[entry.set.id] = next
         }
         return standIns
+    }
+}
+
+extension TrainingData {
+    /// Joins the exercises an earlier build split across two cards, in every workout, finished or running
+    /// (`Session.joinSplitExercises`).
+    mutating func joinSplitExercises() {
+        let plans = Dictionary(variants.map { ($0.id, $0.sets) }, uniquingKeysWith: { first, _ in first })
+        for s in sessions.indices { sessions[s].joinSplitExercises { plans[$0] ?? [] } }
+        activeSession?.joinSplitExercises { plans[$0] ?? [] }
+    }
+}
+
+extension SessionExercise {
+    /// Takes in the sets of another card of the same exercise, as a swap back does: each goes before the first set
+    /// here that comes later in the plan (`plan`), so the sets keep the plan's order, and one the plan does not have
+    /// goes last (`inserting`). A set of the plan this card already holds, which an earlier build could repeat on the
+    /// other card, comes in as a set of its own, and a set whose id is already here takes a new one, so the card stays
+    /// readable. The other card's clock, note and ended MYO clusters come too.
+    mutating func join(_ other: SessionExercise, plan: [SetPlan]) {
+        var planIDs = Set(setsAsPlanned.map(\.plan.id)), ids = Set(sets.map(\.id))
+        let arriving = other.sets.map { set in
+            var set = set
+            if !planIDs.insert(set.plan.id).inserted { set.plan.id = UUID() }
+            if !ids.insert(set.id).inserted { set.id = UUID() }
+            return set
+        }
+        let places = plan.placesByID
+        sets = sets.inserting(arriving) { places[$0.plan.id] }.settled(since: sets, plan: \.plan)
+        if !hasTimer { continueTimer(of: other) }
+        notes = TrainingData.adding(other.notes, to: notes)
+        if let removed = other.removedMiniSets { removedMiniSets = (removedMiniSets ?? [:]).merging(removed) { own, _ in own } }
+        if let clusters = other.endedClusters { endedClusters = (endedClusters ?? [:]).merging(clusters) { own, _ in own } }
+        progressionEligible = progressionEligible && other.progressionEligible
+        if collapsed == true { collapsed = other.collapsed }
+    }
+}
+
+extension Array {
+    /// The array with `items` put in, each before the first element already in it that `place` puts later, so an
+    /// array in that order stays in it. An item with no place, or none later, goes last.
+    func inserting(_ items: [Element], place: (Element) -> Int?) -> [Element] {
+        var result = self
+        for item in items {
+            let later = place(item).flatMap { own in result.firstIndex { place($0).map { $0 > own } == true } }
+            result.insert(item, at: later ?? result.endIndex)
+        }
+        return result
     }
 }
 
