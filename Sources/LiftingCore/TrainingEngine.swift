@@ -140,8 +140,9 @@ public extension TrainingData {
     }
 
     mutating func finish(now: Date = Date()) throws {
+        // A running timer counts by the device's clock; the workout's end comes after every time it holds.
         let end = max(now, activeSession?.lastTimedMoment ?? now)
-        guard var session = activeSession?.includingTimedSets(at: end), session.completedSets > 0 else {
+        guard var session = activeSession?.includingTimedSets(at: max(now, activeSession?.startedAt ?? now)), session.completedSets > 0 else {
             throw TrainingError.invalid("Log a set before finishing, or cancel this workout.")
         }
         if let paused = session.pausedAt {

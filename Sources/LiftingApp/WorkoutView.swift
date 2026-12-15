@@ -99,7 +99,7 @@ struct WorkoutView: View {
                 VStack(spacing: 0) {
                     // The one undo, above the rest bar and within reach of a thumb.
                     ZStack {
-                        if let step = store.undoStep, step.workout { UndoPill(step: step) }
+                        if let step = store.undoStep, step.onWorkoutScreen { UndoPill(step: step) }
                     }.animation(.snappy, value: store.undoStep)
                     RestBar().animation(.snappy, value: store.data.restDeadline).dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     #if os(iOS)

@@ -2655,6 +2655,19 @@ final class TrainingTests: XCTestCase {
         XCTAssertFalse(sets[..<moved].contains { $0.plan.kind != .warmup })
     }
 
+    func testAClockSetBackPastAPauseLeavesARunningTimerItsOwnTime() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        try data.start(routineID: data.routines[0].id, now: start)
+        data.setWorkoutPaused(true, now: start.addingTimeInterval(1200))
+        data.setWorkoutPaused(false, now: start.addingTimeInterval(1800))
+        // The clock steps back 25 minutes before the start; a timer runs a minute from there, then the workout pauses.
+        data.activeSession!.exercises[0].timerStartedAt = start.addingTimeInterval(-1500)
+        data.setWorkoutPaused(true, now: start.addingTimeInterval(-1440))
+        XCTAssertEqual(data.activeSession!.exercises[0].timerElapsed, 60)
+        XCTAssertEqual(data.activeSession!.pausedAt, start.addingTimeInterval(1800))
+    }
+
     func testForgottenWorkoutKeepsTimeUpToItsLastTouch() throws {
         var data = TrainingData.starter()
         let start = Date(timeIntervalSince1970: 1_000_000)
@@ -4369,9 +4382,9 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(data.techniqueDefaults(for: bench).miniCount, 2)
         XCTAssertEqual(data.techniqueDefaults(for: bench).dropCount, 3)
         XCTAssertEqual(data.techniqueDefaults(for: squat).miniCount, 6)
-        // Once the app's Drop setup is Bench's too, Bench has nothing of its own left.
+        // Once the app's Drop setup is Bench's too, Bench keeps it as its own: another device's app setup is its own.
         data.keepTechnique(.drop, setup: drop, .everywhere)
-        XCTAssertNil(data.exercise(bench)?.techniques)
+        XCTAssertEqual(data.exercise(bench)?.techniques?.dropCount, 3)
     }
 
     func testKeepingOneTechniqueSetupLeavesTheOtherAlone() throws {
@@ -8869,6 +8882,32 @@ extension TrainingTests {
         try replica.capture(library)
         var tablet = setup.tablet
         XCTAssertEqual(try tablet.synchronize(setup.tabletData, with: [replica]).sessions.first { $0.id == workout }?.notes, before)
+    }
+
+    func testAReplicaTakesInTheStagedRecordsALibraryHoldsAndNothingElse() throws {
+        var setup = try StoppedMerge(start: Date(timeIntervalSince1970: 1_800_000_000)) { try finishSession(&$0, day: 0, at: $1, minutes: 30) }
+        let workout = setup.workout, key = setup.key
+        try setup.editOnTablet("first")
+        var (staged, library) = try setup.mergeOnPhone()
+        // A library saved before the merge takes in nothing but the clock.
+        var before = try DeviceSyncState.decode(setup.phone.encoded())
+        before.adopt(staged, heldBy: setup.phoneData)
+        XCTAssertEqual(before.records, setup.phone.records)
+        XCTAssertEqual(before.clock, staged.clock)
+        // One saved with the merge and another edit takes in the merged workout, and leaves the edit to be captured.
+        library.exercises[0].name = "Renamed"
+        XCTAssertFalse(staged.describes(library))
+        var held = try DeviceSyncState.decode(setup.phone.encoded())
+        held.adopt(staged, heldBy: library)
+        XCTAssertEqual(held.records[key], staged.records[key])
+        let exerciseKey = "exercise/\(library.exercises[0].id.uuidString)"
+        XCTAssertEqual(held.records[exerciseKey], setup.phone.records[exerciseKey])
+        XCTAssertEqual(held.clock, staged.clock)
+        // The edit then comes after the merge, and the merged workout stays the tablet's.
+        try held.capture(library)
+        XCTAssertGreaterThan(try XCTUnwrap(held.records[exerciseKey]).revision.counter, staged.clock)
+        XCTAssertEqual(held.records[key], staged.records[key])
+        _ = workout
     }
 
     func testAMergeStoppedBeforeTheLibraryWasSavedPublishesNothingOfItsOwn() throws {

@@ -113,7 +113,7 @@ struct NoticeBanner: ViewModifier {
         }
         .overlay(alignment: .bottom) {
             ZStack {
-                if enabled, undo, let step = store.undoStep, !step.workout {
+                if enabled, undo, let step = store.undoStep, !step.onWorkoutScreen {
                     UndoPill(step: step).padding(.bottom, tabBarClearance)
                 }
             }.animation(.snappy, value: store.undoStep)

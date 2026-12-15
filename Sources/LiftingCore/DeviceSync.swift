@@ -124,6 +124,18 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         return probe.clock == clock && probe.records == records
     }
 
+    /// Takes in what a merge saved to `library` before this replica was written: each record `staged` holds as the
+    /// library does, at a newer revision, and the staged clock. Records the library holds otherwise stay as they are
+    /// here, for the next capture to compare.
+    public mutating func adopt(_ staged: DeviceSyncState, heldBy library: TrainingData) {
+        var probe = self
+        probe.captured = [:]
+        if (try? probe.capture(library, adopting: staged)) != nil {
+            for (key, record) in staged.records where probe.records[key] == record && records[key] != record { records[key] = record }
+        }
+        clock = max(clock, staged.clock)
+    }
+
     /// The record `staged` holds for `key`, when its revision is newer than this replica's and its payload `matches`.
     private func stagedCopy(of key: String, in staged: DeviceSyncState?, where matches: (Data?) -> Bool) -> SyncRecord? {
         guard let copy = staged?.records[key], records[key].map({ $0.revision < copy.revision }) ?? true, matches(copy.payload) else { return nil }

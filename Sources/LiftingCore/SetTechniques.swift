@@ -156,12 +156,12 @@ public extension TrainingData {
         if keep == .everywhere {
             let old = settings.techniques ?? TechniqueDefaults(), new = old.taking(technique, from: setup)
             settings.techniques = new
-            // An exercise's setup holds both techniques. One whose fields for this technique were the app's follows it,
-            // and one now the same as the app's is removed.
+            // An exercise's setup holds both techniques. One whose fields for this technique were the app's follows it.
+            // It stays the exercise's own even when it now matches: the app setup is this device's, and another device
+            // reads a setup removed here as its own app setup.
             for i in exercises.indices {
-                guard let own = exercises[i].techniques else { continue }
-                let followed = own.taking(technique, from: old) == own ? own.taking(technique, from: new) : own
-                exercises[i].techniques = followed == new ? nil : followed
+                guard let own = exercises[i].techniques, own.taking(technique, from: old) == own else { continue }
+                exercises[i].techniques = own.taking(technique, from: new)
             }
         }
         guard let exerciseID, let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return }

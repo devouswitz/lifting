@@ -123,17 +123,18 @@ public extension TrainingData {
 
     mutating func setWorkoutPaused(_ paused: Bool, now: Date = Date()) {
         guard var session = activeSession else { return }
-        let now = max(now, session.lastTimedMoment)
+        // The workout's own times keep their order; a running timer counts by the device's clock, as it started.
+        let moment = max(now, session.lastTimedMoment)
         if paused, session.pausedAt == nil {
-            session.pausedAt = now
+            session.pausedAt = moment
             restDeadline = nil
             session.interruptedRest = nil
             for index in session.exercises.indices { session.exercises[index].pauseTimer(at: now) }
         } else if !paused, let start = session.pausedAt {
-            session.pauses = (session.pauses ?? []) + [DateInterval(start: start, end: max(start, now))]
+            session.pauses = (session.pauses ?? []) + [DateInterval(start: start, end: max(start, moment))]
             session.pausedAt = nil
         }
-        session.lastActivityAt = now
+        session.lastActivityAt = moment
         activeSession = session
     }
 

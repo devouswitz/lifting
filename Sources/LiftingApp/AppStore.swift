@@ -345,7 +345,7 @@ final class AppStore: ObservableObject {
     /// when the change could not be taken back, having shown why; one that ran and changed nothing is reported by
     /// `undo`.
     func offerUndo(_ text: String, workout: Bool, run: @escaping () -> Bool) {
-        undoStep = UndoStep(text: text, workout: workout || workoutPresented, run: run)
+        undoStep = UndoStep(text: text, onWorkoutScreen: workout || workoutPresented, changesWorkout: workout, run: run)
         AccessibilityNotification.Announcement("\(text). Undo available.").post()
     }
     /// Takes back the offered change. A step that left the library as it was, as when what it would put back has
@@ -365,14 +365,15 @@ final class AppStore: ObservableObject {
     /// Leaving the screen a change was made on keeps its undo for a few seconds more, as the notice it replaces did.
     /// The running workout's undo is not tied to a screen.
     func screenChanged() {
-        guard let step = undoStep, !step.workout else { return }
+        guard let step = undoStep, !step.changesWorkout else { return }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
             if self?.undoStep?.id == step.id { self?.undoStep = nil }
         }
     }
-    /// A change to the workout the pill can't take back ends the chance to take back the one before it.
-    func clearWorkoutUndo() { if undoStep?.workout == true { undoStep = nil } }
+    /// A change to the workout the pill can't take back ends the chance to take back the one before it. A saved plan
+    /// changed from the workout screen keeps its undo.
+    func clearWorkoutUndo() { if undoStep?.changesWorkout == true { undoStep = nil } }
 
     /// Makes a change to the running workout that the undo pill can take back. Undo restores the sets, their order,
     /// and the rest timer with its start as they were (`TrainingData.undoSessionChange`). Returns false when the
@@ -920,8 +921,10 @@ struct Notice: Identifiable, Equatable {
 struct UndoStep: Identifiable, Equatable {
     let id = UUID()
     let text: String
-    /// A change to the running workout, shown on the workout screen.
-    let workout: Bool
+    /// Shown on the workout screen, where the change was made, rather than on the app's other screens.
+    let onWorkoutScreen: Bool
+    /// A change to the running workout itself, which the next change to the workout ends.
+    let changesWorkout: Bool
     let run: () -> Bool
     static func == (a: UndoStep, b: UndoStep) -> Bool { a.id == b.id }
 }

@@ -208,11 +208,15 @@ final class WorkoutEntryTests: XCTestCase {
         // A saved plan edited from the workout screen offers its undo where the lifter is.
         store.announce("Deleted set 2", undo: { true })
         XCTAssertEqual(store.undoStep?.text, "Deleted set 2")
-        XCTAssertEqual(store.undoStep?.workout, true)
+        XCTAssertEqual(store.undoStep?.onWorkoutScreen, true)
+        // Logging a set changes the workout, not the plan, so the plan's undo stays.
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        store.toggle(item.id, try XCTUnwrap(item.sets.first { $0.completedAt == nil }).id)
+        XCTAssertEqual(store.undoStep?.text, "Deleted set 2")
         // Away from the workout screen, it shows on the app's other screens.
         store.workoutPresented = false
         store.announce("Deleted set 3", undo: { true })
-        XCTAssertEqual(store.undoStep?.workout, false)
+        XCTAssertEqual(store.undoStep?.onWorkoutScreen, false)
     }
 
     @MainActor func testAnUnreadableLibraryKeepsRecoveryReachableUntilRestore() async throws {
@@ -1119,6 +1123,36 @@ final class WorkoutEntryTests: XCTestCase {
         for store in [relaunched, tablet] {
             XCTAssertEqual(store.data.sessions.first { $0.id == workout }?.notes, before)
         }
+    }
+
+    @MainActor func testALibrarySavedWithAMergeAndAnEditTakesInTheMergeAtLaunch() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: root) }
+        let (phone, tablet, workout) = try await twoSyncedDevices(in: root)
+        defer { phone.pendingSync?.cancel(); tablet.pendingSync?.cancel() }
+        let key = "session/\(workout.uuidString)"
+        try editNotes(of: workout, to: "first", in: tablet)
+        try await sync(tablet)
+        let first = try XCTUnwrap(tablet.syncState?.records[key])
+        // The phone saves the merged library but not its replica, then an edit is saved with it before it stops.
+        let stateURL = try XCTUnwrap(phone.syncStateURL), staging = try XCTUnwrap(phone.syncStagingURL)
+        let replica = try Data(contentsOf: stateURL)
+        try files.removeItem(at: stateURL)
+        try files.createDirectory(at: stateURL.appendingPathComponent("blocked"), withIntermediateDirectories: true)
+        phone.pendingSync?.cancel()
+        await phone.syncNow(force: true)
+        XCTAssertTrue(phone.perform { $0.exercises[0].name = "Renamed" })
+        phone.pendingSync?.cancel()
+        try phone.saver?.flush()
+        try files.removeItem(at: stateURL)
+        try replica.write(to: stateURL)
+        // Opened again, the replica holds the tablet's revision of the merged workout before any pass.
+        let relaunched = AppStore(arguments: ["--demo", "--data-directory", root.appendingPathComponent("Phone", isDirectory: true).path])
+        defer { relaunched.pendingSync?.cancel() }
+        XCTAssertFalse(files.fileExists(atPath: staging.path))
+        relaunched.loadSyncConfiguration()
+        XCTAssertEqual(relaunched.syncState?.records[key], first)
     }
 
     @MainActor func testARestoreEndsASyncPassUnderWay() async throws {

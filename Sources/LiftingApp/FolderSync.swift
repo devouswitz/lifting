@@ -171,15 +171,22 @@ extension AppStore {
     var syncStateURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.json") }
     /// The replica a merge writes before the merged library is saved, until the replica itself is written.
     var syncStagingURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.pending.json") }
-    /// Settles a merge a pass saved without its replica, before anything edits the library it read. A library that
-    /// holds that merge takes the staged replica as its own. One saved before the merge keeps only the staged clock,
-    /// so its later edits come after the revisions that merge took in.
+    /// Settles a merge a pass saved without its replica, before anything edits the library it read, so an edit made
+    /// after the relaunch is never taken for the merge. A library the staged replica describes takes it as its
+    /// replica. Otherwise the replica takes in each staged record the library holds, and the staged clock, so later
+    /// edits come after the revisions that merge took in. A replica with no records yet first takes up its own copy in
+    /// the folder; the pass that does so takes in the staged records then.
     func settleStagedMerge() {
-        guard let staging = syncStagingURL, let stateURL = syncStateURL, let bytes = try? Data(contentsOf: staging),
-              let staged = try? DeviceSyncState.decode(bytes) else { return }
-        if staged.describes(data), (try? bytes.write(to: stateURL, options: .atomic)) != nil {
-            try? FileManager.default.removeItem(at: staging)
-        } else { keepOnlyStagedClock() }
+        guard let staging = syncStagingURL, let stateURL = syncStateURL,
+              let staged = (try? Data(contentsOf: staging)).flatMap({ try? DeviceSyncState.decode($0) }) else { return }
+        let files = FileManager.default
+        let replica = files.fileExists(atPath: stateURL.path) ? (try? Data(contentsOf: stateURL)).flatMap { try? DeviceSyncState.decode($0) } : nil
+        var settled: DeviceSyncState
+        if !staged.records.isEmpty, staged.describes(data) { settled = staged }
+        else if let replica, !replica.records.isEmpty { settled = replica; settled.adopt(staged, heldBy: data) }
+        else { return }
+        guard (try? settled.encoded().write(to: stateURL, options: .atomic)) != nil else { return }
+        try? files.removeItem(at: staging)
     }
     /// Empties the staged replica of records that no longer describe the library, keeping its clock. A file that
     /// can't be read or rewritten is removed.
