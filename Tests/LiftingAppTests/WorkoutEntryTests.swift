@@ -961,6 +961,34 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(ProgressHistory.current(data).shownPlan(dayA, exerciseID: lift.id), dayA)
     }
 
+    @MainActor func testALiftsPlanPickerLeavesOutPlansLoggedOnlyAsAnEarlierType() {
+        var data = TrainingData()
+        var lift = Exercise(name: "Dip", mode: .strength)
+        let plans = ["Day A", "Day B", "Day C"].map { Variant(exerciseID: lift.id, label: $0) }
+        data.exercises = [lift]
+        data.variants = plans
+        for (index, plan) in plans.enumerated() {
+            data.sessions.append(loggedSession(lift, plan, weight: 100, on: Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 86400)))
+        }
+        let dayA = plans[0].id
+        XCTAssertEqual(ProgressHistory.current(data).shownPlan(dayA, exerciseID: lift.id), dayA)
+        // As a bodyweight lift, only Day B and Day C are logged again. Day A's workouts are all strength sets, which
+        // its measures leave out, so the picker drops it and a pick of it charts all plans.
+        lift.mode = .bodyweight
+        data.updateExercise(lift)
+        for (index, plan) in plans.dropFirst().enumerated() {
+            data.sessions.append(loggedSession(lift, plan, weight: 10, on: Date(timeIntervalSince1970: 1_800_000_000 + Double(index) * 86400)))
+        }
+        let history = ProgressHistory.current(data)
+        XCTAssertEqual(history.pickerPlans(exerciseID: lift.id).map(\.label), ["Day B", "Day C"])
+        XCTAssertNil(history.shownPlan(dayA, exerciseID: lift.id))
+        XCTAssertEqual(history.shownPlan(plans[1].id, exerciseID: lift.id), plans[1].id)
+        // Back as a strength lift, Day A is offered again.
+        lift.mode = .strength
+        data.updateExercise(lift)
+        XCTAssertEqual(ProgressHistory.current(data).pickerPlans(exerciseID: lift.id).map(\.label), ["Day A", "Day B", "Day C"])
+    }
+
     @MainActor func testAnExercisesOnlyPlanUnderAProgramFilterIsNoPlanFilter() {
         var data = TrainingData()
         let lift = Exercise(name: "Squat", mode: .strength)
