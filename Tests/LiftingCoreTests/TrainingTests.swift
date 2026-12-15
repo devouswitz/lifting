@@ -4314,6 +4314,26 @@ final class TrainingTests: XCTestCase {
         XCTAssertThrowsError(try data.validated())
     }
 
+    func testAnExercisesOtherTechniqueFollowsTheAppsSetup() throws {
+        var data = TrainingData.starter()
+        let bench = data.exercises[0].id, squat = data.exercises[1].id
+        var drop = TechniqueDefaults(); drop.dropCount = 3
+        var myo = TechniqueDefaults(); myo.miniCount = 2
+        // Bench keeps a Drop setup of its own; its MYO setup is the app's.
+        data.keepTechnique(.drop, setup: drop, .exercise, exerciseID: bench)
+        // Squat keeps a MYO setup of its own.
+        var squatMYO = TechniqueDefaults(); squatMYO.miniCount = 6
+        data.keepTechnique(.myo, setup: squatMYO, .exercise, exerciseID: squat)
+        // The app's MYO setup changes: Bench follows it and keeps its Drop setup; Squat keeps its own MYO setup.
+        data.keepTechnique(.myo, setup: myo, .everywhere)
+        XCTAssertEqual(data.techniqueDefaults(for: bench).miniCount, 2)
+        XCTAssertEqual(data.techniqueDefaults(for: bench).dropCount, 3)
+        XCTAssertEqual(data.techniqueDefaults(for: squat).miniCount, 6)
+        // Once the app's Drop setup is Bench's too, Bench has nothing of its own left.
+        data.keepTechnique(.drop, setup: drop, .everywhere)
+        XCTAssertNil(data.exercise(bench)?.techniques)
+    }
+
     func testKeepingOneTechniqueSetupLeavesTheOtherAlone() throws {
         var custom = TechniqueDefaults()
         custom.dropCount = 3; custom.dropPercent = 10; custom.drop.reps = 8

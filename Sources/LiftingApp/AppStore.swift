@@ -338,11 +338,12 @@ final class AppStore: ObservableObject {
     }
 
     /// Offers one change to take back, in place of any offered before. `workout` is true for a change to the
-    /// running workout, whose pill shows on the workout screen; the rest show on the app's other screens. `run`
-    /// returns false when the change could not be taken back, having shown why; one that ran and changed nothing
-    /// is reported by `undo`.
+    /// running workout, whose pill shows on the workout screen; the rest show on the app's other screens. A change
+    /// made while the workout screen is up, as to a saved plan opened from it, shows there too. `run` returns false
+    /// when the change could not be taken back, having shown why; one that ran and changed nothing is reported by
+    /// `undo`.
     func offerUndo(_ text: String, workout: Bool, run: @escaping () -> Bool) {
-        undoStep = UndoStep(text: text, workout: workout, run: run)
+        undoStep = UndoStep(text: text, workout: workout || workoutPresented, run: run)
         AccessibilityNotification.Announcement("\(text). Undo available.").post()
     }
     /// Takes back the offered change. A step that left the library as it was, as when what it would put back has
@@ -368,7 +369,8 @@ final class AppStore: ObservableObject {
             if self?.undoStep?.id == step.id { self?.undoStep = nil }
         }
     }
-    private func clearWorkoutUndo() { if undoStep?.workout == true { undoStep = nil } }
+    /// A change to the workout the pill can't take back ends the chance to take back the one before it.
+    func clearWorkoutUndo() { if undoStep?.workout == true { undoStep = nil } }
 
     /// Makes a change to the running workout that the undo pill can take back. Undo restores the sets, their order,
     /// and the rest timer with its start as they were (`TrainingData.undoSessionChange`). Returns false when the

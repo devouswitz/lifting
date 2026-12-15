@@ -355,6 +355,8 @@ struct WarmupsSheet: View {
             else { try data.applyWarmups(plans, toVariants: ids, replacing: replacing) }
         }) else { return }
         if live {
+            // Warm-ups put back by an earlier undo would sit beside these.
+            store.clearWorkoutUndo()
             if let first = store.data.activeSession?.exercises.first(where: { ids.contains($0.id) }) {
                 store.perform { $0.setExerciseExpanded(first.id, expanded: true, focus: true) }
                 store.focusExercise(first.id)

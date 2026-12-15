@@ -198,6 +198,23 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNil(store.undoStep)
     }
 
+    @MainActor func testAPlanChangeUndoneFromTheWorkoutScreenShowsThere() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        store.start(try XCTUnwrap(store.data.routines.first))
+        XCTAssertTrue(store.workoutPresented)
+        // A saved plan edited from the workout screen offers its undo where the lifter is.
+        store.announce("Deleted set 2", undo: { true })
+        XCTAssertEqual(store.undoStep?.text, "Deleted set 2")
+        XCTAssertEqual(store.undoStep?.workout, true)
+        // Away from the workout screen, it shows on the app's other screens.
+        store.workoutPresented = false
+        store.announce("Deleted set 3", undo: { true })
+        XCTAssertEqual(store.undoStep?.workout, false)
+    }
+
     @MainActor func testAnUnreadableLibraryKeepsRecoveryReachableUntilRestore() async throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

@@ -153,7 +153,17 @@ public extension TrainingData {
     /// alone. Kept everywhere or back to the app's, the exercise stops having its own setup for this technique. An
     /// exercise setup left the same as the app's is removed.
     mutating func keepTechnique(_ technique: Technique, setup: TechniqueDefaults, _ keep: TechniqueKeep, exerciseID: UUID? = nil) {
-        if keep == .everywhere { settings.techniques = (settings.techniques ?? TechniqueDefaults()).taking(technique, from: setup) }
+        if keep == .everywhere {
+            let old = settings.techniques ?? TechniqueDefaults(), new = old.taking(technique, from: setup)
+            settings.techniques = new
+            // An exercise's setup holds both techniques. One whose fields for this technique were the app's follows it,
+            // and one now the same as the app's is removed.
+            for i in exercises.indices {
+                guard let own = exercises[i].techniques else { continue }
+                let followed = own.taking(technique, from: old) == own ? own.taking(technique, from: new) : own
+                exercises[i].techniques = followed == new ? nil : followed
+            }
+        }
         guard let exerciseID, let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
         let app = settings.techniques ?? TechniqueDefaults()
         let own: TechniqueDefaults?
