@@ -205,6 +205,8 @@ public extension TrainingData {
             revert(\.keepExpanded)
             revert(\.recurringNotes)
             revert(\.notes)
+            // A removal passes the mark of a place's last swap to another card; taking it back takes the mark back.
+            revert(\.lastSwappedTo)
             item.sets = Self.takingBack(current.sets, before: was.sets, after: became.sets, restore: Self.undoSetChange)
             if was.sets != became.sets, current.sets != became.sets, let plan = variant(item.variantID) {
                 item.replayWeightEdits(in: current, since: became, fallback: plan.workingWeight, plates: plateSet(for: item.exerciseID))

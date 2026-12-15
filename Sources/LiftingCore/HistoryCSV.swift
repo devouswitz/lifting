@@ -95,14 +95,17 @@ extension Session {
         exercises.contains { $0.sets.contains { $0.sourceFields?[cell.column].map(ExternalHistoryCSV.cellText) == cell.value } }
     }
 
-    /// Stands each card that stood in no day's place in the first unused slot of `slots` made from its track, in
-    /// order, so a workout placed on a day built from workouts like it departs from the day only where it differs
-    /// (`planChanges`).
+    /// Stands each place (`SessionExercise.place`) that stood in no day's place in the first unused slot of `slots`
+    /// made from one of its cards' tracks, in order, with every card of the place, so a workout placed on a day built
+    /// from workouts like it departs from the day only where it differs (`planChanges`).
     mutating func takeSlots(_ slots: [(track: UUID, slot: UUID)]) {
         var free = slots
-        for e in exercises.indices where exercises[e].slotID == nil && exercises[e].addedCardID == nil {
-            guard let next = free.firstIndex(where: { $0.track == exercises[e].variantID }) else { continue }
-            exercises[e].slotID = free.remove(at: next).slot
+        for e in exercises.indices where exercises[e].slotID == nil {
+            let parts = placeParts(of: e)
+            guard parts.first == e,
+                  let next = free.firstIndex(where: { slot in parts.contains { exercises[$0].variantID == slot.track } }) else { continue }
+            let slot = free.remove(at: next).slot
+            for part in parts { exercises[part].slotID = slot }
         }
     }
 

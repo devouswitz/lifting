@@ -12852,6 +12852,44 @@ extension TrainingTests {
         XCTAssertEqual(changes.removed, [])
     }
 
+    func testUndoingARemoveAfterAnotherChangeLeavesOneCardMarkedAsThePlacesLastSwap() throws {
+        let bench = Exercise(name: "Bench press"), machine = Exercise(name: "Machine press"), cable = Exercise(name: "Cable press")
+        let row = Exercise(name: "Row")
+        let plans = [Variant(exerciseID: bench.id, label: "Push", workingWeight: 100), Variant(exerciseID: row.id, label: "Pull", workingWeight: 60)]
+        var (data, day) = oneDayLibrary([bench, machine, cable, row], plans)
+        try data.start(routineID: day.id)
+        let planned = data.activeSession!.exercises[0], rowCard = data.activeSession!.exercises[1]
+        try data.toggleSet(exerciseID: planned.id, setID: planned.sets[0].id)
+        let machineCard = try XCTUnwrap(data.substitute(sessionExerciseID: planned.id, with: machine.id, future: false))
+        let machineSet = try XCTUnwrap(data.activeSession!.exercises.first { $0.id == machineCard }?.sets.first)
+        try data.toggleSet(exerciseID: machineCard, setID: machineSet.id)
+        let cableCard = try XCTUnwrap(data.substitute(sessionExerciseID: machineCard, with: cable.id, future: false))
+        let before = data.activeSession!
+        data.removeSessionExercise(cableCard)
+        let after = data.activeSession!
+        // Another change first, so Undo takes the removal back on its own instead of stepping back.
+        try data.toggleSet(exerciseID: rowCard.id, setID: rowCard.sets[0].id)
+        data.undoSessionChange(from: before, to: after)
+        let session = data.activeSession!
+        XCTAssertEqual(session.exercises.filter { $0.lastSwappedTo == true }.map(\.id), [cableCard])
+        let place = try XCTUnwrap(session.exercises.firstIndex { $0.id == planned.id })
+        XCTAssertEqual(session.exercises[session.currentCard(inPlaceOf: place)].id, cableCard)
+    }
+
+    func testAPlaceGivenADaysSlotStaysOnePlace() throws {
+        let curl = Exercise(name: "Curl"), hammer = Exercise(name: "Hammer curl")
+        let curls = Variant(exerciseID: curl.id, label: "Arms"), hammers = Variant(exerciseID: hammer.id, label: "Arms")
+        var session = Session(routineID: UUID(), name: "Arms")
+        let first = SessionExercise(variant: curls, exercise: curl)
+        var swapped = SessionExercise(variant: hammers, exercise: hammer)
+        swapped.addedCardID = first.id
+        session.exercises = [first, swapped]
+        let slots = [(track: curls.id, slot: UUID()), (track: hammers.id, slot: UUID())]
+        session.takeSlots(slots)
+        XCTAssertEqual(Set(session.exercises.map(\.place)), [slots[0].slot])
+        XCTAssertEqual(session.planChanges.added, [])
+    }
+
     func testAFinishedWorkoutKeepsTheExerciseEachPlaceEndedAsThroughHistoryEdits() throws {
         let bench = Exercise(name: "Bench press"), dumbbell = Exercise(name: "Dumbbell press"), machine = Exercise(name: "Machine press")
         let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)
