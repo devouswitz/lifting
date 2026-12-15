@@ -158,3 +158,178 @@ func loggedExerciseSummary(_ exercise: SessionExercise, unit: WeightUnit) -> Str
         return parts.joined(separator: " · ")
     }.joined(separator: "\n")
 }
+
+// MARK: Numbers, distances, weights and prescriptions
+
+func number(_ value: Double, decimals: Int = 1) -> String {
+    value.formatted(.number.precision(.fractionLength(0...decimals)).grouping(.never))
+}
+/// The unit distances are shown and typed in, kept in step with Settings. Distances are stored in meters.
+enum DistanceDisplay {
+    nonisolated(unsafe) static var unit: DistanceUnit = .km
+    /// A stored distance in the display unit, e.g. 5000 m as 5 (km) or 3.11 (mi).
+    static func value(_ meters: Double) -> Double { meters / unit.meters }
+    static func meters(_ value: Double) -> Double { value * unit.meters }
+}
+/// "5.2 km" or "3.11 mi".
+func distanceText(_ meters: Double) -> String { "\(distanceNumber(meters)) \(DistanceDisplay.unit.rawValue)" }
+/// The distance without its unit, under a column header that names it: "1.24".
+func distanceNumber(_ meters: Double) -> String {
+    let value = DistanceDisplay.value(meters)
+    return number(value, decimals: value < 10 ? 2 : 1)
+}
+/// Minutes and seconds per display unit, from seconds per kilometer: "5:24 /km".
+func paceText(_ secondsPerKilometer: Double) -> String { "\(clockText(secondsPerKilometer * DistanceDisplay.unit.meters / 1000)) /\(DistanceDisplay.unit.rawValue)" }
+
+extension LiftingCore.Settings {
+    var distance: DistanceUnit { distanceUnit ?? (Locale.current.measurementSystem == .us ? .mi : .km) }
+}
+
+func counted(_ count: Int, _ noun: String, plural: String? = nil) -> String { "\(count) \(count == 1 ? noun : plural ?? noun + "s")" }
+/// The summary of an exercise with no work: its warm-ups, or no sets at all.
+func warmupsOnly(_ count: Int) -> String { count == 0 ? "No sets" : counted(count, "warm-up") }
+/// A whole number with thousands grouping, for totals such as volume: "39,360".
+func grouped(_ value: Double) -> String { value.rounded().formatted(.number.precision(.fractionLength(0))) }
+/// A change from an earlier period or workout: "+320", "−2", or "same".
+func delta(_ value: Double) -> String {
+    let rounded = value.rounded()
+    return rounded == 0 ? "same" : "\(rounded > 0 ? "+" : "−")\(grouped(abs(rounded)))"
+}
+func clockText(_ seconds: Double) -> String {
+    guard let value = Int(exactly: max(0, seconds.rounded(.up))) else { return "–" }
+    return value >= 3600 ? String(format: "%lld:%02d:%02d", value / 3600, (value % 3600) / 60, value % 60) : String(format: "%d:%02d", value / 60, value % 60)
+}
+/// The sets counted in "sets × reps": working and failure sets, so drop and MYO follow-ups are not
+/// read as extra work sets. Falls back to every non-warm-up set, for example a MYO-only prescription.
+func prescribedWork(_ plans: [SetPlan]) -> [SetPlan] {
+    let main = plans.filter { $0.kind == .working || $0.kind == .failure }
+    return main.isEmpty ? plans.filter { $0.kind != .warmup } : main
+}
+
+/// The sets × target part of a prescription: "3 × 8–12", "3 × 5+", "3 × AMRAP", "3 × 1:00", or "3 sets".
+func workTarget(_ work: [SetPlan]) -> String? {
+    guard let first = work.first else { return nil }
+    if let target = first.repTarget { return "\(work.count) × \(displayTarget(target))" }
+    if let seconds = first.seconds { return work.count > 1 ? "\(work.count) × \(clockText(seconds))" : clockText(seconds) }
+    return counted(work.count, "set")
+}
+
+/// One-line prescription in the app's standard form, for example "3 × 5 · 95 lb · RPE 8".
+func planSummary(_ variant: Variant, mode: ExerciseMode, unit: WeightUnit, plates: PlateSet? = nil) -> String {
+    let work = prescribedWork(variant.sets)
+    guard let first = work.first, let target = workTarget(work) else { return warmupsOnly(variant.sets.count) }
+    var parts = [target]
+    // The working sets' weight, as the exercise's other summaries give it. An unset working weight resolves to zero;
+    // that is unknown, so it is left out.
+    if let load = workingLoadSummary(variant.sets, weights: variant.resolvedWeights(plates: plates), mode: mode, unit: unit) { parts.append(load) }
+    if first.repTarget != nil, let seconds = first.seconds { parts.append(clockText(seconds)) }
+    if let rpe = first.rpe { parts.append("RPE \(number(rpe))") }
+    return parts.joined(separator: " · ")
+}
+
+/// A workout's headline amount: volume, distance or, for a timed effort, time in the sets.
+/// The note is the warm-up volume when Settings asks for it: "6,240 lb", "+1,940 lb warm-up".
+struct WorkTotal {
+    private enum Measure: String { case volume = "Volume", distance = "Distance", time = "Set time" }
+    private let measure: Measure
+    var title: String { measure.rawValue }
+    let value: String
+    var note: String? = nil
+    /// The compact history row already shows duration, so avoid a second unlabeled time.
+    var listValue: String? { measure != .time && amount > 0 ? value : nil }
+    /// The total in the unit it is shown in, for comparing two workouts.
+    private let amount: Double
+    private let unit: String
+    /// The running workout has no saved weigh-in yet. Resolve it at the same moment
+    /// Finish will use, including for added and assisted loads.
+    init(running session: Session, data: TrainingData, at date: Date = Date()) {
+        var current = session
+        if session.exercises.contains(where: { $0.mode == .bodyweight }) {
+            current.bodyWeight = data.sessionBodyWeight(at: date)
+        }
+        self.init(current, settings: data.settings)
+    }
+
+    init(_ session: Session, settings: LiftingCore.Settings) {
+        let unit = settings.unit, volume = session.volume
+        if volume <= 0 {
+            var meters = 0.0, seconds = 0.0
+            for item in session.exercises {
+                for set in item.sets where set.completedAt != nil {
+                    meters += set.meters ?? 0
+                    seconds += set.seconds ?? 0
+                }
+            }
+            if meters > 0 {
+                measure = .distance; value = distanceText(meters)
+                amount = DistanceDisplay.value(meters); self.unit = DistanceDisplay.unit.rawValue
+                return
+            }
+            if seconds > 0 {
+                measure = .time; value = clockText(seconds)
+                amount = seconds; self.unit = ""
+                return
+            }
+        }
+        measure = .volume; amount = unit.display(volume); self.unit = unit.rawValue
+        value = "\(grouped(amount)) \(unit.rawValue)"
+        if settings.showsWarmupVolume == true {
+            let warmup = session.warmupVolume
+            if warmup > 0 { note = "+\(grouped(unit.display(warmup))) \(unit.rawValue) warm-up" }
+        }
+    }
+    /// The title with the warm-up note folded in, for a tile with one caption line.
+    var caption: String { note.map { "\(title), \($0)" } ?? title }
+    /// Compare only like amounts, such as two distances or two times.
+    func change(from earlier: WorkTotal) -> String? {
+        guard measure == earlier.measure, unit == earlier.unit else { return nil }
+        let difference = amount - earlier.amount
+        switch measure {
+        case .time: return timeDelta(difference)
+        case .volume: return difference.rounded() == 0 ? "same" : "\(delta(difference)) \(unit)"
+        case .distance: return abs(difference) < 0.005 ? "same" : "\(difference > 0 ? "+" : "−")\(number(abs(difference), decimals: 2)) \(unit)"
+        }
+    }
+}
+
+/// "8–12" for display; stored targets use a plain hyphen.
+func displayTarget(_ target: String) -> String { target.replacingOccurrences(of: "-", with: "–") }
+
+/// Match the keypad's precision for fractional plates and converted weights.
+func weightNumber(_ value: Double) -> String {
+    number(value, decimals: NumericEntry.decimalPlaces(for: value))
+}
+
+/// A set's load as entered. Bodyweight sets show what was added or assisted: "BW", "+25", "−40".
+func loadText(_ kilograms: Double?, mode: ExerciseMode, unit: WeightUnit) -> String? {
+    guard mode == .bodyweight else { return kilograms.map { weightNumber(unit.display($0)) } }
+    guard let kilograms, abs(kilograms) > 0.00001 else { return "BW" }
+    return (kilograms > 0 ? "+" : "−") + weightNumber(unit.display(abs(kilograms)))
+}
+
+/// The working load line under an exercise: a weight or range, or the added load for bodyweight work.
+func loadSummary(_ weights: [Double?], mode: ExerciseMode, unit: WeightUnit) -> String? {
+    // A bodyweight set without an entry is bodyweight only.
+    let values = mode == .bodyweight ? weights.map { $0 ?? 0 } : weights.compactMap { $0 }
+    switch mode {
+    case .cardio: return nil
+    case .strength:
+        // An unset working weight resolves to zero; that is unknown, not an empty bar.
+        let known = values.filter { $0 > 0 }
+        return known.isEmpty ? nil : weightSummary(known, unit: unit)
+    case .bodyweight:
+        guard let low = values.min(), let high = values.max(), abs(low) > 0.00001 || abs(high) > 0.00001 else { return nil }
+        let lower = loadText(low, mode: mode, unit: unit) ?? "", upper = loadText(high, mode: mode, unit: unit) ?? ""
+        if abs(high - low) < 0.00001 { return "\(lower) \(unit.rawValue)" }
+        // The unit goes on the number, not on BW: "−20 lb to BW", "BW to +25 lb".
+        if lower == "BW" || upper == "BW" { return [lower, upper].map { $0 == "BW" ? $0 : "\($0) \(unit.rawValue)" }.joined(separator: " to ") }
+        return "\(lower) to \(upper) \(unit.rawValue)"
+    }
+}
+
+/// A range avoids implying that independent sets share an editable base weight.
+func weightSummary(_ weights: [Double], unit: WeightUnit) -> String {
+    guard let low = weights.min(), let high = weights.max() else { return "–" }
+    let lower = weightNumber(unit.display(low))
+    return "\(lower)\(abs(high - low) < 0.00001 ? "" : "–" + weightNumber(unit.display(high))) \(unit.rawValue)"
+}
