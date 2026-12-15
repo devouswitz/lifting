@@ -116,7 +116,7 @@ public extension TrainingData {
     @discardableResult mutating func skipNextDay(in programID: UUID, now: Date = Date()) throws -> SkippedDay {
         guard let p = programs.firstIndex(where: { $0.id == programID }), let dayID = programs[p].nextDayID,
               let day = routine(dayID), let index = programs[p].dayIDs.firstIndex(of: dayID) else { throw TrainingError.invalid("There is no next workout to skip.") }
-        guard activeSession?.routineID != dayID else { throw TrainingError.invalid("Finish or discard this workout before skipping it.") }
+        guard activeSession?.routineID != dayID else { throw TrainingError.invalid("Finish or cancel this workout before skipping it.") }
         var session = Session(routineID: dayID, name: day.name, startedAt: now, endedAt: now)
         session.exercises = try day.slots.map { slot in
             guard let variant = variant(slot.variantID), let exercise = exercise(variant.exerciseID) else { throw TrainingError.invalid("An exercise is missing.") }

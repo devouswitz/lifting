@@ -46,8 +46,24 @@ public extension TrainingData {
             if saveFuture { try applyWarmups(plans, toVariants: [variant.id], replacing: replacing) }
         }
     }
-    mutating func removeWarmups(fromVariants ids: Set<UUID>) {
-        for v in variants.indices where ids.contains(variants[v].id) { variants[v].sets.removeAll { $0.kind == .warmup } }
+    /// Returns the warm-ups removed from each plan, for `restoreWarmups`.
+    @discardableResult mutating func removeWarmups(fromVariants ids: Set<UUID>) -> [UUID: [SetPlan]] {
+        var removed: [UUID: [SetPlan]] = [:]
+        for v in variants.indices where ids.contains(variants[v].id) {
+            let warmups = variants[v].sets.filter { $0.kind == .warmup }
+            guard !warmups.isEmpty else { continue }
+            removed[variants[v].id] = warmups
+            variants[v].sets.removeAll { $0.kind == .warmup }
+        }
+        return removed
+    }
+    /// Undoes `removeWarmups`: each plan gets its warm-ups back ahead of its work. A plan given new warm-ups since
+    /// keeps those.
+    mutating func restoreWarmups(_ removed: [UUID: [SetPlan]]) {
+        for v in variants.indices {
+            guard let warmups = removed[variants[v].id], !variants[v].sets.contains(where: { $0.kind == .warmup }) else { continue }
+            variants[v].sets.insert(contentsOf: warmups, at: 0)
+        }
     }
     /// Logged warm-ups stay; only pending ones are removed.
     mutating func removePendingWarmups(fromSessionExercises ids: Set<UUID>) {

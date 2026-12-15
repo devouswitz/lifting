@@ -32,7 +32,7 @@ public extension TrainingData {
         guard let kilograms else { settings.bodyWeightGoal = nil; return }
         if settings.bodyWeightGoal?.kilograms == kilograms { return }
         let goal = BodyWeightGoal(kilograms: kilograms, losing: currentBodyWeight.map { kilograms < $0 } ?? false)
-        guard goal.isValid else { throw TrainingError.invalid("Enter a goal between 1 and 1,000 kg.") }
+        guard goal.isValid else { throw TrainingError.invalid("Enter a goal between \(Self.bodyWeightRange(settings.unit)).") }
         settings.bodyWeightGoal = goal
     }
 
@@ -54,10 +54,17 @@ public extension TrainingData {
     }
 
     mutating func saveBodyWeight(_ entry: BodyWeightEntry) throws {
-        guard entry.isValid else { throw TrainingError.invalid("Enter a body weight between 1 and 1,000 kg.") }
+        guard entry.isValid else { throw TrainingError.invalid("Enter a body weight between \(Self.bodyWeightRange(settings.unit)).") }
         if let index = bodyWeights.firstIndex(where: { $0.id == entry.id }) { bodyWeights[index] = entry } else { bodyWeights.append(entry) }
         bodyWeights.sort { $0.date < $1.date }
         refreshSessionBodyWeights()
+    }
+
+    /// The 1 to 1,000 kg a weigh-in or goal takes, in `unit`. Rounded inward, so each number named is accepted:
+    /// 3 and 2,204 lb.
+    static func bodyWeightRange(_ unit: WeightUnit) -> String {
+        let low = Int(unit.display(1).rounded(.up)), high = Int(unit.display(1000).rounded(.down))
+        return "\(low.formatted()) and \(high.formatted()) \(unit.rawValue)"
     }
 
     mutating func removeBodyWeight(_ id: UUID) {

@@ -4314,6 +4314,97 @@ final class TrainingTests: XCTestCase {
         XCTAssertThrowsError(try data.validated())
     }
 
+    func testKeepingOneTechniqueSetupLeavesTheOtherAlone() throws {
+        var custom = TechniqueDefaults()
+        custom.dropCount = 3; custom.dropPercent = 10; custom.drop.reps = 8
+        custom.miniCount = 2; custom.myoRest = 30; custom.mini.reps = 3; custom.activation.reps = 12
+        let standard = TechniqueDefaults()
+        let drop = standard.taking(.drop, from: custom)
+        XCTAssertEqual(drop.plans(.drop).count, 3); XCTAssertEqual(drop.dropPercent, 10); XCTAssertEqual(drop.drop.reps, 8)
+        XCTAssertEqual(drop.taking(.drop, from: standard), standard)
+        let myo = standard.taking(.myo, from: custom)
+        XCTAssertEqual(myo.taking(.drop, from: custom), custom)
+        XCTAssertEqual(myo.dropCount, 1); XCTAssertEqual(myo.miniCount, 2); XCTAssertEqual(myo.activation.reps, 12)
+
+        var data = TrainingData.starter()
+        let bench = data.exercises[0].id
+        // App-wide: saving Drop keeps the app's MYO setup.
+        data.settings.techniques = myo
+        data.keepTechnique(.drop, setup: drop, .everywhere)
+        XCTAssertEqual(data.settings.techniques, custom)
+        data.keepTechnique(.drop, setup: TechniqueDefaults(), .everywhere)
+        XCTAssertEqual(data.settings.techniques, myo)
+
+        // For one exercise: only that technique becomes its own.
+        data.settings.techniques = nil
+        data.keepTechnique(.drop, setup: custom, .exercise, exerciseID: bench)
+        XCTAssertEqual(data.exercises[0].techniques, drop)
+        data.keepTechnique(.myo, setup: custom, .exercise, exerciseID: bench)
+        XCTAssertEqual(data.exercises[0].techniques, custom)
+        // Back to the app's Drop setup keeps the exercise's own MYO setup.
+        data.keepTechnique(.drop, setup: standard, .appDefaults, exerciseID: bench)
+        XCTAssertEqual(data.exercises[0].techniques, myo)
+        // Nothing of its own left: the exercise follows the app again.
+        data.keepTechnique(.myo, setup: custom, .appDefaults, exerciseID: bench)
+        XCTAssertNil(data.exercises[0].techniques)
+        // Kept for every exercise: the app takes this technique, and the exercise drops its own for it only.
+        data.exercises[0].techniques = custom
+        data.keepTechnique(.myo, setup: myo, .everywhere, exerciseID: bench)
+        XCTAssertEqual(data.settings.techniques, myo)
+        XCTAssertEqual(data.exercises[0].techniques, custom)
+        data.keepTechnique(.drop, setup: custom, .everywhere, exerciseID: bench)
+        XCTAssertEqual(data.settings.techniques, custom)
+        XCTAssertNil(data.exercises[0].techniques)
+        // A setup kept for the exercise that matches the app's is not stored as its own.
+        data.keepTechnique(.drop, setup: custom, .exercise, exerciseID: bench)
+        XCTAssertNil(data.exercises[0].techniques)
+        XCTAssertNil(data.exercises[1].techniques)
+    }
+
+    func testRemovedWarmupsComeBackOnUndo() throws {
+        var data = TrainingData.starter()
+        let a = data.variants[0].id, b = data.variants[1].id
+        try data.applyWarmups(WarmupPreset.standard.sets, toVariants: [a, b])
+        let before = data.variants
+        let removed = data.removeWarmups(fromVariants: [a, b])
+        XCTAssertEqual(Set(removed.keys), [a, b])
+        XCTAssertFalse(data.variants.contains { [a, b].contains($0.id) && $0.sets.contains { $0.kind == .warmup } })
+        data.restoreWarmups(removed)
+        XCTAssertEqual(data.variants, before)
+        // A plan given new warm-ups since keeps those.
+        let again = data.removeWarmups(fromVariants: [a, b])
+        try data.applyWarmups([SetPlan(kind: .warmup, load: .percent, percent: 40, reps: 10, repCeiling: nil)], toVariants: [b])
+        let kept = try XCTUnwrap(data.variant(b)).sets
+        data.restoreWarmups(again)
+        XCTAssertEqual(data.variant(a), before.first { $0.id == a })
+        XCTAssertEqual(data.variant(b)?.sets, kept)
+    }
+
+    func testBodyWeightRangeErrorsUseTheLiftersUnit() throws {
+        func message(_ body: () throws -> Void) -> String? { do { try body(); return nil } catch { return error.localizedDescription } }
+        var data = TrainingData.starter()
+        data.settings.unit = .kg
+        XCTAssertEqual(message { try data.saveBodyWeight(BodyWeightEntry(date: Date(), kilograms: 0)) }, "Enter a body weight between 1 and \(1000.formatted()) kg.")
+        XCTAssertEqual(message { try data.setBodyWeightGoal(1001) }, "Enter a goal between 1 and \(1000.formatted()) kg.")
+        data.settings.unit = .lb
+        XCTAssertEqual(message { try data.logBodyWeight(2) }, "Enter a body weight between 3 and \(2204.formatted()) lb.")
+        XCTAssertEqual(message { try data.setBodyWeightGoal(WeightUnit.lb.kilograms(2205)) }, "Enter a goal between 3 and \(2204.formatted()) lb.")
+        // Each bound named is accepted.
+        try data.logBodyWeight(3)
+        try data.logBodyWeight(2204)
+    }
+
+    func testWorkoutErrorsSayCancel() throws {
+        func message(_ body: () throws -> Void) -> String? { do { try body(); return nil } catch { return error.localizedDescription } }
+        var data = TrainingData.starter()
+        try data.createProgram(name: "Test", templateIDs: data.dayTemplates.map(\.id))
+        let programID = data.programs.last!.id
+        try data.start(routineID: try XCTUnwrap(data.program(programID)?.nextDayID))
+        XCTAssertEqual(message { try data.start(routineID: data.routines[0].id) }, "Finish or cancel the current workout first.")
+        XCTAssertEqual(message { try data.finish() }, "Log a set before finishing, or cancel this workout.")
+        XCTAssertEqual(message { try data.skipNextDay(in: programID) }, "Finish or cancel this workout before skipping it.")
+    }
+
     func testConvertingASetToMyoOrDropChangesWhatItPrescribes() throws {
         var data = TrainingData.starter()
         var defaults = TechniqueDefaults(); defaults.miniCount = 2; defaults.myoRest = 15

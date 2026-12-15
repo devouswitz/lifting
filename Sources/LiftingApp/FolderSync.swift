@@ -308,14 +308,14 @@ extension AppStore {
                     await syncNow()
                 }
             }
-        } catch { syncStatus = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
     }
     func chooseSyncFolder(_ url: URL) {
         let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
         do {
             let bookmark = try url.bookmarkData(options: SyncFolderIO.bookmarkOptions, includingResourceValuesForKeys: nil, relativeTo: nil)
             configureSync { $0.bookmark = bookmark; $0.name = url.lastPathComponent }
-        } catch { syncStatus = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
     }
     /// Saves the configuration with the identity of the replica last written, once a pass has moved this device to a
     /// new one, and returns this device's identity. The replica names it first, as `checkInstall` orders it.

@@ -140,13 +140,17 @@ struct CSVImportPreview: View {
                         ForEach(bundle.warnings, id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
                     }
                     // Keep the controls together, above a potentially years-long preview.
+                    // A program is built only along with history to add.
+                    let building = createProgram && !additions.isEmpty
                     Section {
-                        Toggle("Build program from latest workouts", isOn: $createProgram)
-                            .accessibilityIdentifier("csv.buildProgram")
-                        if createProgram { TextField("Program name", text: $programName) }
-                        Button(createProgram ? "Add History and Program" : "Add to History") {
-                            add(bundle, program: createProgram ? programName : nil)
-                        }.disabled(additions.isEmpty || createProgram && programName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if !additions.isEmpty {
+                            Toggle("Build program from latest workouts", isOn: $createProgram)
+                                .accessibilityIdentifier("csv.buildProgram")
+                        }
+                        if building { TextField("Program name", text: $programName) }
+                        Button(building ? "Add History and Program" : "Add to History") {
+                            add(bundle, program: building ? programName : nil)
+                        }.disabled(additions.isEmpty || building && programName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             .accessibilityIdentifier("csv.addHistory")
                     }
                     Section {
@@ -163,7 +167,7 @@ struct CSVImportPreview: View {
                         }
                     }
                 }
-            }.formStyle(.grouped).navigationTitle("Import CSV").inlineTitle()
+            }.formStyle(.grouped).navigationTitle("Import Workout Data").inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { if let onBack { Button("Back", action: onBack) } else { Button("Cancel") { dismiss() } } } }
         }
         .disabled(store.pendingSave != nil)

@@ -863,7 +863,7 @@ final class AppStore: ObservableObject {
             watchForForgottenWorkout()
             scheduleFolderSync()
             return true
-        } catch { self.error = "Import failed. \(error.localizedDescription)"; return false }
+        } catch { self.error = "Restore failed. \(error.localizedDescription)"; return false }
     }
     func haptic() { Haptic.light.play() }
     func collapseCompleted(_ id: UUID) {

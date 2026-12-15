@@ -344,7 +344,7 @@ struct ExerciseEditor: View {
                 Section("Muscles") {
                     category("Primary muscle", kind: .muscle, value: $exercise.muscle)
                     NavigationLink {
-                        CategoryPicker(title: "Secondary Muscles", choices: ExerciseCategory.muscle.choices(in: catalog).filter { ExerciseCategory.key($0) != ExerciseCategory.key(exercise.muscle) }, selection: Binding(get: { exercise.secondaryMuscles ?? [] }, set: { exercise.secondaryMuscles = $0 }), multiple: true)
+                        CategoryPicker(title: "Secondary Muscles", labels: .muscle, choices: ExerciseCategory.muscle.choices(in: catalog).filter { ExerciseCategory.key($0) != ExerciseCategory.key(exercise.muscle) }, selection: Binding(get: { exercise.secondaryMuscles ?? [] }, set: { exercise.secondaryMuscles = $0 }), multiple: true)
                     } label: { LabeledContent("Secondary muscles", value: (exercise.secondaryMuscles ?? []).isEmpty ? "None" : (exercise.secondaryMuscles ?? []).joined(separator: ", ")) }
                 }
                 // Seat height, pin hole, grip: shown under the exercise on every day it is done.
@@ -366,7 +366,7 @@ struct ExerciseEditor: View {
     private var catalog: [Exercise] { store.data.exercises + [exercise] }
     private func category(_ title: String, kind: ExerciseCategory, value: Binding<String>, allowsEmpty: Bool = false) -> some View {
         NavigationLink {
-            CategoryPicker(title: title, choices: kind.choices(in: catalog), selection: Binding(get: { value.wrappedValue.isEmpty ? [] : [value.wrappedValue] }, set: { values in
+            CategoryPicker(title: title, labels: kind == .muscle ? .muscle : .equipment, choices: kind.choices(in: catalog), selection: Binding(get: { value.wrappedValue.isEmpty ? [] : [value.wrappedValue] }, set: { values in
                 value.wrappedValue = values.first ?? ""
                 if kind == .muscle { exercise.secondaryMuscles?.removeAll { ExerciseCategory.key($0) == ExerciseCategory.key(value.wrappedValue) } }
             }), allowsEmpty: allowsEmpty)

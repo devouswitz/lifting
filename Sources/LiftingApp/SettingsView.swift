@@ -32,6 +32,7 @@ struct SettingsView: View {
     #endif
     @State private var choosingSyncFolder = false
     @State private var choosingMacFolder = false
+    @State private var disconnecting = false
     /// The App Store allows a link to tips outside it only on the United States storefront. Hidden until StoreKit
     /// says that is this one.
     @State private var showsTipLink = false
@@ -100,7 +101,9 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(get: { store.data.settings.showsWarmupVolume == true }, set: { value in store.perform { $0.settings.showsWarmupVolume = value ? true : nil } })) {
                     TileLabel(title: "Show Warm-up Volume", symbol: "scalemass", role: .warmup)
                 }
-                Toggle(isOn: $weeklySetTargets.animation(.snappy(duration: 0.35))) { TileLabel(title: "Weekly Targets", symbol: "target", role: .action) }.accessibilityIdentifier("settings.setTargets")
+            }
+            Section {
+                Toggle(isOn: $weeklySetTargets.animation(.snappy(duration: 0.35))) { TileLabel(title: "Weekly Muscle Targets", symbol: "target", role: .action) }.accessibilityIdentifier("settings.setTargets")
                 if weeklySetTargets {
                     // The target of the main muscles unless one has its own, set by holding it on Muscles.
                     let standard = store.data.settings.defaultMuscleTarget
@@ -116,6 +119,8 @@ struct SettingsView: View {
                 Picker(selection: $cardioTrack) { ForEach(CardioTrackStyle.allCases) { Text($0.title).tag($0) } } label: {
                     TileLabel(title: "Cardio Track", symbol: "figure.track.and.field", role: .rest)
                 }.accessibilityIdentifier("settings.cardioTrack")
+            } header: { Text("Progress") }
+            Section {
                 #if os(iOS)
                 Button {
                     Task {
@@ -188,7 +193,7 @@ struct SettingsView: View {
             switch result { case .success: if contentType == .json, !store.storageBlocked { store.perform { $0.settings.lastBackupAt = Date() } }; case .failure(let error): store.error = error.localizedDescription }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
-            do { if let url = try result.get().first { readBackup(url) } } catch { store.error = "Import failed. \(error.localizedDescription)" }
+            do { if let url = try result.get().first { readBackup(url) } } catch { store.error = "Restore failed. \(error.localizedDescription)" }
         }
         .alert("Replace all data with this backup?", isPresented: $confirmingImport) {
             Button("Replace All Data", role: .destructive) {
@@ -210,7 +215,7 @@ struct SettingsView: View {
         .modifier(CSVImportModifier(isPresented: $importingCSV))
         .background {
             Color.clear.frame(width: 1, height: 1).fileImporter(isPresented: $choosingSyncFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
-                do { if let url = try result.get().first { store.chooseSyncFolder(url) } } catch { store.syncStatus = error.localizedDescription }
+                do { if let url = try result.get().first { store.chooseSyncFolder(url) } } catch { store.error = error.localizedDescription }
             }
         }
     }
@@ -240,7 +245,7 @@ struct SettingsView: View {
                 }.value
                 importPreview = try await store.previewRestore(bytes)
                 confirmingImport = true
-            } catch { store.error = "Import failed. \(error.localizedDescription)" }
+            } catch { store.error = "Restore failed. \(error.localizedDescription)" }
         }
     }
     /// What the backup holds. With Sync Between Devices on, a restore replaces the other devices' data too, and the
@@ -311,13 +316,19 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(get: { store.syncConfiguration.automaticBackup }, set: { value in withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.automaticBackup = value } } })) { TileLabel(title: "Automatic Backup", symbol: "externaldrive.fill", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.autoBackup")
                 Toggle(isOn: Binding(get: { store.syncConfiguration.deviceSync }, set: requestDeviceSync)) { TileLabel(title: "Sync Between Devices", symbol: "arrow.triangle.2.circlepath", color: .gray) }.disabled(store.syncConfiguration.bookmark == nil).accessibilityIdentifier("settings.deviceSync")
                 if store.syncConfiguration.automaticBackup || store.syncConfiguration.deviceSync {
-                    Button(store.syncing ? "Syncing…" : "Sync Now") { Task { await store.syncNow(force: true) } }.disabled(store.syncing).accessibilityIdentifier("settings.syncNow")
+                    // Without Sync Between Devices, a pass only writes the backup.
+                    let syncs = store.syncConfiguration.deviceSync
+                    Button(store.syncing ? (syncs ? "Syncing…" : "Backing Up…") : (syncs ? "Sync Now" : "Back Up Now")) { Task { await store.syncNow(force: true) } }.disabled(store.syncing).accessibilityIdentifier("settings.syncNow")
                     Text(store.syncStatus).font(.caption).foregroundStyle(.secondary)
                     if let date = store.lastFolderSync { Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
                 }
                 if let paused = store.syncPaused { Text(paused).font(.caption).foregroundStyle(.secondary) }
                 if store.syncConfiguration.bookmark != nil {
-                    Button("Disconnect Folder", role: .destructive) { withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.bookmark = nil; $0.name = ""; $0.automaticBackup = false; $0.deviceSync = false } } }
+                    Button("Disconnect Folder", role: .destructive) { disconnecting = true }
+                        .alert("Disconnect \(store.syncConfiguration.name)?", isPresented: $disconnecting) {
+                            Button("Disconnect", role: .destructive) { withAnimation(.snappy(duration: 0.35)) { store.configureSync { $0.bookmark = nil; $0.name = ""; $0.automaticBackup = false; $0.deviceSync = false } } }
+                            Button("Cancel", role: .cancel) {}
+                        }
                 }
             } header: { Text("Backup and sync") }
     }
@@ -390,8 +401,9 @@ struct PlateCalculatorView: View {
     @Environment(\.palette) var palette
     /// In the app's unit, starting from a loaded bar: 135 lb or 60 kg.
     @State private var target = 135.0
+    /// In kilograms. A bar tried here doesn't change Bar Weight.
+    @State private var bar = 20.0
     private var unit: WeightUnit { store.data.settings.unit }
-    private var bar: Double { store.data.settings.barWeight }
     /// The plates on each side for the target, and what they leave out.
     private var result: PlateSet.Loading? {
         PlateSet(bar: bar, plates: store.data.settings.plates(in: unit), unit: unit).loading(unit.kilograms(target))
@@ -400,8 +412,7 @@ struct PlateCalculatorView: View {
         ThemedForm {
             Section {
                 NumberRow("Target (\(unit.rawValue))", value: $target)
-                // The bar in Settings, typed here as in Bar Weight.
-                NumberRow("Bar (\(unit.rawValue))", value: Binding(get: { bar }, set: { value in store.perform { $0.settings.barWeight = value } }), factor: unit.kilograms(1))
+                NumberRow("Bar (\(unit.rawValue))", value: $bar, factor: unit.kilograms(1))
             }
             Section("Per side") {
                 if let result {
@@ -424,6 +435,6 @@ struct PlateCalculatorView: View {
                 }
             }
         }.formStyle(.grouped).navigationTitle("Plate Calculator").inlineTitle()
-        .onAppear { target = unit == .kg ? 60 : 135 }
+        .onAppear { target = unit == .kg ? 60 : 135; bar = store.data.settings.barWeight }
     }
 }
