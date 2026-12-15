@@ -332,7 +332,7 @@ struct WarmupsSheet: View {
         if live {
             if let first = store.data.activeSession?.exercises.first(where: { ids.contains($0.id) }) {
                 store.perform { $0.setExerciseExpanded(first.id, expanded: true, focus: true) }
-                store.autoFocusedExerciseID = first.id; store.autoFocusRevision += 1
+                store.focusExercise(first.id)
             }
         }
         dismiss()

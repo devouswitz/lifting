@@ -133,7 +133,7 @@ struct WorkoutView: View {
                 do { try await Task.sleep(for: .milliseconds(covered ? 900 : 500)) } catch { return }
                 guard store.weightRequest == request else { return }
                 store.perform { $0.setExerciseExpanded(request.exerciseID, expanded: true, focus: true) }
-                store.autoFocusedExerciseID = request.exerciseID; store.autoFocusRevision += 1
+                store.focusExercise(request.exerciseID)
                 weightEntry = store.weightBeforeLogging(exerciseID: request.exerciseID, setID: request.setID)
                 store.weightRequest = nil
             }
@@ -516,7 +516,7 @@ struct WorkoutExerciseCard: View {
                              // An open card above closes as this one opens, which would lift this one's name under the top bar.
                              let above = opening && exercises.prefix { $0.id != exerciseID }.contains { $0.collapsed != true }
                              withAnimation(.snappy) { _ = store.perform { $0.setExerciseExpanded(exerciseID, expanded: opening, focus: opening) } }
-                             if above { store.autoFocusedExerciseID = exerciseID; store.autoFocusRevision += 1 }
+                             if above { store.focusExercise(exerciseID) }
                          },
                          order: CardOrder(id: exerciseID, canMoveUp: exercises.first?.id != exerciseID, canMoveDown: exercises.last?.id != exerciseID, reordering: reordering) { offset in
                              store.perform { $0.moveSessionExercise(exerciseID, offset: offset) }

@@ -61,8 +61,10 @@ final class AppStore: ObservableObject {
     /// True while asking what to do with a running workout that has gone untouched.
     @Published var forgottenWorkoutPrompt = false
     private var forgottenCheck: Task<Void, Never>?
-    @Published var autoFocusedExerciseID: UUID?
-    @Published var autoFocusRevision = 0
+    /// The exercise card the workout screen scrolls to, and a count bumped by each request, so asking for the same
+    /// card again scrolls again (`focusExercise`).
+    @Published private(set) var autoFocusedExerciseID: UUID?
+    @Published private(set) var autoFocusRevision = 0
     /// A set whose weight keypad the workout screen should open, asked for by Enter Weight on the Lock Screen.
     @Published var weightRequest: SetAddress?
     /// When the current rest began, so the rest ring keeps its scale across ±15 and reopening the workout.
@@ -326,7 +328,7 @@ final class AppStore: ObservableObject {
             if restBefore != restAfter, self.data.restDeadline == restBefore { self.restStartedAt = startBefore }
             // An exercise that returns is scrolled to, so the undo is seen.
             if let back = before.exercises.first(where: { item in !after.exercises.contains { $0.id == item.id } }) {
-                self.autoFocusedExerciseID = back.id; self.autoFocusRevision += 1
+                self.focusExercise(back.id)
             }
             undone?()
             return true
@@ -426,15 +428,17 @@ final class AppStore: ObservableObject {
         guard perform({ try $0.substitute(sessionExerciseID: exerciseID, with: replacementID, future: future) }) else { return }
         let ids = data.activeSession?.exercises.map(\.id) ?? []
         guard let added = ids.first(where: { !before.contains($0) }) else { return }
-        autoFocusedExerciseID = ids.contains(exerciseID) ? exerciseID : added; autoFocusRevision += 1
+        focusExercise(ids.contains(exerciseID) ? exerciseID : added)
     }
     /// Opens an exercise that has a set to do again after an undo, when no card is open: finishing it had closed it.
     private func reopen(_ exerciseID: UUID) {
         guard let session = data.activeSession, let item = session.exercises.first(where: { $0.id == exerciseID }),
               item.collapsed == true, item.sets.contains(where: \.isPending) else { return }
         perform { $0.setExerciseExpanded(exerciseID, expanded: true, focus: true) }
-        autoFocusedExerciseID = exerciseID; autoFocusRevision += 1
+        focusExercise(exerciseID)
     }
+    /// Scrolls the workout screen to an exercise's card.
+    func focusExercise(_ id: UUID) { autoFocusedExerciseID = id; autoFocusRevision += 1 }
 
     func start(_ routine: Routine) {
         guard perform({ try $0.start(routineID: routine.id) }), data.activeSession != nil else { return }
@@ -577,10 +581,10 @@ final class AppStore: ObservableObject {
             }
             // Scroll only when focus moves to another exercise, so rows stay put while logging the same one.
             if data.activeSession?.linkTitle(for: exerciseID) != nil, let target = data.activeSession?.exercises.first(where: { $0.collapsed == false }), target.id != exerciseID {
-                autoFocusedExerciseID = target.id; autoFocusRevision += 1
+                focusExercise(target.id)
             } else if data.activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) != place {
                 // Ordered as logged: follow the card to its new place.
-                autoFocusedExerciseID = exerciseID; autoFocusRevision += 1
+                focusExercise(exerciseID)
             }
         }
     }
@@ -771,7 +775,7 @@ final class AppStore: ObservableObject {
     func haptic() { Haptic.light.play() }
     func collapseCompleted(_ id: UUID) {
         var nextID: UUID?
-        if perform({ nextID = $0.collapseCompletedExercise(id) }), let nextID { autoFocusedExerciseID = nextID; autoFocusRevision += 1 }
+        if perform({ nextID = $0.collapseCompletedExercise(id) }), let nextID { focusExercise(nextID) }
     }
     /// The alert for the end of the current rest. Registering it runs in a task, so logging a set never waits on the
     /// notification service.
