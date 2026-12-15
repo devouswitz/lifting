@@ -1729,7 +1729,7 @@ final class CoreFlowTests: XCTestCase {
         expectLabel(setCell("weight"), holds: "Weight, 5")
     }
 
-    func testPlateCalculatorTypesTheBarInSettings() {
+    func testPlateCalculatorTypesABarOfItsOwn() {
         launch()
         selectTab("Settings")
         let open = {
@@ -1747,9 +1747,9 @@ final class CoreFlowTests: XCTestCase {
         bar.tap(); app.typeText("35")
         expectValue(bar, "35")
         expectLabel(element("plates.perSide"), holds: "45 + 5")
-        // It is the bar in Settings: Bar Weight reads the same.
+        // The calculator's bar is its own: Bar Weight in Settings stays as it was.
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        expectValue(app.textFields["Bar Weight (lb)"].firstMatch, "35")
+        expectValue(app.textFields["Bar Weight (lb)"].firstMatch, "45")
         // In kilograms the row types kilograms: 60 kg on a 15 kg bar is 20 + 2.5 a side.
         for _ in 0..<8 where !app.segmentedControls.buttons["kg"].firstMatch.isHittable { app.swipeDown() }
         app.segmentedControls.buttons["kg"].firstMatch.tap()
@@ -1760,7 +1760,9 @@ final class CoreFlowTests: XCTestCase {
         expectValue(kilograms, "15")
         expectLabel(element("plates.perSide"), holds: "20 + 2.5")
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        expectValue(app.textFields["Bar Weight (kg)"].firstMatch, "15")
+        let setting = app.textFields["Bar Weight (kg)"].firstMatch
+        XCTAssertTrue(setting.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(setting.value as? String, "15")
     }
 
     func testRenamingAMuscleRelabelsItAndUndoPutsItBack() {
