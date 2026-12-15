@@ -188,7 +188,7 @@ struct MuscleAnalyticsView: View {
 
     private func board() -> Board {
         let credits = history.credits, measure = self.measure
-        let periods = credits.periods(since: since, until: .now, monthly: monthly, calendar: .current)
+        let periods = history.musclePeriods(since: since, monthly: monthly)
         let average = periods.weeklyAverage(measure)
         // The same length of time before the first week charted. All of history has nothing before it.
         let before = periods.first.flatMap { credits.weeklyBefore($0.start, days: days, measure: measure) }

@@ -1776,6 +1776,7 @@ private struct ProgressStatistics: View {
     private var creditCache: [MuscleCredit]?
     private var effortCache: [UUID: [CardioEffort]] = [:]
     private var cardioCache: [CardioKey: [VolumeBucket]] = [:]
+    private var musclePeriodCache: [MusclePeriodKey: [MusclePeriod]] = [:]
     private struct TrackKey: Hashable {
         var exerciseID: UUID?, variantID: UUID?
         /// The compared lifts, as "slot id" pairs.
@@ -1785,6 +1786,7 @@ private struct ProgressStatistics: View {
     private struct SeriesKey: Hashable { let exerciseID: UUID, variantID: UUID?, metric: Metric }
     private struct LightKey: Hashable { let exerciseID: UUID, variantID: UUID?, estimates: Bool }
     private struct CardioKey: Hashable { let since: Date, exerciseID: UUID?, distance: Bool, monthly: Bool }
+    private struct MusclePeriodKey: Hashable { let since: Date, monthly: Bool, calendar: Calendar }
 
     private struct Source: Equatable {
         let sessions: [Session], exercises: [Exercise], variants: [Variant], programs: [TrainingProgram], unit: WeightUnit, distance: DistanceUnit
@@ -2070,6 +2072,16 @@ private struct ProgressStatistics: View {
         let credits = data.muscleCredits()
         creditCache = credits
         return credits
+    }
+
+    /// Each week's or month's sets and volume by muscle from `since` to now. Grouping reads every credit in the
+    /// range, so a range is grouped once, and sliding along the Muscles chart groups nothing again.
+    func musclePeriods(since: Date, monthly: Bool) -> [MusclePeriod] {
+        let key = MusclePeriodKey(since: since, monthly: monthly, calendar: .current)
+        if let cached = musclePeriodCache[key] { return cached }
+        let periods = credits.periods(since: since, until: .now, monthly: monthly, calendar: key.calendar)
+        musclePeriodCache[key] = periods
+        return periods
     }
 
     /// A cardio exercise's sessions in scope, oldest first.
