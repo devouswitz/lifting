@@ -86,11 +86,16 @@ struct BodyWeightView: View {
                     }.font(.caption).foregroundStyle(.secondary)
                 }
             }
-            // With a weigh-in logged, the weight above opens today's; until then this is the way to log the first.
+            // The weight above opens today's weigh-in, logged or new, and a new one can take any date. Until the
+            // first weigh-in this is the way to log one; once today's is logged, it logs one for an earlier day.
             if history.entries.isEmpty {
                 Button { editing = BodyWeightEntry(date: .now, kilograms: 0) } label: {
                     Label("Log Body Weight", systemImage: "plus")
                 }.buttonStyle(FieldButtonStyle()).accessibilityIdentifier("bodyweight.log")
+            } else if let latest = history.entries.last, history.entries.contains(where: { Calendar.current.isDateInToday($0.date) }) {
+                Button { editing = BodyWeightEntry(date: Calendar.current.date(byAdding: .day, value: -1, to: .now) ?? .now, kilograms: latest.kilograms) } label: {
+                    Label("Log Earlier Weigh-in", systemImage: "plus")
+                }.buttonStyle(FieldButtonStyle()).accessibilityIdentifier("bodyweight.earlier")
             }
             VStack(spacing: 0) {
                 ForEach(Array(entries.reversed().enumerated()), id: \.element.id) { index, entry in

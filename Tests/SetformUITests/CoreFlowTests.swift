@@ -2591,6 +2591,21 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Delete Weigh-in"].waitForExistence(timeout: 5), "Expected today's weigh-in open for editing")
     }
 
+    func testAWeighInCanBeLoggedForAnEarlierDayOnceTodaysIsLogged() {
+        launch()
+        selectTab("Progress")
+        app.buttons["Body"].firstMatch.tap()
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: .now)!
+        let label = yesterday.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
+        let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label))
+        let before = rows.count
+        // The showcase has a weigh-in today, so this logs one for an earlier day, starting from yesterday.
+        tap("bodyweight.earlier")
+        tap("bodyweight.save")
+        XCTAssertTrue(app.buttons["Delete Weigh-in"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(rows.count, before + 1, "Expected a new weigh-in for yesterday")
+    }
+
     private func openNewSetType() {
         launch()
         selectTab("Settings")
