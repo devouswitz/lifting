@@ -47,7 +47,23 @@ public struct HistoryPeriodStats {
     public var averageDuration: Double { workouts > 0 ? duration / Double(workouts) : 0 }
     public var averageVolume: Double { workouts > 0 ? volume / Double(workouts) : 0 }
 
-    public init(interval: DateInterval, sessions: [Session], calendar: Calendar, now: Date = Date()) {
+    /// The stats of a period and of the one before it. Rest days count over the same days of each: the current
+    /// period's days that have passed, and as many from the start of the previous.
+    public static func compared(_ ranges: (current: DateInterval, previous: DateInterval), sessions: [Session], calendar: Calendar,
+                                now: Date = Date()) -> (current: Self, previous: Self) {
+        let current = ranges.current
+        let unpassed = calendar.dateComponents([.day], from: passedEnd(of: current, now: now, calendar: calendar), to: current.end).day ?? 0
+        let previousEnd = calendar.date(byAdding: .day, value: -unpassed, to: ranges.previous.end) ?? ranges.previous.end
+        return (Self(interval: current, sessions: sessions, calendar: calendar, now: now),
+                Self(interval: ranges.previous, sessions: sessions, calendar: calendar, now: now, restDaysEnd: previousEnd))
+    }
+
+    /// The end of the days of `interval` that have passed, so today is neither a rest day nor a trained one until it
+    /// is over.
+    static func passedEnd(of interval: DateInterval, now: Date, calendar: Calendar) -> Date { min(interval.end, calendar.startOfDay(for: now)) }
+
+    /// Rest days count up to `restDaysEnd`, by default the end of the days that have passed.
+    public init(interval: DateInterval, sessions: [Session], calendar: Calendar, now: Date = Date(), restDaysEnd: Date? = nil) {
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
         let end = min(interval.end, tomorrow)
         let recorded = sessions.filter { $0.endedAt != nil && $0.startedAt >= interval.start && $0.startedAt < end }
@@ -59,8 +75,7 @@ public struct HistoryPeriodStats {
         if recorded.isEmpty {
             restDays = nil
         } else {
-            // Only days that have passed are counted, so today is neither a rest day nor a trained one until it is over.
-            let passed = min(interval.end, calendar.startOfDay(for: now))
+            let passed = min(interval.end, restDaysEnd ?? Self.passedEnd(of: interval, now: now, calendar: calendar))
             let firstDay = sessions.lazy.filter { $0.endedAt != nil }.map(\.startedAt).min().map { calendar.startOfDay(for: $0) }
             let days = max(0, calendar.dateComponents([.day], from: max(interval.start, firstDay ?? interval.start), to: passed).day ?? 0)
             let trained = Set(workouts.map { calendar.startOfDay(for: $0.startedAt) }).filter { $0 < passed }

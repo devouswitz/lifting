@@ -315,6 +315,27 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(HistoryPeriodStats(interval: interval, sessions: data.sessions, calendar: calendar, now: tomorrow).restDays, 1)
     }
 
+    func testAPeriodsRestDaysCompareWithTheSameDaysOfThePeriodBefore() throws {
+        let calendar = comparisonCalendar()
+        // Sunday afternoon, not trained today. February and March 2026 start on the same weekday, so Monday,
+        // Wednesday and Friday workouts in both give the same weeks and the same months so far.
+        let now = try XCTUnwrap(calendar.date(byAdding: .hour, value: 13, to: comparisonDate(2026, 3, 15, calendar)))
+        var data = TrainingData.starter()
+        let days = [(1, 30)] + [2, 3].flatMap { month in [2, 4, 6, 9, 11, 13].map { (month, $0) } }
+        for (month, day) in days {
+            let date = comparisonDate(2026, month, day, calendar)
+            try data.start(routineID: data.dayTemplates[0].id, now: date)
+            let item = data.activeSession!.exercises[0]
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: date)
+            try data.finish(now: date.addingTimeInterval(60))
+        }
+        for (period, rest) in [(ComparisonPeriod.week, 3), (.month, 8)] {
+            let ranges = period.ranges(month: now, now: now, calendar: calendar)
+            let (current, previous) = HistoryPeriodStats.compared(ranges, sessions: data.sessions, calendar: calendar, now: now)
+            XCTAssertEqual([current.restDays, previous.restDays], [rest, rest])
+        }
+    }
+
     func testEditingAFinishedWorkoutAddsSetsAndRemovesEmptiedExercises() throws {
         var data = TrainingData.starter()
         let start = Date(timeIntervalSince1970: 1_800_000_000)
