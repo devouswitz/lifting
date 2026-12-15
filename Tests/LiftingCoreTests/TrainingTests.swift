@@ -11573,6 +11573,34 @@ extension TrainingTests {
         XCTAssertEqual(quiet.sessions[0].exercises[0].sets.compactMap(\.repCount), [5, 4])
     }
 
+    func testALaterExportDoesNotBringBackANoteLineDeletedFromAnImportedDay() throws {
+        let header = ["Date", "Exercise", "Category", "Weight (kgs)", "Reps", "Comment"]
+        let day = [["2026-12-01", "Bench Press", "Chest", "80", "5", "A"], ["2026-12-01", "Bench Press", "Chest", "80", "5", ""],
+                   ["2026-12-01", "Bench Press", "Chest", "80", "4", "B"]]
+        let later = try externalImport([header] + day + [["2026-12-01", "Bench Press", "Chest", "80", "3", ""]])
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(externalImport([header] + day)), 1)
+        XCTAssertEqual(data.sessions[0].exercises[0].notes, "A\nB")
+        // "B" deleted, or every line deleted from notes an earlier import began with a blank line.
+        for notes in ["A", ""] {
+            var edited = data
+            edited.sessions[0].exercises[0].notes = notes
+            let additions = edited.historyAdditions(in: later)
+            XCTAssertEqual([additions.daySets, additions.daysLeftOut], [0, 1])
+            XCTAssertEqual(try edited.importHistory(later), 0)
+            XCTAssertEqual(edited.sessions[0].exercises[0].notes, notes)
+            XCTAssertEqual(edited.sessions[0].exercises[0].sets.count, 3)
+        }
+        let plain = [["2026-12-01", "Bench Press", "Chest", "80", "5", ""], ["2026-12-01", "Bench Press", "Chest", "80", "4", "B"]]
+        var cleared = TrainingData()
+        XCTAssertEqual(try cleared.importHistory(externalImport([header] + plain)), 1)
+        cleared.sessions[0].exercises[0].notes = ""
+        let clearedLater = try externalImport([header] + plain + [["2026-12-01", "Bench Press", "Chest", "80", "3", ""]])
+        XCTAssertEqual(cleared.historyAdditions(in: clearedLater).daysLeftOut, 1)
+        XCTAssertEqual(try cleared.importHistory(clearedLater), 0)
+        XCTAssertEqual(cleared.sessions[0].exercises[0].notes, "")
+    }
+
     func testNotesAnEarlierImportStartedWithABlankLineStillMatchTheFile() throws {
         let header = ["date", "workout_id", "workout", "exercise", "weight", "reps", "notes"]
         let rows = [["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "5", ""], ["2026-01-01T10:00:00Z", "1", "Push", "Press", "50", "4", "Grind"]]
