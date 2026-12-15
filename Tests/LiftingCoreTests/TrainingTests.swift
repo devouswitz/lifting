@@ -11429,6 +11429,29 @@ extension TrainingTests {
         XCTAssertFalse(continues())
     }
 
+    func testALaterCommentOnADayJoinsItsNotesButAnEditedNoteDiffers() throws {
+        let header = ["Date", "Exercise", "Category", "Weight (kgs)", "Reps", "Comment"]
+        let morning = [["2026-12-01", "Bench Press", "Chest", "80", "5", "Paused"], ["2026-12-01", "Bench Press", "Chest", "80", "5", ""]]
+        let later = try externalImport([header] + morning + [["2026-12-01", "Bench Press", "Chest", "80", "4", "Shoulder twinge"]])
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(externalImport([header] + morning)), 1)
+        XCTAssertEqual(data.sessions[0].exercises[0].notes, "Paused")
+        let imported = data
+        let additions = data.historyAdditions(in: later)
+        XCTAssertEqual([additions.daySets, additions.daysLeftOut], [1, 0])
+        XCTAssertEqual(try data.importHistory(later), 0)
+        XCTAssertEqual(data.sessions[0].exercises[0].notes, "Paused\nShoulder twinge")
+        XCTAssertEqual(data.sessions[0].exercises[0].sets.compactMap(\.repCount), [5, 5, 4])
+        XCTAssertTrue(data.historyAdditions(in: later).isEmpty)
+        // Notes the lifter edited since the import differ from the file's, even ones that start its notes.
+        for notes in ["Paused, felt slow", "Pau", ""] {
+            var edited = imported
+            edited.sessions[0].exercises[0].notes = notes
+            let leftOut = edited.historyAdditions(in: later)
+            XCTAssertEqual([leftOut.daySets, leftOut.daysLeftOut], [0, 1])
+        }
+    }
+
     func testAWorkoutWithATimeIsNotGivenBackASetDeletedSinceItsImport() throws {
         let header = ["Date", "Workout Name", "Exercise Name", "Weight", "Reps"]
         let rows = [["2026-12-01 09:00:00", "Legs", "Squat", "100", "5"], ["2026-12-01 09:00:00", "Legs", "Squat", "100", "4"]]

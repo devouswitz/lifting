@@ -102,6 +102,7 @@ extension Session {
         earlier.exercises = pairs.map { item, had in
             var cut = item.stored(exercise: had.exerciseID, track: had.variantID, mode: had.mode)
             cut.sets = Array(cut.sets.prefix(had.sets.count))
+            if had.notesContinue(in: item) { cut.notes = had.notes }
             return cut
         }
         // The import changes only the lift and track of an exercise it adds, so this day has the ids the import's will.
@@ -111,13 +112,17 @@ extension Session {
     }
 
     /// This day's workout with what `file`, a later export of it, adds (`continuation`), in the file's order: the
-    /// later sets of each exercise it continues, and each exercise new to the day, as `new` stores it.
+    /// later sets of each exercise it continues, with the file's notes for it, and each exercise new to the day, as
+    /// `new` stores it.
     func continued(by file: Session, continues: [Int?], new: (SessionExercise) -> SessionExercise) -> Session {
         var day = self
         day.exercises = zip(file.exercises, continues).map { item, e in
             guard let e else { return new(item) }
             var continued = exercises[e]
-            continued.sets += item.sets.dropFirst(continued.sets.count)
+            if item.sets.count > continued.sets.count {
+                continued.notes = item.notes
+                continued.sets += item.sets.dropFirst(continued.sets.count)
+            }
             return continued
         }
         return day
@@ -595,5 +600,11 @@ private extension SessionExercise {
     func keepsSetPlaces(in file: SessionExercise) -> Bool {
         let places = Dictionary(file.sets.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         return sets.indices.allSatisfy { i in places[sets[i].id].map { $0 == i } ?? true }
+    }
+
+    /// Whether `file`, a later export's copy of this exercise, adds sets and has these notes with lines after them,
+    /// as when a later set has a comment: a set's comment joins its exercise's notes on a line of its own.
+    func notesContinue(in file: SessionExercise) -> Bool {
+        file.sets.count > sets.count && file.notes.hasPrefix(notes + "\n")
     }
 }
