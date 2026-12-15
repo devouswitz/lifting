@@ -727,13 +727,14 @@ extension SessionExercise {
     /// here that comes later in the plan (`plan`), so the sets keep the plan's order, and one the plan does not have
     /// goes last (`inserting`). A set of the plan this card already holds, which an earlier build could repeat on the
     /// other card, comes in as a set of its own, and a set whose id is already here takes a new one, so the card stays
-    /// readable. The other card's clock, note and ended MYO clusters come too.
+    /// readable. New ids are made from the old ones, so a library read twice is joined the same way both times. The
+    /// other card's clock, note and ended MYO clusters come too.
     mutating func join(_ other: SessionExercise, plan: [SetPlan]) {
         var planIDs = Set(setsAsPlanned.map(\.plan.id)), ids = Set(sets.map(\.id))
         let arriving = other.sets.map { set in
             var set = set
-            if !planIDs.insert(set.plan.id).inserted { set.plan.id = UUID() }
-            if !ids.insert(set.id).inserted { set.id = UUID() }
+            if !planIDs.insert(set.plan.id).inserted { set.plan.id = ExternalHistoryCSV.stableID("joined plan|\(other.id)|\(set.id)") }
+            if !ids.insert(set.id).inserted { set.id = ExternalHistoryCSV.stableID("joined set|\(other.id)|\(set.id)") }
             return set
         }
         let places = plan.placesByID

@@ -12335,7 +12335,10 @@ extension TrainingTests {
         data.activeSession!.exercises[0].sets = [data.activeSession!.exercises[0].sets[1]]
         data.activeSession!.exercises.append(back)
 
-        data = try LocalRepository.decode(LocalRepository.encode(data))
+        let saved = try LocalRepository.encode(data)
+        // The library is joined each time it is read until it is saved again, so every read must join it the same way.
+        XCTAssertEqual(try LocalRepository.decode(saved), try LocalRepository.decode(saved))
+        data = try LocalRepository.decode(saved)
         // Each is one card again, its sets in the plan's order; the repeated plan id becomes a set of its own.
         XCTAssertEqual(data.sessions[0].exercises.count, 1)
         XCTAssertEqual(data.sessions[0].exercises[0].sets.map(\.id), done.sets.map(\.id))
