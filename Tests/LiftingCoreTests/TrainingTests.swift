@@ -3363,7 +3363,7 @@ final class TrainingTests: XCTestCase {
         let item = data.activeSession!.exercises[0]
         try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
         try data.finish()
-        let csv = String(data: LocalRepository.csv(data), encoding: .utf8)!
+        let csv = String(data: HistoryCSV.export(data), encoding: .utf8)!
         XCTAssertTrue(csv.contains("'=1+1")); XCTAssertTrue(csv.contains("\"\"quoted\"\""))
     }
 
