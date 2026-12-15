@@ -232,6 +232,21 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(copies.last?.settings.unit, WeightUnit.kg)
     }
 
+    @MainActor func testARestoreKeepsTheHealthCopiesThisDeviceStillHasToDelete() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        // Health failed to delete a copy here; the backup queued another.
+        let here = UUID(), inBackup = UUID()
+        XCTAssertTrue(store.perform { $0.healthCopiesToDelete = [here] })
+        var backup = TrainingData.starter(unit: .kg)
+        backup.healthCopiesToDelete = [inBackup]
+        let restored = try await restore(backup, in: store)
+        XCTAssertTrue(restored)
+        XCTAssertEqual(store.data.healthCopiesToDelete, [inBackup, here])
+    }
+
     @MainActor func testRestoreKeepsTheNewestThreeLibrariesItReplaced() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }

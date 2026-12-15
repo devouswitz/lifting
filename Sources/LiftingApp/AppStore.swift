@@ -757,9 +757,11 @@ final class AppStore: ObservableObject {
         commitPendingText()
         pendingSave = .restore
         let before = data
-        // Apple Health access is granted per device, so a restore keeps this device's Health choices.
+        // Apple Health is per device, so a restore keeps this device's Health choices and the copies it still has to
+        // delete there.
         var next = preview.library
         next.settings.health = before.settings.health
+        next.queueHealthCopiesForDeletion(before.healthCopiesToDelete ?? [])
         // Restore was explicitly confirmed, including its deletion count.
         next.clearSyncRecovery()
         do {

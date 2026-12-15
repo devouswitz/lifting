@@ -388,7 +388,7 @@ public extension TrainingData {
 
     /// Queues copies Lifting saved for deletion. Each stays queued until a deletion in Apple Health succeeds, which it
     /// also does for a copy Health no longer has.
-    private mutating func queueHealthCopiesForDeletion(_ ids: [UUID]) {
+    mutating func queueHealthCopiesForDeletion(_ ids: [UUID]) {
         let queued = healthCopiesToDelete ?? []
         let added = ids.filter { !queued.contains($0) }
         if !added.isEmpty { healthCopiesToDelete = queued + added }
