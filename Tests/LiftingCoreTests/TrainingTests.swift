@@ -12227,6 +12227,25 @@ extension TrainingTests {
         XCTAssertEqual(data.activeSession!.exercises.filter { $0.collapsed != true }.map(\.id), [copy.id])
     }
 
+    func testAnUndoOnOneCopyOfAnAddedExerciseIsNotRefusedForASetAddedToTheOther() throws {
+        let bench = Exercise(name: "Bench press")
+        let curl = Exercise(name: "Curl")
+        var (data, day) = oneDayLibrary([bench, curl], [Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)])
+        try data.start(routineID: day.id)
+        try data.addExercisesToSession([curl.id, curl.id])
+        let first = data.activeSession!.exercises[1], copy = data.activeSession!.exercises[2]
+        // The first copy's last set to do is skipped, then a set is added to the other copy.
+        for set in first.sets.dropLast() { try data.toggleSet(exerciseID: first.id, setID: set.id) }
+        let before = data.activeSession!
+        data.skipSessionSet(exerciseID: first.id, setID: first.sets.last!.id)
+        let after = data.activeSession!
+        let added = try data.addSessionSet(to: copy.id)
+        // The skip still comes back off, and the set added stays.
+        try data.undoSessionChange(from: before, to: after, restBefore: data.restDeadline, restAfter: data.restDeadline)
+        XCTAssertEqual(data.activeSession!.exercises.first { $0.id == first.id }?.sets.last?.skipped, nil)
+        XCTAssertTrue(data.activeSession!.exercises.contains { $0.sets.contains { $0.id == added } })
+    }
+
     func testAnAddedExerciseSwappedWithSetsDoneIsOneMemberOfItsSuperset() throws {
         let curl = Exercise(name: "Curl")
         let hammer = Exercise(name: "Hammer curl")

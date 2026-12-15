@@ -645,15 +645,14 @@ extension Session {
     func pausedSince(_ earlier: Session) -> Bool { pausedAt != earlier.pausedAt || pauses != earlier.pauses }
 
     /// Whether the card with `id` was swapped or taken out since the workout stood as `earlier`: it is gone, or a
-    /// swap took the sets it had still to do to another card of the same planned exercise in the same place, a new
-    /// card below it or the plan's own card a swap back rejoined, leaving it the sets done.
+    /// swap took the sets it had still to do to another card of its place (`SessionExercise.place`), a new card below
+    /// it or the plan's own card a swap back rejoined. Cards of other places are not read.
     func swappedSince(_ earlier: Session, card id: UUID) -> Bool {
         guard let item = exercises.first(where: { $0.id == id }) else { return true }
+        let toDo = Set(earlier.exercises.first { $0.id == id }?.sets.filter { $0.completedAt == nil }.map(\.id) ?? [])
+        guard !toDo.isEmpty, !item.sets.contains(where: { toDo.contains($0.id) }) else { return false }
         let known = Set(earlier.exercises.flatMap(\.sets).map(\.id))
-        return item.isSettled && exercises.contains { other in
-            other.id != id && other.slotID == item.slotID && (other.substitutedFrom ?? other.name) == (item.substitutedFrom ?? item.name)
-                && other.sets.contains { !known.contains($0.id) }
-        }
+        return exercises.contains { other in other.id != id && other.place == item.place && other.sets.contains { !known.contains($0.id) } }
     }
 
     /// The cards right above an exercise that hold the sets done before it was swapped in: settled, in the same
