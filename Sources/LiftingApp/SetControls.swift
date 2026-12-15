@@ -252,8 +252,7 @@ struct EquipmentMenu: View {
                     Section("New Version") {
                         ForEach(others, id: \.self) { equipment in
                             Button(equipment) {
-                                var created: UUID?
-                                if store.perform({ created = try $0.equipmentVersion(of: exerciseID, equipment: equipment).id }), let created { choose(created) }
+                                if let created = store.create({ try $0.equipmentVersion(of: exerciseID, equipment: equipment).id }) { choose(created) }
                             }
                         }
                     }

@@ -162,4 +162,14 @@ final class SetEditingTests: XCTestCase {
         XCTAssertNil(store.data.routine(day.id))
         XCTAssertNotNil(store.error)
     }
+
+    @MainActor func testAddDayOpensOnlyADayThatWasSaved() throws {
+        let store = AppStore(arguments: ["--showcase"])
+        let program = try XCTUnwrap(store.data.programs.first)
+        // An edit refused after the day is made, here by a name too long to save, leaves no day to open.
+        XCTAssertNil(store.create { try $0.addDay(to: program.id, name: String(repeating: "A", count: 201)) })
+        XCTAssertEqual(store.data.program(program.id)?.dayIDs, program.dayIDs)
+        let day = try XCTUnwrap(store.create { try $0.addDay(to: program.id, name: "Arms") })
+        XCTAssertEqual(store.data.routine(day)?.name, "Arms")
+    }
 }

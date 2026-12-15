@@ -186,6 +186,13 @@ final class AppStore: ObservableObject {
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
+    /// Makes an edit that creates something and returns it, such as a new day's ID, or nil when the edit was refused,
+    /// so nothing that was not saved is opened.
+    func create<Value>(_ change: (inout TrainingData) throws -> Value) -> Value? {
+        var made: Value?
+        guard perform({ made = try change(&$0) }) else { return nil }
+        return made
+    }
 
     /// Keep a workout or import available for retry until the write succeeds.
     /// The edit runs on a snapshot and may repeat. Only use its return value

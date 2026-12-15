@@ -126,12 +126,11 @@ struct NewProgramView: View {
     var clean: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     var body: some View {
         DraftEditor(valid: !clean.isEmpty && clean.count <= 200, changed: !name.isEmpty, saveID: "program.create", confirmation: "Create", save: {
-            var id: UUID?
-            guard store.perform({ data in
+            guard let id = store.create({ data in
                 let new = try data.createProgram(name: clean)
                 try data.loadProgram(new)
-                id = new
-            }), let id else { return false }
+                return new
+            }) else { return false }
             created(id)
             return true
         }) {
@@ -229,7 +228,7 @@ struct ProgramEditor: View {
         .sheet(isPresented: $copyingDay) { DayImportPicker(programID: programID).sheetSize() }
         .alert("New Day", isPresented: $addingBlank) {
             TextField("Name", text: $dayName)
-            Button("Create") { store.perform { newDay = try $0.addDay(to: programID, name: dayName.trimmingCharacters(in: .whitespacesAndNewlines)) } }
+            Button("Create") { newDay = store.create { try $0.addDay(to: programID, name: dayName.trimmingCharacters(in: .whitespacesAndNewlines)) } }
                 .disabled(!isValidName(dayName))
             Button("Cancel", role: .cancel) {}
         }
