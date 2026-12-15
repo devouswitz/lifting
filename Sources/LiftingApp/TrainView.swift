@@ -180,17 +180,12 @@ struct NextDayCard: View {
         .id(day.id)
     }
     /// Skips the day at once. The menu's Skip Workout asks first; here the swipe and the tap on Skip are the two
-    /// steps, and the notice offers Undo, which takes the skipped workout back out of History and makes the day next again.
+    /// steps. Either way the notice offers Undo (`AppStore.skipNext`).
     private func skip() {
         guard canSkip else { return }
         let programID = program.id
-        var skipped: SkippedDay?
-        // The card and the days under it move to the new order rather than switch. A skip the store refused set
-        // `skipped` but saved nothing.
-        guard withAnimation(.snappy(duration: 0.35), { store.perform { skipped = try $0.skipNextDay(in: programID) } }), let skipped else { return }
-        store.announce("Skipped \(day.name)", symbol: "forward.fill", role: .rest) { [weak store] in
-            store?.perform { try $0.undoSkip(skipped) } ?? false
-        }
+        // The card and the days under it move to the new order rather than switch.
+        withAnimation(.snappy(duration: 0.35)) { _ = store.skipNext(in: programID) }
     }
     /// When this day was last trained: "Last done today", "3 days ago", or its date once it is two weeks back,
     /// with the year when it was another year.
@@ -339,8 +334,8 @@ struct DayMenu: View {
                 if let program {
                     Divider()
                     Button("Duplicate Day", systemImage: "plus.square.on.square") { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { _ = try $0.addDay(to: program.id, templateID: day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.routines.map(\.name))) } } }
-                    Button("Save Day Copy", systemImage: "square.and.arrow.down.on.square") {
-                        if store.perform({ _ = try $0.saveDayAsTemplate(day.id) }) { store.announce("Saved \(day.name) to Saved Days") }
+                    Button("Copy to Saved Days", systemImage: "square.and.arrow.down.on.square") {
+                        if store.perform({ _ = try $0.saveDayAsTemplate(day.id) }) { store.announce("Copied \(day.name) to Saved Days") }
                     }
                 } else {
                     if !store.data.programs.isEmpty {
@@ -359,7 +354,7 @@ struct DayMenu: View {
             Button("Cancel", role: .cancel) {}
         }
         .alert("Skip \(day.name)?", isPresented: $skipping) {
-            Button("Skip Workout") { if let program { withAnimation(.snappy(duration: 0.35)) { store.skipNext(in: program.id) } } }
+            Button("Skip Workout") { if let program { withAnimation(.snappy(duration: 0.35)) { _ = store.skipNext(in: program.id) } } }
             Button("Cancel", role: .cancel) {}
         }
         .modifier(CSVExportModifier(request: $export))

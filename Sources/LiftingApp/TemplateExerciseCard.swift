@@ -88,13 +88,31 @@ struct TemplateExerciseCard: View {
                     } else if index > 0 && plan.kind != .warmup && variant.sets[index - 1].kind == .warmup {
                         SetGroupLabel(title: "Working sets", color: .secondary).padding(.top, 6)
                     }
-                    SwipeToDelete(action: { variant.removeSet(plan.id) }) { row(plan, index: index, weight: weights[index], badgeWidth: badgeWidth) }
+                    SwipeToDelete(action: { deleteSet(plan) }) { row(plan, index: index, weight: weights[index], badgeWidth: badgeWidth) }
                         .reorderRow(plan.id, setReordering)
                 }
             }.reorderingStack("sets.\(slotID)")
             ExerciseActions(addTitle: "Add Set", quickAdds: mode != .cardio, adder: adder, customize: { sheet = .technique($0) })
         }
         .sheet(item: $sheet) { sheetContent($0).environmentObject(store) }
+    }
+
+    /// Deletes a set from the plan at once; the undo pill puts the plan's sets back as they were, as the workout's
+    /// set delete does.
+    private func deleteSet(_ plan: SetPlan) {
+        let before = variant
+        guard let index = before.sets.firstIndex(where: { $0.id == plan.id }) else { return }
+        let badge = setBadge(before.sets, index: index, types: store.data.customSetTypes)
+        variant.removeSet(plan.id)
+        guard let after = store.data.variant(before.id), after != before else { return }
+        store.announce("Deleted set \(badge)", symbol: "trash.fill", role: .failure) { [weak store] in
+            store?.perform { d in
+                guard let i = d.variants.firstIndex(where: { $0.id == before.id }), d.variants[i] == after else {
+                    throw TrainingError.invalid("This has changed since, so it can't be undone.")
+                }
+                d.variants[i] = before
+            } ?? false
+        }
     }
 
     @ViewBuilder private var menuItems: some View {
@@ -141,7 +159,7 @@ struct TemplateExerciseCard: View {
                 // Hold the badge and drag to move the set; hold without moving for Set Details.
                 SetTypeButton(plan: plan, preceding: variant.sets.prefix(index).last, change: { edited in update(plan.id) { $0 = edited } }, convert: { technique in
                     withAnimation(.snappy) { var edited = variant; edited.convertSet(plan.id, to: technique, defaults: store.data.techniqueDefaults(for: variant.exerciseID)); variant = edited }
-                }, details: { sheet = .details(plan) }, duplicate: { withAnimation(.snappy) { duplicate(plan) } }, delete: { withAnimation(.snappy) { variant.removeSet(plan.id) } },
+                }, details: { sheet = .details(plan) }, duplicate: { withAnimation(.snappy) { duplicate(plan) } }, delete: { withAnimation(.snappy) { deleteSet(plan) } },
                     group: groupTitle.flatMap { title in plan.canLeaveGroup ? (title, plan.isOutOfGroup, { withAnimation(.snappy) { _ = update(plan.id) { $0.setOutOfGroup(!plan.isOutOfGroup) } } }) : nil },
                     reorder: (plan.id, setReordering, canMoveUp || canMoveDown)) {
                     SetBadge(text: badge, plan: plan, out: groupTitle != nil && plan.isOutOfGroup)

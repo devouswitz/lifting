@@ -94,7 +94,7 @@ struct WorkoutMoment {
     func label(_ state: WorkoutActivityAttributes.ContentState) -> String {
         if resting != nil { return "Rest" }
         if pausedAfter != nil { return "Paused" }
-        return "\(state.completed) of \(state.total) sets"
+        return "\(state.completed) of \(state.total) \(state.total == 1 ? "set" : "sets")"
     }
 }
 

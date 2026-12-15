@@ -436,9 +436,11 @@ struct SessionDetail: View {
                         } label: { setRow(set, mode: exercise.mode, unit: unit) }
                         .accessibilityIdentifier("history.set.\(set.id)")
                     }.onDelete { offsets in
-                        // Deleting an exercise's last set takes the exercise out of the workout.
+                        // Deleting an exercise's last set takes the exercise out of the workout, so it asks first,
+                        // as Remove Exercise does.
                         let ids = Set(offsets.map { exercise.sets[$0].id })
-                        update { $0.removeSets(ids, from: exercise.id) }
+                        if exercise.sets.allSatisfy({ ids.contains($0.id) }) { removing = exercise }
+                        else { update { $0.removeSets(ids, from: exercise.id) } }
                     }
                     AddRow(title: "Add Set") { withAnimation(.snappy(duration: 0.35)) { update { _ = $0.addSet(to: exercise.id) } } }
                     DeferredTextField(title: "Note for this exercise", value: exercise.notes, axis: .vertical) { value in
@@ -526,7 +528,7 @@ private struct HistorySetTable: View {
                         if records.contains(set.id) { Image(systemName: "star.fill").font(.caption2).foregroundStyle(palette.best) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(columns) { column in
-                        Text(column.value(set, mode: mode, unit: unit) ?? "-").strikethrough(set.completedAt == nil)
+                        Text(column.value(set, mode: mode, unit: unit) ?? "–").strikethrough(set.completedAt == nil)
                             .foregroundStyle(set.completedAt == nil ? .secondary : .primary).frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }.font(.subheadline).monospacedDigit().padding(.vertical, 6)
@@ -553,7 +555,7 @@ private enum HistorySetColumn: CaseIterable, Identifiable, Hashable {
     func value(_ set: LoggedSet, mode: ExerciseMode, unit: WeightUnit) -> String? {
         switch self {
         case .weight: return set.weight == nil && mode == .bodyweight ? nil : loadText(set.weight, mode: mode, unit: unit)
-        case .reps: return set.repCount.map(repsText) ?? untypedTarget(set.plan)
+        case .reps: return loggedRepsText(set)
         case .time: return set.seconds.map(clockText)
         case .distance: return set.meters.map { number(DistanceDisplay.value($0), decimals: 2) }
         case .rpe: return set.rpe.map { number($0) }

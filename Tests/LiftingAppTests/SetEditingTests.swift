@@ -118,6 +118,47 @@ final class SetEditingTests: XCTestCase {
         XCTAssertEqual(setText(set, mode: .bodyweight, unit: .kg), "BW × 8 · RPE 8.5")
     }
 
+    func testACompletedSetWithoutACountShowsADashNotItsTarget() throws {
+        let data = TrainingData.starter()
+        let variant = try XCTUnwrap(data.variants.first), exercise = try XCTUnwrap(data.exercise(variant.exerciseID))
+        func set() -> LoggedSet {
+            var set = LoggedSet(plan: SetPlan(reps: 8, repCeiling: 12), variant: variant)
+            set.weight = WeightUnit.lb.kilograms(135); set.reps = nil
+            return set
+        }
+        // A set still to do shows the range it aims for.
+        var pending = set()
+        XCTAssertEqual(loggedRepsText(pending), "8–12")
+        XCTAssertEqual(loggedSetSummary(pending, unit: .lb), "135 lb · 8–12 reps")
+        // Done without a count, History, History > Edit and Progress show a dash.
+        pending.completedAt = .now
+        XCTAssertEqual(loggedRepsText(pending), "–")
+        XCTAssertEqual(loggedSetSummary(pending, unit: .lb), "135 lb · – reps")
+        XCTAssertEqual(setText(pending, mode: .strength, unit: .lb), "135 lb × –")
+        var item = SessionExercise(variant: variant, exercise: exercise)
+        item.sets = [set(), set()].map { var done = $0; done.completedAt = .now; return done }
+        XCTAssertEqual(loggedExerciseSummary(item, unit: .lb), "2 × – · 135 lb")
+    }
+
+    func testOneRepAndOneSetAreSingular() throws {
+        var set = LoggedSet(plan: SetPlan(), variant: try XCTUnwrap(TrainingData.starter().variants.first))
+        set.weight = WeightUnit.lb.kilograms(315); set.reps = 1
+        XCTAssertEqual(loggedSetSummary(set, unit: .lb), "315 lb · 1 rep")
+        set.weight = nil
+        XCTAssertEqual(setText(set, mode: .strength, unit: .lb), "1 rep")
+        set.reps = 2
+        XCTAssertEqual(setText(set, mode: .strength, unit: .lb), "2 reps")
+        XCTAssertEqual(counted(1, "set"), "1 set")
+    }
+
+    func testABodyweightLoadRangePutsTheUnitOnTheNumber() {
+        let lb = WeightUnit.lb
+        XCTAssertEqual(loadSummary([lb.kilograms(-20), nil], mode: .bodyweight, unit: .lb), "−20 lb to BW")
+        XCTAssertEqual(loadSummary([nil, lb.kilograms(25)], mode: .bodyweight, unit: .lb), "BW to +25 lb")
+        XCTAssertEqual(loadSummary([lb.kilograms(10), lb.kilograms(25)], mode: .bodyweight, unit: .lb), "+10 to +25 lb")
+        XCTAssertEqual(loadSummary([lb.kilograms(25)], mode: .bodyweight, unit: .lb), "+25 lb")
+    }
+
     func testGoalRepsOnAFailureSetNeverLeavesAHiddenMaximum() {
         // An 8-12 set made a Failure set aims at 8+ and keeps its range behind the goal.
         var plan = SetPlan(reps: 8, repCeiling: 12)

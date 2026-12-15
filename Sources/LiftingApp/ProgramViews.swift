@@ -204,7 +204,7 @@ struct ProgramEditor: View {
                 .disabled(!isValidName(dayName))
             Button("Cancel", role: .cancel) {}
         }
-        .alert("Delete program and its days?", isPresented: $deleting) { Button("Cancel", role: .cancel) {} ; Button("Delete Program", role: .destructive) { if store.perform({ $0.removeProgram(programID) }) { dismiss() } } }
+        .alert("Delete \(program?.name ?? "program") and its days?", isPresented: $deleting) { Button("Cancel", role: .cancel) {} ; Button("Delete Program", role: .destructive) { if store.perform({ $0.removeProgram(programID) }) { dismiss() } } }
         .alert("Delete \(deletingDay?.name ?? "day")?", isPresented: Binding(get: { deletingDay != nil }, set: { if !$0 { deletingDay = nil } })) {
             Button("Delete", role: .destructive) { if let deletingDay { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.removeDay(deletingDay.id) } } }; deletingDay = nil }
             Button("Cancel", role: .cancel) { deletingDay = nil }

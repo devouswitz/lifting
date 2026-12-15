@@ -230,9 +230,12 @@ struct WorkoutView: View {
             Button("Name and Note", systemImage: "note.text") { sessionNotes = true }.accessibilityIdentifier("workout.note")
             Button("Sets and Volume", systemImage: "chart.bar.xaxis") { summary = true }
                 .disabled(store.data.activeSession?.exercises.isEmpty != false).accessibilityIdentifier("workout.summary")
-            Button("Save All to Plan", systemImage: "square.and.arrow.down.on.square") {
-                if store.perform({ try $0.saveSessionPlans() }) { store.announce("Saved \(store.data.activeSession?.name ?? "the workout") to the plan") }
-            }.disabled(store.data.activeSession?.exercises.isEmpty != false).accessibilityIdentifier("workout.saveAll")
+            // Saving needs the workout's day; an Empty Workout, or one whose day was deleted, has none.
+            if store.data.activeSession?.routineID.flatMap({ store.data.routine($0) }) != nil {
+                Button("Save All to Plan", systemImage: "square.and.arrow.down.on.square") {
+                    if store.perform({ try $0.saveSessionPlans() }) { store.announce("Saved \(store.data.activeSession?.name ?? "the workout") to the plan") }
+                }.disabled(store.data.activeSession?.exercises.isEmpty != false).accessibilityIdentifier("workout.saveAll")
+            }
             Divider()
             // One row: it closes every card while any is open, and opens them all otherwise.
             if store.data.activeSession?.exercises.contains(where: { $0.collapsed != true }) != false {
@@ -516,7 +519,7 @@ struct WorkoutExerciseCard: View {
                          order: CardOrder(id: exerciseID, canMoveUp: exercises.first?.id != exerciseID, canMoveDown: exercises.last?.id != exerciseID, reordering: reordering) { offset in
                              store.perform { $0.moveSessionExercise(exerciseID, offset: offset) }
                          },
-                         accessibilityValue: "\(item.collapsed == true ? "Collapsed" : "Expanded"), \(done) of \(total) sets" + (passed > 0 ? ", \(passed) skipped" : ""),
+                         accessibilityValue: "\(item.collapsed == true ? "Collapsed" : "Expanded"), \(done) of \(counted(total, "set"))" + (passed > 0 ? ", \(passed) skipped" : ""),
                          remove: { store.removeExercise(exerciseID) }, fullSwipeRemoval: done == 0,
                          swap: logged ? nil : { sheet = .substitute },
                          linking: linking(item, above: store.workoutSession?.exerciseAbove(exerciseID)),
@@ -617,9 +620,11 @@ struct WorkoutExerciseCard: View {
         Divider()
         // One row for warm-ups: the sheet opens on the warm-ups applied last, ready to apply.
         Button("Warm-ups…", systemImage: "flame") { sheet = .warmups }.disabled(item.mode == .cardio)
-        Button("Plan Settings", systemImage: "slider.horizontal.3") { sheet = .savedPlan(item.variantID) }
-        Button("Save to Plan", systemImage: "square.and.arrow.down") {
-            if store.perform({ try $0.saveSessionPlan(exerciseID) }) { store.announce("Saved \(item.name) to the plan") }
+        Button("Saved Plan", systemImage: "slider.horizontal.3") { sheet = .savedPlan(item.variantID) }
+        if store.data.activeSession?.routineID.flatMap({ store.data.routine($0) }) != nil {
+            Button("Save to Plan", systemImage: "square.and.arrow.down") {
+                if store.perform({ try $0.saveSessionPlan(exerciseID) }) { store.announce("Saved \(item.name) to the plan") }
+            }
         }
         Divider()
         DestructiveMenuButton(title: "Remove Exercise", systemImage: "trash") { store.removeExercise(exerciseID) }
@@ -792,7 +797,7 @@ struct CardioTimer: View {
                     Text(clockText(item.timerDuration(at: context.date))).font(.title3.weight(.semibold)).monospacedDigit()
                 }
                 Spacer()
-                Button(item.timerStartedAt == nil ? "Start timer" : "Pause") {
+                Button(item.timerStartedAt != nil ? "Pause" : item.timerElapsed > 0 ? "Resume" : "Start timer") {
                     if item.timerStartedAt == nil, store.data.activeSession?.pausedAt != nil { store.perform { $0.setWorkoutPaused(false) } }
                     store.editExercise(exerciseID) { e in
                         if e.timerStartedAt == nil { e.timerStartedAt = Date() } else { e.pauseTimer(at: Date()) }
