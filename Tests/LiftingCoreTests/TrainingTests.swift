@@ -6780,6 +6780,38 @@ final class TrainingTests: XCTestCase {
         XCTAssertTrue(try externalImport([["Date", "Exercise", "Reps"], ["2026-12-01", "Curl", "10"]]).warnings.contains("No column is mapped to Weight, so the sets have no weights."))
     }
 
+    func testADurationColumnBesideASetTimeColumnIsTheWorkoutsLength() throws {
+        let options = ExternalHistoryCSV.detect(["Date", "Exercise", "Weight", "Reps", "Duration (sec)", "Seconds"])
+        XCTAssertEqual(options.columns[.seconds], "Seconds")
+        XCTAssertEqual(options.columns[.workoutDuration], "Duration (sec)")
+        let session = try externalImport([["Date", "Workout Name", "Exercise Name", "Weight", "Reps", "Duration (sec)", "Seconds"],
+                                          ["2026-12-01 09:00:00", "Carry", "Farmer carry", "40", "0", "3600", "45"]]).content.sessions[0]
+        XCTAssertEqual(session.exercises[0].sets[0].seconds, 45)
+        XCTAssertEqual(session.endedAt?.timeIntervalSince(session.startedAt), 3600)
+        // Alone, a duration column is each set's time.
+        XCTAssertNil(ExternalHistoryCSV.detect(["Date", "Exercise", "Duration (sec)"]).columns[.workoutDuration])
+        XCTAssertNil(ExternalHistoryCSV.detect(try CSVCodec.header(ExternalHistoryJSON.csv(Data("""
+        {"workouts":[{"title":"Run","start_time":"2026-12-01T09:00:00Z","exercises":[{"title":"Run","sets":[{"duration_seconds":900}]}]}]}
+        """.utf8)))).columns[.workoutDuration])
+    }
+
+    func testAWeightColumnWhoseNameGivesNoUnitStartsInTheLiftersUnit() throws {
+        for unit in WeightUnit.allCases {
+            // Detected, or picked by hand when none was detected.
+            XCTAssertEqual(ExternalHistoryCSV.detect(["Date", "Exercise", "Weight", "Reps"], appUnit: unit).weightUnit, unit)
+            var picked = ExternalHistoryCSV.detect(["Date", "Exercise", "Weight Lifted", "Reps"], appUnit: unit)
+            XCTAssertNil(picked.columns[.weight])
+            picked.map(.weight, to: "Weight Lifted", appUnit: unit)
+            XCTAssertEqual(picked.weightUnit, unit)
+            // A column named with a unit uses that unit.
+            XCTAssertEqual(ExternalHistoryCSV.detect(["Date", "Exercise", "Weight (kgs)", "Reps"], appUnit: unit).weightUnit, .kg)
+        }
+        let bytes = CSVCodec.render([["Date", "Exercise", "Weight Lifted", "Reps"], ["2026-12-01", "Squat", "225", "5"]])
+        var options = ExternalHistoryCSV.detect(try CSVCodec.header(bytes), appUnit: .lb)
+        options.map(.weight, to: "Weight Lifted", appUnit: .lb)
+        XCTAssertEqual(try XCTUnwrap(ExternalHistoryCSV.decode(bytes, options: options).content.sessions[0].exercises[0].sets[0].weight), WeightUnit.lb.kilograms(225), accuracy: 0.001)
+    }
+
     func testProgramBuiltFromLoggedSetsKeepsTheirCustomSetTypes() throws {
         let csv = CSVCodec.render([["date", "workout", "exercise", "weight_kg", "reps", "set_type_name"], ["2026-12-01T09:00:00Z", "Push", "Bench", "60", "5", "Tempo"]])
         let bundle = try HistoryCSV.decode(csv)

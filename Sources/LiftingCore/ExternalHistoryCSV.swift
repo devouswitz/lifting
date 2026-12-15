@@ -106,21 +106,24 @@ public enum ExternalHistoryCSV {
         .exercise: ["exercise_title", "exercise_name", "exercise", "movement"], .weight: ["weight_kg", "weight_kgs", "weight_kilograms", "weight_lb", "weight_lbs", "weight_pounds", "weight", "load"],
         .mode: ["exercise_type", "exercise_mode", "mode"],
         .weightUnit: ["weight_unit", "weight_units", "unit"], .reps: ["reps", "repetitions", "rep_min", "min_reps"], .repMaximum: ["rep_max", "max_reps", "rep_ceiling"],
-        .seconds: ["duration_seconds", "duration_sec", "duration_secs", "seconds", "time", "time_seconds", "time_sec", "set_duration"], .distance: ["distance_km", "distance_miles", "distance_meters", "distance_m", "distance_mi", "distance", "meters"], .distanceUnit: ["distance_unit", "distance_units"],
+        .seconds: ["seconds", "time", "time_seconds", "time_sec", "set_duration", "duration_seconds", "duration_sec", "duration_secs"], .distance: ["distance_km", "distance_miles", "distance_meters", "distance_m", "distance_mi", "distance", "meters"], .distanceUnit: ["distance_unit", "distance_units"],
         .rpe: ["rpe"], .kind: ["set_type", "kind", "type", "set_order"], .setIndex: ["set_index", "set_order", "set_number", "set"],
         .notes: ["exercise_notes", "notes", "comment"], .workoutNotes: ["description", "workout_notes", "session_notes"],
-        .endedAt: ["end_time", "ended_at", "end"], .workoutDuration: ["workout_duration", "duration"], .program: ["program", "program_name", "plan"],
+        .endedAt: ["end_time", "ended_at", "end"], .workoutDuration: ["workout_duration", "duration", "duration_seconds", "duration_sec", "duration_secs"], .program: ["program", "program_name", "plan"],
         .muscle: ["muscle", "muscle_group", "category"], .equipment: ["equipment"], .group: ["superset_id", "superset", "group", "circuit"], .sessionID: ["workout_id", "session_id"]
     ]
-    public static func detect(_ headers: [String]) -> ExternalCSVOptions {
+    /// The columns a file's headers give each field, and the units their names give. A weight column whose name
+    /// gives no unit, or none at all, starts in `appUnit`, so one picked by hand does too.
+    public static func detect(_ headers: [String], appUnit: WeightUnit = .kg) -> ExternalCSVOptions {
         let lookup = Dictionary(headers.map { (normalized($0), $0) }, uniquingKeysWith: { first, _ in first })
         var options = ExternalCSVOptions()
+        options.weightUnit = appUnit
         if lookup["exercisetitle"] != nil && lookup["starttime"] != nil { options.source = "Hevy" }
         else if lookup["workoutname"] != nil && lookup["exercisename"] != nil { options.source = "Strong" }
         else if lookup["category"] != nil && lookup["date"] != nil && lookup["exercise"] != nil { options.source = "FitNotes" }
-        for (field, names) in aliases { options.columns[field] = names.compactMap { lookup[normalized($0)] }.first }
-        if let unit = ExternalCSVOptions.weightUnit(named: options.columns[.weight]) { options.weightUnit = unit }
-        if let unit = ExternalCSVOptions.distanceUnit(named: options.columns[.distance]) { options.distanceUnit = unit }
+        for (field, names) in aliases { options.map(field, to: names.compactMap { lookup[normalized($0)] }.first, appUnit: appUnit) }
+        // A duration column is each set's time, unless another column gives that; then it is the workout's length.
+        if options.columns[.workoutDuration] == options.columns[.seconds] { options.columns[.workoutDuration] = nil }
         return options
     }
     public static func stableID(_ value: String) -> UUID {

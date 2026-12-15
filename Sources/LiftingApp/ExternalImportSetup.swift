@@ -14,9 +14,7 @@ struct ExternalImportSetup: View {
         self.bytes = bytes
         self.headers = headers
         self.unit = unit
-        var options = ExternalHistoryCSV.detect(headers)
-        if let column = options.columns[.weight], ExternalCSVOptions.weightUnit(named: column) == nil { options.weightUnit = unit }
-        _options = State(initialValue: options)
+        _options = State(initialValue: ExternalHistoryCSV.detect(headers, appUnit: unit))
     }
     var body: some View {
         Group {
