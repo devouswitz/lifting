@@ -661,7 +661,8 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Muscles the lifter moved to another area on the Muscles screen, keyed by `ExerciseCategory.key`: the area's
     /// name. A muscle not here is in the area its name gives (`MuscleGroups.area(of:)`).
     public var muscleAreas: [String: String]?
-    /// Secondary muscles count as half a set. Nil is on.
+    /// Unused: kept so settings older builds wrote still decode and save back. The Muscles and Plan Summary screens
+    /// keep their own secondary-muscle switch on the device (`muscles.secondary`).
     public var countsSecondary: Bool?
     /// The set table's RPE column shows only on an exercise with a planned or logged RPE. Nil shows it always.
     public var rpeOnlyWhenUsed: Bool?
