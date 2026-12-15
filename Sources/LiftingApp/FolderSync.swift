@@ -171,6 +171,34 @@ extension AppStore {
     var syncStateURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.json") }
     /// The replica a merge writes before the merged library is saved, until the replica itself is written.
     var syncStagingURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.pending.json") }
+    /// Settles a merge a pass saved without its replica, before anything edits the library it read. A library that
+    /// holds that merge takes the staged replica as its own. One saved before the merge keeps only the staged clock,
+    /// so its later edits come after the revisions that merge took in.
+    func settleStagedMerge() {
+        guard let staging = syncStagingURL, let stateURL = syncStateURL, let bytes = try? Data(contentsOf: staging),
+              let staged = try? DeviceSyncState.decode(bytes) else { return }
+        if staged.describes(data), (try? bytes.write(to: stateURL, options: .atomic)) != nil {
+            try? FileManager.default.removeItem(at: staging)
+        } else { keepOnlyStagedClock() }
+    }
+    /// Empties the staged replica of records that no longer describe the library, keeping its clock. A file that
+    /// can't be read or rewritten is removed.
+    func keepOnlyStagedClock() {
+        guard let staging = syncStagingURL, FileManager.default.fileExists(atPath: staging.path) else { return }
+        let clockOnly = (try? Data(contentsOf: staging)).flatMap { try? DeviceSyncState.decode($0) }.map { staged in
+            var kept = staged; kept.records = [:]; return kept
+        }
+        if (try? clockOnly?.encoded().write(to: staging, options: .atomic)) == nil { try? FileManager.default.removeItem(at: staging) }
+    }
+    /// Starts sync over: a pass still finishing applies nothing, and the next one runs once it ends.
+    func restartFolderSync() {
+        syncGeneration += 1
+        let generation = syncGeneration
+        Task {
+            guard await waitForFolderSync(), generation == syncGeneration else { return }
+            await syncNow()
+        }
+    }
     /// The install marker. Device backups leave this file out.
     var syncInstallURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-install") }
     /// The workouts this device last synced that `library` lacks, counted from `replica(takingUp: copy)`. Device sync
@@ -295,19 +323,12 @@ extension AppStore {
             // With device sync off, a library waiting for recovery stops waiting, so turning sync on again later
             // captures it like any other.
             if !next.deviceSync, data.needsSyncRecovery != nil || data.syncRecoveryBaseline != nil { perform { $0.clearSyncRecovery() } }
-            syncGeneration += 1
             // A backup in the previous folder cannot cover the first ten minutes
             // in a new one. Keep only the local replica and any pass still finishing.
             syncMemory = FolderSyncMemory(running: syncMemory.running, savedState: syncMemory.savedState)
             lastFolderSync = nil
+            restartFolderSync()
             if !next.automaticBackup && !next.deviceSync { syncStatus = "Off" }
-            else {
-                let generation = syncGeneration
-                Task {
-                    guard await waitForFolderSync(), generation == syncGeneration else { return }
-                    await syncNow()
-                }
-            }
         } catch { self.error = error.localizedDescription }
     }
     func chooseSyncFolder(_ url: URL) {
@@ -339,7 +360,7 @@ extension AppStore {
             do { try await Task.sleep(for: .seconds(30)) } catch { return }
         }
     }
-    private func waitForFolderSync() async -> Bool {
+    func waitForFolderSync() async -> Bool {
         while syncMemory.running {
             do { try await Task.sleep(for: .milliseconds(200)) } catch { return false }
         }

@@ -1088,6 +1088,52 @@ final class WorkoutEntryTests: XCTestCase {
         return store
     }
 
+    @MainActor func testAnEditBackAfterARelaunchWinsOverAMergeSavedWithoutItsReplica() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: root) }
+        let (phone, tablet, workout) = try await twoSyncedDevices(in: root)
+        defer { phone.pendingSync?.cancel(); tablet.pendingSync?.cancel() }
+        let before = try XCTUnwrap(phone.data.sessions.first { $0.id == workout }?.notes)
+        try editNotes(of: workout, to: "first", in: tablet)
+        try await sync(tablet)
+        // The phone saves the merged library but not its replica, as when it stops in between.
+        let stateURL = try XCTUnwrap(phone.syncStateURL), staging = try XCTUnwrap(phone.syncStagingURL)
+        let replica = try Data(contentsOf: stateURL)
+        try files.removeItem(at: stateURL)
+        try files.createDirectory(at: stateURL.appendingPathComponent("blocked"), withIntermediateDirectories: true)
+        phone.pendingSync?.cancel()
+        await phone.syncNow(force: true)
+        phone.pendingSync?.cancel()
+        try files.removeItem(at: stateURL)
+        try replica.write(to: stateURL)
+        // Opened again, the phone holds the merge, which becomes its replica before anything edits the library.
+        let relaunched = AppStore(arguments: ["--demo", "--data-directory", root.appendingPathComponent("Phone", isDirectory: true).path])
+        defer { relaunched.pendingSync?.cancel() }
+        XCTAssertFalse(files.fileExists(atPath: staging.path))
+        relaunched.loadSyncConfiguration()
+        // The lifter puts the workout back as it was before the merge, and that edit wins on both.
+        try editNotes(of: workout, to: before, in: relaunched)
+        try await sync(relaunched)
+        try await sync(tablet)
+        for store in [relaunched, tablet] {
+            XCTAssertEqual(store.data.sessions.first { $0.id == workout }?.notes, before)
+        }
+    }
+
+    @MainActor func testARestoreEndsASyncPassUnderWay() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try syncingInstall("Phone", in: root)
+        defer { phone.pendingSync?.cancel() }
+        try await sync(phone)
+        let generation = phone.syncGeneration
+        let restored = try await restore(.starter(unit: .kg), in: phone)
+        XCTAssertTrue(restored)
+        // A pass that read the library before the restore applies nothing once it returns.
+        XCTAssertGreaterThan(phone.syncGeneration, generation)
+    }
+
     @MainActor func testAMergeSavedBeforeItsReplicaKeepsTheOtherDevicesRevisionAfterARelaunch() async throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

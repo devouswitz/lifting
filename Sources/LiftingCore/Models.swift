@@ -523,6 +523,9 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
     public var pausedAt: Date?
     /// Read through `PauseInterval`, so a negative duration in an edited file is refused instead of stopping the app.
     public var pauses: [DateInterval]?
+    /// The latest moment the workout's times hold: its start, the end of its last pause, or the start of the pause it
+    /// is in. A pause, a resume or the finish is never put before it, even when the device's clock was set back.
+    var lastTimedMoment: Date { max(startedAt, pauses?.last?.end ?? startedAt, pausedAt ?? startedAt) }
     public var lastActivityAt: Date?
     /// A second check can interrupt a live countdown. Keep just that one rest for an undo,
     /// including when the phone has since relaunched the app.

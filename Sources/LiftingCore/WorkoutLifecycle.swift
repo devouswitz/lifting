@@ -123,6 +123,7 @@ public extension TrainingData {
 
     mutating func setWorkoutPaused(_ paused: Bool, now: Date = Date()) {
         guard var session = activeSession else { return }
+        let now = max(now, session.lastTimedMoment)
         if paused, session.pausedAt == nil {
             session.pausedAt = now
             restDeadline = nil

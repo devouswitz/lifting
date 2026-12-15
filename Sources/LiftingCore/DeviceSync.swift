@@ -115,6 +115,15 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         captured = values
     }
 
+    /// Whether this replica describes `library`: capturing it would change nothing. A merge saved without its replica
+    /// left that replica staged, and the library it was saved for is the one it describes.
+    public func describes(_ library: TrainingData) -> Bool {
+        var probe = self
+        probe.captured = [:]
+        guard (try? probe.capture(library)) != nil else { return false }
+        return probe.clock == clock && probe.records == records
+    }
+
     /// The record `staged` holds for `key`, when its revision is newer than this replica's and its payload `matches`.
     private func stagedCopy(of key: String, in staged: DeviceSyncState?, where matches: (Data?) -> Bool) -> SyncRecord? {
         guard let copy = staged?.records[key], records[key].map({ $0.revision < copy.revision }) ?? true, matches(copy.payload) else { return nil }

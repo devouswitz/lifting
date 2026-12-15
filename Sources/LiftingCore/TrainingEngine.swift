@@ -140,12 +140,12 @@ public extension TrainingData {
     }
 
     mutating func finish(now: Date = Date()) throws {
-        let end = max(now, activeSession?.startedAt ?? now)
+        let end = max(now, activeSession?.lastTimedMoment ?? now)
         guard var session = activeSession?.includingTimedSets(at: end), session.completedSets > 0 else {
             throw TrainingError.invalid("Log a set before finishing, or cancel this workout.")
         }
         if let paused = session.pausedAt {
-            session.pauses = (session.pauses ?? []) + [DateInterval(start: paused, end: max(paused, now))]
+            session.pauses = (session.pauses ?? []) + [DateInterval(start: paused, end: end)]
             session.pausedAt = nil
         }
         session.endedAt = end

@@ -132,6 +132,7 @@ final class AppStore: ObservableObject {
         let opened = Self.open(repository!, starter: showcase ? .showcase() : demo ? .demo() : Self.starter)
         data = opened.data; storageBlocked = opened.blocked; libraryLocked = opened.locked; error = opened.error
         if opened.unsaved { saveOpenedLibrary() }
+        if !libraryLocked && !storageBlocked { settleStagedMerge() }
         #if os(iOS)
         if libraryLocked {
             _ = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
@@ -190,6 +191,7 @@ final class AppStore: ObservableObject {
         data = opened.data; storageBlocked = opened.blocked; error = opened.error
         if opened.unsaved { saveOpenedLibrary() }
         guard !storageBlocked else { return }
+        settleStagedMerge()
         refreshWorkoutReminders()
         watchForForgottenWorkout()
         loadSyncConfigurationOnce()
@@ -847,15 +849,9 @@ final class AppStore: ObservableObject {
                     throw TrainingError.invalid("Your data changed. Choose the backup again.")
                 }
                 try saver.restore(replacement, preserving: previous)
-                // A merge staged before an earlier stop no longer describes the library, whose records are all edits now.
-                // Its clock still counts, so it stays staged with no records: the restore's edits, whenever a pass
-                // captures them, come after the revisions that merge took in.
-                if let staging = syncStagingURL, FileManager.default.fileExists(atPath: staging.path) {
-                    let clockOnly = (try? Data(contentsOf: staging)).flatMap { try? DeviceSyncState.decode($0) }.map { staged in
-                        var kept = staged; kept.records = [:]; return kept
-                    }
-                    if (try? clockOnly?.encoded().write(to: staging, options: .atomic)) == nil { try? FileManager.default.removeItem(at: staging) }
-                }
+                // A merge still staged no longer describes the library, whose records are all edits now. Its clock
+                // still counts: the restore's edits, whenever a pass captures them, come after the revisions it took in.
+                keepOnlyStagedClock()
             } else {
                 _ = try next.validated()
             }
@@ -873,7 +869,8 @@ final class AppStore: ObservableObject {
             restoreRevision += 1
             refreshWorkoutReminders()
             watchForForgottenWorkout()
-            scheduleFolderSync()
+            // A pass that read the library before the restore would put back the replica it replaced.
+            restartFolderSync()
             return true
         } catch { self.error = "Restore failed. \(error.localizedDescription)"; return false }
     }

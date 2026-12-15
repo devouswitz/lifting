@@ -182,15 +182,19 @@ public extension TrainingData {
         if let index = customSetTypes.firstIndex(where: { $0.id == type.id }) { customSetTypes[index] = type } else { customSetTypes.append(type) }
         // A set right after another of the type is one of its following sets, unless it leads a cluster of its own.
         func following(_ plans: [SetPlan], _ s: Int) -> Bool { s > 0 && plans[s - 1].customTypeID == type.id && plans[s].kind != .myoActivation }
-        for v in variants.indices {
+        // A set that now counts as a warm-up, or no longer does, moves to where the set tables show it.
+        for v in variants.indices where variants[v].sets.contains(where: { $0.customTypeID == type.id }) {
             let plans = variants[v].sets
             for s in plans.indices where plans[s].customTypeID == type.id { variants[v].sets[s].kind = type.kind(following: following(plans, s)) }
+            variants[v].sets = variants[v].sets.settled(since: plans, plan: \.self)
         }
         for e in (activeSession?.exercises.indices ?? 0..<0) {
             let sets = activeSession!.exercises[e].sets, plans = sets.map(\.plan)
+            guard sets.contains(where: { $0.plan.customTypeID == type.id && $0.completedAt == nil }) else { continue }
             for s in sets.indices where plans[s].customTypeID == type.id && sets[s].completedAt == nil {
                 activeSession!.exercises[e].sets[s].plan.kind = type.kind(following: following(plans, s))
             }
+            settleSets(e, since: sets)
         }
         _ = try validated()
     }

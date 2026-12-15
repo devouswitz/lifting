@@ -2618,6 +2618,43 @@ final class TrainingTests: XCTestCase {
         _ = try data.validated()
     }
 
+    func testAClockSetBackKeepsAPausedWorkoutPausableAndFinishable() throws {
+        var data = TrainingData.starter()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        try data.start(routineID: data.routines[0].id, now: start)
+        let item = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(60))
+        data.setWorkoutPaused(true, now: start.addingTimeInterval(600))
+        data.setWorkoutPaused(false, now: start.addingTimeInterval(900))
+        // The device's clock steps back before the next pause.
+        data.setWorkoutPaused(true, now: start.addingTimeInterval(800))
+        _ = try data.validated()
+        data.setWorkoutPaused(false, now: start.addingTimeInterval(850))
+        data.setWorkoutPaused(true, now: start.addingTimeInterval(1200))
+        // And again before the finish.
+        try data.finish(now: start.addingTimeInterval(1100))
+        XCTAssertEqual(data.sessions.last?.endedAt, start.addingTimeInterval(1200))
+        XCTAssertEqual(data.sessions.last?.duration(), 900)
+        _ = try data.validated()
+    }
+
+    func testASetTypeThatStopsCountingMovesItsLiveSetsAheadOfTheWork() throws {
+        var data = TrainingData.starter()
+        let backoff = CustomSetType(name: "Back-off", badge: "b", countsAs: .working)
+        try data.saveSetType(backoff)
+        try data.start(routineID: data.routines[0].id, now: Date(timeIntervalSince1970: 1_000_000))
+        let item = data.activeSession!.exercises[0]
+        var set = try XCTUnwrap(item.sets.last)
+        set.id = UUID(); set.plan.id = UUID(); set.plan.customTypeID = backoff.id; set.completedAt = nil
+        data.activeSession!.exercises[0].sets.append(set)
+        var feeder = data.customSetTypes[0]; feeder.countsAs = .warmup
+        try data.saveSetType(feeder)
+        let sets = data.activeSession!.exercises[0].sets
+        let moved = try XCTUnwrap(sets.firstIndex { $0.id == set.id })
+        XCTAssertEqual(sets[moved].plan.kind, .warmup)
+        XCTAssertFalse(sets[..<moved].contains { $0.plan.kind != .warmup })
+    }
+
     func testForgottenWorkoutKeepsTimeUpToItsLastTouch() throws {
         var data = TrainingData.starter()
         let start = Date(timeIntervalSince1970: 1_000_000)
@@ -3747,10 +3784,13 @@ final class TrainingTests: XCTestCase {
         plan.id = UUID(); plan.customTypeID = backoff.id; data.variants[v].sets.append(plan)
         XCTAssertEqual(data.setType(plan.customTypeID)?.name, "Back-off")
 
-        // Changing what a type counts as updates saved prescriptions.
+        // Changing what a type counts as updates saved prescriptions, and a set that becomes a warm-up goes ahead of
+        // the work, as the set tables show it.
         var feeder = data.customSetTypes[0]; feeder.countsAs = .warmup
         try data.saveSetType(feeder)
-        XCTAssertEqual(data.variants[v].sets.last!.kind, .warmup)
+        let moved = try XCTUnwrap(data.variants[v].sets.firstIndex { $0.id == plan.id })
+        XCTAssertEqual(data.variants[v].sets[moved].kind, .warmup)
+        XCTAssertFalse(data.variants[v].sets[..<moved].contains { $0.kind != .warmup })
         feeder.countsAs = .working; try data.saveSetType(feeder)
 
         // Day CSV keeps the type and matches it by name on import.
@@ -8811,6 +8851,24 @@ extension TrainingTests {
         let tabletData = try tablet.synchronize(setup.tabletData, with: [relaunched])
         XCTAssertEqual(tabletData.sessions.first { $0.id == workout }?.notes, "phone")
         XCTAssertEqual(try relaunched.synchronize(library, with: [tablet]).sessions.first { $0.id == workout }?.notes, "phone")
+    }
+
+    func testAStagedMergeDescribesOnlyTheLibraryItWasSavedFor() throws {
+        var setup = try StoppedMerge(start: Date(timeIntervalSince1970: 1_800_000_000)) { try finishSession(&$0, day: 0, at: $1, minutes: 30) }
+        let workout = setup.workout
+        let before = try XCTUnwrap(setup.phoneData.sessions.first { $0.id == workout }?.notes)
+        try setup.editOnTablet("first")
+        var (staged, library) = try setup.mergeOnPhone()
+        XCTAssertTrue(staged.describes(library))
+        // A library saved before the merge is not the one it describes.
+        XCTAssertFalse(staged.describes(setup.phoneData))
+        // Taken as the replica of the merged library, an edit back to the value before the merge is an edit.
+        var replica = staged
+        library.sessions[library.sessions.firstIndex { $0.id == workout }!].notes = before
+        XCTAssertFalse(replica.describes(library))
+        try replica.capture(library)
+        var tablet = setup.tablet
+        XCTAssertEqual(try tablet.synchronize(setup.tabletData, with: [replica]).sessions.first { $0.id == workout }?.notes, before)
     }
 
     func testAMergeStoppedBeforeTheLibraryWasSavedPublishesNothingOfItsOwn() throws {
