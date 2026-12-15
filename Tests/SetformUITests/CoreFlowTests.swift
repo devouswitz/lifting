@@ -2247,18 +2247,20 @@ final class CoreFlowTests: XCTestCase {
 
     func testHoldAndDragReordersSetsInASavedDay() {
         launch()
-        app.swipeUp()
-        tap("train.day.")
-        // The day opens on its first exercise: two warm-ups of 5 and 3 reps, then four working sets. Each set is
-        // named by its badge.
+        tap("train.program")
+        tap("Open Push Pull Legs")
+        app.staticTexts["Push"].firstMatch.tap()
+        // Push opens on Bench press: warm-ups of 5 and 3 reps, then four working sets. Each set is named by its badge.
         expect("Set W1, rep target, 5")
-        // A warm-up dropped among the working sets stays among the warm-ups.
+        // A warm-up dropped among the working sets lands at the end of the warm-ups, the nearest place it can go.
         reorder(expect("Warm-up, set W1, change set type"), to: expect("Working, set 2, change set type"))
-        XCTAssertLessThan(expect("Warm-up, set W2, change set type").frame.minY, expect("Working, set 1, change set type").frame.minY)
-        // Dropped on the other warm-up, it moves: the 3-rep warm-up is now first.
-        reorder(expect("Warm-up, set W1, change set type"), to: expect("Warm-up, set W2, change set type"))
         expect("Set W1, rep target, 3")
         expect("Set W2, rep target, 5")
+        XCTAssertLessThan(expect("Warm-up, set W2, change set type").frame.minY, expect("Working, set 1, change set type").frame.minY)
+        // Dropped on the other warm-up, it moves back.
+        reorder(expect("Warm-up, set W1, change set type"), to: expect("Warm-up, set W2, change set type"))
+        expect("Set W1, rep target, 5")
+        expect("Set W2, rep target, 3")
     }
 
     func testHoldAndDragReordersSetsInAWorkout() {
