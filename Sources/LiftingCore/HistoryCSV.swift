@@ -104,6 +104,9 @@ extension Session {
         let pairs = zip(file.exercises, continues).compactMap { item, e in e.map { (file: item, library: exercises[$0]) } }
         let addsSets = continues.contains(nil) || pairs.contains { $0.file.sets.count > $0.library.sets.count }
         guard addsSets else { return .unchanged }
+        // An exercise logged later that day comes after the ones the day has. One the file has before or between them
+        // was taken out of the day since its import.
+        if let last = continues.lastIndex(where: { $0 != nil }), continues[..<last].contains(nil) { return .differs }
         // The file's workout as far as this one goes, stored as an import stores it.
         var earlier = file
         earlier.id = id; earlier.routineID = routineID; earlier.programID = programID; earlier.programName = programName; earlier.advancesProgram = advancesProgram

@@ -11554,6 +11554,31 @@ extension TrainingTests {
         }
     }
 
+    func testAnExerciseTakenOutOfAnImportedDayBeforeAnotherIsNotBroughtBack() throws {
+        let header = ["Date", "Exercise", "Category", "Weight (kgs)", "Reps"]
+        let day = [["2026-12-01", "Squat", "Legs", "100", "5"], ["2026-12-01", "Bench Press", "Chest", "80", "5"], ["2026-12-01", "Barbell Row", "Back", "60", "8"]]
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(externalImport([header] + day)), 1)
+        data.sessions[0].removeExercise(data.sessions[0].exercises[1].id)
+        let kept = data.sessions[0]
+        // The same file again, and a later export with a set logged that evening: the bench press was taken out.
+        for rows in [day, day + [["2026-12-01", "Barbell Row", "Back", "60", "7"]]] {
+            let later = try externalImport([header] + rows)
+            let additions = data.historyAdditions(in: later)
+            XCTAssertEqual([additions.daySets, additions.daysLeftOut], [0, 1])
+            var imported = data
+            XCTAssertEqual(try imported.importHistory(later), 0)
+            XCTAssertEqual(imported.sessions, [kept])
+        }
+        // An exercise logged after the day's others is still added.
+        var morning = TrainingData()
+        XCTAssertEqual(try morning.importHistory(externalImport([header] + day.prefix(2))), 1)
+        let later = try externalImport([header] + day)
+        XCTAssertEqual([morning.historyAdditions(in: later).daySets, morning.historyAdditions(in: later).daysLeftOut], [1, 0])
+        XCTAssertEqual(try morning.importHistory(later), 0)
+        XCTAssertEqual(morning.sessions[0].exercises.map(\.name), ["Squat", "Bench Press", "Barbell Row"])
+    }
+
     func testADayWhoseAdditionsWouldRepeatAnExerciseIDDiffers() throws {
         let header = ["Date", "Exercise", "Category", "Weight (kgs)", "Reps"], row = ["2026-12-01", "Squat", "Legs", "100", "5"]
         var data = TrainingData()
