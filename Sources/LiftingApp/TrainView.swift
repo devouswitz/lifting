@@ -429,7 +429,7 @@ private struct SkipReveal<Content: View>: View {
         defer { axis = nil }
         guard axis == .horizontal else { return }
         let opens = offset < -open / 2
-        if opens && origin == 0 { store.haptic() }
+        if opens && origin == 0 { Haptic.light.play() }
         withAnimation(.snappy) { offset = opens ? -open : 0; origin = offset }
     }
     private func close() { withAnimation(.snappy) { offset = 0; origin = 0 } }

@@ -878,7 +878,6 @@ final class AppStore: ObservableObject {
             return true
         } catch { self.error = "Restore failed. \(error.localizedDescription)"; return false }
     }
-    func haptic() { Haptic.light.play() }
     func collapseCompleted(_ id: UUID) {
         var nextID: UUID?
         if perform({ nextID = $0.collapseCompletedExercise(id) }), let nextID { focusExercise(nextID) }
