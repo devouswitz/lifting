@@ -681,6 +681,14 @@ extension Session {
         return parts.max { rank($0) < rank($1) }!
     }
 
+    /// Marks the current card (`currentCard(inPlaceOf:)`) of each place of more than one card, and no other card, as
+    /// the workout finishes: History's Add Set and Completed toggle time sets at the workout's end, so its sets no
+    /// longer tell which exercise the place ended as.
+    mutating func keepEndedCards() {
+        let ended = Set(exercises.indices.filter { placeParts(of: $0).count > 1 }.map { currentCard(inPlaceOf: $0) })
+        for index in exercises.indices { exercises[index].lastSwappedTo = ended.contains(index) ? true : nil }
+    }
+
     /// The cards in the order Save All saves them: each place at its first card, its current card
     /// (`currentCard(inPlaceOf:)`) after its others, so the day takes the exercise the place was last swapped to.
     var saveOrder: [UUID] {

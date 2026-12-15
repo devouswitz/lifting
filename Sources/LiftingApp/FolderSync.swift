@@ -207,6 +207,11 @@ extension AppStore {
         syncState = replica(takingUp: preview.copy)
         configureSync { $0.deviceSync = true }
     }
+    /// Reads the saved backup and sync settings once. Not while the library is locked: they stay locked with it.
+    func loadSyncConfigurationOnce() {
+        guard !syncConfigurationLoaded, !libraryLocked else { return }
+        loadSyncConfiguration(); syncConfigurationLoaded = true
+    }
     func loadSyncConfiguration() {
         guard let url = syncConfigURL else { return }
         do {
@@ -312,8 +317,8 @@ extension AppStore {
     }
     private func showSyncStatus(_ text: String) { if syncStatus != text { syncStatus = text } }
     func runSyncLoop() async {
-        if !syncConfigurationLoaded { loadSyncConfiguration(); syncConfigurationLoaded = true }
         while !Task.isCancelled {
+            loadSyncConfigurationOnce()
             await syncNow()
             do { try await Task.sleep(for: .seconds(30)) } catch { return }
         }

@@ -211,6 +211,78 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(try store.repository?.load()?.data.activeSession?.id, workout.id)
     }
 
+    /// A library file without read permission, as the phone keeps the app's files before its first unlock after a restart.
+    private func lockedLibrary(_ library: TrainingData, in folder: URL) throws -> URL {
+        let file = folder.appendingPathComponent("training.json")
+        try LocalRepository(url: file).save(library)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        return file
+    }
+
+    @MainActor func testALockedLibraryBlocksStorageWithoutRestoreAdviceAndOpensOnceUnlocked() async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        var library = TrainingData.starter(unit: .kg); library.routines[0].notes = "mine"
+        let file = try lockedLibrary(library, in: folder)
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        XCTAssertTrue(store.storageBlocked)
+        XCTAssertTrue(store.libraryLocked)
+        XCTAssertNil(store.error)
+        // Edits and restores are refused with the reason, not with advice to restore a backup.
+        store.emptyWorkout()
+        XCTAssertEqual(store.error, LocalRepository.Locked().localizedDescription)
+        XCTAssertNil(store.data.activeSession)
+        store.error = nil
+        let restored = try await restore(.starter(unit: .kg), in: store)
+        XCTAssertFalse(restored)
+        XCTAssertEqual(store.error, LocalRepository.Locked().localizedDescription)
+        // A retry while the file stays locked changes nothing.
+        store.openLockedLibrary()
+        XCTAssertTrue(store.libraryLocked)
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        store.openLockedLibrary()
+        XCTAssertFalse(store.libraryLocked)
+        XCTAssertFalse(store.storageBlocked)
+        XCTAssertNil(store.error)
+        XCTAssertEqual(store.data.routines[0].notes, "mine")
+        let kept = try files.contentsOfDirectory(atPath: folder.path).filter { $0.contains(".unreadable-") || $0.contains(".before-import-") }
+        XCTAssertEqual(kept, [])
+        store.emptyWorkout()
+        XCTAssertTrue(store.workoutPresented)
+    }
+
+    @MainActor func testALockedLibraryOpenedLateRecoversAndStartsSyncAsALaunchWould() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        var configuration = FolderSyncConfiguration(); configuration.deviceSync = true
+        try JSONEncoder().encode(configuration).write(to: folder.appendingPathComponent(FolderSyncConfiguration.fileName))
+        var library = TrainingData.starter(unit: .kg); library.routines[0].notes = "previous"
+        let file = try lockedLibrary(library, in: folder)
+        // The last save was damaged, so the unlock finds `.previous` to recover.
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        try LocalRepository(url: file).save(library)
+        try Data("partial".utf8).write(to: file)
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        // Sync's settings stay unread while the library is locked.
+        store.loadSyncConfigurationOnce()
+        XCTAssertFalse(store.syncConfigurationLoaded)
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        store.openLockedLibrary()
+        XCTAssertFalse(store.storageBlocked)
+        XCTAssertEqual(store.error, "Recovered the previous local save. Export a backup now.")
+        XCTAssertEqual(store.data.routines[0].notes, "previous")
+        XCTAssertEqual(store.data.needsSyncRecovery, true)
+        XCTAssertTrue(store.syncConfigurationLoaded)
+        XCTAssertTrue(store.syncConfiguration.deviceSync)
+    }
+
     @MainActor func testRestoreKeepsACorrectionDuringEncodingAndPreservesItOnRetry() async throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
