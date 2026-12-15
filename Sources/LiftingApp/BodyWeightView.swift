@@ -26,18 +26,19 @@ struct BodyWeightView: View {
                     // At accessibility text sizes the date goes under the weight, so the weight has the card's width.
                     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
                     layout {
-                        // The weight logs a new weigh-in, starting from the latest. The rows below edit logged ones.
-                        Button { editing = BodyWeightEntry(date: .now, kilograms: latest.kilograms) } label: {
+                        // The weight is the way in to today's weigh-in: the one logged today, or a new one.
+                        let today = history.entries.last { Calendar.current.isDateInToday($0.date) }
+                        Button { editing = today ?? BodyWeightEntry(date: .now, kilograms: latest.kilograms) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text("\(number(unit.display(latest.kilograms))) \(unit.rawValue)").font(.figure(28)).foregroundStyle(Color.primary).contentTransition(.numericText())
                                     .lineLimit(1).minimumScaleFactor(0.5)
-                                Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(palette.action)
+                                Image(systemName: today == nil ? "plus.circle.fill" : "pencil.circle.fill").font(.title3).foregroundStyle(palette.action)
                             }
                             // At least 44 points to tap, taking no extra room.
                             .padding(.vertical, 6).contentShape(Rectangle()).padding(.vertical, -6)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Log Body Weight")
+                        .accessibilityLabel(today == nil ? "Log Body Weight" : "Edit Today's Weigh-in")
                         .accessibilityValue("\(number(unit.display(latest.kilograms))) \(unit.rawValue)")
                         .accessibilityIdentifier("bodyweight.latest")
                         .longPress(goalAction, teaches: .bodyGoal) { settingGoal = true }
@@ -85,7 +86,7 @@ struct BodyWeightView: View {
                     }.font(.caption).foregroundStyle(.secondary)
                 }
             }
-            // With a weigh-in logged, the weight above logs the next; until then this is the way to log the first.
+            // With a weigh-in logged, the weight above opens today's; until then this is the way to log the first.
             if history.entries.isEmpty {
                 Button { editing = BodyWeightEntry(date: .now, kilograms: 0) } label: {
                     Label("Log Body Weight", systemImage: "plus")
