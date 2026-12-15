@@ -157,10 +157,11 @@ public extension TrainingData {
         guard let index = routines.firstIndex(where: { $0.id == routineID }),
               exerciseIDs.allSatisfy({ exercise($0) != nil }) else { throw TrainingError.invalid("Day or exercise unavailable.") }
         let base = [programForDay(routineID)?.name, routines[index].name].compactMap { $0 }.joined(separator: " · ")
+        let done = DonePlans(sessions)
         for id in exerciseIDs {
             guard let exercise = exercise(id) else { continue }
             let label = Self.uniqueName(base, among: variants.filter { $0.exerciseID == id }.map(\.label))
-            let variant = newVariant(for: exercise, label: label)
+            let variant = newVariant(for: exercise, label: label, done: done)
             variants.append(variant)
             routines[index].slots.append(RoutineSlot(variantID: variant.id))
         }

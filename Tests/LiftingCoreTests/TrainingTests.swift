@@ -9105,7 +9105,7 @@ extension TrainingTests {
         data.clearExerciseUnits()
         XCTAssertEqual(data.variants, variants)
         var fresh = Exercise(name: "Fresh kettlebell", equipment: "Kettlebell"); fresh.unit = .kg
-        XCTAssertEqual(data.newVariant(for: fresh, label: "Day").rounding, lb.defaultRounding)
+        XCTAssertEqual(data.newVariant(for: fresh, label: "Day", done: DonePlans(data.sessions)).rounding, lb.defaultRounding)
     }
 
     func testSavesAndFilesWithALiftsOwnUnitStillLoad() throws {
@@ -11950,9 +11950,37 @@ extension TrainingTests {
         data.skipSessionSet(exerciseID: skipped.id, setID: skipped.sets[0].id)
         try data.toggleSet(exerciseID: logged.id, setID: logged.sets[0].id, now: start.addingTimeInterval(86_400))
         try data.finish(now: start.addingTimeInterval(87_000))
-        let plan = data.newVariant(for: bench, label: "C")
+        let plan = data.newVariant(for: bench, label: "C", done: DonePlans(data.sessions))
         XCTAssertEqual(plan.workingWeight, 100)
         XCTAssertEqual(plan.sets.map(\.reps), [5])
+    }
+
+    func testAnExerciseAddedToADayTakesThePlanItWasLastDoneWithNotOneSkippedThere() throws {
+        let bench = Exercise(name: "Bench press"), row = Exercise(name: "Row")
+        let heavy = Variant(exerciseID: bench.id, label: "A", workingWeight: 100, sets: [SetPlan(reps: 5)])
+        let rows = Variant(exerciseID: row.id, label: "B", workingWeight: 50, sets: [SetPlan()])
+        var data = TrainingData()
+        data.exercises = [bench, row]; data.variants = [heavy, rows]
+        let a = Routine(name: "A", slots: [RoutineSlot(variantID: heavy.id)]), b = Routine(name: "B", slots: [RoutineSlot(variantID: rows.id)])
+        data.routines = [a, b]
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        try data.start(routineID: a.id, now: start)
+        let done = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: done.id, setID: done.sets[0].id, now: start)
+        try data.finish(now: start.addingTimeInterval(600))
+        // Day B adds the bench, skips it and logs the row.
+        try data.start(routineID: b.id, now: start.addingTimeInterval(86_400))
+        try data.addExercisesToSession([bench.id])
+        let added = data.activeSession!.exercises[1], logged = data.activeSession!.exercises[0]
+        data.skipSessionSet(exerciseID: added.id, setID: added.sets[0].id)
+        try data.toggleSet(exerciseID: logged.id, setID: logged.sets[0].id, now: start.addingTimeInterval(86_400))
+        try data.finish(now: start.addingTimeInterval(87_000))
+        data.variants[0].workingWeight = 110
+        // The next day B takes the plan the bench was last done with, as a new plan does, not the one skipped.
+        try data.start(routineID: b.id, now: start.addingTimeInterval(2 * 86_400))
+        try data.addExercisesToSession([bench.id])
+        XCTAssertNotEqual(data.activeSession!.exercises[1].variantID, added.variantID)
+        XCTAssertEqual(data.activeSession!.exercises[1].workingWeight, 110)
     }
 
     func testDeletingADropGivesTheSetBeforeItsRestBack() throws {

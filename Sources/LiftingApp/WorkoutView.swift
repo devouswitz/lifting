@@ -123,7 +123,7 @@ struct WorkoutView: View {
                     #endif
                 }
             }
-            .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.perform { data in for exercise in exercises { try data.addExerciseToSession(exercise.id) } } } }).environmentObject(store).sheetSize() }
+            .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.addExercisesToSession(exercises.map(\.id)) } } }).environmentObject(store).sheetSize() }
             .sheet(item: $weightEntry) { NumberEditor(edit: $0).environmentObject(store) }
             .task(id: store.weightRequest) {
                 guard let request = store.weightRequest else { return }

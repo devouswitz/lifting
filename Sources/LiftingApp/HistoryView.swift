@@ -288,7 +288,7 @@ struct SessionDetail: View {
         // Each picked exercise comes in as one set of its plan, to edit from there.
         .sheet(isPresented: $adding) {
             ExercisePicker(title: "Add Exercises", onAdd: { exercises in
-                withAnimation(.snappy(duration: 0.35)) { store.perform { data in for exercise in exercises { try data.addExercise(exercise.id, toSaved: sessionID) } } }
+                withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.addExercises(exercises.map(\.id), toSaved: sessionID) } }
             }).environmentObject(store).sheetSize()
         }
     }

@@ -2,13 +2,19 @@ import Foundation
 
 public extension TrainingData {
     /// Adds an exercise to the workout, collapsed when another exercise is open.
-    mutating func addExerciseToSession(_ exerciseID: UUID) throws {
-        guard let session = activeSession, let exercise = exercise(exerciseID) else { throw TrainingError.invalid("Workout or exercise unavailable.") }
-        let selected = plan(adding: exercise, to: session)
-        if variant(selected.id) == nil { addWorkoutPlan(selected) }
-        var item = SessionExercise(variant: selected, exercise: exercise, plates: plateSet(for: exerciseID))
-        if activeSession!.exercises.contains(where: { $0.collapsed != true }) { item.collapsed = true }
-        activeSession!.exercises.append(item)
+    mutating func addExerciseToSession(_ exerciseID: UUID) throws { try addExercisesToSession([exerciseID]) }
+
+    /// Adds exercises to the workout, in order, each collapsed when another exercise is open.
+    mutating func addExercisesToSession(_ exerciseIDs: [UUID]) throws {
+        let done = DonePlans(sessions)
+        for exerciseID in exerciseIDs {
+            guard let session = activeSession, let exercise = exercise(exerciseID) else { throw TrainingError.invalid("Workout or exercise unavailable.") }
+            let selected = plan(adding: exercise, to: session, done: done)
+            if variant(selected.id) == nil { addWorkoutPlan(selected) }
+            var item = SessionExercise(variant: selected, exercise: exercise, plates: plateSet(for: exerciseID))
+            if activeSession!.exercises.contains(where: { $0.collapsed != true }) { item.collapsed = true }
+            activeSession!.exercises.append(item)
+        }
     }
 
     /// Adds a plan made for the running workout (`Session.createdPlans`).
@@ -22,9 +28,17 @@ public extension TrainingData {
     /// done at the end of the workout, which the lifter then edits. A skipped day keeps every set not done, so
     /// there the set is added skipped. So is a set with nothing to log yet, such as a No count target with no
     /// weight, as Add Set adds one with nothing to copy; the lifter fills it in and checks it.
-    mutating func addExercise(_ exerciseID: UUID, toSaved sessionID: UUID) throws {
+    mutating func addExercise(_ exerciseID: UUID, toSaved sessionID: UUID) throws { try addExercises([exerciseID], toSaved: sessionID) }
+
+    /// Adds exercises to a finished workout, in order, as `addExercise(_:toSaved:)` does.
+    mutating func addExercises(_ exerciseIDs: [UUID], toSaved sessionID: UUID) throws {
+        let done = DonePlans(sessions)
+        for exerciseID in exerciseIDs { try addExercise(exerciseID, toSaved: sessionID, done: done) }
+    }
+
+    private mutating func addExercise(_ exerciseID: UUID, toSaved sessionID: UUID, done: DonePlans) throws {
         guard let index = sessions.firstIndex(where: { $0.id == sessionID }), let exercise = exercise(exerciseID) else { throw TrainingError.invalid("Workout or exercise unavailable.") }
-        var selected = plan(adding: exercise, to: sessions[index])
+        var selected = plan(adding: exercise, to: sessions[index], done: done)
         if variant(selected.id) == nil { variants.append(selected) }
         // A plan with no sets yet is done as the first set a new plan for the exercise would have.
         if selected.sets.isEmpty { selected.sets = Variant.standard(for: exercise, label: selected.label, unit: settings.unit).sets }
@@ -47,22 +61,22 @@ public extension TrainingData {
 
     /// The plan an exercise added to a workout is done with: its plan already in the workout, the day's, the one it
     /// had the last time the day (or a workout of the same name) was done, or a new plan for the day.
-    private func plan(adding exercise: Exercise, to session: Session) -> Variant {
+    private func plan(adding exercise: Exercise, to session: Session, done: DonePlans) -> Variant {
         let current = session.exercises.first { $0.exerciseID == exercise.id }.flatMap { variant($0.variantID) }
         let prescribed = session.routineID.flatMap(routine)?.slots.compactMap { variant($0.variantID) }.first { $0.exerciseID == exercise.id }
-        let previous = sessions.sorted { $0.startedAt > $1.startedAt }.lazy.filter { $0.routineID == session.routineID && (session.routineID != nil || $0.name == session.name) }
-            .flatMap(\.exercises).first { $0.exerciseID == exercise.id && $0.mode == exercise.mode }.flatMap { variant($0.variantID) }
+        let previous = done.last(exercise, like: session).flatMap(variant)
         let base = [session.programID.flatMap(program)?.name, session.name].compactMap { $0 }.joined(separator: " · ")
-        return current ?? prescribed ?? previous ?? newVariant(for: exercise, label: Self.uniqueName(base, among: variants.filter { $0.exerciseID == exercise.id }.map(\.label)))
+        return current ?? prescribed ?? previous
+            ?? newVariant(for: exercise, label: Self.uniqueName(base, among: variants.filter { $0.exerciseID == exercise.id }.map(\.label)), done: done)
     }
 
-    /// A plan for an exercise new to a day. It starts as a copy of the plan the exercise was last done with,
-    /// so set types, targets, loads and rests carry over; an exercise never planned starts from the standard plan.
-    /// The other day's pinned note stays with that day.
-    func newVariant(for exercise: Exercise, label: String) -> Variant {
-        let lastDone = sessions.filter { $0.skipped != true }.sorted { $0.startedAt > $1.startedAt }.lazy.flatMap(\.exercises)
-            .first { $0.exerciseID == exercise.id && $0.mode == exercise.mode && $0.sets.contains { $0.completedAt != nil } }.flatMap { variant($0.variantID) }
-        guard var plan = lastDone ?? variants.last(where: { $0.exerciseID == exercise.id }) else { return .standard(for: exercise, label: label, unit: settings.unit) }
+    /// A plan for an exercise new to a day. It starts as a copy of the plan the exercise was last done with
+    /// (`done`), so set types, targets, loads and rests carry over; an exercise never planned starts from the
+    /// standard plan. The other day's pinned note stays with that day.
+    internal func newVariant(for exercise: Exercise, label: String, done: DonePlans) -> Variant {
+        guard var plan = done.last(exercise).flatMap(variant) ?? variants.last(where: { $0.exerciseID == exercise.id }) else {
+            return .standard(for: exercise, label: label, unit: settings.unit)
+        }
         plan.id = UUID(); plan.label = label; plan.substitutionSourceID = nil; plan.progression.failures = 0; plan.notes = ""
         plan.sets = plan.sets.map { set in var copy = set; copy.id = UUID(); return copy }
         return plan
@@ -700,5 +714,32 @@ extension Session {
             standIns[entry.set.id] = next
         }
         return standIns
+    }
+}
+
+/// The plans exercises were done with in History, newest first, by exercise and mode: from workouts done, not
+/// skipped, in which one of the exercise's sets was logged. Built once for an operation that adds several
+/// exercises, so History is sorted once, and every lookup in it picks a plan by the same rule.
+struct DonePlans {
+    private struct Key: Hashable { let exerciseID: UUID; let mode: ExerciseMode }
+    private struct Use { let routineID: UUID?; let name: String; let planID: UUID }
+    private var uses: [Key: [Use]] = [:]
+
+    init(_ sessions: [Session]) {
+        for session in sessions.filter({ $0.skipped != true }).sorted(by: { $0.startedAt > $1.startedAt }) {
+            for item in session.exercises where item.sets.contains(where: { $0.completedAt != nil }) {
+                uses[Key(exerciseID: item.exerciseID, mode: item.mode), default: []]
+                    .append(Use(routineID: session.routineID, name: session.name, planID: item.variantID))
+            }
+        }
+    }
+
+    /// The plan `exercise` was last done with in its mode; given `session`, in a workout of the same day, or of the
+    /// same name when it has no day.
+    func last(_ exercise: Exercise, like session: Session? = nil) -> UUID? {
+        uses[Key(exerciseID: exercise.id, mode: exercise.mode)]?.first { use in
+            guard let session else { return true }
+            return use.routineID == session.routineID && (session.routineID != nil || use.name == session.name)
+        }?.planID
     }
 }
