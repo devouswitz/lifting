@@ -167,10 +167,12 @@ extension AppStore {
             await syncNow()
         }
     }
-    var syncConfigURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent(FolderSyncConfiguration.fileName) }
-    var syncStateURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.json") }
+    /// A file kept beside the library, where the app's own sync files are.
+    private func libraryNeighbor(_ name: String) -> URL? { repository?.url.deletingLastPathComponent().appendingPathComponent(name) }
+    var syncConfigURL: URL? { libraryNeighbor(FolderSyncConfiguration.fileName) }
+    var syncStateURL: URL? { libraryNeighbor("sync-revisions.json") }
     /// The replica a merge writes before the merged library is saved, until the replica itself is written.
-    var syncStagingURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.pending.json") }
+    var syncStagingURL: URL? { libraryNeighbor("sync-revisions.pending.json") }
     /// Settles a merge a pass saved without its replica, before anything edits the library it read, so an edit made
     /// after the relaunch is never taken for the merge. A library the staged replica describes takes it as its
     /// replica. Otherwise the replica takes in each staged record the library holds, and the staged clock, so later
@@ -207,7 +209,7 @@ extension AppStore {
         }
     }
     /// The install marker. Device backups leave this file out.
-    var syncInstallURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-install") }
+    var syncInstallURL: URL? { libraryNeighbor("sync-install") }
     /// The workouts this device last synced that `library` lacks, counted from `replica(takingUp: copy)`. Device sync
     /// records a deletion of each, which the other devices apply; before the first sync there are none.
     func syncedWorkoutsMissing(from library: TrainingData, takingUp copy: DeviceSyncState?) -> Int {
