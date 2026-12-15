@@ -95,6 +95,17 @@ extension Session {
         exercises.contains { $0.sets.contains { $0.sourceFields?[cell.column].map(ExternalHistoryCSV.cellText) == cell.value } }
     }
 
+    /// Stands each card that stood in no day's place in the first unused slot of `slots` made from its track, in
+    /// order, so a workout placed on a day built from workouts like it departs from the day only where it differs
+    /// (`planChanges`).
+    mutating func takeSlots(_ slots: [(track: UUID, slot: UUID)]) {
+        var free = slots
+        for e in exercises.indices where exercises[e].slotID == nil && exercises[e].addedCardID == nil {
+            guard let next = free.firstIndex(where: { $0.track == exercises[e].variantID }) else { continue }
+            exercises[e].slotID = free.remove(at: next).slot
+        }
+    }
+
     /// How `file`, a later export's copy of this day's workout, continues it. `track` gives the library track a
     /// file's track is, if any, and `notes` the notes the file gives one of its exercises after a number of its sets.
     func continuation(in file: Session, track: (UUID) -> UUID?, notes: (SessionExercise, Int) -> String) -> DayContinuation {
@@ -107,11 +118,12 @@ extension Session {
         // An exercise logged later that day comes after the ones the day has. One the file has before or between them
         // was taken out of the day since its import.
         if let last = continues.lastIndex(where: { $0 != nil }), continues[..<last].contains(nil) { return .differs }
-        // The file's workout as far as this one goes, stored as an import stores it.
+        // The file's workout as far as this one goes, stored as an import stores it, on the day and slots it was placed on.
         var earlier = file
         earlier.id = id; earlier.routineID = routineID; earlier.programID = programID; earlier.programName = programName; earlier.advancesProgram = advancesProgram
         earlier.exercises = pairs.map { item, had in
             var cut = item.stored(exercise: had.exerciseID, track: had.variantID, mode: had.mode)
+            cut.slotID = had.slotID
             cut.sets = Array(cut.sets.prefix(had.sets.count))
             cut.notes = notes(item, had.sets.count)
             return cut
@@ -437,6 +449,8 @@ public extension TrainingData {
         let programID = try createProgram(name: name)
         let latest = Dictionary(grouping: bundle.content.sessions, by: { "\($0.programName ?? "")|\($0.name)" }).values.compactMap { $0.max { $0.startedAt < $1.startedAt } }.sorted { $0.name < $1.name }
         var dayMap: [String: UUID] = [:], dayNames = Set<String>()
+        // Each day's slots in order, with the library track each was built from.
+        var daySlots: [UUID: [(track: UUID, slot: UUID)]] = [:]
         let links = Dictionary(historyImports.map { ($0.sourceVariantID, $0.variantID) }, uniquingKeysWith: { first, _ in first })
         let tracks = Dictionary(variants.indices.map { (variants[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
         let setTypes = localSetTypes(for: bundle.content)
@@ -461,6 +475,7 @@ public extension TrainingData {
                 var slot = RoutineSlot(variantID: variants[index].id, group: item.group ?? "")
                 slot.groupRestSeconds = item.groupRestSeconds; slot.transitionSeconds = item.transitionSeconds
                 routines[r].slots.append(slot)
+                daySlots[dayID, default: []].append((mapped, slot.id))
             }
         }
         // The file's workout each library workout is, an earlier build's import of it included.
@@ -469,8 +484,10 @@ public extension TrainingData {
         for session in bundle.content.sessions { if let id = found[session.id] { sourceSessions[id] = session } }
         for s in sessions.indices {
             // Workouts that already belong to a day stay with it.
-            guard let source = sourceSessions[sessions[s].id], sessions[s].routineID.flatMap(routine) == nil else { continue }
-            sessions[s].routineID = dayMap["\(source.programName ?? "")|\(source.name)"]
+            guard let source = sourceSessions[sessions[s].id], sessions[s].routineID.flatMap(routine) == nil,
+                  let dayID = dayMap["\(source.programName ?? "")|\(source.name)"] else { continue }
+            sessions[s].routineID = dayID
+            sessions[s].takeSlots(daySlots[dayID] ?? [])
             sessions[s].programID = programID; sessions[s].programName = program(programID)?.name
         }
         activeProgramID = programID

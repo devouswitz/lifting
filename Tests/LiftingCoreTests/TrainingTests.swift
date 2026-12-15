@@ -1074,6 +1074,24 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(local.muscleSummary().first?.name, "Chest")
     }
 
+    func testWorkoutsPlacedOnTheDaysBuiltFromThemListOnlyWhatDepartsFromTheDay() throws {
+        let header = ["Date", "Workout Name", "Exercise Name", "Weight", "Reps"]
+        let rows = [["2026-10-11", "Push", "Bench Press (Barbell)", "40", "8"], ["2026-10-11", "Push", "Overhead Press (Barbell)", "30", "8"],
+                    ["2026-10-11", "Push", "Bicep Curl (Dumbbell)", "12", "10"],
+                    ["2026-10-18", "Pull", "Deadlift (Barbell)", "100", "5"],
+                    ["2026-10-25", "Push", "Bench Press (Barbell)", "45", "8"], ["2026-10-25", "Push", "Overhead Press (Barbell)", "30", "8"]]
+        let bundle = try externalImport([header] + rows)
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(bundle), 3)
+        try data.createProgramFromHistory(bundle, name: "Imported")
+        XCTAssertTrue(data.sessions.allSatisfy { $0.routineID != nil })
+        // Each day is built from its latest workout, which keeps to it; the earlier push day also had curls.
+        let byDate = data.sessions.sorted { $0.startedAt < $1.startedAt }
+        let changes = byDate.map { $0.planChanges }
+        XCTAssertEqual(changes.map(\.added), [[byDate[0].exercises[2].name], [], []])
+        XCTAssertTrue(changes.allSatisfy { $0.swapped.isEmpty && $0.removed.isEmpty })
+    }
+
     func testProgramsBuiltTwiceFromHistoryDoNotShareExercisePlans() throws {
         func bundle(_ rows: [[String]]) throws -> HistoryBundle {
             let bytes = CSVCodec.render([["Date", "Workout Name", "Exercise Name", "Weight", "Reps"]] + rows)
@@ -11538,6 +11556,8 @@ extension TrainingTests {
         XCTAssertEqual(Array(day.exercises.map(\.exerciseID).prefix(2)), lifts)
         XCTAssertEqual(day.exercises[1].mode, .bodyweight)
         XCTAssertEqual(day.routineID, imported.sessions[0].routineID)
+        // Only the lift new to the day reads as added to it.
+        XCTAssertEqual(day.planChanges.added, [day.exercises[2].name])
         XCTAssertEqual(data.exercises.count, exercises + 1)
         // The same file again adds nothing.
         XCTAssertTrue(data.historyAdditions(in: later).isEmpty)
