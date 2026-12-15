@@ -85,13 +85,12 @@ struct NativeNumberInput: UIViewRepresentable {
     let placeholder: String
     let integer: Bool
     var signed = false
-    var large = false
 
     func makeUIView(context: Context) -> UITextField {
         let field = UITextField()
         field.delegate = context.coordinator
         field.textAlignment = .right
-        field.font = .preferredFont(forTextStyle: large ? .largeTitle : .body)
+        field.font = .preferredFont(forTextStyle: .body)
         field.adjustsFontForContentSizeCategory = true
         // The number pads have no minus key.
         field.keyboardType = signed ? .numbersAndPunctuation : integer ? .numberPad : .decimalPad
@@ -140,12 +139,11 @@ struct NativeNumberInput: NSViewRepresentable {
     let placeholder: String
     let integer: Bool
     var signed = false
-    var large = false
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField()
         field.delegate = context.coordinator
         field.isBordered = false; field.drawsBackground = false
-        field.alignment = .right; field.font = .preferredFont(forTextStyle: large ? .largeTitle : .body)
+        field.alignment = .right; field.font = .preferredFont(forTextStyle: .body)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return field
     }

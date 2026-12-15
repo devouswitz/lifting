@@ -255,13 +255,8 @@ private struct SlideTransition: ViewModifier {
 /// Heading above grouped content on scrolling screens, matching grouped-list section headers.
 struct SectionTitle: View {
     let title: String
-    var trailing: String? = nil
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.title3.weight(.bold))
-            Spacer()
-            if let trailing { Text(trailing).font(.subheadline).foregroundStyle(.secondary).monospacedDigit() }
-        }.padding(.horizontal, 4).padding(.top, 8)
+        Text(title).font(.title3.weight(.bold)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 8)
     }
 }
 
@@ -283,14 +278,13 @@ struct FieldButtonStyle: ButtonStyle {
 /// Thin capsule progress track.
 struct CapsuleProgress: View {
     let value: Double
-    var role: ColorRole = .completed
-    var height: CGFloat = 4
     @Environment(\.palette) var palette
+    private let height: CGFloat = 4
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(palette.field)
-                Capsule().fill(palette.color(role)).frame(width: max(value > 0 ? height : 0, geo.size.width * min(1, max(0, value))))
+                Capsule().fill(palette.color(.completed)).frame(width: max(value > 0 ? height : 0, geo.size.width * min(1, max(0, value))))
             }
         }.frame(height: height).animation(.easeOut(duration: 0.25), value: value).accessibilityHidden(true)
     }

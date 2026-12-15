@@ -314,11 +314,10 @@ struct IntegerControl: View {
     let title: String
     @Binding var value: Int
     var range: ClosedRange<Int>
-    var step = 1
     var body: some View {
         HStack {
             NumberRow(title, value: $value)
-            Stepper(title, value: $value, in: range, step: step).labelsHidden().fixedSize()
+            Stepper(title, value: $value, in: range).labelsHidden().fixedSize()
         }
     }
 }

@@ -283,17 +283,15 @@ private extension ExercisePicker {
 }
 
 /// The picker's lists, worked out when the library changes rather than on every keystroke: the library and the
-/// built-in exercises it has no version of, A to Z, the recent ones, and each one's equipment and search text.
+/// built-in exercises it has no version of, A to Z, and each one's equipment and search text.
 private struct PickerLists {
     var exercises: [Exercise] = []
-    var recent: [UUID] = []
     private var equipmentByID: [UUID: String] = [:]
     private var textByID: [UUID: String] = [:]
 
     init() {}
     init(_ data: TrainingData) {
         exercises = (data.exercises + data.catalogExercisesNotInLibrary()).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        recent = data.recentExerciseIDs()
         for exercise in exercises {
             let gear = ExerciseCategory.clean(EquipmentFamily.equipment(exercise))
             equipmentByID[exercise.id] = gear

@@ -407,8 +407,8 @@ private struct NumericDisplay: View {
     @Binding var entry: KeypadValue
     let title: String
     var placeholder: String? = nil
-    /// How much one step of a drag, or one VoiceOver adjustment, changes the value. Nil leaves the number still.
-    var step: Double? = nil
+    /// How much one step of a drag, or one VoiceOver adjustment, changes the value.
+    let step: Double
     /// The grey value an empty entry steps from.
     var base: Double? = nil
     var canClearSuggestion = false
@@ -417,7 +417,7 @@ private struct NumericDisplay: View {
     /// Always derive a preview from the original entry. A drag back to the start preserves
     /// inheritance, a grey suggestion, and even a partially typed decimal.
     private func preview(_ steps: Int) -> KeypadValue {
-        guard let step, steps != 0 else { return entry }
+        guard steps != 0 else { return entry }
         var next = entry
         next.nudge(by: step * Double(steps), base: base)
         return next.value == entry.value ? entry : next
@@ -431,7 +431,7 @@ private struct NumericDisplay: View {
             .contentTransition(.numericText()).animation(.snappy(duration: 0.15), value: drag.steps)
             .lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity, minHeight: 56).padding(.horizontal, 64)
             .contentShape(Rectangle())
-            .modifier(Nudge(enabled: step != nil, dragged: { translation in
+            .modifier(Nudge(dragged: { translation in
                 var next = drag
                 next.update(translation: translation)
                 guard next != drag else { return }
@@ -467,22 +467,19 @@ private struct NumericDisplay: View {
 
     /// The sideways drag, and VoiceOver's swipe up and down on the number, which step it the same way.
     private struct Nudge: ViewModifier {
-        let enabled: Bool
         let dragged: (CGFloat) -> Void
         let ended: () -> Void
         let cancelled: () -> Void
         let adjust: (Int) -> Void
         func body(content: Content) -> some View {
-            if enabled {
-                content.modifier(HorizontalSwipe(fromTouchDown: true, changed: { _, translation in dragged(translation.width) }, ended: ended, cancelled: cancelled))
-                    .accessibilityAdjustableAction { direction in
-                        switch direction {
-                        case .increment: adjust(1)
-                        case .decrement: adjust(-1)
-                        @unknown default: break
-                        }
+            content.modifier(HorizontalSwipe(fromTouchDown: true, changed: { _, translation in dragged(translation.width) }, ended: ended, cancelled: cancelled))
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: adjust(1)
+                    case .decrement: adjust(-1)
+                    @unknown default: break
                     }
-            } else { content }
+                }
         }
     }
 }
