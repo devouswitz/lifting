@@ -1054,7 +1054,6 @@ struct ExerciseProgress: View {
     /// History over every program, which records and bests are judged on, as History's are.
     private var allPrograms: ProgressHistory { ProgressHistory.current(store.data) }
 
-    /// One lift, so its own unit.
     private var unit: WeightUnit { store.data.unit(for: exerciseID) }
 
     var body: some View {
@@ -1919,7 +1918,6 @@ private struct ProgressStatistics: View {
         let tracks = descriptors[exerciseID, default: []].enumerated().compactMap { index, descriptor -> ProgressTrack? in
             guard variantID == nil || descriptor.id == variantID,
                   Self.metrics(for: descriptor.exercise.mode).contains(metric) else { return nil }
-            // One lift's tracks read in its own unit.
             let points = points(exerciseID: exerciseID, variantID: descriptor.id, metric: metric, since: range.since, unit: data.unit(for: exerciseID))
             guard !points.isEmpty else { return nil }
             return ProgressTrack(id: descriptor.id, label: trackLabel(descriptor.id, fallback: descriptor.label), colorIndex: index,
