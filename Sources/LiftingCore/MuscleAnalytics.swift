@@ -534,7 +534,7 @@ public extension TrainingData {
     /// so a lifter's own choice is never overridden, and two synced devices make the same change.
     mutating func refineStarterMuscles() {
         for entry in StarterMuscles.table {
-            let id = ExternalHistoryCSV.stableID("starter|exercise|\(entry.name)")
+            let id = ExerciseCatalog.id(named: entry.name)
             guard let index = exercises.firstIndex(where: { $0.id == id }), exercises[index].muscle == entry.original,
                   (exercises[index].secondaryMuscles ?? []).isEmpty else { continue }
             exercises[index].muscle = entry.primary
