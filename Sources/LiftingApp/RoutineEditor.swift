@@ -312,26 +312,32 @@ struct ExerciseEditor: View {
     private let original: Exercise
     private let isNew: Bool
     private let onSave: (Exercise) -> Bool
-    @State private var exercise: Exercise
+    @Draft private var exercise: Exercise
     @State private var deleting = false
     @State private var deleted = false
 
     init(initialName: String = "", initialExercise: Exercise? = nil, onSave: @escaping (Exercise) -> Bool) {
         let value = initialExercise ?? Exercise(name: initialName)
         original = value; isNew = initialExercise == nil; self.onSave = onSave
-        _exercise = State(initialValue: value)
+        _exercise = Draft(wrappedValue: value)
     }
     private var valid: Bool {
         let name = exercise.name.trimmingCharacters(in: .whitespacesAndNewlines)
         return !name.isEmpty && name.count <= 200
     }
+    /// The exercise to save: the fields this form edits that the user changed, applied to the exercise as it is now,
+    /// which sync may have changed while the editor was open. A new exercise, or a built-in one not yet in the
+    /// library, is saved as edited.
+    static func saving(_ edit: EditedCopy<Exercise>, onto latest: Exercise?) -> Exercise {
+        var edited = latest.map { edit.applied(to: $0, \.name, \.mode, \.equipment, \.muscle, \.secondaryMuscles, \.setup) } ?? edit.value
+        edited.name = edited.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let setup = (edited.setup ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        edited.setup = setup.isEmpty ? nil : String(setup.prefix(500))
+        return edited
+    }
     var body: some View {
-        DraftEditor(valid: valid && !deleted, changed: !deleted && exercise != original, confirmation: isNew ? "Create" : nil, save: {
-            var edited = exercise
-            edited.name = edited.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let setup = (edited.setup ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            edited.setup = setup.isEmpty ? nil : String(setup.prefix(500))
-            return onSave(edited)
+        DraftEditor(valid: valid && !deleted, changed: !deleted && _exercise.changed, confirmation: isNew ? "Create" : nil, save: {
+            onSave(Self.saving(_exercise.edit, onto: store.data.exercise(original.id)))
         }) {
             ThemedForm {
                 Section {

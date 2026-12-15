@@ -41,13 +41,25 @@ final class HealthBridge {
         observer = nil
     }
 
-    /// Workouts that overlap `range`. Heart rate is looked up separately only for workouts near a session.
+    /// The newest 2,000 workouts that overlap `range`, in time order. Heart rate is looked up separately only for
+    /// workouts near a session.
     func workouts(in range: DateInterval, near windows: [DateInterval]) async throws -> [HealthWorkout] {
         let predicate = HKQuery.predicateForSamples(withStart: range.start, end: range.end, options: [])
-        let descriptor = HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [SortDescriptor(\.startDate)], limit: 2000)
+        let descriptor = HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)], limit: 2000)
+        return try await read(descriptor.result(for: store), near: windows).sorted { $0.start < $1.start }
+    }
+
+    /// Setform's own workouts with these ids that Health still has.
+    func ownWorkouts(_ ids: [UUID], near windows: [DateInterval]) async throws -> [HealthWorkout] {
+        guard !ids.isEmpty else { return [] }
+        let descriptor = HKSampleQueryDescriptor(predicates: [.workout(HKQuery.predicateForObjects(with: Set(ids)))], sortDescriptors: [SortDescriptor(\.startDate)])
+        return try await read(descriptor.result(for: store), near: windows).filter(\.isOwn)
+    }
+
+    private func read(_ workouts: [HKWorkout], near windows: [DateInterval]) async throws -> [HealthWorkout] {
         let own = HKSource.default().bundleIdentifier
         var result: [HealthWorkout] = []
-        for workout in try await descriptor.result(for: store) {
+        for workout in workouts {
             let isOwn = workout.sourceRevision.source.bundleIdentifier == own
             let sessionID = (workout.metadata?[HKMetadataKeyExternalUUID] as? String).flatMap(UUID.init(uuidString:))
             let kcal = workout.statistics(for: energy)?.sumQuantity()?.doubleValue(for: .kilocalorie()) ?? LegacyWorkoutEnergy.kilocalories(workout)
@@ -232,7 +244,8 @@ extension AppStore {
             }
             let windows = data.healthWindows(now: now)
             do {
-                let workouts = try await health.workouts(in: range, near: windows)
+                var workouts = try await health.workouts(in: range, near: windows)
+                workouts += try await health.ownWorkouts(data.healthCopiesToLookUp(among: workouts, now: now), near: windows)
                 var plan = HealthPlan()
                 guard perform({ plan = $0.reconcileHealth(workouts, now: now, saveDelay: delay) }) else { return }
                 let queued = plan.deletions.filter { data.healthCopiesToDelete?.contains($0) == true }

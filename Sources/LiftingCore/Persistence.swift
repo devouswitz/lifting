@@ -87,17 +87,21 @@ public struct LocalRepository {
     public static func csv(_ data: TrainingData) -> Data {
         HistoryCSV.export(data)
     }
-    /// Whether `bytes` hold a sync replica, which `restoring` merges onto the library here, rather than a library backup.
-    public static func isReplica(_ bytes: Data) -> Bool {
-        (try? JSONDecoder().decode(BackupFileKind.self, from: bytes))?.isReplica == true
+    /// A file picked in Restore Backup, read: the library it gives, and whether the file was a sync replica, which is
+    /// merged onto the library here rather than replacing it.
+    public struct RestoredBackup: Sendable {
+        public let library: TrainingData
+        public let isReplica: Bool
     }
     /// The library a file picked in Restore Backup holds. A library backup has `schemaVersion` at its top level and
     /// a sync replica has `deviceID`, so each is read by its own decoder and a refused backup gives its own reason.
     /// A replica holds only the records devices share: the library is the replica's, and this device's settings,
     /// list order and Apple Health links stay as `local` has them.
-    public static func restoring(_ bytes: Data, onto local: TrainingData) throws -> TrainingData {
+    public static func restoring(_ bytes: Data, onto local: TrainingData) throws -> RestoredBackup {
         guard bytes.count <= sizeLimit else { throw TrainingError.invalid("The backup is too large.") }
-        guard isReplica(bytes) else { return try decode(bytes) }
+        guard (try? JSONDecoder().decode(BackupFileKind.self, from: bytes))?.isReplica == true else {
+            return RestoredBackup(library: try decode(bytes), isReplica: false)
+        }
         let replica = try DeviceSyncState.decode(bytes)
         // A replica carries no running workout, so the restored library has none. A restore ends any recovery.
         var base = local; base.activeSession = nil; base.restDeadline = nil; base.clearSyncRecovery()
@@ -105,7 +109,7 @@ public struct LocalRepository {
         var restored = try restoring.merge([replica], into: base)
         // Workouts the replica lacks are replaced, not deleted on another device, so their Apple Health copies stay.
         restored.healthCopiesToDelete = local.healthCopiesToDelete
-        return restored
+        return RestoredBackup(library: restored, isReplica: true)
     }
 }
 
@@ -202,12 +206,12 @@ public final class SaveQueue: @unchecked Sendable {
         }
     }
     /// A confirmed restore keeps the entire old library apart from rolling recovery, each in a copy of its own, so a
-    /// second restore never writes over the library the first one replaced. Nil means the on-disk file couldn't be
-    /// decoded at launch.
+    /// second restore never writes over the library the first one replaced. The newest three copies are kept. Nil
+    /// means the on-disk file couldn't be decoded at launch.
     public func restore(_ replacement: PreparedSave, preserving previous: PreparedSave?) throws {
         try queue.sync {
             let url = repository.url
-            let snapshot = url.appendingPathExtension("before-import-\(Int64(Date().timeIntervalSince1970 * 1000))")
+            let snapshot = url.appendingPathExtension("\(Self.preImportPrefix)\(Int64(Date().timeIntervalSince1970 * 1000))")
             if let previous {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try previous.bytes.write(to: snapshot, options: .atomic)
@@ -216,7 +220,18 @@ public final class SaveQueue: @unchecked Sendable {
             }
             try repository.save(encoded: replacement.bytes)
             lastFailure = nil
+            removeOldPreImportCopies(of: url)
         }
+    }
+    private static let preImportPrefix = "before-import-"
+    private static let preImportCopiesKept = 3
+    private func removeOldPreImportCopies(of url: URL) {
+        let prefix = url.lastPathComponent + "." + Self.preImportPrefix
+        let copies = (try? FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? []
+        let dated = copies.compactMap { copy in
+            copy.lastPathComponent.hasPrefix(prefix) ? Int64(copy.lastPathComponent.dropFirst(prefix.count)).map { (copy, $0) } : nil
+        }
+        for (copy, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(Self.preImportCopiesKept) { try? FileManager.default.removeItem(at: copy) }
     }
     /// A synchronous replacement waits for earlier edits. If it fails, those edits
     /// still reached disk and the caller retains its previous in-memory state.
@@ -226,12 +241,24 @@ public final class SaveQueue: @unchecked Sendable {
             lastFailure = nil
         }
     }
+    /// Waits for pending edits and writes the newest one whose write failed. Throws when it still fails, or when that
+    /// edit could not be encoded.
     public func flush() throws {
         try queue.sync {
-            guard let failure = lastFailure else { return }
-            guard let bytes = failure.encoded else { throw failure.error }
-            try repository.save(encoded: bytes)
-            lastFailure = nil
+            if let failure = lastFailure, failure.encoded == nil { throw failure.error }
+            try writeFailedEdit()
         }
+    }
+    /// Writes the newest edit whose write failed, as on a full disk, without blocking the caller. Throws when it still
+    /// fails. An edit that could not be encoded has nothing to write, and its failure was reported when it happened.
+    public func retryFailedWrite() async throws {
+        try await withCheckedThrowingContinuation { (result: CheckedContinuation<Void, Error>) in
+            queue.async { result.resume(with: Result { try self.writeFailedEdit() }) }
+        }
+    }
+    private func writeFailedEdit() throws {
+        guard let bytes = lastFailure?.encoded else { return }
+        try repository.save(encoded: bytes)
+        lastFailure = nil
     }
 }

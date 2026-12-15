@@ -114,10 +114,15 @@ struct SetTypeEditor: View {
     private var saved: CustomSetType? { store.data.customSetTypes.first { $0.id == type.id } }
     private var isNew: Bool { saved == nil }
     private var preview: Palette { var p = palette; p.setTypes = [type]; return p }
+    /// The type to save: the fields the user changed, applied to the type as it is now, which sync may have changed
+    /// while the editor was open. A new type, or one deleted meanwhile, is saved as edited.
+    static func saving(_ edit: EditedCopy<CustomSetType>, onto latest: CustomSetType?) -> CustomSetType {
+        latest.map { edit.applied(to: $0, \.name, \.badge, \.color, \.rules) } ?? edit.value
+    }
     var body: some View {
-        // Measured against the type as the editor opened it, so an untouched new type closes without asking. A set
-        // type's rules depend on one another, so an edited type is saved whole.
-        DraftEditor(valid: type.isValid && !deleted, changed: !deleted && _type.changed, confirmation: isNew ? "Create" : nil, save: { store.perform { try $0.saveSetType(type) } }) {
+        // Measured against the type as the editor opened it, so an untouched new type closes without asking.
+        DraftEditor(valid: type.isValid && !deleted, changed: !deleted && _type.changed, confirmation: isNew ? "Create" : nil,
+                    save: { store.perform { try $0.saveSetType(Self.saving(_type.edit, onto: $0.setType(type.id))) } }) {
             ThemedForm {
                 Section {
                     LabeledContent("Name") {

@@ -9,6 +9,11 @@ public struct SyncRevision: Codable, Equatable, Comparable, Sendable {
 public struct SyncRecord: Codable, Equatable, Sendable {
     public var revision: SyncRevision
     public var payload: Data?
+    /// For a workout, the contents it had before this version, newest first, each as the digest of its payload without
+    /// body weight. Build 46 records a workout again when a weigh-in changes its body weight; a copy it held from before
+    /// an edit then carries one of these at a later revision, and loses to the edit (`settleRewrites`). Build 46 does
+    /// not read this.
+    public var earlier: [String]? = nil
 }
 
 /// Each device writes only its own replica. Tombstones prevent old offline copies
@@ -37,19 +42,27 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     /// The record kinds this build writes. Records of other kinds come from a newer build and are left as they are.
     static let kinds: Set<String> = ["exercise", "variant", "routine", "program", "session", "warmup", "settype", "bodyweight", "import"]
     static func kind(of key: String) -> String { String(key.prefix { $0 != "/" }) }
-    /// The workouts this replica holds, deleted ones left out. A capture of a library without one of them records
-    /// its deletion, which every other device then applies.
+    /// The workouts this replica holds, deleted ones left out.
     public var sessionIDs: Set<UUID> {
         Set(records.compactMap { key, record in
             guard record.payload != nil, Self.kind(of: key) == "session" else { return nil }
             return UUID(uuidString: String(key.dropFirst("session/".count)))
         })
     }
+    /// The workouts this replica holds that `library` lacks. A capture of `library` records the deletion of each,
+    /// which every other device then applies.
+    public func workoutsMissing(from library: TrainingData) -> Set<UUID> {
+        sessionIDs.subtracting(library.sessions.map(\.id))
+    }
+    /// How many earlier contents a workout's record keeps.
+    private static let earlierLimit = 8
     /// Untouched starter records are seeds, even on a device that already has
     /// unrelated edits. They must lose to any real edit regardless of device ID.
     private static let starters = [TrainingData.starter(unit: .lb), TrainingData.starter(unit: .kg)]
 
-    public mutating func capture(_ data: TrainingData) throws {
+    public mutating func capture(_ data: TrainingData) throws { try capture(data, keeping: []) }
+    /// A capture that records no deletion of the workouts in `kept`.
+    private mutating func capture(_ data: TrainingData, keeping kept: Set<UUID>) throws {
         guard data.needsSyncRecovery != true else {
             throw TrainingError.invalid("Waiting for device sync to recover the library.")
         }
@@ -81,6 +94,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         try add(data.historyImports, kind: "import", id: \.sourceVariantID)
         // A kind this build does not write has no payload here; comparing it would turn it into a deletion.
         let changed = Set(payloads.keys).union(records.keys.filter { Self.kinds.contains(Self.kind(of: $0)) }).filter { records[$0]?.payload != payloads[$0] }
+            .subtracting(kept.map { "session/\($0.uuidString)" })
         guard !changed.isEmpty else { captured = values; return }
         guard clock < Self.lastRevision else { throw TrainingError.invalid("Sync revision limit reached.") }
         let count = changed.reduce(into: records.count) { if records[$1] == nil { $0 += 1 } }
@@ -88,7 +102,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         clock += 1
         for key in changed {
             let revision = SyncRevision(counter: seeds.contains(key) ? 0 : clock, device: deviceID)
-            records[key] = SyncRecord(revision: revision, payload: payloads[key])
+            records[key] = recorded(key, payloads[key], at: revision)
         }
         captured = values
     }
@@ -115,7 +129,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     /// revisions intact.
     public mutating func synchronize(_ snapshot: TrainingData, with replicas: [DeviceSyncState]) throws -> TrainingData {
         var next = self
-        next.resume(from: replicas)
+        let tookUpCopy = next.resume(from: replicas)
         var local = snapshot
         if local.needsSyncRecovery == true {
             guard local.activeSession == nil else { throw TrainingError.invalid("Device merge waits until the workout ends.") }
@@ -124,7 +138,9 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
             // A library an earlier build marked has no baseline; nothing in it then counts as changed.
             try next.reconcile(local, since: baseline ?? Self.digests(of: local), with: replicas)
         } else {
-            try next.capture(local)
+            // The lifter confirms the deletion of workouts the library lacks against the replica this device held. A copy
+            // taken up from the folder was never counted, so the workouts only it holds stay and the merge brings them back.
+            try next.capture(local, keeping: tookUpCopy ? next.workoutsMissing(from: local) : [])
         }
         let merged = try next.merge(replicas, into: local)
         self = next
@@ -150,12 +166,12 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
             let edited = try Self.isEdited(key, record.payload, current.captured[key], since: baseline, encoder: encoder)
             guard edited || !held(key), records[key]?.payload != record.payload else { continue }
             let seed = !edited && record.revision.counter == 0 && records[key] == nil
-            records[key] = SyncRecord(revision: SyncRevision(counter: seed ? 0 : counter, device: deviceID), payload: record.payload)
+            records[key] = recorded(key, record.payload, at: SyncRevision(counter: seed ? 0 : counter, device: deviceID))
             captured[key] = current.captured[key]
             changed = true
         }
         for key in baseline.keys where current.records[key] == nil && copies.contains(where: { $0.records[key]?.payload != nil }) {
-            records[key] = SyncRecord(revision: SyncRevision(counter: counter, device: deviceID), payload: nil)
+            records[key] = recorded(key, nil, at: SyncRevision(counter: counter, device: deviceID))
             captured[key] = nil
             changed = true
         }
@@ -185,6 +201,21 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         return (baseline[withoutBodyWeightKey(session.id)] ?? baseline[key]) != (try digestWithoutBodyWeight(session, encoder: encoder))
     }
     private static func withoutBodyWeightKey(_ id: UUID) -> String { "session/\(id.uuidString)/without-body-weight" }
+    /// The record of `key` with `payload` at `revision`, in place of the one this replica holds. A workout's record
+    /// keeps the contents it had before.
+    private func recorded(_ key: String, _ payload: Data?, at revision: SyncRevision) -> SyncRecord {
+        var record = SyncRecord(revision: revision, payload: payload)
+        if Self.kind(of: key) == "session", let old = records[key] {
+            let earlier = [Self.content(old.payload)].compactMap { $0 } + (old.earlier ?? [])
+            record.earlier = earlier.isEmpty ? nil : Array(earlier.prefix(Self.earlierLimit))
+        }
+        return record
+    }
+    /// The digest of a workout's payload without its body weight; nil for a deletion.
+    private static func content(_ payload: Data?) -> String? {
+        guard let payload, let session = try? decoder().decode(Session.self, from: payload) else { return nil }
+        return try? digestWithoutBodyWeight(session, encoder: encoder())
+    }
     private static func digestWithoutBodyWeight(_ session: Session, encoder: JSONEncoder) throws -> String {
         digest(try encoder.encode(session.withoutBodyWeight))
     }
@@ -199,11 +230,12 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     /// this device has not changed keep their revisions, and its edits are numbered above every revision it published.
     /// A copy further ahead than this replica was written by another install with the same identity, such as an old
     /// phone beside a restored copy of it. This device then goes on under a new identity, above that copy's counters,
-    /// and the copy merges as another device's.
-    public mutating func resume(from replicas: [DeviceSyncState]) {
-        guard let own = replicas.first(where: { $0.deviceID == deviceID }) else { return }
-        if records.isEmpty { self = own }
-        else if own.clock > clock { deviceID = UUID(); clock = own.clock }
+    /// and the copy merges as another device's. Returns whether the replica took up the copy.
+    @discardableResult public mutating func resume(from replicas: [DeviceSyncState]) -> Bool {
+        guard let own = replicas.first(where: { $0.deviceID == deviceID }) else { return false }
+        if records.isEmpty { self = own; return true }
+        if own.clock > clock { deviceID = UUID(); clock = own.clock }
+        return false
     }
     public mutating func merge(_ incoming: [DeviceSyncState], into local: TrainingData) throws -> TrainingData {
         var next = self
@@ -219,6 +251,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
             }
         }
         guard next.supported else { throw TrainingError.invalid("Unsupported or oversized sync file.") }
+        try next.settleRewrites(among: [self] + incoming)
         let decoder = Self.decoder(); var result = local
         func values<T: Decodable & Identifiable & Sendable>(_ kind: String, as type: T.Type) throws -> [T] where T.ID == UUID {
             try next.records.keys.sorted().filter { $0.hasPrefix(kind + "/") }.compactMap { key in
@@ -287,6 +320,38 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         self = next
         return result
     }
+    /// Build 46 records a workout again, at a new revision, when a weigh-in changes its body weight. The copy it held
+    /// can be older than an edit made here or on another device, so its content is among that edit's earlier ones.
+    /// Such a rewrite loses to the edit, which this replica records again above it so that every device keeps the edit.
+    private mutating func settleRewrites(among replicas: [DeviceSyncState]) throws {
+        var edits: [String: SyncRecord] = [:]
+        for (key, newest) in records where Self.kind(of: key) == "session" {
+            let copies = replicas.compactMap { $0.records[key] }
+            guard copies.contains(where: { $0.earlier != nil && $0.revision < newest.revision && $0.payload != newest.payload }),
+                  let edit = Self.newestEdit(copies), edit.revision < newest.revision else { continue }
+            edits[key] = edit
+        }
+        guard !edits.isEmpty else { return }
+        guard clock < Self.lastRevision else { throw TrainingError.invalid("Sync revision limit reached.") }
+        clock += 1
+        for (key, edit) in edits {
+            records[key] = SyncRecord(revision: SyncRevision(counter: clock, device: deviceID), payload: edit.payload, earlier: edit.earlier)
+            captured[key] = nil
+        }
+    }
+    /// The newest of a workout's copies that does not rewrite content an older copy replaced. A copy whose own earlier
+    /// contents hold that copy's content was made after it, so it is an edit.
+    private static func newestEdit(_ copies: [SyncRecord]) -> SyncRecord? {
+        let contents = copies.map { content($0.payload) }
+        func rewrite(_ i: Int) -> Bool {
+            guard let content = contents[i] else { return false }
+            return copies.indices.contains { j in
+                copies[j].revision < copies[i].revision && contents[j] != content && copies[j].earlier?.contains(content) == true
+                    && !(contents[j].map { copies[i].earlier?.contains($0) == true } ?? false)
+            }
+        }
+        return copies.indices.filter { !rewrite($0) }.map { copies[$0] }.max { $0.revision < $1.revision }
+    }
     /// The newest copy of a record that any of `replicas` still holds.
     private static func lastCopy<T: Decodable & Identifiable>(of id: UUID, kind: String, in replicas: [DeviceSyncState], as type: T.Type) -> T? where T.ID == UUID {
         let key = "\(kind)/\(id.uuidString)"
@@ -312,6 +377,20 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         let state = try decoder().decode(Self.self, from: bytes)
         try state.validateRevisions()
         return state
+    }
+    /// The replica `bytes` hold, or nil when they are damaged. Bytes this build refuses because a newer build may
+    /// write them, past its size limit, its number of records or its version, are not damaged: they throw, so the
+    /// copy is kept for a build that reads it.
+    public static func decodeUnlessDamaged(_ bytes: Data, limit: Int = LocalRepository.sizeLimit) throws -> DeviceSyncState? {
+        do { return try decode(bytes, limit: limit) } catch {
+            guard bytes.count <= limit, !isNewer(bytes) else { throw error }
+            return nil
+        }
+    }
+    private static func isNewer(_ bytes: Data) -> Bool {
+        struct Header: Decodable { let version: Int }
+        if let header = try? decoder().decode(Header.self, from: bytes), header.version != 1 { return true }
+        return ((try? decoder().decode(Self.self, from: bytes))?.records.count ?? 0) > recordLimit
     }
     private func validateRevisions() throws {
         guard supported, records.values.allSatisfy({ (0...clock).contains($0.revision.counter) }) else {

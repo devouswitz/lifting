@@ -17,11 +17,15 @@ struct PlanSettingsEditor: View {
             && variant.progression.increment.isFinite && variant.progression.increment >= 0
             && (0...100).contains(variant.progression.deloadPercent)
     }
+    /// The plan to save: the fields this form edits that the user changed, applied to the plan as it is now. A field
+    /// added to the form is added here.
+    static func saving(_ edit: EditedCopy<Variant>, onto current: Variant) -> Variant {
+        edit.applied(to: current, \.rounding, \.label, \.progression.mode, \.progression.increment, \.progression.deloadAfter, \.progression.deloadPercent)
+    }
     var body: some View {
         DraftEditor(valid: valid, changed: _variant.changed, save: {
             guard let current = store.data.variant(variant.id) else { return false }
-            return store.saveVariant(_variant.applied(to: current, \.rounding, \.label, \.progression.mode, \.progression.increment,
-                                                      \.progression.deloadAfter, \.progression.deloadPercent))
+            return store.saveVariant(Self.saving(_variant.edit, onto: current))
         }) {
             ThemedForm {
                 if progresses {

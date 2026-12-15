@@ -51,6 +51,12 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
     public static let baseKinds: [SetKind] = [.working, .warmup, .failure]
     public static let repCounts = 1...10000
     public var hasRules: Bool { weight != nil }
+    /// The type without its name, badge, and color: what its sets are and do. The rules depend on one another, so an
+    /// edit of one saves them all.
+    public var rules: CustomSetType {
+        get { var rules = self; rules.name = ""; rules.badge = ""; rules.color = nil; return rules }
+        set { let (name, badge, color) = (self.name, self.badge, self.color); self = newValue; self.name = name; self.badge = badge; self.color = color }
+    }
     /// Lighter than the set before and straight after it: the engine's drop, which takes the rest off the set before.
     public var isDrop: Bool { weight == .lighter && noRestBefore == true }
     public var counts: Bool { countsAs != .warmup }

@@ -75,6 +75,8 @@ final class AppStore: ObservableObject {
     @Published var restoreRevision = 0
     @Published var syncConfiguration = FolderSyncConfiguration()
     @Published var syncStatus = "Off"
+    /// Why backup and sync stopped at launch, shown in Settings with both switches off until a configuration is saved.
+    @Published var syncPaused: String?
     @Published var syncing = false
     @Published var lastFolderSync: Date?
     /// Last Apple Health problem, shown in Settings.
@@ -170,8 +172,8 @@ final class AppStore: ObservableObject {
 
     func saveFailed(_ error: Error) { self.error = "Could not save. \(error.localizedDescription)" }
     /// Writes the newest edit a failed background save left unwritten, and says so when it still cannot be written.
-    func retryFailedSave() {
-        do { try saver?.flush() } catch { saveFailed(error) }
+    func retryFailedSave() async {
+        do { try await saver?.retryFailedWrite() } catch { saveFailed(error) }
     }
 
     @discardableResult func perform(saveBeforePublishing: Bool = false, _ change: (inout TrainingData) throws -> Void) -> Bool {
@@ -194,12 +196,18 @@ final class AppStore: ObservableObject {
         return made
     }
 
+    /// Whether a workout, import or restore can start saving. While another one saves, it says to try again.
+    private func readyToSave() -> Bool {
+        guard pendingSave == nil else { error = "Still saving. Try again in a moment."; return false }
+        return true
+    }
+
     /// Keep a workout or import available for retry until the write succeeds.
     /// The edit runs on a snapshot and may repeat. Only use its return value
     /// for side effects (dismissal, Health changes or success feedback).
     func saveAndPublish<Value: Sendable>(_ action: SaveAction,
                                          _ change: @escaping @Sendable (inout TrainingData) throws -> Value?) async -> Value? {
-        guard pendingSave == nil else { error = "Still saving. Try again in a moment."; return nil }
+        guard readyToSave() else { return nil }
         pendingSave = action
         do {
             // Re-enable the form before publishing a failure. A system alert
@@ -449,7 +457,7 @@ final class AppStore: ObservableObject {
     /// A forgotten workout ends when it was last touched instead of now. `end` is when Finish was tapped, so the
     /// time spent on the Finish sheet is not counted; a set logged after it moves the end to that set.
     @discardableResult func finish(forgotten: Bool = false, at end: Date? = nil) async -> Bool {
-        guard pendingSave == nil, let id = data.activeSession?.id else { return false }
+        guard readyToSave(), let id = data.activeSession?.id else { return false }
         commitPendingText()
         let requested = end ?? Date()
         let saved = await saveAndPublish(.finish) { library -> Session? in
@@ -726,7 +734,7 @@ final class AppStore: ObservableObject {
     /// Replaces the library with a confirmed backup. `base` is the library a sync replica was merged onto when it was
     /// picked; a change to the library since then is not in the restore, so the restore is refused.
     @discardableResult func importBackup(_ incoming: TrainingData, mergedOnto base: TrainingData? = nil) async -> Bool {
-        guard pendingSave == nil else { return false }
+        guard readyToSave() else { return false }
         commitPendingText()
         pendingSave = .restore
         let before = data
@@ -770,8 +778,8 @@ final class AppStore: ObservableObject {
         var nextID: UUID?
         if perform({ nextID = $0.collapseCompletedExercise(id) }), let nextID { autoFocusedExerciseID = nextID; autoFocusRevision += 1 }
     }
-    /// Rest alerts talk to the notification service off the main thread, in order, so logging a set never waits on it.
-    /// Each schedule or cancel starts a new generation; a slow settings check from an older one never adds an alert.
+    /// The alert for the end of the current rest. Registering it runs in a task, so logging a set never waits on the
+    /// notification service.
     private let restAlerts = RestAlerts()
 
     /// Text typed in the workout's name and note fields that has not been saved yet, by field. Each field saves
@@ -817,8 +825,9 @@ struct UndoStep: Identifiable, Equatable {
     static func == (a: UndoStep, b: UndoStep) -> Bool { a.id == b.id }
 }
 
-/// The "Rest complete" alert for the running rest. A call made while another is being registered runs once that
-/// one is done, with the newest deadline, so a call repeated after permission is granted is never dropped.
+/// The "Rest complete" alert for the running rest, registered one at a time. A call made while another registers
+/// runs once that one is done, with the newest deadline, so a call repeated after permission is granted is never
+/// dropped; the call it replaced, if still waiting on the notification settings, registers nothing.
 @MainActor final class RestAlerts {
     private var wanted: Date?
     private var requests = 0
@@ -829,11 +838,8 @@ struct UndoStep: Identifiable, Equatable {
         wanted = deadline; requests += 1
         guard registering == nil else { return }
         registering = Task {
-            while true {
-                let request = requests
-                await register(wanted)
-                if requests == request { break }
-            }
+            var request: Int
+            repeat { request = requests; await register(wanted, request: request) } while requests != request
             registering = nil
         }
         #endif
@@ -844,14 +850,14 @@ struct UndoStep: Identifiable, Equatable {
     func settled() async { await registering?.value }
 
     #if os(iOS)
-    private func register(_ deadline: Date?) async {
+    private func register(_ deadline: Date?, request: Int) async {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: ["rest"])
         // A rest that changed, ended, or gave way to the next set's rest makes a delivered alert stale.
         center.removeDeliveredNotifications(withIdentifiers: ["rest"])
         guard let deadline, deadline.timeIntervalSinceNow > 0 else { return }
         let status = await center.notificationSettings().authorizationStatus
-        guard [.authorized, .provisional, .ephemeral].contains(status), deadline.timeIntervalSinceNow > 0 else { return }
+        guard request == requests, [.authorized, .provisional, .ephemeral].contains(status), deadline.timeIntervalSinceNow > 0 else { return }
         let content = UNMutableNotificationContent(); content.title = "Rest complete"; content.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, deadline.timeIntervalSinceNow), repeats: false)
         try? await center.add(UNNotificationRequest(identifier: "rest", content: content, trigger: trigger))
