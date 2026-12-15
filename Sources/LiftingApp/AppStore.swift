@@ -801,10 +801,9 @@ struct UndoStep: Identifiable, Equatable {
     static func == (a: UndoStep, b: UndoStep) -> Bool { a.id == b.id }
 }
 
-/// The "Rest complete" alert for the running rest. A call made while another is being registered runs once that
-/// one is done, with the newest deadline, so a call repeated after permission is granted is never dropped.
-/// Registers one rest alert at a time. A rest scheduled or cancelled while one registers is registered after it, and
-/// the one it replaced, if still waiting on the notification settings, registers nothing.
+/// The "Rest complete" alert for the running rest, registered one at a time. A call made while another registers
+/// runs once that one is done, with the newest deadline, so a call repeated after permission is granted is never
+/// dropped; the call it replaced, if still waiting on the notification settings, registers nothing.
 @MainActor final class RestAlerts {
     private var wanted: Date?
     private var requests = 0
