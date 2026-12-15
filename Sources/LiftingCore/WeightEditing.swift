@@ -376,9 +376,11 @@ public extension TrainingData {
     }
 
     private mutating func reworkPercentages(onCard e: Int) {
-        var (whole, start) = activeSession!.wholeExercise(at: e)
-        whole.resolvePendingPercentages(fallback: variant(whole.variantID)?.workingWeight ?? 0, plates: plateSet(for: whole.exerciseID))
-        for s in activeSession!.exercises[e].sets.indices { activeSession!.exercises[e].sets[s].weight = whole.sets[start + s].weight }
+        let plan = variant(activeSession!.exercises[e].variantID)
+        var whole = activeSession!.wholeExercise(at: e, plan: plan?.sets ?? [])
+        whole.resolvePendingPercentages(fallback: plan?.workingWeight ?? 0, plates: plateSet(for: whole.exerciseID))
+        let weights = Dictionary(whole.sets.map { ($0.id, $0.weight) }, uniquingKeysWith: { first, _ in first })
+        for s in activeSession!.exercises[e].sets.indices { activeSession!.exercises[e].sets[s].weight = weights[activeSession!.exercises[e].sets[s].id]! }
     }
 }
 
@@ -466,12 +468,17 @@ public extension TrainingData {
         guard let index = variants.firstIndex(where: { $0.id == item.variantID }) else {
             throw TrainingError.invalid("Exercise unavailable.")
         }
-        // An exercise split where it was swapped away and back is saved whole, in workout order: the sets on the
-        // plan's cards, and in place of each set on a card of another plan, the plan's own set it stood in for, as it
-        // was (`standIns`). The cards' sets carry the ids of `source`, the plan before any copy.
+        // An exercise split where it was swapped away and back is saved whole: the sets on the plan's cards, and in
+        // place of each set on a card of another plan, the plan's own set it stood in for, as it was (`standIns`).
+        // They go in the plan's order, however the swaps split them, and a set the plan does not have keeps its
+        // place (`slotSets`). The cards' sets carry the ids of `source`, the plan before any copy.
         let standIns = activeSession!.standIns(inSlotOf: position, for: item.variantID, plan: source.sets)
+        let places = source.sets.placesByID
+        let slot = activeSession!.slotSets(at: position, \.setsAsPlanned) { entry in
+            entry.planID == item.variantID ? places[entry.set.plan.id] : standIns[entry.set.id].flatMap { places[$0.id] }
+        }
         var ids = Set<UUID>()
-        let entries: [(logged: LoggedSet?, plan: SetPlan)] = activeSession!.slotSets(at: position, \.setsAsPlanned).compactMap { entry in
+        let entries: [(logged: LoggedSet?, plan: SetPlan)] = slot.compactMap { entry in
             guard entry.planID == item.variantID else { return standIns[entry.set.id].map { (nil, $0) } }
             var set = entry.set
             // Build 46 could leave two cards holding the same set of the plan.
