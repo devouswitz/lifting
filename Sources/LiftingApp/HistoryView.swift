@@ -420,41 +420,7 @@ struct SessionDetail: View {
                 DeferredTextField(title: "Name", value: session.name, accepts: isValidName) { value in update { $0.name = value } }
                 DeferredTextField(title: "Workout note", value: session.notes, axis: .vertical) { value in update { $0.notes = value } }
             }
-            ForEach(session.exercises) { exercise in
-                let unit = store.data.unit(for: exercise.exerciseID)
-                Section {
-                    ForEach(exercise.sets) { set in
-                        NavigationLink {
-                            LoggedSetEditor(set: Binding(get: { self.session?.exercises.first { $0.id == exercise.id }?.sets.first { $0.id == set.id } ?? set }, set: { newSet in
-                                update { value in
-                                    if let exerciseIndex = value.exercises.firstIndex(where: { $0.id == exercise.id }),
-                                       let setIndex = value.exercises[exerciseIndex].sets.firstIndex(where: { $0.id == set.id }) {
-                                        value.exercises[exerciseIndex].sets[setIndex] = newSet
-                                    }
-                                }
-                            }), mode: exercise.mode, unit: unit, completedAt: session.endedAt ?? session.startedAt)
-                        } label: { setRow(set, mode: exercise.mode, unit: unit) }
-                        .accessibilityIdentifier("history.set.\(set.id)")
-                    }.onDelete { offsets in
-                        // Deleting an exercise's last set takes the exercise out of the workout, so it asks first,
-                        // as Remove Exercise does.
-                        let ids = Set(offsets.map { exercise.sets[$0].id })
-                        if exercise.sets.allSatisfy({ ids.contains($0.id) }) { removing = exercise }
-                        else { update { $0.removeSets(ids, from: exercise.id) } }
-                    }
-                    AddRow(title: "Add Set") { withAnimation(.snappy(duration: 0.35)) { update { _ = $0.addSet(to: exercise.id) } } }
-                    DeferredTextField(title: "Note for this exercise", value: exercise.notes, axis: .vertical) { value in
-                        update { session in
-                            if let index = session.exercises.firstIndex(where: { $0.id == exercise.id }) { session.exercises[index].notes = value }
-                        }
-                    }
-                    Button("Remove Exercise", role: .destructive) { removing = exercise }
-                } header: {
-                    HStack { Text(exercise.name); Spacer(); Text(exercise.label).textCase(nil) }
-                } footer: {
-                    if !exercise.recurringNotes.isEmpty { Text(exercise.recurringNotes) }
-                }
-            }
+            ForEach(session.exercises) { exerciseSection($0, in: session) }
             Section { AddRow(title: "Add Exercise") { adding = true }.accessibilityIdentifier("history.addExercise") }
             if let health = session.health {
                 Section {
@@ -467,6 +433,43 @@ struct SessionDetail: View {
             }
             Section { Button("Delete Workout", role: .destructive) { deleting = true } }
         }.formStyle(.grouped).tabBarClearance()
+    }
+
+    /// One exercise of the workout being edited: its sets, each opening its editor, and its note.
+    @ViewBuilder private func exerciseSection(_ exercise: SessionExercise, in session: Session) -> some View {
+        let unit = store.data.unit(for: exercise.exerciseID)
+        Section {
+            ForEach(exercise.sets) { set in
+                NavigationLink {
+                    LoggedSetEditor(set: Binding(get: { self.session?.exercises.first { $0.id == exercise.id }?.sets.first { $0.id == set.id } ?? set }, set: { newSet in
+                        update { value in
+                            if let exerciseIndex = value.exercises.firstIndex(where: { $0.id == exercise.id }),
+                               let setIndex = value.exercises[exerciseIndex].sets.firstIndex(where: { $0.id == set.id }) {
+                                value.exercises[exerciseIndex].sets[setIndex] = newSet
+                            }
+                        }
+                    }), mode: exercise.mode, unit: unit, completedAt: session.endedAt ?? session.startedAt)
+                } label: { setRow(set, mode: exercise.mode, unit: unit) }
+                .accessibilityIdentifier("history.set.\(set.id)")
+            }.onDelete { offsets in
+                // Deleting an exercise's last set takes the exercise out of the workout, so it asks first,
+                // as Remove Exercise does.
+                let ids = Set(offsets.map { exercise.sets[$0].id })
+                if exercise.sets.allSatisfy({ ids.contains($0.id) }) { removing = exercise }
+                else { update { $0.removeSets(ids, from: exercise.id) } }
+            }
+            AddRow(title: "Add Set") { withAnimation(.snappy(duration: 0.35)) { update { _ = $0.addSet(to: exercise.id) } } }
+            DeferredTextField(title: "Note for this exercise", value: exercise.notes, axis: .vertical) { value in
+                update { session in
+                    if let index = session.exercises.firstIndex(where: { $0.id == exercise.id }) { session.exercises[index].notes = value }
+                }
+            }
+            Button("Remove Exercise", role: .destructive) { removing = exercise }
+        } header: {
+            HStack { Text(exercise.name); Spacer(); Text(exercise.label).textCase(nil) }
+        } footer: {
+            if !exercise.recurringNotes.isEmpty { Text(exercise.recurringNotes) }
+        }
     }
 
     /// The plan an exercise was logged under, when it says more than the workout's own name does.
