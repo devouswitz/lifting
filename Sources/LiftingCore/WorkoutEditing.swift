@@ -657,53 +657,53 @@ extension Session {
     }
 
     /// The cards right above an exercise that hold the sets done before it was swapped in: settled, in the same
-    /// place in the day, for the same planned exercise. They open and close with it.
+    /// place (`SessionExercise.place`). They open and close with it.
     func swapParts(above index: Int) -> [Int] {
-        let item = exercises[index]
+        let place = exercises[index].place
         var parts: [Int] = []
         for above in exercises.indices.prefix(index).reversed() {
             let part = exercises[above]
-            guard part.isSettled, part.slotID == item.slotID, (part.substitutedFrom ?? part.name) == (item.substitutedFrom ?? item.name) else { break }
+            guard part.isSettled, part.place == place else { break }
             parts.append(above)
         }
         return parts
     }
 
-    /// The cards a planned exercise is on, in workout order: its own, and when it was swapped with sets done, the
-    /// ones holding the sets done before each swap. An exercise added today has only its own.
-    func slotParts(of index: Int) -> [Int] {
-        guard let slotID = exercises[index].slotID else { return [index] }
-        return exercises.indices.filter { exercises[$0].slotID == slotID }
+    /// The cards of the place the card at `index` stands in (`SessionExercise.place`), in workout order: its own, and
+    /// when the exercise was swapped with sets done, the ones holding the sets done before each swap.
+    func placeParts(of index: Int) -> [Int] {
+        let place = exercises[index].place
+        return exercises.indices.filter { exercises[$0].place == place }
     }
 
-    /// The card on the plan `planID` among the cards of the slot of the card at `index` (`slotParts`): the one an
-    /// exercise swapped away from that plan left, which a swap back to it rejoins. A slot holds one card per plan.
-    func card(on planID: UUID, inSlotOf index: Int) -> Int? {
-        slotParts(of: index).first { exercises[$0].variantID == planID }
+    /// The card on the plan `planID` among the cards of the place of the card at `index` (`placeParts`): the one an
+    /// exercise swapped away from that plan left, which a swap back to it rejoins. A place holds one card per plan.
+    func card(on planID: UUID, inPlaceOf index: Int) -> Int? {
+        placeParts(of: index).first { exercises[$0].variantID == planID }
     }
 
-    /// Joins each later card of a plan in a slot to the first (`card(on:inSlotOf:)`, `SessionExercise.join`), as a
+    /// Joins each later card of a plan in a place to the first (`card(on:inPlaceOf:)`, `SessionExercise.join`), as a
     /// swap back does. Builds before 47 left an exercise swapped away and back on a second card of its plan.
     /// `plan` gives a plan's sets by its id.
     mutating func joinSplitExercises(plan: (UUID) -> [SetPlan]) {
         var e = 0
         while e < exercises.count {
-            guard let first = card(on: exercises[e].variantID, inSlotOf: e), first < e else { e += 1; continue }
+            guard let first = card(on: exercises[e].variantID, inPlaceOf: e), first < e else { e += 1; continue }
             let later = exercises.remove(at: e)
             exercises[first].join(later, plan: plan(later.variantID))
         }
     }
 
-    /// The set of a plan that each set on a card of another plan in the slot stands in for, by the id of the set
+    /// The set of a plan that each set on a card of another plan in the place stands in for, by the id of the set
     /// standing in: in workout order, the next of the plan's sets of its type that the plan's own card does not hold.
     /// Cards count their sets as planned, so a cluster a miss ended still stands in for the whole cluster. `plan`
     /// holds the plan's sets.
-    func standIns(inSlotOf index: Int, for planID: UUID, plan: [SetPlan]) -> [UUID: SetPlan] {
-        let slot = slotParts(of: index).flatMap { part in exercises[part].setsAsPlanned.map { (set: $0, planID: exercises[part].variantID) } }
-        let held = Set(slot.filter { $0.planID == planID }.map(\.set.plan.id))
+    func standIns(inPlaceOf index: Int, for planID: UUID, plan: [SetPlan]) -> [UUID: SetPlan] {
+        let place = placeParts(of: index).flatMap { part in exercises[part].setsAsPlanned.map { (set: $0, planID: exercises[part].variantID) } }
+        let held = Set(place.filter { $0.planID == planID }.map(\.set.plan.id))
         var free = Dictionary(grouping: plan.filter { !held.contains($0.id) }, by: \.kind)
         var standIns: [UUID: SetPlan] = [:]
-        for entry in slot where entry.planID != planID {
+        for entry in place where entry.planID != planID {
             guard let next = free[entry.set.plan.kind]?.first else { continue }
             free[entry.set.plan.kind]?.removeFirst()
             standIns[entry.set.id] = next

@@ -12182,6 +12182,68 @@ extension TrainingTests {
         }
     }
 
+    func testASwapBackOfAnExerciseAddedTodayRejoinsItsCard() throws {
+        let bench = Exercise(name: "Bench press")
+        let curl = Exercise(name: "Curl")
+        let hammer = Exercise(name: "Hammer curl")
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)
+        var (data, day) = oneDayLibrary([bench, curl, hammer], [plan])
+        try data.start(routineID: day.id)
+        // The curl is added twice. The first is done once, swapped for hammer curls, done once more, and swapped back.
+        try data.addExercisesToSession([curl.id, curl.id])
+        let planned = data.activeSession!.exercises[0], added = data.activeSession!.exercises[1], copy = data.activeSession!.exercises[2]
+        try data.toggleSet(exerciseID: planned.id, setID: planned.sets[0].id)
+        try data.toggleSet(exerciseID: added.id, setID: added.sets[0].id)
+        try data.substitute(sessionExerciseID: added.id, with: hammer.id, future: false)
+        let swapped = data.activeSession!.exercises[2]
+        try data.toggleSet(exerciseID: swapped.id, setID: swapped.sets[0].id)
+        try data.substitute(sessionExerciseID: swapped.id, with: curl.id, future: false)
+        // The curl is back on the card it was added on; the copy added after it stays a card of its own.
+        XCTAssertEqual(data.activeSession!.exercises.map(\.id), [planned.id, added.id, swapped.id, copy.id])
+        XCTAssertEqual(data.activeSession!.exercises[1].sets.count, added.sets.count - 1)
+        XCTAssertEqual(data.activeSession!.exercises[3].sets, copy.sets)
+        // Swapped away again, the curl's sets still to do join the hammer curl card.
+        try data.substitute(sessionExerciseID: added.id, with: hammer.id, future: false)
+        XCTAssertEqual(data.activeSession!.exercises.map(\.id), [planned.id, added.id, swapped.id, copy.id])
+        // Saved to the day, the exercise takes one place in it, and its cards stay one exercise.
+        try data.saveSessionPlan(swapped.id)
+        XCTAssertEqual(data.routines[0].slots.count, 2)
+        try data.substitute(sessionExerciseID: swapped.id, with: curl.id, future: false)
+        XCTAssertEqual(data.activeSession!.exercises.map(\.id), [planned.id, added.id, swapped.id, copy.id])
+        XCTAssertNoThrow(try data.validated())
+    }
+
+    func testTwoCopiesOfAnAddedExerciseOpenAndCloseApart() throws {
+        let bench = Exercise(name: "Bench press")
+        let curl = Exercise(name: "Curl")
+        var (data, day) = oneDayLibrary([bench, curl], [Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)])
+        try data.start(routineID: day.id)
+        try data.addExercisesToSession([curl.id, curl.id])
+        let planned = data.activeSession!.exercises[0], first = data.activeSession!.exercises[1], copy = data.activeSession!.exercises[2]
+        try data.toggleSet(exerciseID: planned.id, setID: planned.sets[0].id)
+        for set in first.sets { try data.toggleSet(exerciseID: first.id, setID: set.id) }
+        // The first copy is done; opening the second closes it, as it is not the sets done before a swap.
+        data.setExerciseExpanded(copy.id, expanded: true, focus: true)
+        XCTAssertEqual(data.activeSession!.exercises.filter { $0.collapsed != true }.map(\.id), [copy.id])
+    }
+
+    func testAnAddedExerciseSwappedWithSetsDoneIsOneMemberOfItsSuperset() throws {
+        let curl = Exercise(name: "Curl")
+        let hammer = Exercise(name: "Hammer curl")
+        let pushdown = Exercise(name: "Pushdown")
+        let bench = Exercise(name: "Bench press")
+        var (data, day) = oneDayLibrary([bench, curl, hammer, pushdown], [Variant(exerciseID: bench.id, label: "Push", workingWeight: 100)])
+        try data.start(routineID: day.id)
+        try data.addExercisesToSession([curl.id, pushdown.id])
+        let added = data.activeSession!.exercises[1], partner = data.activeSession!.exercises[2]
+        try data.linkSessionExercises([added.id, partner.id], rest: 90)
+        try data.toggleSet(exerciseID: added.id, setID: added.sets[0].id)
+        try data.substitute(sessionExerciseID: added.id, with: hammer.id, future: false)
+        // The curls done and the hammer curls swapped in for the rest are one exercise of the superset, not two.
+        XCTAssertEqual(data.activeSession!.exercises.count, 4)
+        XCTAssertEqual(data.activeSession!.linkTitle(for: added.id), "Superset")
+    }
+
     func testACrossTypeSwapAndBackBringsBackOnlyTheSetsStillToDo() throws {
         let squat = Exercise(name: "Squat", equipment: "Barbell")
         let air = Exercise(name: "Air squat", equipment: "Bodyweight", mode: .bodyweight)

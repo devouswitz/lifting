@@ -4,12 +4,12 @@ public extension Session {
     func linkedExercises(for id: UUID) -> [SessionExercise] {
         guard let key = exercises.first(where: { $0.id == id })?.group, !key.isEmpty else { return [] }
         let members = exercises.filter { $0.group == key }
-        return Set(members.map { $0.slotID ?? $0.id }).count > 1 ? members : []
+        return Set(members.map(\.place)).count > 1 ? members : []
     }
     func linkTitle(for id: UUID) -> String? {
         let members = linkedExercises(for: id)
         guard !members.isEmpty else { return nil }
-        let count = Set(members.map { $0.slotID ?? $0.id }).count
+        let count = Set(members.map(\.place)).count
         return count > 2 ? "Circuit" : "Superset"
     }
     /// Whether a set of `item` is done on its own in a superset or circuit: one out of the rounds, or a drop or MYO
