@@ -207,7 +207,7 @@ struct WarmupsSheet: View {
                 NavigationStack {
                     WarmupSetEditor(plan: Binding(get: { rows.first { $0.id == id } ?? original }, set: { replace($0) }),
                                     badge: "W\(index + 1)", name: focus?.name, unit: shownUnit, weight: basis.flatMap { b in b.weight(for: original, plates: store.data.plateSet(for: b.exerciseID)) },
-                                    remove: rows.count > 1 ? { rows.removeAll { $0.id == id } } : nil)
+                                    remove: rows.count > 1 ? { rows.removeAll { $0.id == id }; self.sheet = nil } : nil)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton() } }
                 }.sheetSize()
             }

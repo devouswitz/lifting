@@ -105,11 +105,9 @@ struct SetTypesView: View {
 /// from a built-in type fills the rules in for changing.
 struct SetTypeEditor: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.dismiss) var dismiss
     @Environment(\.palette) var palette
     @Draft var type: CustomSetType
     @State private var deleting = false
-    @State private var deleted = false
     init(type: CustomSetType) { _type = Draft(wrappedValue: type.withRules) }
     private var saved: CustomSetType? { store.data.customSetTypes.first { $0.id == type.id } }
     private var isNew: Bool { saved == nil }
@@ -121,8 +119,8 @@ struct SetTypeEditor: View {
     }
     var body: some View {
         // Measured against the type as the editor opened it, so an untouched new type closes without asking.
-        DraftEditor(valid: type.isValid && !deleted, changed: !deleted && _type.changed, confirmation: isNew ? "Create" : nil,
-                    save: { store.perform { try $0.saveSetType(Self.saving(_type.edit, onto: $0.setType(type.id))) } }) {
+        DraftEditor(valid: type.isValid, changed: _type.changed, confirmation: isNew ? "Create" : nil,
+                    save: { store.perform { try $0.saveSetType(Self.saving(_type.edit, onto: $0.setType(type.id))) } }) { close in
             ThemedForm {
                 Section {
                     LabeledContent("Name") {
@@ -194,7 +192,7 @@ struct SetTypeEditor: View {
             }
             .formStyle(.grouped).navigationTitle(isNew ? "New Set Type" : type.name).inlineTitle()
             .alert("Delete \(type.name)?", isPresented: $deleting) {
-                Button("Delete Set Type", role: .destructive) { if store.perform({ $0.removeSetType(type.id) }) { deleted = true; dismiss() } }
+                Button("Delete Set Type", role: .destructive) { if store.perform({ $0.removeSetType(type.id) }) { close() } }
                 Button("Cancel", role: .cancel) {}
             }
         }

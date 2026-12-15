@@ -9,19 +9,21 @@ struct DraftEditor<Content: View>: View {
     var saveID = "editor.save"
     var confirmation: String? = nil
     let save: () -> Bool
-    @ViewBuilder let content: () -> Content
+    /// The form. It is handed `close`, which shuts the editor without saving, for an action such as Delete that
+    /// leaves nothing to save.
+    @ViewBuilder let content: (_ close: @escaping () -> Void) -> Content
     @State private var resolved = false
     @State private var discarding = false
 
     var body: some View {
         NavigationStack {
-            content()
+            content(close)
                 .keepActionsVisible()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         if confirmation != nil || !valid {
                             Button("Cancel") {
-                                if confirmation != nil && changed { discarding = true } else { resolved = true; dismiss() }
+                                if confirmation != nil && changed { discarding = true } else { close() }
                             }.keyboardShortcut(.cancelAction)
                         }
                     }
@@ -39,7 +41,7 @@ struct DraftEditor<Content: View>: View {
         }
         // Unconfirmed choices are not swiped away: Cancel asks first. An edit that can't be saved needs a fix or Cancel.
         .interactiveDismissDisabled(changed && (confirmation != nil || !valid))
-        .discardAlert(isPresented: $discarding) { resolved = true; dismiss() }
+        .discardAlert(isPresented: $discarding, discard: close)
         .storeErrorAlert()
         .onDisappear {
             guard confirmation == nil, !resolved, changed, valid else { return }
@@ -49,8 +51,17 @@ struct DraftEditor<Content: View>: View {
     }
     private func finish() {
         guard !resolved, valid else { return }
-        guard confirmation != nil || changed else { resolved = true; dismiss(); return }
-        if save() { resolved = true; dismiss() }
+        guard confirmation != nil || changed else { close(); return }
+        if save() { close() }
+    }
+    private func close() { resolved = true; dismiss() }
+}
+
+extension DraftEditor {
+    /// An editor whose form has no action that closes it without saving.
+    init(valid: Bool, changed: Bool, saveID: String = "editor.save", confirmation: String? = nil, save: @escaping () -> Bool,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.init(valid: valid, changed: changed, saveID: saveID, confirmation: confirmation, save: save) { _ in content() }
     }
 }
 

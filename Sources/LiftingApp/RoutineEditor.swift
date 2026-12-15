@@ -308,13 +308,11 @@ private struct PickerLists {
 
 struct ExerciseEditor: View {
     @EnvironmentObject private var store: AppStore
-    @Environment(\.dismiss) private var dismiss
     private let original: Exercise
     private let isNew: Bool
     private let onSave: (Exercise) -> Bool
     @Draft private var exercise: Exercise
     @State private var deleting = false
-    @State private var deleted = false
 
     init(initialName: String = "", initialExercise: Exercise? = nil, onSave: @escaping (Exercise) -> Bool) {
         let value = initialExercise ?? Exercise(name: initialName)
@@ -336,9 +334,9 @@ struct ExerciseEditor: View {
         return edited
     }
     var body: some View {
-        DraftEditor(valid: valid && !deleted, changed: !deleted && _exercise.changed, confirmation: isNew ? "Create" : nil, save: {
+        DraftEditor(valid: valid, changed: _exercise.changed, confirmation: isNew ? "Create" : nil, save: {
             onSave(Self.saving(_exercise.edit, onto: store.data.exercise(original.id)))
-        }) {
+        }) { close in
             ThemedForm {
                 Section {
                     TextField("Name", text: $exercise.name)
@@ -362,7 +360,7 @@ struct ExerciseEditor: View {
                 }
             }.formStyle(.grouped).navigationTitle(isNew ? "New Exercise" : "Edit Exercise").inlineTitle()
             .alert("Delete \(original.name)?", isPresented: $deleting) {
-                Button("Delete Exercise", role: .destructive) { if store.perform({ try $0.deleteExercise(original.id) }) { deleted = true; dismiss() } }
+                Button("Delete Exercise", role: .destructive) { if store.perform({ try $0.deleteExercise(original.id) }) { close() } }
                 Button("Cancel", role: .cancel) {}
             }
         }

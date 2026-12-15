@@ -206,17 +206,15 @@ private struct BodyWeightGoalSheet: View {
 
 struct BodyWeightEditor: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.dismiss) private var dismiss
     @Draft var entry: BodyWeightEntry
-    @State private var deleted = false
     private var saved: BodyWeightEntry? { store.data.bodyWeights.first { $0.id == entry.id } }
     private var isNew: Bool { saved == nil }
     /// The weigh-in to save: the user's changes applied to the weigh-in as it is now.
     private var edited: BodyWeightEntry { _entry.applied(to: saved ?? entry, \.kilograms, \.date) }
     var body: some View {
         let unit = store.data.settings.unit
-        DraftEditor(valid: entry.isValid && !deleted, changed: !deleted && (isNew || _entry.changed),
-                    saveID: "bodyweight.save", confirmation: isNew ? "Add" : nil, save: { withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.saveBodyWeight(edited) } } }) {
+        DraftEditor(valid: entry.isValid, changed: isNew || _entry.changed,
+                    saveID: "bodyweight.save", confirmation: isNew ? "Add" : nil, save: { withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.saveBodyWeight(edited) } } }) { close in
             ThemedForm {
                 StoreErrorRow()
                 Section {
@@ -224,7 +222,7 @@ struct BodyWeightEditor: View {
                     DatePicker("Date", selection: $entry.date, in: ...Date.now)
                 }
                 if !isNew {
-                    Section { Button("Delete Weigh-in", role: .destructive) { if withAnimation(.snappy(duration: 0.35), { store.perform { $0.removeBodyWeight(entry.id) } }) { deleted = true; dismiss() } } }
+                    Section { Button("Delete Weigh-in", role: .destructive) { if withAnimation(.snappy(duration: 0.35), { store.perform { $0.removeBodyWeight(entry.id) } }) { close() } } }
                 }
             }.formStyle(.grouped).navigationTitle(isNew ? "Log Body Weight" : "Weigh-in").inlineTitle()
         }.presentationDetents([.medium, .large])
