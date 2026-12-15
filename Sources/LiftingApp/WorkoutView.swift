@@ -423,7 +423,7 @@ struct RestBar: View {
                 }
                 .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8)
                 .background(over ? palette.rest : palette.card, in: Capsule())
-                .shadow(color: .black.opacity(palette.dark ? 0.5 : 0.12), radius: 16, y: 4)
+                .floatingShadow(dark: palette.dark)
                 .padding(.horizontal, 12).padding(.bottom, 8)
                 .animation(.snappy, value: over)
                 // Only a rest running out now vibrates, not one that ran out while the app was away; the alert covered that.

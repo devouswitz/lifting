@@ -104,7 +104,7 @@ struct NoticeBanner: ViewModifier {
                 }
                 .padding(.horizontal, 18).padding(.vertical, 10)
                 .floatingCapsule()
-                .shadow(color: .black.opacity(palette.dark ? 0.5 : 0.12), radius: 16, y: 4)
+                .floatingShadow(dark: palette.dark)
                 .padding(.horizontal, 16).padding(.top, 4)
                 .onTapGesture { store.notice = nil }
                 .slideTransition(from: .top)

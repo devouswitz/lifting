@@ -42,7 +42,7 @@ struct UndoPill: View {
             }.buttonStyle(.plain).accessibilityLabel("Dismiss undo").accessibilityIdentifier("notice.dismiss")
         }
         .floatingCapsule()
-        .shadow(color: .black.opacity(palette.dark ? 0.5 : 0.12), radius: 16, y: 4)
+        .floatingShadow(dark: palette.dark)
         .padding(.horizontal, 12).padding(.bottom, 8)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .slideTransition(from: .bottom)
@@ -240,6 +240,8 @@ extension View {
         if #available(iOS 26.0, macOS 26.0, *) { self.glassEffect(.regular, in: Capsule()) }
         else { self.background(.regularMaterial, in: Capsule()).overlay(Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)) }
     }
+    /// The shadow under what floats over the page: a notice, the undo pill and the rest bar.
+    func floatingShadow(dark: Bool) -> some View { shadow(color: .black.opacity(dark ? 0.5 : 0.12), radius: 16, y: 4) }
     /// Slides in from an edge as it fades in, and out the same way; with Reduce Motion on, it only fades.
     func slideTransition(from edge: Edge) -> some View { modifier(SlideTransition(edge: edge)) }
 }
