@@ -131,7 +131,7 @@ final class AppStore: ObservableObject {
         saver = SaveQueue(repository!)
         let opened = Self.open(repository!, starter: showcase ? .showcase() : demo ? .demo() : Self.starter)
         data = opened.data; storageBlocked = opened.blocked; libraryLocked = opened.locked; error = opened.error
-        if opened.unsaved { saveOpenedLibrary() }
+        if opened.unsaved { scheduleSave(data) }
         if !libraryLocked && !storageBlocked { settleStagedMerge() }
         #if os(iOS)
         if libraryLocked {
@@ -177,8 +177,9 @@ final class AppStore: ObservableObject {
         }
     }
 
-    private func saveOpenedLibrary() {
-        saver?.schedule(data) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
+    /// Writes a library off the main thread, as an edit is saved. A write that fails says so (`saveFailed`).
+    func scheduleSave(_ library: TrainingData) {
+        saver?.schedule(library) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
     }
 
     /// Reads the library the phone kept locked at launch, once it opens, and starts what the scene starts at launch
@@ -189,7 +190,7 @@ final class AppStore: ObservableObject {
         guard !opened.locked else { return }
         libraryLocked = false
         data = opened.data; storageBlocked = opened.blocked; error = opened.error
-        if opened.unsaved { saveOpenedLibrary() }
+        if opened.unsaved { scheduleSave(data) }
         guard !storageBlocked else { return }
         settleStagedMerge()
         refreshWorkoutReminders()
@@ -244,7 +245,7 @@ final class AppStore: ObservableObject {
             if saveBeforePublishing {
                 try saver?.write(next)
             } else {
-                saver?.schedule(next) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
+                scheduleSave(next)
             }
             publish(next)
             return true

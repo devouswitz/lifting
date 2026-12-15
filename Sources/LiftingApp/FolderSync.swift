@@ -429,7 +429,7 @@ extension AppStore {
                 // main thread like an edit; the replica that holds the merge is written after it.
                 if let staging, let bytes = pass.stateBytes { try bytes.write(to: staging, options: .atomic) }
                 data = merged; watchForForgottenWorkout()
-                saver?.schedule(merged) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
+                scheduleSave(merged)
             }
             syncState = pass.state
             if pull, remote != nil { syncMemory.resumed = true }
