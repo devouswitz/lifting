@@ -182,6 +182,6 @@ private func validNumericText(_ text: String, integer: Bool, signed: Bool = fals
     if text.contains(","), Locale.current.decimalSeparator != "," { return false }
     let text = NumericEntry.normalized(text)
     let digits = signed && text.hasPrefix("-") ? String(text.dropFirst()) : text
-    return text.count <= 14 && digits.allSatisfy { "0123456789".contains($0) || (!integer && ".,".contains($0)) }
-        && digits.filter { ".,".contains($0) }.count <= 1
+    return text.count <= 14 && digits.allSatisfy { "0123456789".contains($0) || (!integer && $0 == ".") }
+        && digits.filter { $0 == "." }.count <= 1
 }

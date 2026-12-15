@@ -209,8 +209,6 @@ struct RepValuesEditor: View {
     @State var plan: SetPlan
     let save: (SetPlan) -> Bool
     var adjacent: ((UUID, Int) -> SetPlan?)? = nil
-    /// The exercise and set, "Bench press, set 2", as the other keypads name them.
-    var context: String? = nil
     @State private var mode: RepTargetMode
     @State private var lower: KeypadValue
     @State private var upper: KeypadValue
@@ -218,8 +216,8 @@ struct RepValuesEditor: View {
     /// Which value the keys type into while a range is shown.
     private enum Bound { case lower, upper, exact }
     @State private var bound = Bound.lower
-    init(plan: SetPlan, context: String? = nil, save: @escaping (SetPlan) -> Bool, adjacent: ((UUID, Int) -> SetPlan?)? = nil) {
-        _plan = State(initialValue: plan); self.save = save; self.adjacent = adjacent; self.context = context
+    init(plan: SetPlan, save: @escaping (SetPlan) -> Bool, adjacent: ((UUID, Int) -> SetPlan?)? = nil) {
+        _plan = State(initialValue: plan); self.save = save; self.adjacent = adjacent
         _mode = State(initialValue: RepTargetMode(plan))
         _lower = State(initialValue: .integer(plan.reps))
         _upper = State(initialValue: .integer(plan.repCeiling))

@@ -668,10 +668,7 @@ struct WorkoutExerciseCard: View {
         case .details(let id):
             if let plan = set(id)?.plan { LivePlanEditor(exerciseID: exerciseID, setID: id, initial: plan).sheetSize() }
         case .reps(let id):
-            if let index = item.sets.firstIndex(where: { $0.id == id }) {
-                let badge = setBadge(item.sets.map(\.plan), index: index, types: store.data.customSetTypes)
-                RepValuesEditor(plan: item.sets[index].plan, context: "\(item.name), set \(badge)") { plan in store.perform { try $0.setRepTarget(plan, exerciseID: exerciseID, setID: id) } }
-            }
+            if let plan = set(id)?.plan { RepValuesEditor(plan: plan) { edited in store.perform { try $0.setRepTarget(edited, exerciseID: exerciseID, setID: id) } } }
         }
     }
     /// One column header for the exercise, then warm-ups and working sets under small group labels.

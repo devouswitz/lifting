@@ -371,14 +371,12 @@ struct SessionDetail: View {
                     // Each lift in its own unit.
                     let unit = store.data.unit(for: record.exerciseID)
                     Label {
-                        Text("\(record.name) \(setText(weight: record.weight, reps: record.reps, mode: record.mode, unit: unit)) \(Text(beaten(record, unit: unit)).foregroundStyle(.secondary))")
+                        Text("\(record.name) \(setText(weight: record.weight, reps: record.reps, mode: record.mode, unit: unit)) \(Text(recordBeatenText(record, unit: unit)).foregroundStyle(.secondary))")
                     } icon: { Image(systemName: "star.fill").foregroundStyle(palette.best) }.font(.subheadline).monospacedDigit()
                 }
             }.accessibilityElement(children: .combine).accessibilityIdentifier("history.records")
         }
     }
-
-    private func beaten(_ record: RecordSet, unit: WeightUnit) -> String { recordBeatenText(record, unit: unit) }
 
     /// How the workout departed from its day: what was added, swapped, and taken out.
     @ViewBuilder private func planChanges(_ session: Session) -> some View {
