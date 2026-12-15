@@ -65,7 +65,9 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
             throw TrainingError.invalid("Waiting for device sync to recover the library.")
         }
         _ = try data.validated()
-        let first = records.isEmpty && clock == 0
+        // Starter records are seeds only on a replica's very first capture. A merge staged before it was written took in
+        // revisions, so the lifter's edits after it are edits.
+        let first = records.isEmpty && max(clock, staged?.clock ?? 0) == 0
         var seeds = Set<String>()
         let encoder = Self.encoder(), decoder = Self.decoder()
         var payloads: [String: Data] = [:], values: [String: any Sendable] = [:], adopted: [String: SyncRecord] = [:]
@@ -125,9 +127,11 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     }
 
     /// Takes in what a merge saved to `library` before this replica was written: each record `staged` holds as the
-    /// library does, at a newer revision, and the staged clock. Records the library holds otherwise stay as they are
-    /// here, for the next capture to compare.
+    /// library does, at a newer revision, the staged clock, and the identity the pass moved this device to when another
+    /// install wrote under its own. Records the library holds otherwise stay as they are here, for the next capture to
+    /// compare.
     public mutating func adopt(_ staged: DeviceSyncState, heldBy library: TrainingData) {
+        deviceID = staged.deviceID
         var probe = self
         probe.captured = [:]
         if (try? probe.capture(library, adopting: staged)) != nil {

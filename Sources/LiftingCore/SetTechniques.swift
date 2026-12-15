@@ -150,7 +150,7 @@ public extension TrainingData {
     }
 
     /// Keeps `setup`'s fields for one technique. The other technique's setup, app-wide and for the exercise, is left
-    /// alone. Kept everywhere or back to the app's, the exercise stops having its own setup for this technique. An
+    /// alone. Kept everywhere or back to the app's, the exercise stops having its own setup for this technique, and an
     /// exercise setup left the same as the app's is removed.
     mutating func keepTechnique(_ technique: Technique, setup: TechniqueDefaults, _ keep: TechniqueKeep, exerciseID: UUID? = nil) {
         if keep == .everywhere {
@@ -166,12 +166,15 @@ public extension TrainingData {
         }
         guard let exerciseID, let index = exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
         let app = settings.techniques ?? TechniqueDefaults()
-        let own: TechniqueDefaults?
         switch keep {
-        case .exercise: own = (exercises[index].techniques ?? app).taking(technique, from: setup)
-        case .appDefaults, .everywhere: own = exercises[index].techniques?.taking(technique, from: app)
+        case .exercise:
+            // Kept as the exercise's own even when it matches the app setup, which is this device's alone: another
+            // device would read a setup removed here as its own app setup.
+            exercises[index].techniques = (exercises[index].techniques ?? app).taking(technique, from: setup)
+        case .appDefaults, .everywhere:
+            let own = exercises[index].techniques?.taking(technique, from: app)
+            exercises[index].techniques = own == app ? nil : own
         }
-        exercises[index].techniques = own == app ? nil : own
     }
 
     /// Converts a live set in place. Drops follow the previous set without rest; MYO adds its mini-sets.

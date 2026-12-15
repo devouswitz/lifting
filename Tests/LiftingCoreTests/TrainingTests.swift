@@ -4472,9 +4472,10 @@ final class TrainingTests: XCTestCase {
         data.keepTechnique(.drop, setup: custom, .everywhere, exerciseID: bench)
         XCTAssertEqual(data.settings.techniques, custom)
         XCTAssertNil(data.exercises[0].techniques)
-        // A setup kept for the exercise that matches the app's is not stored as its own.
+        // A setup kept for the exercise is its own even when it matches this device's app setup: another device's
+        // app setup may differ, and the exercise keeps what was chosen for it there too.
         data.keepTechnique(.drop, setup: custom, .exercise, exerciseID: bench)
-        XCTAssertNil(data.exercises[0].techniques)
+        XCTAssertEqual(data.exercises[0].techniques, custom)
         XCTAssertNil(data.exercises[1].techniques)
     }
 
@@ -8926,6 +8927,37 @@ extension TrainingTests {
         try replica.capture(library)
         var tablet = setup.tablet
         XCTAssertEqual(try tablet.synchronize(setup.tabletData, with: [replica]).sessions.first { $0.id == workout }?.notes, before)
+    }
+
+    func testAReplicaTakesTheIdentityAStagedMergeMovedTo() throws {
+        let setup = try StoppedMerge(start: Date(timeIntervalSince1970: 1_800_000_000)) { try finishSession(&$0, day: 0, at: $1, minutes: 30) }
+        var (staged, library) = try setup.mergeOnPhone()
+        // Another install wrote under the phone's identity, so the pass moved it to a new one before it stopped.
+        staged.deviceID = UUID()
+        library.exercises[0].name = "Renamed"
+        var replica = try DeviceSyncState.decode(setup.phone.encoded())
+        replica.adopt(staged, heldBy: library)
+        XCTAssertEqual(replica.deviceID, staged.deviceID)
+    }
+
+    func testAnEditAfterAStagedFirstMergeIsAnEditNotASeed() throws {
+        // The tablet renames a starter exercise; a fresh phone's first merge takes it in and stops before its replica.
+        var tablet = DeviceSyncState(), tabletData = TrainingData.starter(unit: .kg)
+        tabletData = try tablet.synchronize(tabletData, with: [])
+        let starterName = tabletData.exercises[0].name
+        tabletData.exercises[0].name = "Tablet name"
+        try tablet.capture(tabletData)
+        var staged = DeviceSyncState()
+        var library = try staged.synchronize(TrainingData.starter(unit: .kg), with: [tablet])
+        XCTAssertEqual(library.exercises.first { $0.id == tabletData.exercises[0].id }?.name, "Tablet name")
+        // After the relaunch the lifter renames it back. That edit wins over the tablet's.
+        let index = try XCTUnwrap(library.exercises.firstIndex { $0.id == tabletData.exercises[0].id })
+        library.exercises[index].name = starterName
+        var phone = DeviceSyncState()
+        try phone.capture(library, adopting: staged)
+        let key = "exercise/\(tabletData.exercises[0].id.uuidString)"
+        XCTAssertGreaterThan(try XCTUnwrap(phone.records[key]).revision, try XCTUnwrap(tablet.records[key]).revision)
+        XCTAssertEqual(try phone.synchronize(library, with: [tablet]).exercises[index].name, starterName)
     }
 
     func testAReplicaTakesInTheStagedRecordsALibraryHoldsAndNothingElse() throws {
