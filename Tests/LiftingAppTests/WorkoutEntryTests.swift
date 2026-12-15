@@ -754,6 +754,26 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(again.lost, 1)
     }
 
+    @MainActor func testAWorkoutRestoredAfterItsDeletionSyncedStays() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try syncingInstall("Phone", in: root)
+        defer { phone.pendingSync?.cancel() }
+        // Sync, back up, delete, sync, restore, sync.
+        let workout = try await finishWorkout(phone)
+        try await sync(phone)
+        let backup = phone.data
+        let deleted = await phone.deleteSession(workout)
+        XCTAssertTrue(deleted)
+        try await sync(phone)
+        XCTAssertEqual(try SyncFolderIO.own(phone.syncConfiguration).first?.sessionIDs, [])
+        let restored = try await restore(backup, in: phone)
+        XCTAssertTrue(restored)
+        try await sync(phone)
+        XCTAssertEqual(phone.data.sessions.map(\.id), [workout])
+        XCTAssertEqual(try SyncFolderIO.own(phone.syncConfiguration).first?.sessionIDs, [workout])
+    }
+
     func testOtherFilesInTheDevicesFolderDoNotCountTowardItsLimit() throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
