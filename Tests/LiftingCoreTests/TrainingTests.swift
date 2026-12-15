@@ -7155,6 +7155,25 @@ final class TrainingTests: XCTestCase {
         // A program built from it plans that track.
         try data.createProgramFromHistory(again, name: "Imported")
         XCTAssertEqual(data.activeProgram?.dayIDs.compactMap(data.routine).flatMap(\.slots).map(\.variantID), [track])
+        // Every later export keeps that type, through the link the second import made.
+        XCTAssertEqual(try data.importHistory(externalImport([header, first, later, ["2026-11-15 18:02:11", "Pull", "Ring Muscle-Up Hold", "0", "8"]])), 1)
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].variantID }, [track, track, track])
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].mode }, [.strength, .strength, .strength])
+    }
+
+    func testALiftBuild46ReadAsStrengthAtWeightZeroKeepsThatTypeInALoggedSetCSV() throws {
+        let header = ["date", "workout", "exercise", "weight_kg", "reps"]
+        let first = ["2026-11-01T18:02:11Z", "Pull", "Ring Muscle-Up Hold", "0", "12"], later = ["2026-11-08T18:02:11Z", "Pull", "Ring Muscle-Up Hold", "0", "10"]
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(HistoryCSV.decode(CSVCodec.render([header, first]))), 1)
+        // As Build 46 left it: it read the lift as strength. This reader's ids do not hold the type.
+        let lift = data.sessions[0].exercises[0].exerciseID
+        data.exercises[try XCTUnwrap(data.exercises.firstIndex { $0.id == lift })].mode = .strength
+        data.sessions[0].exercises[0].mode = .strength
+        // A longer log adds its new workout to that exercise, read as that type.
+        XCTAssertEqual(try data.importHistory(HistoryCSV.decode(CSVCodec.render([header, first, later]))), 1)
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].exerciseID }, [lift, lift])
+        XCTAssertEqual(data.sessions.map { $0.exercises[0].mode }, [.strength, .strength])
     }
 
     func testABlankDurationOnSomeOfAWorkoutsRowsIsUnknownNotAConflict() throws {

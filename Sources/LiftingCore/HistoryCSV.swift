@@ -47,10 +47,13 @@ public struct HistoryBundle: Sendable {
     /// Ids earlier builds gave these exercises, by their id now: the logged-set reader's, and Build 46's for a lift it
     /// read as another type.
     public var previousExerciseIDs: [UUID: [UUID]]
+    /// Exercises the file names no type for that Build 46 read as another type, by their id now: it took reps at a
+    /// weight of 0 for a strength lift's.
+    public var retypedExercises: Set<UUID>
     public init(content: TrainingData, warnings: [String] = [], previousSessionIDs: [UUID: [UUID]] = [:], sourceDates: [UUID: SourceCell] = [:],
-                previousVariantIDs: [UUID: [UUID]] = [:], previousExerciseIDs: [UUID: [UUID]] = [:]) {
+                previousVariantIDs: [UUID: [UUID]] = [:], previousExerciseIDs: [UUID: [UUID]] = [:], retypedExercises: Set<UUID> = []) {
         self.content = content; self.warnings = warnings; self.previousSessionIDs = previousSessionIDs; self.sourceDates = sourceDates
-        self.previousVariantIDs = previousVariantIDs; self.previousExerciseIDs = previousExerciseIDs
+        self.previousVariantIDs = previousVariantIDs; self.previousExerciseIDs = previousExerciseIDs; self.retypedExercises = retypedExercises
     }
     /// The id the file gives an exercise, then the ids earlier builds gave it.
     func sourceIDs(ofExercise id: UUID) -> [UUID] { [id] + previousExerciseIDs[id, default: []] }
@@ -294,7 +297,8 @@ public enum HistoryCSV {
         }
         guard !data.sessions.isEmpty else { throw TrainingError.invalid("The CSV has no logged sets.") }
         let warnings = columns["ended_at"] != nil ? [] : ["Legacy CSV has no workout duration. Exercise types were inferred."]
-        return HistoryBundle(content: try data.validated(), warnings: warnings)
+        let retyped = Set(inferred.filter { $0.value.earlierMode != $0.value.mode }.keys)
+        return HistoryBundle(content: try data.validated(), warnings: warnings, retypedExercises: retyped)
     }
 }
 
@@ -413,13 +417,14 @@ public extension TrainingData {
         let neededVariants = Set(incoming.flatMap(\.exercises).map(\.variantID))
         let neededExercises = Set(incoming.flatMap(\.exercises).map(\.exerciseID))
         var exerciseMap: [UUID: UUID] = [:], variantMap: [UUID: UUID] = [:]
-        // Exercises an earlier build imported under another id: their new workouts take the type the library has.
+        // Exercises Build 46 read as another type: on every import, their new workouts take the type the library has
+        // for the exercise an import of them made.
         var keptTypes: [UUID: ExerciseMode] = [:]
         var catalog = next.catalogExercisesNotInLibrary()
         for exercise in source.exercises where neededExercises.contains(exercise.id) {
             let imported = next.importedExercise(exercise.id)
             let earlier = imported == nil ? bundle.previousExerciseIDs[exercise.id, default: []].lazy.compactMap(next.importedExercise).first : nil
-            if let earlier { keptTypes[exercise.id] = earlier.mode }
+            if bundle.retypedExercises.contains(exercise.id), let made = imported ?? earlier { keptTypes[exercise.id] = made.mode }
             if let existing = imported ?? earlier ?? ExerciseMatching.match(exercise, among: next.exercises) { exerciseMap[exercise.id] = existing.id }
             // A catalog exercise joins the library with its own id, as it does when picked.
             else if let entry = ExerciseMatching.match(exercise, among: catalog) {

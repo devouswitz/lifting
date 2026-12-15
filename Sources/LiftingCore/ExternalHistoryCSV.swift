@@ -503,6 +503,8 @@ private struct HistoryAssembly {
     private var unknownEnds: Set<UUID> = []
     private var previousSessions: [UUID: [UUID]] = [:], sourceDates: [UUID: SourceCell] = [:]
     private var previousVariants: [UUID: [UUID]] = [:], previousExercises: [UUID: [UUID]] = [:]
+    /// Lifts Build 46 read as another type.
+    private var retyped: Set<UUID> = []
     private var skipped = 0
     private var warnings: Set<String> = ["Workout history only. Exported files may not contain saved routines or progression rules."]
 
@@ -530,6 +532,7 @@ private struct HistoryAssembly {
             data.exercises.append(Exercise(id: exerciseID, name: row.exercise, muscle: row.muscle.isEmpty ? "Other" : row.muscle, equipment: row.equipment, mode: mode))
             let earlierExercises = identity.earlierExercises(of: row, earlierExercise: earlierExerciseID)
             if !earlierExercises.isEmpty { previousExercises[exerciseID] = earlierExercises }
+            if earlierExerciseID != nil { retyped.insert(exerciseID) }
         }
         let variantID = identity.variant(of: row, exercise: exerciseID)
         let track = variantIndices[variantID] ?? data.variants.count
@@ -589,6 +592,6 @@ private struct HistoryAssembly {
         if options.columns[.weight] == nil { warnings.insert("No column is mapped to Weight, so the sets have no weights.") }
         if skipped > 0 { warnings.insert(skipped == 1 ? "1 row with no values was left out." : "\(skipped) rows with no values were left out.") }
         return HistoryBundle(content: try data.validated(), warnings: warnings.sorted(), previousSessionIDs: previousSessions, sourceDates: sourceDates,
-                             previousVariantIDs: previousVariants, previousExerciseIDs: previousExercises)
+                             previousVariantIDs: previousVariants, previousExerciseIDs: previousExercises, retypedExercises: retyped)
     }
 }
