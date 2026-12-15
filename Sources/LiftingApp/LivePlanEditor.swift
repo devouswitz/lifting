@@ -7,7 +7,7 @@ struct LivePlanEditor: View {
     let setID: UUID
     @State var plan: SetPlan
     init(exerciseID: UUID, setID: UUID, initial: SetPlan) { self.exerciseID = exerciseID; self.setID = setID; _plan = State(initialValue: initial) }
-    private var item: SessionExercise? { store.data.activeSession?.exercises.first { $0.id == exerciseID } }
+    private var item: SessionExercise? { store.activeExercise(exerciseID) }
     private var unit: WeightUnit { item.map { store.data.unit(for: $0.exerciseID) } ?? store.data.settings.unit }
     /// The set's plan as saved; nil once the set is gone, by Delete Set here or from elsewhere.
     private var saved: SetPlan? { item?.sets.first { $0.id == setID }?.plan }

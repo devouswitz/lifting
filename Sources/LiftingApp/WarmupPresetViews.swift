@@ -271,7 +271,7 @@ struct WarmupsSheet: View {
         switch scope {
         case .variant(let id): return store.data.variant(id)
         case .sessionExercise(let id):
-            guard let item = store.data.activeSession?.exercises.first(where: { $0.id == id }), var variant = store.data.variant(item.variantID) else { return nil }
+            guard let item = store.activeExercise(id), var variant = store.data.variant(item.variantID) else { return nil }
             // Today's first load already includes its percentage and any entered weight.
             variant.sets = []
             variant.workingWeight = item.workingLoad(fallback: variant.workingWeight); variant.rounding = item.roundingIncrement ?? variant.rounding

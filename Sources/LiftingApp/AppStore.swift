@@ -402,13 +402,13 @@ final class AppStore: ObservableObject {
 
     /// Takes an exercise out of the workout at once; the undo pill puts it back.
     func removeExercise(_ id: UUID) {
-        guard let name = data.activeSession?.exercises.first(where: { $0.id == id })?.name else { return }
+        guard let name = activeExercise(id)?.name else { return }
         withAnimation(.snappy) { _ = undoable("Removed \(name)") { $0.removeSessionExercise(id) } }
     }
     /// Copies last time's values into one set still to do, or, given no set, into every such set of the exercise.
     /// A logged set is never overwritten and a skipped one is left alone. The undo pill puts the sets back as they were.
     func fillFromPrevious(_ exerciseID: UUID, setID: UUID? = nil) {
-        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }) else { return }
+        guard let item = activeExercise(exerciseID) else { return }
         let previous = Dictionary(item.sets.filter { $0.isPending && (setID == nil || $0.id == setID) }
             .compactMap { set in previousSet(set, in: item).map { (set.id, $0) } }, uniquingKeysWith: { first, _ in first })
         guard !previous.isEmpty else { return }
@@ -422,14 +422,14 @@ final class AppStore: ObservableObject {
     }
     /// Takes an exercise out of its superset or circuit for this workout; the undo pill links it again.
     func unlink(_ id: UUID) {
-        guard let name = data.activeSession?.exercises.first(where: { $0.id == id })?.name else { return }
+        guard let name = activeExercise(id)?.name else { return }
         withAnimation(.snappy) { _ = undoable("Unlinked \(name)", feel: .light) { $0.unlinkSessionExercise(id) } }
     }
     /// Makes an undoable change to one set of the running workout. `text` gets the set's badge to name it in the
     /// undo pill.
     private func undoableSet(_ exerciseID: UUID, _ setID: UUID, feel: Haptic? = .light, undone: (() -> Void)? = nil,
                              text: (String) -> String, _ change: (inout TrainingData) throws -> Void) {
-        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
+        guard let item = activeExercise(exerciseID), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
         let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
         withAnimation(.snappy) { _ = undoable(text(label), feel: feel, undone: undone, change) }
     }
@@ -453,7 +453,7 @@ final class AppStore: ObservableObject {
     /// today's note back.
     func pinNote(_ exerciseID: UUID, text: String? = nil) {
         commitPendingText()
-        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let old = data.variant(item.variantID)?.notes else { return }
+        guard let item = activeExercise(exerciseID), let old = data.variant(item.variantID)?.notes else { return }
         let today = item.notes, variantID = item.variantID
         var changed = false
         withAnimation(.snappy) {
@@ -461,7 +461,7 @@ final class AppStore: ObservableObject {
         }
         let pinned = data.variant(variantID)?.notes ?? old
         // Text the pinned note already says adds no line, but today's note still leaves its field.
-        guard changed, pinned != old || data.activeSession?.exercises.first(where: { $0.id == exerciseID })?.notes != today else { return }
+        guard changed, pinned != old || activeExercise(exerciseID)?.notes != today else { return }
         Haptic.light.play()
         offerUndo("Pinned note", workout: true) { [weak self] in
             self?.perform { try $0.undoPin(variantID: variantID, before: old, pinned: pinned, today: text == nil ? today : nil, exerciseID: exerciseID) } ?? false
@@ -502,6 +502,8 @@ final class AppStore: ObservableObject {
         perform { $0.setExerciseExpanded(exerciseID, expanded: true, focus: true) }
         focusExercise(exerciseID)
     }
+    /// An exercise of the running workout, by its card's ID.
+    func activeExercise(_ id: UUID) -> SessionExercise? { data.activeSession?.exercises.first { $0.id == id } }
     /// Scrolls the workout screen to an exercise's card.
     func focusExercise(_ id: UUID) { autoFocusedExerciseID = id; autoFocusRevision += 1 }
 
@@ -616,7 +618,7 @@ final class AppStore: ObservableObject {
     /// A skipped set stays skipped.
     /// A set that still needs a weight is not logged; its weight keypad is returned to go on to, and confirming that logs it.
     @discardableResult func completeIfLogged(_ exerciseID: UUID, _ setID: UUID) -> NumericEdit? {
-        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let set = item.sets.first(where: { $0.id == setID }),
+        guard let item = activeExercise(exerciseID), let set = item.sets.first(where: { $0.id == setID }),
               set.isPending, set.reps != nil || fillCount(set, in: item) != nil else { return nil }
         if let weight = weightBeforeLogging(exerciseID: exerciseID, setID: setID) { return weight }
         toggle(exerciseID, setID)
@@ -631,7 +633,7 @@ final class AppStore: ObservableObject {
         let before = data.activeSession?.completedSets ?? 0
         let place = data.activeSession?.exercises.firstIndex { $0.id == exerciseID }
         let previousDeadline = data.restDeadline, interruptedStart = data.activeSession?.interruptedRestStart
-        let item = data.activeSession?.exercises.first { $0.id == exerciseID }
+        let item = activeExercise(exerciseID)
         let set = item?.sets.first { $0.id == setID }
         let previous = item.flatMap { item in set.flatMap { previousSet($0, in: item) } }
         let now = Date()
