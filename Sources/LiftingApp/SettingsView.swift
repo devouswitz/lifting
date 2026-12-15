@@ -50,143 +50,17 @@ struct SettingsView: View {
     func setting<T>(_ key: WritableKeyPath<LiftingCore.Settings, T>) -> Binding<T> { Binding(get: { store.data.settings[keyPath: key] }, set: { value in store.perform { $0.settings[keyPath: key] = value } }) }
     var body: some View {
         ThemedForm {
-            Section("General") {
-                LabeledContent {
-                    Picker("Weight unit", selection: Binding(get: { store.data.settings.unit }, set: { value in store.perform { $0.setAppUnit(value) } })) { ForEach(WeightUnit.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden().frame(width: 110)
-                } label: { TileLabel(title: "Weight Unit", symbol: "scalemass.fill", color: .gray) }
-                LabeledContent {
-                    Picker("Distance unit", selection: Binding(get: { store.data.settings.distance }, set: { value in store.perform { $0.settings.distanceUnit = value } })) {
-                        // Imperial first, as in the weight unit above.
-                        ForEach([DistanceUnit.mi, .km]) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented).labelsHidden().frame(width: 110)
-                } label: { TileLabel(title: "Distance Unit", symbol: "figure.run", role: .rest) }
-                Picker(selection: setting(\.theme)) { Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark") } label: { TileLabel(title: "Appearance", symbol: "circle.lefthalf.filled", color: .indigo) }
-                NavigationLink { ColorSettingsView() } label: { HStack { TileLabel(title: "Colors", symbol: "paintpalette.fill", role: .technique); Spacer(); ColorSwatches() } }.accessibilityIdentifier("settings.colors")
-                #if os(iOS)
-                if UIApplication.shared.supportsAlternateIcons {
-                    NavigationLink { AppIconPicker(current: $appIcon) } label: {
-                        Label { Text("App Icon").foregroundStyle(Color.primary) } icon: { AppIconArtwork(style: .named(appIcon), size: 28) }
-                    }.accessibilityIdentifier("settings.appIcon")
-                }
-                #endif
-                // Whether the card shows. What it shows, training days or volume, is chosen in its heading on Train
-                // and comes back as it was when the card is switched on again.
-                Toggle(isOn: Binding(get: { store.data.settings.trainSummary != .off }, set: { on in
-                    let showing = store.data.settings.trainSummary ?? .days
-                    guard on != (showing != .off) else { return }
-                    if !on { hiddenSummary = showing.rawValue }
-                    let restored = TrainSummary(rawValue: hiddenSummary) ?? .days
-                    store.perform { $0.settings.trainSummary = on ? (restored == .volume ? .volume : nil) : .off }
-                })) { TileLabel(title: "This Week on Train", symbol: "calendar", role: .completed) }.accessibilityIdentifier("settings.thisWeek")
-            }
-            Section {
-                NavigationLink { WarmupPresetLibrary() } label: { TileLabel(title: "Warm-up Presets", symbol: "flame.fill", role: .warmup) }.accessibilityIdentifier("settings.warmups")
-                NavigationLink { SetTypesView() } label: { TileLabel(title: "Set Types", symbol: "square.stack.3d.up.fill", role: .technique) }.accessibilityIdentifier("settings.settypes")
-                Toggle(isOn: setting(\.autoRest)) { TileLabel(title: "Start Rest Timer Automatically", symbol: "timer", role: .rest) }
-                RestStepPicker(tiled: true)
-                Picker(selection: setting(\.warmupRestDefault)) {
-                    ForEach([30, 45, 60, 90, 120, 180], id: \.self) { Text(clockText(Double($0))).tag($0) }
-                } label: { TileLabel(title: "Rest After Warm-ups", symbol: "flame.fill", role: .warmup) }
-                Picker(selection: setting(\.failRest)) {
-                    Text("Off").tag(Int?.none)
-                    ForEach([120, 180, 240, 300, 420], id: \.self) { Text(clockText(Double($0))).tag(Int?.some($0)) }
-                } label: { TileLabel(title: "Rest After a Missed Target", symbol: "arrow.uturn.down", role: .failure) }
-            } header: { Text("Workout") }
-            Section {
-                Toggle(isOn: setting(\.completesSetOnReps)) { TileLabel(title: "Complete Set When Reps Are Entered", symbol: "checkmark.square.fill", role: .completed) }.accessibilityIdentifier("settings.completeOnReps")
-                Toggle(isOn: setting(\.fillsRepsOnCheck)) { TileLabel(title: "Fill Reps When a Set Is Checked", symbol: "number.square.fill", role: .completed) }.accessibilityIdentifier("settings.fillReps")
-            }
-            Section {
-                Toggle(isOn: setting(\.ordersExercisesAsLogged)) { TileLabel(title: "Order Exercises as You Go", symbol: "arrow.up.arrow.down", role: .action) }
-                Toggle(isOn: Binding(get: { store.data.settings.showsWarmupVolume == true }, set: { value in store.perform { $0.settings.showsWarmupVolume = value ? true : nil } })) {
-                    TileLabel(title: "Show Warm-up Volume", symbol: "scalemass", role: .warmup)
-                }
-            }
-            Section {
-                Toggle(isOn: $weeklySetTargets.animation(.snappy(duration: 0.35))) { TileLabel(title: "Weekly Muscle Targets", symbol: "target", role: .action) }.accessibilityIdentifier("settings.setTargets")
-                if weeklySetTargets {
-                    // The target of the main muscles unless one has its own, set by holding it on Muscles.
-                    let standard = store.data.settings.defaultMuscleTarget
-                    TargetRows(target: standard.isNone ? nil : standard, low: "Default Low", high: "Default High", indented: true, identifier: "settings.target") { setDefaultTarget($0) }
-                }
-                // How a top set's drops and a MYO activation's minis add to Muscles' weekly sets.
-                Picker(selection: Binding(get: { store.data.settings.clusterSets ?? .each }, set: { value in
-                    store.perform { $0.settings.clusterSets = value == .each ? nil : value }
-                })) {
-                    ForEach(ClusterCount.allCases) { Text($0.title).tag($0) }
-                } label: { TileLabel(title: "Drop and MYO Sets", symbol: "square.stack", role: .action) }
-                .accessibilityIdentifier("settings.clusterSets")
-                Picker(selection: $cardioTrack) { ForEach(CardioTrackStyle.allCases) { Text($0.title).tag($0) } } label: {
-                    TileLabel(title: "Cardio Track", symbol: "figure.track.and.field", role: .rest)
-                }.accessibilityIdentifier("settings.cardioTrack")
-            } header: { Text("Progress") }
-            Section {
-                #if os(iOS)
-                Button {
-                    Task {
-                        let center = UNUserNotificationCenter.current()
-                        if await center.notificationSettings().authorizationStatus == .denied {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { await UIApplication.shared.open(url) }
-                        } else {
-                            do { _ = try await center.requestAuthorization(options: [.alert, .sound]) }
-                            catch { store.error = error.localizedDescription }
-                            await updateNotificationStatus()
-                            store.refreshWorkoutReminders()
-                        }
-                    }
-                } label: { HStack { TileLabel(title: "Workout & Rest Alerts", symbol: "bell.badge.fill", role: .failure); Spacer(); Text(notificationStatus.isEmpty ? "Allow" : notificationStatus).foregroundStyle(notificationStatus.isEmpty ? palette.action : .secondary) } }
-                .task { await updateNotificationStatus() }
-                .onChange(of: phase) { _, value in if value == .active { Task { await updateNotificationStatus() } } }
-                #endif
-                Toggle(isOn: Binding(get: { store.data.settings.remindsAboutUnfinishedWorkouts }, set: { value in store.perform { $0.settings.workoutReminders = value }; if value { store.requestWorkoutAlerts() } })) { TileLabel(title: "Unfinished Workout Reminders", symbol: "bell.fill", role: .rest) }
-                Toggle(isOn: Binding(get: { store.data.settings.collapsesCompletedExercises }, set: { value in store.perform { $0.settings.autoCollapseCompleted = value } })) { TileLabel(title: "Collapse Finished Exercises", symbol: "rectangle.compress.vertical", role: .completed) }
-                Toggle(isOn: setting(\.haptics)) { TileLabel(title: "Haptics", symbol: "hand.tap.fill", color: .pink) }
-                Toggle(isOn: setting(\.keepAwake)) { TileLabel(title: "Keep Screen On During Workouts", symbol: "sun.max.fill", color: .orange) }
-            }
-            Section("Plates") {
-                NumberRow("Bar Weight (\(store.data.settings.unit.rawValue))", value: Binding(get: { store.data.settings.barWeight }, set: { value in store.perform { $0.settings.barWeight = value } }), factor: store.data.settings.unit.kilograms(1))
-                NavigationLink { PlateInventoryView() } label: { TileLabel(title: "Plate Sizes", symbol: "circle.circle.fill", color: .gray) }
-                NavigationLink { PlateCalculatorView() } label: { TileLabel(title: "Plate Calculator", symbol: "plus.forwardslash.minus", role: .action) }.accessibilityIdentifier("settings.plateCalculator")
-            }
+            generalSection
+            workoutSections
+            progressSection
+            alertsSection
+            platesSection
             #if canImport(HealthKit) && os(iOS)
             if store.health != nil { healthSection }
             #endif
             folderSyncSection
-            Section {
-                Button {
-                    let name = "Setform-\(SyncFolderIO.day())"
-                    if store.storageBlocked, let repository = store.repository {
-                        // The library could not be read, so the backup is the preserved file itself, unchanged.
-                        let file = repository.url, previous = repository.backupURL
-                        export(.json, name: name) {
-                            if let raw = try? Data(contentsOf: file), !raw.isEmpty { return raw }
-                            return try Data(contentsOf: previous)
-                        }
-                    } else {
-                        let snapshot = store.data
-                        export(.json, name: name) { try LocalRepository.encode(snapshot) }
-                    }
-                } label: { TileLabel(title: "Export Backup", symbol: "square.and.arrow.up.fill", role: .completed) }.disabled(preparingFile).accessibilityIdentifier("settings.export")
-                Button { let snapshot = store.data; export(.commaSeparatedText, name: "Setform-sets") { HistoryCSV.export(snapshot) } } label: { TileLabel(title: "Export Logged Sets as CSV", symbol: "tablecells.fill", role: .completed) }
-                    .disabled(preparingFile || store.storageBlocked)
-                Button { importingCSV = true } label: { TileLabel(title: "Import Workout Data", symbol: "square.and.arrow.down.fill", role: .action) }.accessibilityIdentifier("settings.importCSV")
-                Button { importing = true } label: { TileLabel(title: "Restore Backup", symbol: "clock.arrow.circlepath", role: .warmup) }.disabled(preparingFile || store.pendingSave != nil).accessibilityIdentifier("settings.import")
-                if store.libraryLocked { Text(LocalRepository.Locked().localizedDescription).foregroundStyle(.red) }
-                else if store.storageBlocked { Text("Your local files were preserved. Restore a valid backup to recover.").foregroundStyle(.red) }
-            } header: { Text("Data") } footer: {
-                if let date = store.data.settings.lastBackupAt { Text("Last exported \(date.formatted(date: .abbreviated, time: .omitted)).") }
-            }
-            Section {
-                if showsTipLink {
-                    Link(destination: URL(string: "https://ko-fi.com/devouswitz")!) {
-                        HStack { TileLabel(title: "Support Setform on Ko-fi", symbol: "heart.fill", color: .pink); Spacer(); webArrow }
-                    }.accessibilityIdentifier("settings.kofi")
-                }
-                Link(destination: URL(string: "https://devouswitz.github.io/lifting-log/privacy.html")!) {
-                    HStack { TileLabel(title: "Privacy Policy", symbol: "hand.raised.fill", color: .blue); Spacer(); webArrow }
-                }.accessibilityIdentifier("settings.privacy")
-                LabeledContent("Version", value: appVersion)
-            }
+            dataSection
+            aboutSection
         }.formStyle(.grouped).tabBarClearance().navigationTitle("Settings")
         .task { showsTipLink = await Storefront.current?.countryCode == "USA" }
         .fileExporter(isPresented: $exporting, document: document, contentType: contentType, defaultFilename: exportName) { result in
@@ -217,6 +91,162 @@ struct SettingsView: View {
             Color.clear.frame(width: 1, height: 1).fileImporter(isPresented: $choosingSyncFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
                 do { if let url = try result.get().first { store.chooseSyncFolder(url) } } catch { store.error = error.localizedDescription }
             }
+        }
+    }
+
+    private var generalSection: some View {
+        Section("General") {
+            LabeledContent {
+                Picker("Weight unit", selection: Binding(get: { store.data.settings.unit }, set: { value in store.perform { $0.setAppUnit(value) } })) { ForEach(WeightUnit.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden().frame(width: 110)
+            } label: { TileLabel(title: "Weight Unit", symbol: "scalemass.fill", color: .gray) }
+            LabeledContent {
+                Picker("Distance unit", selection: Binding(get: { store.data.settings.distance }, set: { value in store.perform { $0.settings.distanceUnit = value } })) {
+                    // Imperial first, as in the weight unit above.
+                    ForEach([DistanceUnit.mi, .km]) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 110)
+            } label: { TileLabel(title: "Distance Unit", symbol: "figure.run", role: .rest) }
+            Picker(selection: setting(\.theme)) { Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark") } label: { TileLabel(title: "Appearance", symbol: "circle.lefthalf.filled", color: .indigo) }
+            NavigationLink { ColorSettingsView() } label: { HStack { TileLabel(title: "Colors", symbol: "paintpalette.fill", role: .technique); Spacer(); ColorSwatches() } }.accessibilityIdentifier("settings.colors")
+            #if os(iOS)
+            if UIApplication.shared.supportsAlternateIcons {
+                NavigationLink { AppIconPicker(current: $appIcon) } label: {
+                    Label { Text("App Icon").foregroundStyle(Color.primary) } icon: { AppIconArtwork(style: .named(appIcon), size: 28) }
+                }.accessibilityIdentifier("settings.appIcon")
+            }
+            #endif
+            // Whether the card shows. What it shows, training days or volume, is chosen in its heading on Train
+            // and comes back as it was when the card is switched on again.
+            Toggle(isOn: Binding(get: { store.data.settings.trainSummary != .off }, set: { on in
+                let showing = store.data.settings.trainSummary ?? .days
+                guard on != (showing != .off) else { return }
+                if !on { hiddenSummary = showing.rawValue }
+                let restored = TrainSummary(rawValue: hiddenSummary) ?? .days
+                store.perform { $0.settings.trainSummary = on ? (restored == .volume ? .volume : nil) : .off }
+            })) { TileLabel(title: "This Week on Train", symbol: "calendar", role: .completed) }.accessibilityIdentifier("settings.thisWeek")
+        }
+    }
+
+    /// Workout, and under it how sets are completed and how the workout is laid out.
+    @ViewBuilder private var workoutSections: some View {
+        Section {
+            NavigationLink { WarmupPresetLibrary() } label: { TileLabel(title: "Warm-up Presets", symbol: "flame.fill", role: .warmup) }.accessibilityIdentifier("settings.warmups")
+            NavigationLink { SetTypesView() } label: { TileLabel(title: "Set Types", symbol: "square.stack.3d.up.fill", role: .technique) }.accessibilityIdentifier("settings.settypes")
+            Toggle(isOn: setting(\.autoRest)) { TileLabel(title: "Start Rest Timer Automatically", symbol: "timer", role: .rest) }
+            RestStepPicker(tiled: true)
+            Picker(selection: setting(\.warmupRestDefault)) {
+                ForEach([30, 45, 60, 90, 120, 180], id: \.self) { Text(clockText(Double($0))).tag($0) }
+            } label: { TileLabel(title: "Rest After Warm-ups", symbol: "flame.fill", role: .warmup) }
+            Picker(selection: setting(\.failRest)) {
+                Text("Off").tag(Int?.none)
+                ForEach([120, 180, 240, 300, 420], id: \.self) { Text(clockText(Double($0))).tag(Int?.some($0)) }
+            } label: { TileLabel(title: "Rest After a Missed Target", symbol: "arrow.uturn.down", role: .failure) }
+        } header: { Text("Workout") }
+        Section {
+            Toggle(isOn: setting(\.completesSetOnReps)) { TileLabel(title: "Complete Set When Reps Are Entered", symbol: "checkmark.square.fill", role: .completed) }.accessibilityIdentifier("settings.completeOnReps")
+            Toggle(isOn: setting(\.fillsRepsOnCheck)) { TileLabel(title: "Fill Reps When a Set Is Checked", symbol: "number.square.fill", role: .completed) }.accessibilityIdentifier("settings.fillReps")
+        }
+        Section {
+            Toggle(isOn: setting(\.ordersExercisesAsLogged)) { TileLabel(title: "Order Exercises as You Go", symbol: "arrow.up.arrow.down", role: .action) }
+            Toggle(isOn: Binding(get: { store.data.settings.showsWarmupVolume == true }, set: { value in store.perform { $0.settings.showsWarmupVolume = value ? true : nil } })) {
+                TileLabel(title: "Show Warm-up Volume", symbol: "scalemass", role: .warmup)
+            }
+        }
+    }
+
+    private var progressSection: some View {
+        Section {
+            Toggle(isOn: $weeklySetTargets.animation(.snappy(duration: 0.35))) { TileLabel(title: "Weekly Muscle Targets", symbol: "target", role: .action) }.accessibilityIdentifier("settings.setTargets")
+            if weeklySetTargets {
+                // The target of the main muscles unless one has its own, set by holding it on Muscles.
+                let standard = store.data.settings.defaultMuscleTarget
+                TargetRows(target: standard.isNone ? nil : standard, low: "Default Low", high: "Default High", indented: true, identifier: "settings.target") { setDefaultTarget($0) }
+            }
+            // How a top set's drops and a MYO activation's minis add to Muscles' weekly sets.
+            Picker(selection: Binding(get: { store.data.settings.clusterSets ?? .each }, set: { value in
+                store.perform { $0.settings.clusterSets = value == .each ? nil : value }
+            })) {
+                ForEach(ClusterCount.allCases) { Text($0.title).tag($0) }
+            } label: { TileLabel(title: "Drop and MYO Sets", symbol: "square.stack", role: .action) }
+            .accessibilityIdentifier("settings.clusterSets")
+            Picker(selection: $cardioTrack) { ForEach(CardioTrackStyle.allCases) { Text($0.title).tag($0) } } label: {
+                TileLabel(title: "Cardio Track", symbol: "figure.track.and.field", role: .rest)
+            }.accessibilityIdentifier("settings.cardioTrack")
+        } header: { Text("Progress") }
+    }
+
+    /// Alerts, and what the phone does during a workout.
+    private var alertsSection: some View {
+        Section {
+            #if os(iOS)
+            Button {
+                Task {
+                    let center = UNUserNotificationCenter.current()
+                    if await center.notificationSettings().authorizationStatus == .denied {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { await UIApplication.shared.open(url) }
+                    } else {
+                        do { _ = try await center.requestAuthorization(options: [.alert, .sound]) }
+                        catch { store.error = error.localizedDescription }
+                        await updateNotificationStatus()
+                        store.refreshWorkoutReminders()
+                    }
+                }
+            } label: { HStack { TileLabel(title: "Workout & Rest Alerts", symbol: "bell.badge.fill", role: .failure); Spacer(); Text(notificationStatus.isEmpty ? "Allow" : notificationStatus).foregroundStyle(notificationStatus.isEmpty ? palette.action : .secondary) } }
+            .task { await updateNotificationStatus() }
+            .onChange(of: phase) { _, value in if value == .active { Task { await updateNotificationStatus() } } }
+            #endif
+            Toggle(isOn: Binding(get: { store.data.settings.remindsAboutUnfinishedWorkouts }, set: { value in store.perform { $0.settings.workoutReminders = value }; if value { store.requestWorkoutAlerts() } })) { TileLabel(title: "Unfinished Workout Reminders", symbol: "bell.fill", role: .rest) }
+            Toggle(isOn: Binding(get: { store.data.settings.collapsesCompletedExercises }, set: { value in store.perform { $0.settings.autoCollapseCompleted = value } })) { TileLabel(title: "Collapse Finished Exercises", symbol: "rectangle.compress.vertical", role: .completed) }
+            Toggle(isOn: setting(\.haptics)) { TileLabel(title: "Haptics", symbol: "hand.tap.fill", color: .pink) }
+            Toggle(isOn: setting(\.keepAwake)) { TileLabel(title: "Keep Screen On During Workouts", symbol: "sun.max.fill", color: .orange) }
+        }
+    }
+
+    private var platesSection: some View {
+        Section("Plates") {
+            NumberRow("Bar Weight (\(store.data.settings.unit.rawValue))", value: Binding(get: { store.data.settings.barWeight }, set: { value in store.perform { $0.settings.barWeight = value } }), factor: store.data.settings.unit.kilograms(1))
+            NavigationLink { PlateInventoryView() } label: { TileLabel(title: "Plate Sizes", symbol: "circle.circle.fill", color: .gray) }
+            NavigationLink { PlateCalculatorView() } label: { TileLabel(title: "Plate Calculator", symbol: "plus.forwardslash.minus", role: .action) }.accessibilityIdentifier("settings.plateCalculator")
+        }
+    }
+
+    private var dataSection: some View {
+        Section {
+            Button {
+                let name = "Setform-\(SyncFolderIO.day())"
+                if store.storageBlocked, let repository = store.repository {
+                    // The library could not be read, so the backup is the preserved file itself, unchanged.
+                    let file = repository.url, previous = repository.backupURL
+                    export(.json, name: name) {
+                        if let raw = try? Data(contentsOf: file), !raw.isEmpty { return raw }
+                        return try Data(contentsOf: previous)
+                    }
+                } else {
+                    let snapshot = store.data
+                    export(.json, name: name) { try LocalRepository.encode(snapshot) }
+                }
+            } label: { TileLabel(title: "Export Backup", symbol: "square.and.arrow.up.fill", role: .completed) }.disabled(preparingFile).accessibilityIdentifier("settings.export")
+            Button { let snapshot = store.data; export(.commaSeparatedText, name: "Setform-sets") { HistoryCSV.export(snapshot) } } label: { TileLabel(title: "Export Logged Sets as CSV", symbol: "tablecells.fill", role: .completed) }
+                .disabled(preparingFile || store.storageBlocked)
+            Button { importingCSV = true } label: { TileLabel(title: "Import Workout Data", symbol: "square.and.arrow.down.fill", role: .action) }.accessibilityIdentifier("settings.importCSV")
+            Button { importing = true } label: { TileLabel(title: "Restore Backup", symbol: "clock.arrow.circlepath", role: .warmup) }.disabled(preparingFile || store.pendingSave != nil).accessibilityIdentifier("settings.import")
+            if store.libraryLocked { Text(LocalRepository.Locked().localizedDescription).foregroundStyle(.red) }
+            else if store.storageBlocked { Text("Your local files were preserved. Restore a valid backup to recover.").foregroundStyle(.red) }
+        } header: { Text("Data") } footer: {
+            if let date = store.data.settings.lastBackupAt { Text("Last exported \(date.formatted(date: .abbreviated, time: .omitted)).") }
+        }
+    }
+
+    private var aboutSection: some View {
+        Section {
+            if showsTipLink {
+                Link(destination: URL(string: "https://ko-fi.com/devouswitz")!) {
+                    HStack { TileLabel(title: "Support Setform on Ko-fi", symbol: "heart.fill", color: .pink); Spacer(); webArrow }
+                }.accessibilityIdentifier("settings.kofi")
+            }
+            Link(destination: URL(string: "https://devouswitz.github.io/lifting-log/privacy.html")!) {
+                HStack { TileLabel(title: "Privacy Policy", symbol: "hand.raised.fill", color: .blue); Spacer(); webArrow }
+            }.accessibilityIdentifier("settings.privacy")
+            LabeledContent("Version", value: appVersion)
         }
     }
 
