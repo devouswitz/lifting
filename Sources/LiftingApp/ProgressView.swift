@@ -304,7 +304,7 @@ extension ProgressView {
         guard liftSlots.isEmpty || (!ids.isEmpty && !ids.contains(where: { store.data.exercise($0) != nil })) else { return }
         var count: [UUID: Int] = [:], last: [UUID: Date] = [:]
         for session in history.data.sessions {
-            for item in Set(session.exercises.filter { $0.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup } }.map(\.exerciseID)) {
+            for item in Set(session.exercises.filter(\.hasLoggedWork).map(\.exerciseID)) {
                 count[item, default: 0] += 1
                 last[item] = max(last[item] ?? .distantPast, session.startedAt)
             }
@@ -773,9 +773,7 @@ private struct LiftChart: View {
     /// The session's value, date, and sets: "238 lb", "Nov 20", "225 × 5, 5, 5".
     private func readout(_ point: ProgressPoint) -> some View {
         // The sets logged as the lift's type now, the ones the point was drawn from (`TrainingData.measuredMode`).
-        let items = sessions.first { $0.id == point.id }?.exercises.filter { item in
-            item.logs(lift.id, variantID: variantID, as: lift.mode) && item.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup }
-        } ?? []
+        let items = sessions.first { $0.id == point.id }?.exercises.filter { $0.logs(lift.id, variantID: variantID, as: lift.mode) && $0.hasLoggedWork } ?? []
         return VStack(alignment: .leading, spacing: 2) {
             Text(measureText(point.value, metric: series.metric, unit: unit)).font(.subheadline.weight(.semibold)).monospacedDigit()
             Text(series.light.contains(point.id) ? "\(shortDate(point.date)) · light day" : shortDate(point.date)).font(.caption).foregroundStyle(.secondary)
@@ -1290,9 +1288,7 @@ struct ExerciseProgress: View {
     /// A workout with something written for this lift, or for the workout as a whole: what its row shows.
     private func hasNote(_ session: Session, plan: UUID?) -> Bool {
         func written(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        return written(session.notes) || session.exercises.contains { item in
-            item.exerciseID == exerciseID && (plan == nil || item.variantID == plan) && written(item.notes)
-        }
+        return written(session.notes) || session.exercises.contains { $0.logs(exerciseID, variantID: plan) && written($0.notes) }
     }
 
     /// Keeps Results to the workouts with a note. Filled in the Action color while it is on.
@@ -1311,10 +1307,7 @@ struct ExerciseProgress: View {
 
     private func resultSessions(_ history: ProgressHistory, plan: UUID?) -> [Session] {
         history.data(for: exerciseID).sessions.filter { session in
-            session.startedAt >= range.since && session.exercises.contains { item in
-                item.exerciseID == exerciseID && (plan == nil || item.variantID == plan)
-                    && item.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup }
-            }
+            session.startedAt >= range.since && session.exercises.contains { $0.logs(exerciseID, variantID: plan) && $0.hasLoggedWork }
         }
         .sorted { $0.startedAt > $1.startedAt }
     }
@@ -1328,10 +1321,7 @@ struct ExerciseProgress: View {
                 Text(store.data.title(for: session)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
             }
-            ForEach(session.exercises.filter { item in
-                item.exerciseID == exerciseID && (plan == nil || item.variantID == plan)
-                    && item.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup }
-            }) { item in
+            ForEach(session.exercises.filter { $0.logs(exerciseID, variantID: plan) && $0.hasLoggedWork }) { item in
                 VStack(alignment: .leading, spacing: 5) {
                     if namesPlans { Text(history.trackLabel(item.variantID, fallback: item.label)).font(.caption.weight(.medium)).foregroundStyle(.secondary) }
                     Text(loggedExerciseSummary(item, unit: unit))
@@ -1847,7 +1837,7 @@ private struct ProgressStatistics: View {
         for session in data.sessions {
             for id in Set(session.exercises.map(\.exerciseID)) { sessions[id, default: []].append(session) }
             for id in Set(session.exercises.map(\.variantID)) { planSessions[id, default: []].append(session) }
-            for item in session.exercises where item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
+            for item in session.exercises where item.hasLoggedWork {
                 loggedIDs.insert(item.exerciseID)
                 if item.logs(item.exerciseID, as: measuredModes[item.exerciseID] ?? nil) { measuredPlans[item.variantID] = item }
             }
@@ -2105,6 +2095,11 @@ private struct ProgressStatistics: View {
         cardioCache[key] = buckets
         return buckets
     }
+}
+
+extension SessionExercise {
+    /// Whether a set past the warm-ups was completed, which is what Progress counts as the exercise being logged.
+    var hasLoggedWork: Bool { sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup } }
 }
 
 /// Six chart colors in a fixed order, checked to stay distinct for color-blind readers in light and dark mode.
