@@ -578,7 +578,17 @@ final class AppStore: ObservableObject {
     func setHiddenFromProgress(_ exerciseID: UUID, _ hidden: Bool) {
         perform { d in if let i = d.exercises.firstIndex(where: { $0.id == exerciseID }) { d.exercises[i].hiddenFromProgress = hidden ? true : nil } }
     }
-    func skipNext(in programID: UUID) { perform { try $0.skipNextDay(in: programID) } }
+    /// Skips a program's next day at once. The notice offers Undo, which takes the skipped workout back out of
+    /// History and makes the day next again.
+    @discardableResult func skipNext(in programID: UUID) -> Bool {
+        var skipped: SkippedDay?
+        // A skip the store refused set `skipped` but saved nothing.
+        guard perform({ skipped = try $0.skipNextDay(in: programID) }), let skipped else { return false }
+        announce("Skipped \(skipped.session.name)", symbol: "forward.fill", role: .rest) { [weak self] in
+            self?.perform { try $0.undoSkip(skipped) } ?? false
+        }
+        return true
+    }
 
     func editActive(_ change: (inout Session) -> Void) { perform { d in if var session = d.activeSession { change(&session); d.activeSession = session } } }
     func editExercise(_ id: UUID, _ change: (inout SessionExercise) -> Void) {
@@ -1123,8 +1133,11 @@ func loadSummary(_ weights: [Double?], mode: ExerciseMode, unit: WeightUnit) -> 
         return known.isEmpty ? nil : weightSummary(known, unit: unit)
     case .bodyweight:
         guard let low = values.min(), let high = values.max(), abs(low) > 0.00001 || abs(high) > 0.00001 else { return nil }
-        let lower = loadText(low, mode: mode, unit: unit) ?? ""
-        return "\(lower)\(abs(high - low) < 0.00001 ? "" : " to " + (loadText(high, mode: mode, unit: unit) ?? "")) \(unit.rawValue)"
+        let lower = loadText(low, mode: mode, unit: unit) ?? "", upper = loadText(high, mode: mode, unit: unit) ?? ""
+        if abs(high - low) < 0.00001 { return "\(lower) \(unit.rawValue)" }
+        // The unit goes on the number, not on BW: "−20 lb to BW", "BW to +25 lb".
+        if lower == "BW" || upper == "BW" { return [lower, upper].map { $0 == "BW" ? $0 : "\($0) \(unit.rawValue)" }.joined(separator: " to ") }
+        return "\(lower) to \(upper) \(unit.rawValue)"
     }
 }
 

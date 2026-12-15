@@ -183,7 +183,7 @@ struct CardioProgressView: View {
         let measured = [latest.meters > 0 ? distanceText(latest.meters) : nil, latest.seconds > 0 ? clockText(latest.seconds) : nil].compactMap { $0 }
         let date = latest.date.formatted(.dateTime.month(.abbreviated).day())
         // Each total wraps whole, so "8 h 42 min" never breaks across lines.
-        let totals = [counted(row.efforts.count, "session"), row.meters > 0 ? distanceText(row.meters) : nil, row.seconds > 0 ? hours(row.seconds) : nil].compactMap { $0?.replacingOccurrences(of: " ", with: "\u{00A0}") }
+        let totals = [counted(row.efforts.count, "session"), row.meters > 0 ? distanceText(row.meters) : nil, row.seconds > 0 ? durationText(row.seconds) : nil].compactMap { $0?.replacingOccurrences(of: " ", with: "\u{00A0}") }
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 7) {
@@ -203,11 +203,7 @@ struct CardioProgressView: View {
 
     /// "18.4 km" or "2 h 15 min".
     private func amount(_ value: Double) -> String {
-        distance ? "\(number(value, decimals: 1)) \(DistanceDisplay.unit.rawValue)" : hours(value * 60)
-    }
-    private func hours(_ seconds: Double) -> String {
-        let minutes = Int((seconds / 60).rounded())
-        return minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
+        distance ? "\(number(value, decimals: 1)) \(DistanceDisplay.unit.rawValue)" : durationText(value * 60)
     }
 
     /// The picked week or month; the last of several is the one in progress.

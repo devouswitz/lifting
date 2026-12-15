@@ -41,15 +41,22 @@ func recordBeatenText(_ record: RecordSet, unit: WeightUnit) -> String {
 
 func estimateText(_ kilograms: Double, unit: WeightUnit) -> String { "\(number(unit.display(kilograms), decimals: 0)) \(unit.rawValue)" }
 
+/// A logged set's reps as History and Progress show them: its count, else for a set still to do the range it aims
+/// for ("8–12", "AMRAP"); a set done without a count shows a dash, never its target.
+func loggedRepsText(_ set: LoggedSet) -> String? {
+    set.repCount.map(repsText) ?? (set.completedAt == nil ? untypedTarget(set.plan) : set.plan.repTarget.map { _ in "–" })
+}
+/// A count of reps with its noun: "1 rep", "8 reps", "8–12 reps".
+func repsCounted(_ count: String) -> String { "\(count) \(count == "1" ? "rep" : "reps")" }
+
 /// A logged set as one set reads: "195 lb × 8", "BW × 12", "20:00 · 3.2 km", with "· RPE 8" when one was
 /// entered. A set still to do shows the range it aims for ("195 lb × 6–8"). `unitLabel` false leaves the unit
 /// out where a column header already names it ("195 × 8").
 func setText(_ set: LoggedSet, mode: ExerciseMode, unit: WeightUnit, rpe: Bool = true, unitLabel: Bool = true) -> String {
     let load = unitLabel ? loadTextWithUnit(set.weight, mode: mode, unit: unit) : loadText(set.weight, mode: mode, unit: unit)
-    // A count, else for a set still to do the range it aims for; a set done without a count shows a dash.
-    let count = set.repCount.map(repsText) ?? (set.completedAt == nil ? untypedTarget(set.plan) : set.plan.repTarget.map { _ in "–" })
+    let count = loggedRepsText(set)
     var parts: [String] = []
-    if let count { parts.append(load.map { "\($0) × \(count)" } ?? (count == "–" ? count : "\(count) reps")) } else if let load { parts.append(load) }
+    if let count { parts.append(load.map { "\($0) × \(count)" } ?? (count == "–" ? count : repsCounted(count))) } else if let load { parts.append(load) }
     if let seconds = set.seconds { parts.append(clockText(seconds)) }
     if let meters = set.meters { parts.append(unitLabel ? distanceText(meters) : distanceNumber(meters)) }
     if rpe, let value = set.rpe { parts.append("RPE \(number(value))") }

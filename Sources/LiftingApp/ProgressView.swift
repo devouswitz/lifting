@@ -786,12 +786,14 @@ private struct LiftChart: View {
         .accessibilityIdentifier("progress.selection")
     }
 
-    /// Volume reads in thousands on the axis: "12k".
-    private func axisText(_ value: Double) -> String {
-        if series.metric == .bodyWeightRatio { return number(value, decimals: 2) }
-        guard series.metric == .volume, abs(value) >= 1000 else { return number(value) }
-        return "\(number(value / 1000, decimals: abs(value) >= 10_000 ? 0 : 1))k"
-    }
+    private func axisText(_ value: Double) -> String { axisFigure(value, metric: series.metric) }
+}
+
+/// Volume reads in thousands on an axis: "12k".
+private func axisFigure(_ value: Double, metric: Metric) -> String {
+    if metric == .bodyWeightRatio { return number(value, decimals: 2) }
+    guard metric == .volume, abs(value) >= 1000 else { return number(value) }
+    return "\(number(value / 1000, decimals: abs(value) >= 10_000 ? 0 : 1))k"
 }
 
 /// One lift's values for one measure: a point per workout across all its tracks, oldest first, in the app's unit.
@@ -1597,7 +1599,7 @@ private struct ProgressLineChart: View {
         .chartYAxis {
             AxisMarks(position: .leading, values: .automatic(desiredCount: 5)) { mark in
                 AxisGridLine().foregroundStyle(.primary.opacity(0.1))
-                AxisValueLabel { if let value = mark.as(Double.self) { Text(metric == .pace ? clockText(value) : number(value, decimals: metric == .bodyWeightRatio ? 2 : 1)) } }
+                AxisValueLabel { if let value = mark.as(Double.self) { Text(metric == .pace ? clockText(value) : metric == .volume ? axisFigure(value, metric: metric) : number(value, decimals: metric == .bodyWeightRatio ? 2 : 1)) } }
             }
         }
         .chartYAxisLabel(progressUnit(metric, weightUnit: unit), position: .topLeading)
@@ -1611,7 +1613,7 @@ private struct ProgressLineChart: View {
                         let origin = geometry[frame].origin
                         ZStack(alignment: .topLeading) {
                             ForEach(lineEnds(proxy), id: \.id) { end in
-                                Text(metric == .weight ? weightNumber(end.value) : number(end.value, decimals: metric == .estimatedMax ? 0 : metric == .bodyWeightRatio ? 2 : 1)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize().contentTransition(.numericText())
+                                Text([.weight, .volume, .estimatedMax].contains(metric) ? measureFigure(end.value, metric: metric) : number(end.value, decimals: metric == .bodyWeightRatio ? 2 : 1)).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).fixedSize().contentTransition(.numericText())
                                     .offset(x: origin.x + end.x + 7, y: origin.y + end.y - 7)
                             }
                         }
@@ -2090,7 +2092,7 @@ private func metricTitle(_ metric: Metric) -> String { metric == .reps ? "Reps" 
 
 private func progressUnit(_ metric: Metric, weightUnit: WeightUnit) -> String {
     switch metric {
-    case .weight, .volume, .estimatedMax: return metric == .volume ? "\(weightUnit.rawValue) × reps" : weightUnit.rawValue
+    case .weight, .volume, .estimatedMax: return weightUnit.rawValue
     case .reps, .topReps: return "reps"
     case .duration: return "min"
     case .distance: return DistanceDisplay.unit.rawValue
@@ -2101,7 +2103,8 @@ private func progressUnit(_ metric: Metric, weightUnit: WeightUnit) -> String {
 }
 
 private func progressValue(_ value: Double, metric: Metric, unit: WeightUnit) -> String {
-    if metric == .weight { return "\(weightNumber(value)) \(unit.rawValue)" }
+    // Weights, volume and estimates read as One Lift at a Time shows them: "12,400 lb", "235 lb".
+    if metric == .weight || metric == .volume || metric == .estimatedMax { return measureText(value, metric: metric, unit: unit) }
     return metric == .pace ? "\(clockText(value)) /\(DistanceDisplay.unit.rawValue)"
         : metric == .bodyWeightRatio ? "\(number(value, decimals: 2))×" : "\(metric == .reps || metric == .topReps ? repsText(value) : number(value)) \(progressUnit(metric, weightUnit: unit))"
 }
@@ -2164,8 +2167,8 @@ func loggedExerciseSummary(_ exercise: SessionExercise, unit: WeightUnit) -> Str
     return groups.map { group in
         guard let set = group.first else { return "" }
         var parts: [String] = []
-        if let reps = set.repCount { parts.append("\(group.count) × \(repsText(reps))") }
-        else if let target = untypedTarget(set.plan) { parts.append("\(group.count) × \(target)") }
+        // Sets done without a count read as sets: "2 sets · 135 lb".
+        if let count = loggedRepsText(set), count != "–" { parts.append("\(group.count) × \(count)") }
         else if group.count > 1 || (set.seconds == nil && set.meters == nil && set.weight == nil) { parts.append(counted(group.count, "set")) }
         if let weight = set.weight, let load = loadText(weight, mode: exercise.mode, unit: unit), load != "BW" { parts.append("\(load) \(unit.rawValue)") }
         if let seconds = set.seconds { parts.append(clockText(seconds)) }
