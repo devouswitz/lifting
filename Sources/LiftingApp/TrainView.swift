@@ -23,7 +23,7 @@ struct TrainView: View {
                     if !later.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             SectionTitle(title: "Later in \(program.name)")
-                            DayList(days: later, program: program, showsMenu: true)
+                            DayList(days: later, program: program)
                         }
                     }
                     if program.dayIDs.isEmpty {
@@ -215,8 +215,6 @@ struct ExerciseTargets: View {
     @Environment(\.palette) var palette
     @Environment(\.dynamicTypeSize) private var typeSize
     let day: Routine
-    /// Adds a line naming warm-ups and techniques under each exercise.
-    var detailed = false
     /// Lines up the weights in a column, and grows with the text.
     @ScaledMetric(relativeTo: .subheadline) private var weightWidth = 64.0
     var body: some View {
@@ -230,7 +228,7 @@ struct ExerciseTargets: View {
                     layout {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(exercise.name).font(.body).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                            details(variant: variant, slot: slot)
+                            groupLabel(slot)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         if typeSize.isAccessibilitySize {
                             Text([target, load].filter { !$0.isEmpty }.joined(separator: " · ")).font(.figure(15, weight: .regular)).foregroundStyle(.secondary)
@@ -244,16 +242,11 @@ struct ExerciseTargets: View {
             }
         }
     }
-    @ViewBuilder func details(variant: Variant, slot: RoutineSlot) -> some View {
+    /// Names the superset or circuit an exercise is in.
+    @ViewBuilder private func groupLabel(_ slot: RoutineSlot) -> some View {
         let group = slot.group.isEmpty ? 0 : day.slots.filter { $0.group == slot.group }.count
-        let warmups = detailed ? variant.sets.filter { $0.kind == .warmup }.count : 0
-        let technique = !detailed ? nil : variant.sets.contains { $0.kind == .drop } ? "Drop sets" : variant.sets.contains { $0.kind == .myoActivation || $0.kind == .myoMini } ? "MYO" : nil
-        if group > 1 || warmups > 0 || technique != nil {
-            HStack(spacing: 10) {
-                if warmups > 0 { Text(counted(warmups, "warm-up")).foregroundStyle(palette.warmup) }
-                if let technique { Text(technique).foregroundStyle(palette.technique) }
-                if group > 1 { Label(group > 2 ? "Circuit" : "Superset", systemImage: "link").foregroundStyle(palette.technique) }
-            }.font(.caption.weight(.medium))
+        if group > 1 {
+            Label(group > 2 ? "Circuit" : "Superset", systemImage: "link").foregroundStyle(palette.technique).font(.caption.weight(.medium))
         }
     }
 }
@@ -279,14 +272,12 @@ struct StartDayButton: View {
     }
 }
 
-/// Grouped rows that open each day.
+/// Grouped rows that open each day, each with the day's menu.
 struct DayList: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dynamicTypeSize) private var typeSize
     let days: [Routine]
     let program: TrainingProgram?
-    /// Shows each day's action menu in place of the disclosure chevron.
-    var showsMenu = false
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
@@ -299,11 +290,10 @@ struct DayList: View {
                                     .font(.subheadline).foregroundStyle(.secondary)
                                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2).fixedSize(horizontal: false, vertical: true)
                             }.frame(maxWidth: .infinity, alignment: .leading)
-                            if !showsMenu { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
                         }.padding(.vertical, 12).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("train.day.\(day.id)")
-                    if showsMenu { DayMenu(day: day, program: program, onTrain: true) }
-                }.padding(.leading, 16).padding(.trailing, showsMenu ? 8 : 16)
+                    DayMenu(day: day, program: program, onTrain: true)
+                }.padding(.leading, 16).padding(.trailing, 8)
                 if index < days.count - 1 { Divider().padding(.leading, 16) }
             }
         }.card(padding: 0)

@@ -6,7 +6,6 @@ import UIKit
 
 struct WorkoutView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.colorScheme) var scheme
     @Environment(\.palette) var palette
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -45,7 +44,7 @@ struct WorkoutView: View {
                     LazyVStack(spacing: 12) {
                         WorkoutSummaryHeader(session: session)
                         if session.pausedAt != nil {
-                            Button { withAnimation(.snappy(duration: 0.35)) { store.pauseWorkout(false) } } label: { Label("Resume Workout", systemImage: "play.fill") }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.unpause")
+                            Button { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.setWorkoutPaused(false) } } } label: { Label("Resume Workout", systemImage: "play.fill") }.buttonStyle(AccentButtonStyle()).accessibilityIdentifier("workout.unpause")
                         }
                         // The day's own note, read from the day: it is not this workout's note. A tap or a hold edits it for the day.
                         if let dayID = session.routineID, let day = store.data.routine(dayID), !day.notes.isEmpty || dayNoteEditing {
@@ -56,7 +55,7 @@ struct WorkoutView: View {
                         }
                         if !session.exercises.isEmpty {
                             let lifts = session.exercises.contains { $0.mode != .cardio }
-                            GestureHintRow(hints: GestureHint.workout(lifts: lifts, moves: session.exercises.count > 1), lifts: lifts, workout: true)
+                            GestureHintRow(hints: GestureHint.workout(lifts: lifts, moves: session.exercises.count > 1), lifts: lifts)
                         }
                         ForEach(session.exercises) { exercise in WorkoutExerciseCard(exerciseID: exercise.id, reordering: reordering, closeSheets: closeCardSheets).id(exercise.id) }
                         Button { adding = true } label: { Label("Add Exercise", systemImage: "plus") }.buttonStyle(FieldButtonStyle()).padding(.top, 4)
@@ -133,7 +132,7 @@ struct WorkoutView: View {
                 do { try await Task.sleep(for: .milliseconds(covered ? 900 : 500)) } catch { return }
                 guard store.weightRequest == request else { return }
                 store.perform { $0.setExerciseExpanded(request.exerciseID, expanded: true, focus: true) }
-                store.autoFocusedExerciseID = request.exerciseID; store.autoFocusRevision += 1
+                store.focusExercise(request.exerciseID)
                 weightEntry = store.weightBeforeLogging(exerciseID: request.exerciseID, setID: request.setID)
                 store.weightRequest = nil
             }
@@ -227,7 +226,7 @@ struct WorkoutView: View {
     }
     private var workoutMenu: some View {
         Menu {
-            Button(store.data.activeSession?.pausedAt == nil ? "Pause Workout" : "Resume Workout", systemImage: store.data.activeSession?.pausedAt == nil ? "pause" : "play") { withAnimation(.snappy(duration: 0.35)) { store.pauseWorkout(store.data.activeSession?.pausedAt == nil) } }
+            Button(store.data.activeSession?.pausedAt == nil ? "Pause Workout" : "Resume Workout", systemImage: store.data.activeSession?.pausedAt == nil ? "pause" : "play") { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.setWorkoutPaused($0.activeSession?.pausedAt == nil) } } }
             Button("Name and Note", systemImage: "note.text") { sessionNotes = true }.accessibilityIdentifier("workout.note")
             Button("Sets and Volume", systemImage: "chart.bar.xaxis") { summary = true }
                 .disabled(store.data.activeSession?.exercises.isEmpty != false).accessibilityIdentifier("workout.summary")
@@ -351,7 +350,6 @@ struct TightLabelStyle: LabelStyle {
 struct RestBar: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
-    @State private var total: Double = 1
     /// The rest that last ran out. Each rest has its own end, so each one vibrates.
     @State private var ended: Date?
     @State private var drag = StepDrag()
@@ -369,10 +367,12 @@ struct RestBar: View {
                 // Whether the rest itself has run out, whatever a drag is showing.
                 let ran = deadline <= context.date
                 let ink = over ? palette.on(.rest) : palette.rest
+                // The ring measures the whole rest, from its start, so it keeps its scale across ±15 and a relaunch.
+                let total = max(1, deadline.timeIntervalSince(store.restStart ?? context.date))
                 HStack(spacing: buttonHeight > 44 ? 8 : 12) {
                     ZStack {
                         Circle().stroke(ink.opacity(0.25), lineWidth: 4)
-                        Circle().trim(from: 0, to: over ? 1 : total > 0 ? remaining / total : 0).stroke(ink, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
+                        Circle().trim(from: 0, to: over ? 1 : remaining / total).stroke(ink, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
                     }.frame(width: 30, height: 30).accessibilityHidden(true)
                     Text(over ? "Rest done" : clockText(remaining)).font(.system(size: timeSize, weight: .bold).monospacedDigit()).foregroundStyle(over ? palette.on(.rest) : Color.primary)
                         .lineLimit(1).minimumScaleFactor(0.7)
@@ -417,11 +417,6 @@ struct RestBar: View {
                 .onChange(of: ran) { _, value in if value, Date().timeIntervalSince(deadline) < 2 { ended = deadline } }
             }
             .sensoryFeedback(.warning, trigger: ended) { _, new in new != nil && store.data.settings.haptics }
-            .task(id: deadline) {
-                // After a relaunch the rest's start is the set that began it, as on the Lock Screen.
-                let start = store.restStartedAt ?? store.data.activeSession?.exercises.flatMap(\.sets).compactMap(\.completedAt).max()
-                total = max(1, deadline.timeIntervalSince(start ?? Date()))
-            }
             .slideTransition(from: .bottom)
             .onDisappear(perform: resetDrag)
         }
@@ -516,7 +511,7 @@ struct WorkoutExerciseCard: View {
                              // An open card above closes as this one opens, which would lift this one's name under the top bar.
                              let above = opening && exercises.prefix { $0.id != exerciseID }.contains { $0.collapsed != true }
                              withAnimation(.snappy) { _ = store.perform { $0.setExerciseExpanded(exerciseID, expanded: opening, focus: opening) } }
-                             if above { store.autoFocusedExerciseID = exerciseID; store.autoFocusRevision += 1 }
+                             if above { store.focusExercise(exerciseID) }
                          },
                          order: CardOrder(id: exerciseID, canMoveUp: exercises.first?.id != exerciseID, canMoveDown: exercises.last?.id != exerciseID, reordering: reordering) { offset in
                              store.perform { $0.moveSessionExercise(exerciseID, offset: offset) }
@@ -668,10 +663,7 @@ struct WorkoutExerciseCard: View {
         case .details(let id):
             if let plan = set(id)?.plan { LivePlanEditor(exerciseID: exerciseID, setID: id, initial: plan).sheetSize() }
         case .reps(let id):
-            if let index = item.sets.firstIndex(where: { $0.id == id }) {
-                let badge = setBadge(item.sets.map(\.plan), index: index, types: store.data.customSetTypes)
-                RepValuesEditor(plan: item.sets[index].plan, context: "\(item.name), set \(badge)") { plan in store.perform { try $0.setRepTarget(plan, exerciseID: exerciseID, setID: id) } }
-            }
+            if let plan = set(id)?.plan { RepValuesEditor(plan: plan) { edited in store.perform { try $0.setRepTarget(edited, exerciseID: exerciseID, setID: id) } } }
         }
     }
     /// One column header for the exercise, then warm-ups and working sets under small group labels.
@@ -800,7 +792,7 @@ struct CardioTimer: View {
                 }
                 Spacer()
                 Button(item.timerStartedAt == nil ? "Start timer" : "Pause") {
-                    if item.timerStartedAt == nil, store.data.activeSession?.pausedAt != nil { store.pauseWorkout(false) }
+                    if item.timerStartedAt == nil, store.data.activeSession?.pausedAt != nil { store.perform { $0.setWorkoutPaused(false) } }
                     store.editExercise(exerciseID) { e in
                         if e.timerStartedAt == nil { e.timerStartedAt = Date() } else { e.pauseTimer(at: Date()) }
                     }

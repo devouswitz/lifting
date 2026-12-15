@@ -61,12 +61,16 @@ final class AppStore: ObservableObject {
     /// True while asking what to do with a running workout that has gone untouched.
     @Published var forgottenWorkoutPrompt = false
     private var forgottenCheck: Task<Void, Never>?
-    @Published var autoFocusedExerciseID: UUID?
-    @Published var autoFocusRevision = 0
+    /// The exercise card the workout screen scrolls to, and a count bumped by each request, so asking for the same
+    /// card again scrolls again (`focusExercise`).
+    @Published private(set) var autoFocusedExerciseID: UUID?
+    @Published private(set) var autoFocusRevision = 0
     /// A set whose weight keypad the workout screen should open, asked for by Enter Weight on the Lock Screen.
     @Published var weightRequest: SetAddress?
     /// When the current rest began, so the rest ring keeps its scale across ±15 and reopening the workout.
     @Published var restStartedAt: Date? { didSet { refreshLiveActivity() } }
+    /// When the current rest began. A relaunch forgets `restStartedAt`; the rest then dates from the last set logged.
+    var restStart: Date? { restStartedAt ?? data.activeSession?.exercises.flatMap(\.sets).compactMap(\.completedAt).max() }
     /// Bumped when a workout ends, so Train returns to its first screen.
     @Published var trainRevision = 0
     /// Screens pushed on Train. Cleared when a workout ends.
@@ -326,7 +330,7 @@ final class AppStore: ObservableObject {
             if restBefore != restAfter, self.data.restDeadline == restBefore { self.restStartedAt = startBefore }
             // An exercise that returns is scrolled to, so the undo is seen.
             if let back = before.exercises.first(where: { item in !after.exercises.contains { $0.id == item.id } }) {
-                self.autoFocusedExerciseID = back.id; self.autoFocusRevision += 1
+                self.focusExercise(back.id)
             }
             undone?()
             return true
@@ -359,20 +363,22 @@ final class AppStore: ObservableObject {
         guard let name = data.activeSession?.exercises.first(where: { $0.id == id })?.name else { return }
         withAnimation(.snappy) { _ = undoable("Unlinked \(name)", feel: .light) { $0.unlinkSessionExercise(id) } }
     }
-    /// Adds a copy of a set's plan right below it, still to do; the undo pill takes it away.
-    func duplicateSet(_ exerciseID: UUID, _ setID: UUID) {
+    /// Makes an undoable change to one set of the running workout. `text` gets the set's badge to name it in the
+    /// undo pill.
+    private func undoableSet(_ exerciseID: UUID, _ setID: UUID, feel: Haptic? = .light, undone: (() -> Void)? = nil,
+                             text: (String) -> String, _ change: (inout TrainingData) throws -> Void) {
         guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
         let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
-        withAnimation(.snappy) { _ = undoable("Duplicated set \(label)", feel: .light) { _ = try $0.duplicateSessionSet(exerciseID: exerciseID, setID: setID) } }
+        withAnimation(.snappy) { _ = undoable(text(label), feel: feel, undone: undone, change) }
+    }
+    /// Adds a copy of a set's plan right below it, still to do; the undo pill takes it away.
+    func duplicateSet(_ exerciseID: UUID, _ setID: UUID) {
+        undoableSet(exerciseID, setID, text: { "Duplicated set \($0)" }) { _ = try $0.duplicateSessionSet(exerciseID: exerciseID, setID: setID) }
     }
     /// Deletes a set from the workout at once; the undo pill puts it back, and reopens its exercise if deleting its
     /// last set to do closed it.
     func removeSet(_ exerciseID: UUID, _ setID: UUID) {
-        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
-        let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
-        withAnimation(.snappy) {
-            _ = undoable("Deleted set \(label)", undone: { [weak self] in self?.reopen(exerciseID) }) { $0.removeSessionSet(exerciseID: exerciseID, setID: setID) }
-        }
+        undoableSet(exerciseID, setID, feel: nil, undone: { [weak self] in self?.reopen(exerciseID) }, text: { "Deleted set \($0)" }) { $0.removeSessionSet(exerciseID: exerciseID, setID: setID) }
     }
     /// Copies last time's note into today's note for an exercise, under anything already written; the undo pill
     /// takes it back out.
@@ -403,26 +409,19 @@ final class AppStore: ObservableObject {
     /// and a running one keeps going. The undo pill makes it a set to do again, and reopens its exercise if
     /// skipping its last set closed it.
     func skipSet(_ exerciseID: UUID, _ setID: UUID) {
-        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
-        let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
-        withAnimation(.snappy) {
-            _ = undoable("Skipped set \(label)", feel: .light, undone: { [weak self] in self?.reopen(exerciseID) }) { $0.skipSessionSet(exerciseID: exerciseID, setID: setID) }
-        }
+        undoableSet(exerciseID, setID, undone: { [weak self] in self?.reopen(exerciseID) }, text: { "Skipped set \($0)" }) { $0.skipSessionSet(exerciseID: exerciseID, setID: setID) }
     }
     /// Makes a skipped set one to do again; the undo pill skips it again.
     func restoreSet(_ exerciseID: UUID, _ setID: UUID) {
-        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
-        let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
-        withAnimation(.snappy) { _ = undoable("Restored set \(label)", feel: .light) { $0.restoreSessionSet(exerciseID: exerciseID, setID: setID) } }
+        undoableSet(exerciseID, setID, text: { "Restored set \($0)" }) { $0.restoreSessionSet(exerciseID: exerciseID, setID: setID) }
     }
     /// Takes a set of a superset or circuit out of the rounds, to be done on its own with its exercise's rest, or puts
     /// it back in them; the undo pill reverses it.
     func setOutOfGroup(_ out: Bool, _ exerciseID: UUID, _ setID: UUID) {
-        guard let session = data.activeSession, let title = session.linkTitle(for: exerciseID),
-              let item = session.exercises.first(where: { $0.id == exerciseID }), let index = item.sets.firstIndex(where: { $0.id == setID }) else { return }
-        let label = setBadge(item.sets.map(\.plan), index: index, types: data.customSetTypes)
-        let text = "Set \(label) \(out ? "left" : "joined") the \(title.lowercased())"
-        withAnimation(.snappy) { _ = undoable(text, feel: .light) { try $0.setSessionSetOutOfGroup(out, exerciseID: exerciseID, setID: setID) } }
+        guard let title = data.activeSession?.linkTitle(for: exerciseID) else { return }
+        undoableSet(exerciseID, setID, text: { "Set \($0) \(out ? "left" : "joined") the \(title.lowercased())" }) {
+            try $0.setSessionSetOutOfGroup(out, exerciseID: exerciseID, setID: setID)
+        }
     }
     /// Swaps an exercise in the workout and scrolls to it. With sets already done, the card that keeps them stays open
     /// above the exercise swapped in, and the scroll starts from that card so both are in view.
@@ -431,15 +430,17 @@ final class AppStore: ObservableObject {
         guard perform({ try $0.substitute(sessionExerciseID: exerciseID, with: replacementID, future: future) }) else { return }
         let ids = data.activeSession?.exercises.map(\.id) ?? []
         guard let added = ids.first(where: { !before.contains($0) }) else { return }
-        autoFocusedExerciseID = ids.contains(exerciseID) ? exerciseID : added; autoFocusRevision += 1
+        focusExercise(ids.contains(exerciseID) ? exerciseID : added)
     }
     /// Opens an exercise that has a set to do again after an undo, when no card is open: finishing it had closed it.
     private func reopen(_ exerciseID: UUID) {
         guard let session = data.activeSession, let item = session.exercises.first(where: { $0.id == exerciseID }),
               item.collapsed == true, item.sets.contains(where: \.isPending) else { return }
         perform { $0.setExerciseExpanded(exerciseID, expanded: true, focus: true) }
-        autoFocusedExerciseID = exerciseID; autoFocusRevision += 1
+        focusExercise(exerciseID)
     }
+    /// Scrolls the workout screen to an exercise's card.
+    func focusExercise(_ id: UUID) { autoFocusedExerciseID = id; autoFocusRevision += 1 }
 
     func start(_ routine: Routine) {
         guard perform({ try $0.start(routineID: routine.id) }), data.activeSession != nil else { return }
@@ -526,9 +527,6 @@ final class AppStore: ObservableObject {
     func editExercise(_ id: UUID, _ change: (inout SessionExercise) -> Void) {
         editActive { session in if let i = session.exercises.firstIndex(where: { $0.id == id }) { change(&session.exercises[i]) } }
     }
-    func editSet(_ exerciseID: UUID, _ setID: UUID, _ change: (inout LoggedSet) -> Void) {
-        editExercise(exerciseID) { e in if let i = e.sets.firstIndex(where: { $0.id == setID }) { change(&e.sets[i]) } }
-    }
     /// Save the time and consume the running timer together. A repeated tap on Log time
     /// must not start logging a second interval while the first is being checked.
     func logTime(_ exerciseID: UUID) -> NumericEdit? {
@@ -582,10 +580,10 @@ final class AppStore: ObservableObject {
             }
             // Scroll only when focus moves to another exercise, so rows stay put while logging the same one.
             if data.activeSession?.linkTitle(for: exerciseID) != nil, let target = data.activeSession?.exercises.first(where: { $0.collapsed == false }), target.id != exerciseID {
-                autoFocusedExerciseID = target.id; autoFocusRevision += 1
+                focusExercise(target.id)
             } else if data.activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) != place {
                 // Ordered as logged: follow the card to its new place.
-                autoFocusedExerciseID = exerciseID; autoFocusRevision += 1
+                focusExercise(exerciseID)
             }
         }
     }
@@ -691,7 +689,7 @@ final class AppStore: ObservableObject {
         #if os(iOS)
         if liveActivity.restEnded == nil { liveActivity.restEnded = { [weak self] in self?.refreshLiveActivity() } }
         let next = data.activeSession?.nextSet
-        liveActivity.show(data, restStartedAt: restStartedAt, fill: next.flatMap { fillCount($0.set, in: $0.exercise) })
+        liveActivity.show(data, restStart: restStart, fill: next.flatMap { fillCount($0.set, in: $0.exercise) })
         #endif
     }
     /// Waits until the Lock Screen and Dynamic Island show the newest state and the newest rest's alert is registered.
@@ -730,7 +728,6 @@ final class AppStore: ObservableObject {
         guard !demo else { return }
         Task { if await notifications.requestPermission() { refreshWorkoutReminders(); restAlerts.schedule(data.restDeadline) } }
     }
-    func pauseWorkout(_ paused: Bool) { perform { $0.setWorkoutPaused(paused) } }
     /// Replaces the library with a confirmed backup. `base` is the library a sync replica was merged onto when it was
     /// picked; a change to the library since then is not in the restore, so the restore is refused.
     @discardableResult func importBackup(_ incoming: TrainingData, mergedOnto base: TrainingData? = nil) async -> Bool {
@@ -776,7 +773,7 @@ final class AppStore: ObservableObject {
     func haptic() { Haptic.light.play() }
     func collapseCompleted(_ id: UUID) {
         var nextID: UUID?
-        if perform({ nextID = $0.collapseCompletedExercise(id) }), let nextID { autoFocusedExerciseID = nextID; autoFocusRevision += 1 }
+        if perform({ nextID = $0.collapseCompletedExercise(id) }), let nextID { focusExercise(nextID) }
     }
     /// The alert for the end of the current rest. Registering it runs in a task, so logging a set never waits on the
     /// notification service.

@@ -1203,7 +1203,7 @@ final class WorkoutEntryTests: XCTestCase {
         store.skipRest()
         XCTAssertNotNil(store.undoStep)
         // A pause ends any rest, so the skipped one cannot come back.
-        store.pauseWorkout(true)
+        store.perform { $0.setWorkoutPaused(true) }
         let paused = store.data
         store.undo()
         XCTAssertEqual(store.data, paused)

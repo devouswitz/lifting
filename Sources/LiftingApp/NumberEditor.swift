@@ -100,7 +100,6 @@ enum KeypadValue: Equatable {
 /// A keypad stays open while moving through sets. Only edited values become overrides.
 struct NumberEditor: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.palette) private var palette
     @State private var edit: NumericEdit
     @State private var entry: KeypadValue
     @State private var resolved = false
@@ -209,8 +208,6 @@ struct RepValuesEditor: View {
     @State var plan: SetPlan
     let save: (SetPlan) -> Bool
     var adjacent: ((UUID, Int) -> SetPlan?)? = nil
-    /// The exercise and set, "Bench press, set 2", as the other keypads name them.
-    var context: String? = nil
     @State private var mode: RepTargetMode
     @State private var lower: KeypadValue
     @State private var upper: KeypadValue
@@ -218,8 +215,8 @@ struct RepValuesEditor: View {
     /// Which value the keys type into while a range is shown.
     private enum Bound { case lower, upper, exact }
     @State private var bound = Bound.lower
-    init(plan: SetPlan, context: String? = nil, save: @escaping (SetPlan) -> Bool, adjacent: ((UUID, Int) -> SetPlan?)? = nil) {
-        _plan = State(initialValue: plan); self.save = save; self.adjacent = adjacent; self.context = context
+    init(plan: SetPlan, save: @escaping (SetPlan) -> Bool, adjacent: ((UUID, Int) -> SetPlan?)? = nil) {
+        _plan = State(initialValue: plan); self.save = save; self.adjacent = adjacent
         _mode = State(initialValue: RepTargetMode(plan))
         _lower = State(initialValue: .integer(plan.reps))
         _upper = State(initialValue: .integer(plan.repCeiling))
@@ -311,14 +308,20 @@ struct RepValuesEditor: View {
 /// How a set's weight is set, on the keypad: working weight (with an optional entry), a percentage of it,
 /// a fixed load, or none.
 struct LoadRuleEditor: View {
-    @State var plan: SetPlan
     let unit: WeightUnit
-    var suggestedWeight: Double?
-    var mode: ExerciseMode = .strength
+    let suggestedWeight: Double?
+    let mode: ExerciseMode
     let save: (SetPlan) -> Bool
-    @State private var original: SetPlan?
-    @State private var entry: KeypadValue = .integer(nil)
+    @State private var plan: SetPlan
+    /// The rule the keypad opened on.
+    @State private var openedRule: LoadRule
+    @State private var entry: KeypadValue
     @State private var drafts: [LoadRule: KeypadValue] = [:]
+    init(plan: SetPlan, unit: WeightUnit, suggestedWeight: Double?, mode: ExerciseMode = .strength, save: @escaping (SetPlan) -> Bool) {
+        self.unit = unit; self.suggestedWeight = suggestedWeight; self.mode = mode; self.save = save
+        _plan = State(initialValue: plan); _openedRule = State(initialValue: plan.load)
+        _entry = State(initialValue: Self.entry(for: plan, unit: unit, mode: mode))
+    }
     private var edited: SetPlan? { Self.applying(entry, to: plan, unit: unit) }
     /// `plan` with the keypad's entry applied to its rule. Nil while it cannot be saved: an invalid entry or plan,
     /// or the Percent rule with no percentage, which a percentage set always has, as on its Percent keypad.
@@ -340,7 +343,7 @@ struct LoadRuleEditor: View {
     }
     var body: some View {
         // Changed means a key was pressed or the rule switched; reopening never rewrites a load through display rounding.
-        DraftEditor(valid: edited != nil, changed: entry.changed || original.map { $0.load != plan.load } == true, save: { edited.map(save) ?? false }) {
+        DraftEditor(valid: edited != nil, changed: entry.changed || plan.load != openedRule, save: { edited.map(save) ?? false }) {
             let step: Double = plan.load == .percent || unit == .lb ? 5 : 2.5
             let base = plan.load == .working ? suggestedWeight.map { unit.display($0) } : nil
             KeypadScroll {
@@ -362,7 +365,6 @@ struct LoadRuleEditor: View {
             }.navigationTitle("Weight Settings").inlineTitle()
         }
         .modifier(KeypadPresentation(height: 510))
-        .onAppear { if original == nil { original = plan; reload() } }
     }
     /// Keep partial digits, including an open decimal, if a thumb slips onto a different rule.
     /// Only the rule showing when the sheet closes is applied to the plan.
@@ -370,15 +372,16 @@ struct LoadRuleEditor: View {
         guard rule != plan.load else { return }
         drafts[plan.load] = entry
         plan.load = rule
-        if let draft = drafts[rule] { entry = draft } else { reload() }
+        entry = drafts[rule] ?? Self.entry(for: plan, unit: unit, mode: mode)
     }
-    private func reload() {
+    /// The keypad's entry for the plan's rule, holding the value the plan has for it.
+    private static func entry(for plan: SetPlan, unit: WeightUnit, mode: ExerciseMode) -> KeypadValue {
         let signed = mode == .bodyweight
         switch plan.load {
-        case .working: entry = .number(NumericEntry(value: plan.weightOverride.map(unit.display), maximum: 100000, integer: false, signed: signed))
-        case .percent: entry = .number(NumericEntry(value: plan.percent, maximum: 1000, integer: false))
-        case .fixed: entry = .number(NumericEntry(value: unit.display(plan.fixedWeight), maximum: 100000, integer: false, signed: signed))
-        case .none: entry = .integer(nil)
+        case .working: return .number(NumericEntry(value: plan.weightOverride.map(unit.display), maximum: 100000, integer: false, signed: signed))
+        case .percent: return .number(NumericEntry(value: plan.percent, maximum: 1000, integer: false))
+        case .fixed: return .number(NumericEntry(value: unit.display(plan.fixedWeight), maximum: 100000, integer: false, signed: signed))
+        case .none: return .integer(nil)
         }
     }
 }
@@ -409,8 +412,8 @@ private struct NumericDisplay: View {
     @Binding var entry: KeypadValue
     let title: String
     var placeholder: String? = nil
-    /// How much one step of a drag, or one VoiceOver adjustment, changes the value. Nil leaves the number still.
-    var step: Double? = nil
+    /// How much one step of a drag, or one VoiceOver adjustment, changes the value.
+    let step: Double
     /// The grey value an empty entry steps from.
     var base: Double? = nil
     var canClearSuggestion = false
@@ -419,7 +422,7 @@ private struct NumericDisplay: View {
     /// Always derive a preview from the original entry. A drag back to the start preserves
     /// inheritance, a grey suggestion, and even a partially typed decimal.
     private func preview(_ steps: Int) -> KeypadValue {
-        guard let step, steps != 0 else { return entry }
+        guard steps != 0 else { return entry }
         var next = entry
         next.nudge(by: step * Double(steps), base: base)
         return next.value == entry.value ? entry : next
@@ -433,7 +436,7 @@ private struct NumericDisplay: View {
             .contentTransition(.numericText()).animation(.snappy(duration: 0.15), value: drag.steps)
             .lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity, minHeight: 56).padding(.horizontal, 64)
             .contentShape(Rectangle())
-            .modifier(Nudge(enabled: step != nil, dragged: { translation in
+            .modifier(Nudge(dragged: { translation in
                 var next = drag
                 next.update(translation: translation)
                 guard next != drag else { return }
@@ -469,22 +472,19 @@ private struct NumericDisplay: View {
 
     /// The sideways drag, and VoiceOver's swipe up and down on the number, which step it the same way.
     private struct Nudge: ViewModifier {
-        let enabled: Bool
         let dragged: (CGFloat) -> Void
         let ended: () -> Void
         let cancelled: () -> Void
         let adjust: (Int) -> Void
         func body(content: Content) -> some View {
-            if enabled {
-                content.modifier(HorizontalSwipe(fromTouchDown: true, changed: { _, translation in dragged(translation.width) }, ended: ended, cancelled: cancelled))
-                    .accessibilityAdjustableAction { direction in
-                        switch direction {
-                        case .increment: adjust(1)
-                        case .decrement: adjust(-1)
-                        @unknown default: break
-                        }
+            content.modifier(HorizontalSwipe(fromTouchDown: true, changed: { _, translation in dragged(translation.width) }, ended: ended, cancelled: cancelled))
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: adjust(1)
+                    case .decrement: adjust(-1)
+                    @unknown default: break
                     }
-            } else { content }
+                }
         }
     }
 }

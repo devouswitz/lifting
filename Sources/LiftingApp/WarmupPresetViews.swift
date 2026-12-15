@@ -34,7 +34,7 @@ struct WarmupsSheet: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
-    private enum Scope { case day(UUID), variant(UUID), workout, sessionExercise(UUID), preset }
+    private enum Scope { case day(UUID), variant(UUID), sessionExercise(UUID), preset }
     private enum Source: Hashable { case current, last, preset(UUID), new }
     private struct Item: Identifiable { var id: UUID; var name: String; var warmups: [SetPlan] }
     private enum RowSheet: Identifiable {
@@ -57,8 +57,8 @@ struct WarmupsSheet: View {
 
     init(routineID: UUID) { scope = .day(routineID) }
     init(variantID: UUID) { scope = .variant(variantID) }
-    /// The live workout, with one exercise selected or all of them.
-    init(exerciseID: UUID? = nil) { scope = exerciseID.map(Scope.sessionExercise) ?? .workout }
+    /// The live workout, opened from one of its exercises.
+    init(exerciseID: UUID) { scope = .sessionExercise(exerciseID) }
     init(preset: WarmupPreset) {
         scope = .preset
         _rows = State(initialValue: preset.sets); _loaded = State(initialValue: true)
@@ -158,7 +158,7 @@ struct WarmupsSheet: View {
     private var targets: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Apply to").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 4)
-            FlowLayout(spacing: 8) {
+            FlowLayout {
                 ForEach(items) { item in
                     let on = selected.contains(item.id)
                     Button { if on { selected.remove(item.id) } else { selected.insert(item.id) } } label: {
@@ -207,7 +207,7 @@ struct WarmupsSheet: View {
                 NavigationStack {
                     WarmupSetEditor(plan: Binding(get: { rows.first { $0.id == id } ?? original }, set: { replace($0) }),
                                     badge: "W\(index + 1)", name: focus?.name, unit: shownUnit, weight: basis.flatMap { b in b.weight(for: original, plates: store.data.plateSet(for: b.exerciseID)) },
-                                    remove: rows.count > 1 ? { rows.removeAll { $0.id == id } } : nil)
+                                    remove: rows.count > 1 ? { rows.removeAll { $0.id == id }; self.sheet = nil } : nil)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton() } }
                 }.sheetSize()
             }
@@ -217,7 +217,7 @@ struct WarmupsSheet: View {
     // MARK: Data
 
     private var isPresetScope: Bool { if case .preset = scope { return true }; return false }
-    private var isLive: Bool { switch scope { case .workout, .sessionExercise: return true; default: return false } }
+    private var isLive: Bool { if case .sessionExercise = scope { return true }; return false }
     private var presets: [WarmupPreset] { [WarmupPreset.standard] + store.data.warmupPresets }
     private func editablePreset(_ id: UUID) -> WarmupPreset? { store.data.warmupPresets.first { $0.id == id } }
 
@@ -227,7 +227,7 @@ struct WarmupsSheet: View {
         case .preset: return []
         case .day(let id): return dayItems(store.data.routine(id))
         case .variant(let id): return dayItems(store.data.routines.first { $0.slots.contains { $0.variantID == id } }, fallback: id)
-        case .workout, .sessionExercise:
+        case .sessionExercise:
             return (store.data.activeSession?.exercises ?? []).filter { $0.mode != .cardio }
                 .map { Item(id: $0.id, name: $0.name, warmups: $0.sets.map(\.plan).filter { $0.kind == .warmup }) }
         }
@@ -332,7 +332,7 @@ struct WarmupsSheet: View {
         if live {
             if let first = store.data.activeSession?.exercises.first(where: { ids.contains($0.id) }) {
                 store.perform { $0.setExerciseExpanded(first.id, expanded: true, focus: true) }
-                store.autoFocusedExerciseID = first.id; store.autoFocusRevision += 1
+                store.focusExercise(first.id)
             }
         }
         dismiss()

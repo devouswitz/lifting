@@ -3,16 +3,15 @@ import LiftingCore
 
 struct TemplatePlanEditor: View {
     @EnvironmentObject private var store: AppStore
-    @Environment(\.dismiss) private var dismiss
     @State var variant: Variant
     @State var plan: SetPlan
     let save: (Variant) -> Bool
 
-    /// Deleting saves the day without the set; the draft then has nothing left to save.
-    private func remove() {
+    /// Saves the day without the set.
+    private func removeSet() {
         guard var edited = store.data.variant(variant.id) else { return }
         edited.removeSet(plan.id)
-        if save(edited) { variant = edited }
+        _ = save(edited)
     }
 
     /// Drop or MYO chosen in the Type row. The set is converted in the day at once, as its number's list does,
@@ -27,22 +26,21 @@ struct TemplatePlanEditor: View {
 
     var body: some View {
         DraftEditor(valid: plan.isValid, changed: variant.sets.first { $0.id == plan.id } != plan, save: {
-            guard variant.sets.contains(where: { $0.id == plan.id }) else { return false }
             var edited = store.data.variant(variant.id) ?? variant
             guard edited.sets.contains(where: { $0.id == plan.id }) else { return false }
             edited.replaceSet(plan)
             return save(edited)
-        }) {
+        }) { close in
             let exercise = store.data.exercise(variant.exerciseID)
             let mode = exercise?.mode ?? .strength
             if plan.kind == .warmup {
                 WarmupSetEditor(plan: $plan, badge: draftSetBadge(plan, in: variant.sets, types: store.data.customSetTypes),
                                 name: exercise?.name, unit: store.data.unit(for: variant.exerciseID), mode: mode,
-                                weight: variant.weight(for: plan, plates: store.data.plateSet(for: variant.exerciseID)), remove: remove, convert: convert)
+                                weight: variant.weight(for: plan, plates: store.data.plateSet(for: variant.exerciseID)), remove: { removeSet(); close() }, convert: convert)
             } else {
                 PlanEditor(plan: $plan, unit: store.data.unit(for: variant.exerciseID), mode: mode,
                            suggestedWeight: variant.inheritedWeight(for: plan, plates: store.data.plateSet(for: variant.exerciseID)),
-                           ownsDraft: false, convert: convert, preceding: variant.sets.prefix { $0.id != plan.id }.last)
+                           convert: convert, preceding: variant.sets.prefix { $0.id != plan.id }.last)
             }
         }
     }

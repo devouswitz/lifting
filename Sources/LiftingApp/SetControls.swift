@@ -177,9 +177,9 @@ struct SetTypeButton<Label: View>: View {
         }
         return name == current ? "✓ \(name)" : name
     }
-    private func select(_ kind: SetKind, customID: UUID? = nil) {
+    private func select(_ kind: SetKind) {
         var edited = plan
-        edited.changeType(to: kind, customTypeID: customID)
+        edited.changeType(to: kind)
         change(edited)
     }
 }

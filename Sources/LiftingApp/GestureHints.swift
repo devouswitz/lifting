@@ -11,11 +11,11 @@ enum GestureHint: String, CaseIterable {
     case goal, bodyGoal, target, muscleSwipe
     /// History's calendar, which changes month only by a swipe.
     case month
-    /// A workout's sets can also be skipped; a day's cannot. Cardio has no working weight beside Rest, only the space.
-    func text(workout: Bool, lifts: Bool) -> String {
+    /// Cardio has no working weight beside Rest, only the space.
+    func text(lifts: Bool) -> String {
         switch self {
         case .swipe: return "Swipe an exercise's name left to remove it, right to swap or link it."
-        case .sets: return workout ? "Swipe a set left to delete it, right to skip or duplicate it." : "Swipe a set left to delete it, right to duplicate it."
+        case .sets: return "Swipe a set left to delete it, right to skip or duplicate it."
         case .reps: return "Hold a reps box to set a target, a range or AMRAP."
         case .weight: return "Hold a set's weight to make it fixed or a percentage."
         case .badge: return "Hold a set's number for its details, or hold and drag to move the set."
@@ -81,8 +81,6 @@ struct GestureHintRow: View {
     let hints: [GestureHint]
     /// False when every exercise is cardio.
     let lifts: Bool
-    /// True in a workout, where a set's swipe right also skips.
-    var workout = false
     var body: some View {
         // At accessibility sizes a workout has no column names to hold.
         let shown = typeSize.isAccessibilitySize ? hints.filter { $0 != .columns } : hints
@@ -92,7 +90,7 @@ struct GestureHintRow: View {
             if let hint {
                 HStack(spacing: 10) {
                     Image(systemName: hint.symbol).foregroundStyle(palette.action).frame(width: 22).accessibilityHidden(true)
-                    Text(hint.text(workout: workout, lifts: lifts)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(hint.text(lifts: lifts)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     // Drawn in its 36 points; the hit area is 44.
                     Button { store.learn(hint) } label: {

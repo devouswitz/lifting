@@ -22,7 +22,6 @@ struct SwipeToDelete<Content: View>: View {
     @Environment(\.palette) private var palette
     @Environment(\.scenePhase) private var scenePhase
     var deleteLabel = "Delete set"
-    var secondary: SwipeAction? = nil
     /// Delete slides in over the row's trailing side and the row stays put, so its name stays readable.
     var covers = false
     /// Called when a swipe shows the actions or acts, or VoiceOver runs one of them.
@@ -45,12 +44,12 @@ struct SwipeToDelete<Content: View>: View {
     /// True while the swipe is past the point where letting go acts.
     @State private var armed = false
     @State private var hint: Edge?
+    /// A tile's width at rest, and so where the row rests with Delete showing.
     private let slot: CGFloat = 76
     /// The space between tiles, and between the tiles and the row.
     private let gap: CGFloat = 4
-    /// Where the row rests with its actions showing, and how far a swipe must go to act outright.
-    private var open: CGFloat { secondary == nil ? slot : slot * 2 }
-    private var full: CGFloat { max(open + 44, min(220, width * 0.65), -origin + 96) }
+    /// How far a swipe left must go to delete outright.
+    private var full: CGFloat { max(slot + 44, min(220, width * 0.65), -origin + 96) }
     private var leadingOpen: CGFloat { slot * CGFloat(leading.count) }
     /// A thumb's reach on any phone: with three actions the strip is nearly the row's width, so the point of no
     /// return never lies past about three quarters of the row.
@@ -74,35 +73,23 @@ struct SwipeToDelete<Content: View>: View {
             .modifier(HorizontalSwipe(begins: { rightward in rightward ? offset < 0 || !leading.isEmpty : offset > 0 || action != nil },
                                       changed: { _, translation in changed(translation) }, ended: ended, cancelled: cancel))
             .modifier(DeleteAccessibilityAction(label: deleteLabel, used: used, action: action))
-            .modifier(SwipeAccessibilityActions(actions: leading + (secondary.map { [$0] } ?? []), used: used))
+            .modifier(SwipeAccessibilityActions(actions: leading, used: used))
             // A system alert over the app, such as the one asking to allow notifications on the first workout, makes the
             // scene inactive: the lesson waits for it, and one it interrupts is not counted and plays again.
             .task(id: lesson != nil && scenePhase == .active) { await teach() }
     }
 
-    /// Delete, and the second action beside it when there is one. The strip is as wide as the swipe so far and
-    /// keeps to the row's edge, so it follows the row out. Over a row that stays put it sits on the card's color.
+    /// Delete. The strip is as wide as the swipe so far and keeps to the row's edge, so it follows the row out.
+    /// Over a row that stays put it sits on the card's color.
     @ViewBuilder private var trailingStrip: some View {
         if offset < 0, action != nil {
             let reveal = -offset
-            // Past the full-swipe point Delete takes the whole strip, showing what letting go will do.
+            // Past the full-swipe point the icon keeps to the row's edge, showing what letting go will do.
             let all = fullSwipe && reveal >= full
-            let room = max(0, reveal - gap * (secondary == nil ? 1 : 2))
-            let side = secondary == nil || all ? 0 : max(0, min(slot, room / 2))
-            HStack(spacing: 0) {
-                if let secondary {
-                    Button { close(); secondary.run() } label: {
-                        tile(secondary.neutral ? Color.gray : palette.color(secondary.role), foreground: secondary.neutral ? .white : palette.on(secondary.role),
-                             symbol: secondary.symbol, label: secondary.label, width: side, alignment: .center)
-                    }.buttonStyle(.plain).accessibilityLabel(secondary.title)
-                    .padding(.leading, side > 0 ? gap : 0)
-                }
-                Button(role: .destructive, action: remove) {
-                    tile(.red, foreground: .white, symbol: "trash.fill", label: nil,
-                         width: max(0, reveal - gap - (side > 0 ? side + gap : 0)), alignment: all ? .leading : .center)
-                }.buttonStyle(.plain).accessibilityLabel(deleteLabel)
-                .padding(.leading, gap)
-            }
+            Button(role: .destructive, action: remove) {
+                tile(.red, foreground: .white, symbol: "trash.fill", label: nil, width: max(0, reveal - gap), alignment: all ? .leading : .center)
+            }.buttonStyle(.plain).accessibilityLabel(deleteLabel)
+            .padding(.leading, gap)
             .frame(width: reveal, alignment: .trailing)
             .background(covers ? palette.card : .clear)
             .clipped()
@@ -164,7 +151,7 @@ struct SwipeToDelete<Content: View>: View {
         if origin < 0 { raw = min(0, raw) }
         if origin > 0 { raw = max(0, raw) }
         // A side that will not act on a longer swipe gives a little past its strip and no more.
-        let low = action == nil ? 0 : fullSwipe ? -width : -open, high = leading.isEmpty ? 0 : leadingCommits ? width : leadingOpen
+        let low = action == nil ? 0 : fullSwipe ? -width : -slot, high = leading.isEmpty ? 0 : leadingCommits ? width : leadingOpen
         let give: CGFloat = 0.2
         offset = raw < low ? low + (action == nil ? 0 : (raw - low) * give) : raw > high ? high + (leading.isEmpty ? 0 : (raw - high) * give) : raw
         let ready = (action != nil && fullSwipe && -offset >= full) || (leadingCommits && offset >= leadingFull)
@@ -184,7 +171,7 @@ struct SwipeToDelete<Content: View>: View {
         guard axis == .horizontal else { return }
         if offset < 0 {
             if action != nil, fullSwipe, -offset >= full { used?(); remove(); return }
-            settle(offset < (origin < 0 ? origin + 38 : -38) ? -open : 0)
+            settle(offset < (origin < 0 ? origin + 38 : -38) ? -slot : 0)
         } else if offset > 0 {
             if leadingCommits, offset >= leadingFull, let first = leading.first { used?(); close(); first.run(); return }
             settle(offset > (origin > 0 ? origin - 38 : 38) ? leadingOpen : 0)

@@ -85,13 +85,12 @@ struct NativeNumberInput: UIViewRepresentable {
     let placeholder: String
     let integer: Bool
     var signed = false
-    var large = false
 
     func makeUIView(context: Context) -> UITextField {
         let field = UITextField()
         field.delegate = context.coordinator
         field.textAlignment = .right
-        field.font = .preferredFont(forTextStyle: large ? .largeTitle : .body)
+        field.font = .preferredFont(forTextStyle: .body)
         field.adjustsFontForContentSizeCategory = true
         // The number pads have no minus key.
         field.keyboardType = signed ? .numbersAndPunctuation : integer ? .numberPad : .decimalPad
@@ -140,12 +139,11 @@ struct NativeNumberInput: NSViewRepresentable {
     let placeholder: String
     let integer: Bool
     var signed = false
-    var large = false
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField()
         field.delegate = context.coordinator
         field.isBordered = false; field.drawsBackground = false
-        field.alignment = .right; field.font = .preferredFont(forTextStyle: large ? .largeTitle : .body)
+        field.alignment = .right; field.font = .preferredFont(forTextStyle: .body)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return field
     }
@@ -182,6 +180,6 @@ private func validNumericText(_ text: String, integer: Bool, signed: Bool = fals
     if text.contains(","), Locale.current.decimalSeparator != "," { return false }
     let text = NumericEntry.normalized(text)
     let digits = signed && text.hasPrefix("-") ? String(text.dropFirst()) : text
-    return text.count <= 14 && digits.allSatisfy { "0123456789".contains($0) || (!integer && ".,".contains($0)) }
-        && digits.filter { ".,".contains($0) }.count <= 1
+    return text.count <= 14 && digits.allSatisfy { "0123456789".contains($0) || (!integer && $0 == ".") }
+        && digits.filter { $0 == "." }.count <= 1
 }

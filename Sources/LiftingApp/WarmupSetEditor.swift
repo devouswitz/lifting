@@ -6,7 +6,6 @@ import LiftingCore
 struct WarmupSetEditor: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.palette) private var palette
-    @Environment(\.dismiss) private var dismiss
     @Binding var plan: SetPlan
     var badge: String? = nil
     var name: String? = nil
@@ -16,6 +15,7 @@ struct WarmupSetEditor: View {
     /// The resolved weight, shown under the percentage.
     var weight: Double? = nil
     var loggedSet: Binding<LoggedSet>? = nil
+    /// Delete Set. It deletes the set and closes the details.
     var remove: (() -> Void)? = nil
     /// Converts the set to a drop or MYO set with the lifter's setup, as its number's list does.
     var convert: ((Technique) -> Void)? = nil
@@ -62,7 +62,7 @@ struct WarmupSetEditor: View {
                 }
             }
             if let remove {
-                Section { Button("Delete Set", role: .destructive) { remove(); dismiss() }.frame(maxWidth: .infinity) }
+                Section { Button("Delete Set", role: .destructive, action: remove).frame(maxWidth: .infinity) }
             }
         }
         .formStyle(.grouped).inlineTitle()

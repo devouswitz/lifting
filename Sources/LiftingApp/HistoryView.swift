@@ -3,7 +3,6 @@ import LiftingCore
 
 struct HistoryView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     @State private var search = ""
     /// The view chosen; searching shows the log without changing it.
@@ -245,7 +244,6 @@ private struct HistoryWorkoutRow: View {
 struct SessionDetail: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
     let sessionID: UUID
@@ -371,14 +369,12 @@ struct SessionDetail: View {
                     // Each lift in its own unit.
                     let unit = store.data.unit(for: record.exerciseID)
                     Label {
-                        Text("\(record.name) \(setText(weight: record.weight, reps: record.reps, mode: record.mode, unit: unit)) \(Text(beaten(record, unit: unit)).foregroundStyle(.secondary))")
+                        Text("\(record.name) \(setText(weight: record.weight, reps: record.reps, mode: record.mode, unit: unit)) \(Text(recordBeatenText(record, unit: unit)).foregroundStyle(.secondary))")
                     } icon: { Image(systemName: "star.fill").foregroundStyle(palette.best) }.font(.subheadline).monospacedDigit()
                 }
             }.accessibilityElement(children: .combine).accessibilityIdentifier("history.records")
         }
     }
-
-    private func beaten(_ record: RecordSet, unit: WeightUnit) -> String { recordBeatenText(record, unit: unit) }
 
     /// How the workout departed from its day: what was added, swapped, and taken out.
     @ViewBuilder private func planChanges(_ session: Session) -> some View {
@@ -495,7 +491,6 @@ struct SessionDetail: View {
 }
 
 private struct HistorySetTable: View {
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     let sets: [LoggedSet]
     let mode: ExerciseMode

@@ -4,7 +4,6 @@ import LiftingCore
 struct LinkedExerciseEditor: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
-    @Environment(\.dismiss) private var dismiss
     var routineID: UUID?
     var exerciseID: UUID?
     @State private var selection: Set<UUID> = []
@@ -16,7 +15,6 @@ struct LinkedExerciseEditor: View {
     @State private var initialRest = 90
     @State private var initialTransition = 0
     @State private var loaded = false
-    @State private var unlinked = false
     struct Member: Identifiable { var id: UUID; var name: String; var group: String; var rest: Int?; var transition: Int? }
     private var members: [Member] {
         if let routineID, let routine = store.data.routine(routineID) {
@@ -28,7 +26,7 @@ struct LinkedExerciseEditor: View {
         return (store.data.activeSession?.exercises ?? []).map { Member(id: $0.id, name: $0.name, group: $0.group ?? "", rest: $0.groupRestSeconds, transition: $0.transitionSeconds) }
     }
     var body: some View {
-        DraftEditor(valid: selection.count >= 2 && (0...86400).contains(rest) && (0...86400).contains(transition), changed: loaded && !unlinked && (selection != initialSelection || rest != initialRest || transition != initialTransition || future), saveID: "link.save", confirmation: originalGroup == nil ? "Link" : nil, save: {
+        DraftEditor(valid: selection.count >= 2 && (0...86400).contains(rest) && (0...86400).contains(transition), changed: loaded && (selection != initialSelection || rest != initialRest || transition != initialTransition || future), saveID: "link.save", confirmation: originalGroup == nil ? "Link" : nil, save: {
             // A link made for this workout alone can be taken back from the undo pill; one saved to the day is kept.
             // Exercises unchecked from the superset or circuit being changed are unlinked.
             if routineID == nil, !future {
@@ -38,7 +36,7 @@ struct LinkedExerciseEditor: View {
                 if let routineID { try data.linkRoutineExercises(routineID: routineID, slots: selection, rest: rest, transition: transition, replacing: originalGroup) }
                 else { try data.linkSessionExercises(selection, rest: rest, transition: transition, saveFuture: future, replacing: originalGroup) }
             }
-        }) {
+        }) { close in
             ThemedForm {
                 Section {
                     ForEach(members) { member in
@@ -64,7 +62,7 @@ struct LinkedExerciseEditor: View {
                                 if let routineID { d.unlinkRoutineGroup(routineID: routineID, group: originalGroup) }
                                 else { d.unlinkSessionGroup(originalGroup, saveFuture: future) }
                             }
-                        if done { unlinked = true; dismiss() }
+                        if done { close() }
                     }
                 }
             }.formStyle(.grouped).navigationTitle(selection.count > 2 ? "Circuit" : "Superset").inlineTitle()
