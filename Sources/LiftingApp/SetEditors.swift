@@ -79,18 +79,15 @@ struct SavedExerciseEditor: View {
 }
 
 struct PlanEditor: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.palette) var palette
     @Binding var plan: SetPlan
     let unit: WeightUnit
     let mode: ExerciseMode
     var suggestedWeight: Double? = nil
-    var ownsDraft = true
     var loggedSet: Binding<LoggedSet>? = nil
     /// Converts the set to a drop or MYO set with the lifter's setup, as its number's list does.
     var convert: ((Technique) -> Void)? = nil
     var preceding: SetPlan? = nil
-    @State private var original: SetPlan?
     var body: some View {
         ThemedForm {
             Section("Set") { SetTypePicker(plan: $plan, convert: convert, preceding: preceding) }
@@ -109,14 +106,6 @@ struct PlanEditor: View {
                 }
             }
         }.formStyle(.grouped).navigationTitle(palette.title(plan)).inlineTitle()
-        .toolbar {
-            if ownsDraft {
-                if !plan.isValid {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { if let original { plan = original }; dismiss() } }
-                }
-            }
-        }
-        .onAppear { if original == nil { original = plan } }
         .navigationBarBackButtonHidden(!plan.isValid)
         .interactiveDismissDisabled(!plan.isValid)
         #if os(iOS)

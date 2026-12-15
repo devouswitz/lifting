@@ -27,7 +27,7 @@ struct LivePlanEditor: View {
                                 remove: { store.removeSet(exerciseID, setID); close() }, convert: convert)
             } else {
                 PlanEditor(plan: $plan, unit: unit, mode: item?.mode ?? .strength, suggestedWeight: loggedSet?.wrappedValue.weight,
-                           ownsDraft: false, loggedSet: loggedSet, convert: convert,
+                           loggedSet: loggedSet, convert: convert,
                            preceding: item?.sets.prefix { $0.id != setID }.last?.plan)
             }
         }

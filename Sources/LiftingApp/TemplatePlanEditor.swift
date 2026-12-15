@@ -40,7 +40,7 @@ struct TemplatePlanEditor: View {
             } else {
                 PlanEditor(plan: $plan, unit: store.data.unit(for: variant.exerciseID), mode: mode,
                            suggestedWeight: variant.inheritedWeight(for: plan, plates: store.data.plateSet(for: variant.exerciseID)),
-                           ownsDraft: false, convert: convert, preceding: variant.sets.prefix { $0.id != plan.id }.last)
+                           convert: convert, preceding: variant.sets.prefix { $0.id != plan.id }.last)
             }
         }
     }
