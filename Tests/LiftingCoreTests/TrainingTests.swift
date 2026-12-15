@@ -641,7 +641,7 @@ final class TrainingTests: XCTestCase {
         try data.saveWarmupPreset(preset)
         let day = data.dayTemplates[0], variantID = day.slots[0].variantID
         let originalWork = data.variant(variantID)!.sets.filter { $0.kind != .warmup }
-        try data.applyWarmupPreset(preset.id, toVariants: [variantID])
+        try data.applyWarmups(data.warmupPresets.first { $0.id == preset.id }!.sets, toVariants: [variantID])
         XCTAssertEqual(data.variant(variantID)!.sets.prefix(3).map(\.percent), [80, 60, 40])
         XCTAssertEqual(data.variant(variantID)!.sets.filter { $0.kind != .warmup }, originalWork)
         XCTAssertTrue(Set(data.variant(variantID)!.sets.map(\.id)).isDisjoint(with: Set(preset.sets.map(\.id))))
@@ -649,7 +649,7 @@ final class TrainingTests: XCTestCase {
         let item = data.activeSession!.exercises[0]
         try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id)
         let completed = data.activeSession!.exercises[0].sets[0]
-        try data.applyWarmupPreset(preset.id, toSessionExercises: [item.id], replacing: true, saveFuture: false)
+        try data.applyWarmups(data.warmupPresets.first { $0.id == preset.id }!.sets, toSessionExercises: [item.id], replacing: true, saveFuture: false)
         let live = data.activeSession!.exercises[0]
         XCTAssertEqual(live.sets.first?.id, completed.id); XCTAssertEqual(live.sets.first?.completedAt, completed.completedAt)
         XCTAssertEqual(live.sets.filter { $0.plan.kind == .warmup && $0.completedAt == nil }.count, 3)
@@ -667,7 +667,7 @@ final class TrainingTests: XCTestCase {
         let day = a.dayTemplates[0]
         try a.start(routineID: day.id)
         let item = a.activeSession!.exercises[0], otherVariant = day.slots[1].variantID, original = a.variant(otherVariant)!
-        try a.applyWarmupPreset(preset.id, toSessionExercises: [item.id], replacing: true, saveFuture: true)
+        try a.applyWarmups(a.warmupPresets.first { $0.id == preset.id }!.sets, toSessionExercises: [item.id], replacing: true, saveFuture: true)
         XCTAssertEqual(a.variant(item.variantID)!.sets[0].rpe, 5); XCTAssertNil(a.variant(item.variantID)!.sets[0].reps)
         XCTAssertEqual(a.variant(otherVariant), original)
         try state.capture(a)
@@ -2919,29 +2919,18 @@ final class TrainingTests: XCTestCase {
         XCTAssertTrue(empty.planChanges.added.isEmpty)
     }
 
-    func testBestSetsAndNewSettingsDefaults() throws {
-        let data = TrainingData.demo(now: Date(timeIntervalSince1970: 1_792_300_000))
-        let bench = data.exercises.first { $0.name == "Bench press" }!
-        let best = try XCTUnwrap(data.bestSets()[bench.id])
-        // The heaviest completed working set, as the session top sets report it.
-        let tops = data.topSets(exerciseID: bench.id)
-        XCTAssertEqual(best.weight, tops.map(\.weight).max())
-        XCTAssertNil(data.bestSets()[data.exercises.first { $0.name == "Run" }!.id])
+    func testNewSettingsDefaults() throws {
         var settings = Settings()
         XCTAssertTrue(settings.completesSetOnReps); XCTAssertNil(settings.trainSummary)
         settings.completesSetOnReps = false; settings.trainSummary = .volume
         var changed = TrainingData.starter(); changed.settings = settings
         let restored = try LocalRepository.decode(LocalRepository.encode(changed))
         XCTAssertFalse(restored.settings.completesSetOnReps); XCTAssertEqual(restored.settings.trainSummary, .volume)
-        // Gesture hints are on until turned off; learned gestures survive a save, and turning hints back on starts them over.
+        // Gesture hints are on until turned off, and learned gestures survive a save.
         XCTAssertTrue(settings.showsGestureHints)
         settings.learnedGestures = ["swipe", "reps"]
         changed.settings = settings
         XCTAssertEqual(try LocalRepository.decode(LocalRepository.encode(changed)).settings.learnedGestures, ["swipe", "reps"])
-        settings.showsGestureHints = false
-        XCTAssertFalse(settings.showsGestureHints); XCTAssertEqual(settings.learnedGestures, ["swipe", "reps"])
-        settings.showsGestureHints = true
-        XCTAssertTrue(settings.showsGestureHints); XCTAssertNil(settings.learnedGestures)
     }
 
     func testFutureSubstitutionOnlyChangesThisSlot() throws {
@@ -3646,7 +3635,7 @@ final class TrainingTests: XCTestCase {
         let day = data.dayTemplates[0], v = data.variants.firstIndex { $0.id == day.slots[0].variantID }!
         var plan = data.variants[v].sets.last { $0.kind == .working }!
         plan.id = UUID(); plan.customTypeID = backoff.id; data.variants[v].sets.append(plan)
-        XCTAssertEqual(data.setTypeTitle(plan), "Back-off")
+        XCTAssertEqual(data.setType(plan.customTypeID)?.name, "Back-off")
 
         // Changing what a type counts as updates saved prescriptions.
         var feeder = data.customSetTypes[0]; feeder.countsAs = .warmup
@@ -3659,7 +3648,7 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(csv.customSetTypes.map(\.name), ["Back-off"])
         var other = TrainingData(); try other.importRoutines(RoutineBundle(content: csv))
         let imported = other.variants.flatMap(\.sets).first { $0.customTypeID != nil }!
-        XCTAssertEqual(other.setTypeTitle(imported), "Back-off"); XCTAssertEqual(imported.kind, .working)
+        XCTAssertEqual(other.setType(imported.customTypeID)?.name, "Back-off"); XCTAssertEqual(imported.kind, .working)
         try other.importRoutines(RoutineBundle(content: csv))
         XCTAssertEqual(other.customSetTypes.count, 1)
 
@@ -5025,7 +5014,6 @@ final class TrainingTests: XCTestCase {
         let more = try workout(week: 2, weight: min(stepped, typed) - 2e-9, reps: 9)
         XCTAssertTrue(data.records(in: fewer).isEmpty)
         XCTAssertEqual(data.records(in: more).first?.reps, 9)
-        XCTAssertEqual(data.bestSets()[more.exercises[0].exerciseID]?.reps, 9)
     }
 
     func testSwappingBackToThePlannedExerciseLeavesNoSwapInHistory() throws {

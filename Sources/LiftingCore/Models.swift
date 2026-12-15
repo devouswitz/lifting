@@ -635,12 +635,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var trainSummary: TrainSummary?
     /// Gestures the lifter has used, or whose hint they closed. A hint shows only until its gesture is here.
     public var learnedGestures: [String]?
-    /// Nil is on. Turning hints back on starts them over.
+    /// Nil is on.
     public var gestureHints: Bool?
-    public var showsGestureHints: Bool {
-        get { gestureHints ?? true }
-        set { gestureHints = newValue ? nil : false; if newValue { learnedGestures = nil } }
-    }
+    public var showsGestureHints: Bool { gestureHints ?? true }
     /// Weekly set targets by muscle, keyed by `ExerciseCategory.key`. A target of 0 to 0 is none.
     public var muscleTargets: [String: MuscleTarget]?
     /// The targeted muscles' target. Nil is 10 to 20 sets a week.
