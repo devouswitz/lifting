@@ -159,7 +159,7 @@ public extension TrainingData {
     func repRecords(exerciseID: UUID, variantID: UUID? = nil, counts: [Int] = [1, 3, 5, 8, 10, 12]) -> [RepRecord] {
         let sets = sessions.filter { $0.skipped != true }.flatMap { session in
             session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }.flatMap(\.sets)
-                .filter { $0.plan.kind != .drop && $0.plan.kind != .myoMini }
+                .filter { !$0.plan.kind.isFatigued }
                 .compactMap { set -> (weight: Double, reps: Double, date: Date, sessionID: UUID)? in
                     set.lifted.map { ($0.weight, $0.reps, session.startedAt, session.id) }
                 }

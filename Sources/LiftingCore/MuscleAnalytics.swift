@@ -33,7 +33,7 @@ public extension Array where Element == LoggedSet {
     func countedSets(_ rule: ClusterCount) -> Double {
         var total = 0.0, counted = false
         for set in self {
-            let follows = set.plan.kind == .drop || set.plan.kind == .myoMini
+            let follows = set.plan.kind.isFatigued
             if !follows { counted = false }
             guard set.completedAt != nil else { continue }
             switch rule {

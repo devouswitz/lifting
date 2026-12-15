@@ -70,6 +70,10 @@ public enum SetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case warmup, working, drop, myoActivation, myoMini, failure
     public var id: String { rawValue }
     public var title: String { switch self { case .warmup: return "Warm-up"; case .working: return "Working"; case .drop: return "Drop set"; case .myoActivation: return "MYO activation"; case .myoMini: return "MYO mini-set"; case .failure: return "Failure" } }
+    /// A MYO activation or mini-set.
+    public var isMyo: Bool { self == .myoActivation || self == .myoMini }
+    /// A drop or MYO mini-set: done straight after the set before it, already tired.
+    public var isFatigued: Bool { self == .drop || self == .myoMini }
 }
 
 public enum LoadRule: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -110,7 +114,7 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
 
     /// A set that can leave its superset or circuit. Warm-ups keep their own rules, and drops and MYO mini-sets go
     /// with the set before them.
-    public var canLeaveGroup: Bool { ![.warmup, .drop, .myoMini].contains(kind) }
+    public var canLeaveGroup: Bool { kind != .warmup && !kind.isFatigued }
     /// Taken out of its superset or circuit (`outOfGroup`).
     public var isOutOfGroup: Bool { outOfGroup == true && canLeaveGroup }
     /// Takes the set out of its superset or circuit, or puts it back in the rounds.
@@ -456,7 +460,7 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     /// (none) or MYO mini-sets (the cluster's rest) gives way when every one of them was skipped. Nil is the
     /// exercise's rest.
     public func setRest(after set: LoggedSet) -> Int? {
-        let myo = [.myoActivation, .myoMini].contains(set.plan.kind)
+        let myo = set.plan.kind.isMyo
         if let own = set.plan.restSeconds, !((own == 0 || myo) && onlySkipped(myo ? .myoMini : .drop, after: set)) { return own }
         return dropFollows(set) ? 0 : nil
     }
@@ -480,7 +484,7 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     /// The longer rest after a set logged below its target. A MYO mini-set that falls short ends its cluster
     /// as planned, and drops chain without rest, so neither counts as a miss here.
     public func failRest(after set: LoggedSet, settings: Settings) -> Int? {
-        guard set.missedTarget, ![.myoMini, .drop].contains(set.plan.kind) else { return nil }
+        guard set.missedTarget, !set.plan.kind.isFatigued else { return nil }
         return failRestSeconds ?? settings.failRest
     }
     /// The load a set moved: for bodyweight exercises, body weight plus any added (or minus assisted) weight.

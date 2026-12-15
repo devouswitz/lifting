@@ -145,7 +145,7 @@ public extension TrainingData {
             target = pendingWarmups.first(where: { $0.id == exerciseID }) ?? pendingWarmups.first
         } else if logged.plan.kind == .warmup {
             target = members.first { $0.sets.contains(where: \.isPending) }
-        } else if let index = current.pendingIndexAfterLastLog, [.drop, .myoMini].contains(current.sets[index].plan.kind) {
+        } else if let index = current.pendingIndexAfterLastLog, current.sets[index].plan.kind.isFatigued {
             // Finish a drop/MYO chain before advancing to the next linked movement.
             target = current; chained = true
             if current.sets[index].plan.kind == .drop { rest = 0 }
@@ -217,7 +217,7 @@ public extension SessionExercise {
     func isOutOfGroup(at index: Int) -> Bool {
         guard sets.indices.contains(index) else { return false }
         var head = index
-        while head > 0, [.drop, .myoMini].contains(sets[head].plan.kind) { head -= 1 }
+        while head > 0, sets[head].plan.kind.isFatigued { head -= 1 }
         return sets[head].plan.isOutOfGroup
     }
 }

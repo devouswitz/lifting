@@ -131,7 +131,7 @@ public extension TrainingData {
             }
             guard lift.setCount > 0 else { return nil }
             // Drop and MYO mini-sets are done fatigued; a 12-rep drop after sets of 15 would read as the estimate.
-            for set in lift.sets where set.kind != .drop && set.kind != .myoMini {
+            for set in lift.sets where !set.kind.isFatigued {
                 if let load = set.load, load > 0 {
                     if TrainingData.heavier(set, than: lift.topSet) { lift.topSet = set }
                     if let estimate = TrainingData.estimate(set, cap: 12), estimate > (lift.estimatedMax ?? 0) + 0.001 { lift.estimatedMax = estimate; lift.estimatedMaxSet = set }
@@ -234,7 +234,7 @@ public extension TrainingData {
         var bests = LiftBests()
         func better(_ value: Double, than held: LiftBest?) -> Bool { value > (held?.value ?? 0) + 0.001 }
         for session in sessions {
-            for set in session.sets where set.kind != .drop && set.kind != .myoMini {
+            for set in session.sets where !set.kind.isFatigued {
                 if let estimate = estimate(set, cap: 12), better(estimate, than: bests.estimatedMax) {
                     bests.estimatedMax = LiftBest(value: estimate, sessionID: session.id, date: session.date, set: set, setCount: 0)
                 }
@@ -273,7 +273,7 @@ public extension TrainingData {
         var earlier: [(weight: Double, reps: Double)] = []
         var records: [LiftRecord] = []
         for (index, session) in sessions.enumerated() {
-            let eligible = session.sets.filter { $0.kind != .drop && $0.kind != .myoMini }
+            let eligible = session.sets.filter { !$0.kind.isFatigued }
             let weighted = eligible.compactMap { set in recordWeight(set).map { (set: set, weight: $0) } }
             if index > 0 {
                 var taken: Set<UUID> = []
