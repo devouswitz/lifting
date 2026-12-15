@@ -847,8 +847,8 @@ final class TrainingTests: XCTestCase {
         data.recordSavedHealthWorkout(copy.id, for: id)
         // A busy Health history can leave the copy out of what one read returns. It is looked up by its id, and never
         // deleted or queued because the read missed it.
-        XCTAssertEqual(data.healthCopiesToLookUp(among: [], now: now), [copy.id])
-        XCTAssertEqual(data.healthCopiesToLookUp(among: [copy], now: now), [])
+        XCTAssertEqual(data.healthWorkoutsToLookUp(among: [], now: now), [copy.id])
+        XCTAssertEqual(data.healthWorkoutsToLookUp(among: [copy], now: now), [])
         var missed = data
         XCTAssertEqual(missed.reconcileHealth([], now: now).deletions, [])
         XCTAssertNil(missed.healthCopiesToDelete)
@@ -857,7 +857,7 @@ final class TrainingTests: XCTestCase {
         // A copy an earlier pass queued in error is looked up too, and kept rather than deleted when it still fits.
         data.sessions[data.sessions.count - 1].health?.savedWorkoutIDs = nil
         data.healthCopiesToDelete = [copy.id]
-        XCTAssertEqual(data.healthCopiesToLookUp(among: [], now: now), [copy.id])
+        XCTAssertEqual(data.healthWorkoutsToLookUp(among: [], now: now), [copy.id])
         XCTAssertEqual(data.reconcileHealth([copy], now: now), HealthPlan())
         XCTAssertNil(data.healthCopiesToDelete)
         XCTAssertEqual(data.sessions.last!.health?.savedWorkoutIDs, [copy.id])
@@ -867,6 +867,21 @@ final class TrainingTests: XCTestCase {
         data.healthCopiesToDelete = [copy.id]
         XCTAssertEqual(data.reconcileHealth([copy], now: now), HealthPlan())
         XCTAssertNil(data.healthCopiesToDelete)
+    }
+
+    func testAMatchedWatchWorkoutTheReadMissedIsLookedUpBeforeItsTimeIsSavedOver() throws {
+        var (data, _, start) = try healthLibrary()
+        let end = start.addingTimeInterval(70 * 60), now = end.addingTimeInterval(3600)
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        let watch = HealthWorkout(start: start.addingTimeInterval(-120), end: end.addingTimeInterval(60), sourceName: "Apple Watch", activityName: "Strength training", activeKcal: 412, averageHeartRate: 128)
+        XCTAssertEqual(data.reconcileHealth([watch], now: now), HealthPlan())
+        // Newer workouts fill the read past its limit, so it misses the watch workout. It is looked up by its id.
+        let newer = HealthWorkout(start: now.addingTimeInterval(-600), end: now, sourceName: "Apple Watch", activityName: "Walk", activeKcal: 40)
+        XCTAssertEqual(data.healthWorkoutsToLookUp(among: [newer], now: now), [watch.id])
+        XCTAssertEqual(data.healthWorkoutsToLookUp(among: [newer, watch], now: now), [])
+        // Found, it keeps its calories on the workout, and nothing is saved over its time.
+        XCTAssertEqual(data.reconcileHealth([newer, watch], now: now), HealthPlan())
+        XCTAssertEqual(data.sessions.last!.health?.activeKcal ?? 0, 412, accuracy: 0.001)
     }
 
     func testAHealthCopyChosenForDeletionStaysQueuedUntilHealthDeletesIt() throws {

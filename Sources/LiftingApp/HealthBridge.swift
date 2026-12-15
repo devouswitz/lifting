@@ -49,11 +49,11 @@ final class HealthBridge {
         return try await read(descriptor.result(for: store), near: windows).sorted { $0.start < $1.start }
     }
 
-    /// Setform's own workouts with these ids that Health still has.
-    func ownWorkouts(_ ids: [UUID], near windows: [DateInterval]) async throws -> [HealthWorkout] {
+    /// The workouts with these ids that Health still has.
+    func workouts(_ ids: [UUID], near windows: [DateInterval]) async throws -> [HealthWorkout] {
         guard !ids.isEmpty else { return [] }
         let descriptor = HKSampleQueryDescriptor(predicates: [.workout(HKQuery.predicateForObjects(with: Set(ids)))], sortDescriptors: [SortDescriptor(\.startDate)])
-        return try await read(descriptor.result(for: store), near: windows).filter(\.isOwn)
+        return try await read(descriptor.result(for: store), near: windows)
     }
 
     private func read(_ workouts: [HKWorkout], near windows: [DateInterval]) async throws -> [HealthWorkout] {
@@ -245,7 +245,7 @@ extension AppStore {
             let windows = data.healthWindows(now: now)
             do {
                 var workouts = try await health.workouts(in: range, near: windows)
-                workouts += try await health.ownWorkouts(data.healthCopiesToLookUp(among: workouts, now: now), near: windows)
+                workouts += try await health.workouts(data.healthWorkoutsToLookUp(among: workouts, now: now), near: windows)
                 var plan = HealthPlan()
                 guard perform({ plan = $0.reconcileHealth(workouts, now: now, saveDelay: delay) }) else { return }
                 for request in plan.saves {

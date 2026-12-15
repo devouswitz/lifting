@@ -260,14 +260,15 @@ public extension TrainingData {
         return DateInterval(start: now.addingTimeInterval(-HealthMatching.lookback - HealthMatching.margin), end: now)
     }
 
-    /// The copies Lifting saved, or queued for deletion, that a read of `healthRange` did not return, as when a busy
-    /// history passes the read's limit. They are looked up by id and reconciled with the rest, so a copy is never
-    /// judged by its absence.
-    func healthCopiesToLookUp(among returned: [HealthWorkout], now: Date) -> [UUID] {
+    /// The workouts recent sessions name that a read of `healthRange` did not return, as when a busy history passes the
+    /// read's limit: the copies Lifting saved or queued for deletion, and the other sources' workouts the sessions
+    /// matched. They are looked up by id and reconciled with the rest, so a copy is never forgotten, and a match never
+    /// cleared or saved over, because the read missed it.
+    func healthWorkoutsToLookUp(among returned: [HealthWorkout], now: Date) -> [UUID] {
         let read = Set(returned.map(\.id))
-        let saved = sessions.filter { healthEligible($0, now: now) }.flatMap { $0.health?.savedWorkoutIDs ?? [] }
+        let named = sessions.filter { healthEligible($0, now: now) }.flatMap { ($0.health?.savedWorkoutIDs ?? []) + ($0.health?.workoutIDs ?? []) }
         var seen = Set<UUID>()
-        return (saved + (healthCopiesToDelete ?? [])).filter { !read.contains($0) && seen.insert($0).inserted }
+        return (named + (healthCopiesToDelete ?? [])).filter { !read.contains($0) && seen.insert($0).inserted }
     }
 
     /// The windows around recent sessions where Apple Health workouts can match.
