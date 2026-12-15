@@ -277,18 +277,42 @@ final class TrainingTests: XCTestCase {
             try data.finish(now: date.addingTimeInterval(60))
         }
         let stats = HistoryPeriodStats(interval: interval, sessions: data.sessions, calendar: calendar, now: now)
-        // March 8 to 10: the two workouts on the 8th are one day, and the days before the first workout are unknown,
-        // not rest days.
-        XCTAssertEqual(stats.workouts, 2); XCTAssertEqual(stats.restDays, 2)
+        // March 8 and 9, the days passed: the two workouts on the 8th are one day, and the days before the first
+        // workout are unknown, not rest days.
+        XCTAssertEqual(stats.workouts, 2); XCTAssertEqual(stats.restDays, 1)
         XCTAssertEqual(stats.duration, 120)
         // The year counts from the first workout too, not from twelve months back.
         let year = ComparisonPeriod.year.ranges(month: now, now: now, calendar: calendar).current
         XCTAssertEqual(calendar.dateComponents([.day], from: year.start, to: year.end).day, 344)
-        XCTAssertEqual(HistoryPeriodStats(interval: year, sessions: data.sessions, calendar: calendar, now: now).restDays, 2)
-        // With a workout before March, every day of March so far counts.
+        XCTAssertEqual(HistoryPeriodStats(interval: year, sessions: data.sessions, calendar: calendar, now: now).restDays, 1)
+        // With a workout before March, every day of March that has passed counts.
         var earlier = data.sessions[0]; earlier.id = UUID()
         earlier.startedAt = comparisonDate(2026, 2, 20, calendar); earlier.endedAt = earlier.startedAt.addingTimeInterval(60)
-        XCTAssertEqual(HistoryPeriodStats(interval: interval, sessions: data.sessions + [earlier], calendar: calendar, now: now).restDays, 9)
+        XCTAssertEqual(HistoryPeriodStats(interval: interval, sessions: data.sessions + [earlier], calendar: calendar, now: now).restDays, 8)
+    }
+
+    func testTodayIsARestDayOnlyOnceItHasPassed() throws {
+        let calendar = comparisonCalendar()
+        let now = try XCTUnwrap(calendar.date(byAdding: .hour, value: 13, to: comparisonDate(2026, 3, 10, calendar)))
+        let interval = ComparisonPeriod.month.ranges(month: now, now: now, calendar: calendar).current
+        var data = TrainingData.starter()
+        func train(_ date: Date) throws {
+            try data.start(routineID: data.dayTemplates[0].id, now: date)
+            let item = data.activeSession!.exercises[0]
+            try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: date)
+            try data.finish(now: date.addingTimeInterval(60))
+        }
+        try train(comparisonDate(2026, 3, 8, calendar))
+        // March 8 trained, the 9th rested, and today, the 10th, not over yet.
+        var stats = HistoryPeriodStats(interval: interval, sessions: data.sessions, calendar: calendar, now: now)
+        XCTAssertEqual(stats.workouts, 1); XCTAssertEqual(stats.restDays, 1)
+        // A workout this morning counts today as trained, and still not as a rest day.
+        try train(try XCTUnwrap(calendar.date(byAdding: .hour, value: 9, to: comparisonDate(2026, 3, 10, calendar))))
+        stats = HistoryPeriodStats(interval: interval, sessions: data.sessions, calendar: calendar, now: now)
+        XCTAssertEqual(stats.workouts, 2); XCTAssertEqual(stats.restDays, 1)
+        // Once today has passed it is a trained day.
+        let tomorrow = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: now))
+        XCTAssertEqual(HistoryPeriodStats(interval: interval, sessions: data.sessions, calendar: calendar, now: tomorrow).restDays, 1)
     }
 
     func testEditingAFinishedWorkoutAddsSetsAndRemovesEmptiedExercises() throws {
