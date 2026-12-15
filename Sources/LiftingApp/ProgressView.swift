@@ -20,8 +20,7 @@ struct ProgressView: View {
     @AppStorage("progress.view") private var view = ProgressMode.exercises
     /// The lift in the Exercises card; one no longer listed reads as the most recently trained.
     @AppStorage("progress.lift") private var savedLiftID = ""
-    /// Each lift's measure as "id=metric" pairs; a measure a lift no longer has reads as its default.
-    @AppStorage("progress.liftMeasures") private var savedMeasures = ""
+    private var liftMeasures = LiftMeasures()
     @AppStorage("progress.liftRange") private var liftRange = ProgressRange.quarter
     /// Whether the card compares several lifts on one chart instead of showing one.
     @AppStorage("progress.compare") private var comparing = false
@@ -111,7 +110,7 @@ extension ProgressView {
                 } else {
                     LiftCard(lift: lift, lifts: history.lifts, history: history, unit: store.data.unit(for: lift.id), programID: selectedProgramID,
                              liftID: Binding(get: { lift.id }, set: { savedLiftID = $0.uuidString }),
-                             measure: Binding(get: { measure(for: lift, in: history) }, set: { setMeasure($0, for: lift.id) }),
+                             measure: Binding(get: { measure(for: lift, in: history) }, set: { liftMeasures.set($0, for: lift.id, in: store.data) }),
                              range: $liftRange, compare: { withAnimation(.snappy(duration: 0.35)) { comparing = true } },
                              allTime: allPrograms.series(lift.id, metric: measure(for: lift, in: history)))
                 }
@@ -222,23 +221,33 @@ extension ProgressView {
         withAnimation { scroller.scrollTo(Self.liftCard, anchor: .top) }
     }
 
-    private var savedMeasureIDs: [UUID: Metric] {
-        Dictionary(savedMeasures.split(separator: ",").compactMap { pair -> (UUID, Metric)? in
+    private func measure(for lift: Exercise, in history: ProgressHistory) -> Metric { liftMeasures.measure(for: lift, in: history) }
+}
+
+/// Each lift's measure on the Progress card, kept as sorted "id=metric" pairs. The lift's own screen reads and sets the
+/// same one, so its chart is the card's.
+@MainActor struct LiftMeasures: DynamicProperty {
+    @AppStorage("progress.liftMeasures") private var saved = ""
+
+    /// The measure kept for the lift; one it no longer has reads as its default.
+    func measure(for lift: Exercise, in history: ProgressHistory) -> Metric {
+        if let kept = kept[lift.id], history.measures(for: lift).contains(kept) { return kept }
+        return history.defaultMeasure(for: lift)
+    }
+
+    /// Keeps `metric` for the lift and drops lifts no longer in `data`.
+    func set(_ metric: Metric, for id: UUID, in data: TrainingData) {
+        var measures = kept.filter { data.exercise($0.key) != nil }
+        measures[id] = metric
+        saved = measures.map { "\($0.key.uuidString)=\($0.value.rawValue)" }.sorted().joined(separator: ",")
+    }
+
+    private var kept: [UUID: Metric] {
+        Dictionary(saved.split(separator: ",").compactMap { pair -> (UUID, Metric)? in
             let parts = pair.split(separator: "=")
             guard parts.count == 2, let id = UUID(uuidString: String(parts[0])), let metric = Metric(rawValue: String(parts[1])) else { return nil }
             return (id, metric)
         }, uniquingKeysWith: { _, last in last })
-    }
-
-    private func measure(for lift: Exercise, in history: ProgressHistory) -> Metric {
-        if let saved = savedMeasureIDs[lift.id], history.measures(for: lift).contains(saved) { return saved }
-        return history.defaultMeasure(for: lift)
-    }
-
-    private func setMeasure(_ metric: Metric, for id: UUID) {
-        var measures = savedMeasureIDs.filter { store.data.exercise($0.key) != nil }
-        measures[id] = metric
-        savedMeasures = measures.map { "\($0.key.uuidString)=\($0.value.rawValue)" }.sorted().joined(separator: ",")
     }
 }
 
@@ -986,7 +995,7 @@ struct ExerciseProgress: View {
     /// A cardio exercise's range. A lift shares the Progress card's measure and range, so its chart here is the
     /// card's chart.
     @AppStorage("progress.detailRange") private var cardioRange = ProgressRange.all
-    @AppStorage("progress.liftMeasures") private var savedMeasures = ""
+    private var liftMeasures = LiftMeasures()
     @AppStorage("progress.liftRange") private var liftRange = ProgressRange.quarter
     /// Results lists only the workouts with a note. Kept until it is changed, for every lift.
     @AppStorage("progress.detail.notesOnly") private var notesOnly = false
@@ -1017,21 +1026,6 @@ struct ExerciseProgress: View {
     /// History over every program, which records and bests are judged on, as History's are.
     private var allPrograms: ProgressHistory { ProgressHistory.current(store.data) }
 
-    /// The card's measure for this lift, kept with the Progress card's.
-    private func liftMeasure(_ lift: Exercise, in history: ProgressHistory) -> Metric {
-        let saved = Dictionary(savedMeasures.split(separator: ",").compactMap { pair -> (UUID, Metric)? in
-            let parts = pair.split(separator: "=")
-            guard parts.count == 2, let id = UUID(uuidString: String(parts[0])), let metric = Metric(rawValue: String(parts[1])) else { return nil }
-            return (id, metric)
-        }, uniquingKeysWith: { _, last in last })
-        if let kept = saved[lift.id], history.measures(for: lift).contains(kept) { return kept }
-        return history.defaultMeasure(for: lift)
-    }
-    private func setLiftMeasure(_ metric: Metric, for id: UUID) {
-        var pairs = savedMeasures.split(separator: ",").map(String.init).filter { !$0.hasPrefix(id.uuidString) && store.data.exercise(UUID(uuidString: String($0.prefix(36))) ?? UUID()) != nil }
-        pairs.append("\(id.uuidString)=\(metric.rawValue)")
-        savedMeasures = pairs.sorted().joined(separator: ",")
-    }
     /// One lift, so its own unit.
     private var unit: WeightUnit { store.data.unit(for: exerciseID) }
 
@@ -1133,11 +1127,11 @@ struct ExerciseProgress: View {
 
     /// The Progress card for this lift, without its lift menu, over the chosen day's plan.
     @ViewBuilder private func liftCard(_ lift: Exercise, history: ProgressHistory, plans: [ProgressPlan], plan: UUID?) -> some View {
-        let measure = liftMeasure(lift, in: history)
+        let measure = liftMeasures.measure(for: lift, in: history)
         VStack(alignment: .leading, spacing: 12) {
             if !plans.isEmpty { trackPicker(plans, shown: plan) }
             LiftCard(lift: lift, lifts: [], history: history, unit: unit, programID: programID, liftID: .constant(lift.id),
-                     measure: Binding(get: { measure }, set: { setLiftMeasure($0, for: lift.id) }), range: $liftRange,
+                     measure: Binding(get: { measure }, set: { liftMeasures.set($0, for: lift.id, in: store.data) }), range: $liftRange,
                      variantID: plan, allTime: allPrograms.series(lift.id, variantID: plan, metric: measure), standalone: true)
         }
     }
