@@ -728,16 +728,37 @@ final class AppStore: ObservableObject {
         guard !demo else { return }
         Task { if await notifications.requestPermission() { refreshWorkoutReminders(); restAlerts.schedule(data.restDeadline) } }
     }
-    /// Replaces the library with a confirmed backup. `base` is the library a sync replica was merged onto when it was
-    /// picked; a change to the library since then is not in the restore, so the restore is refused.
-    @discardableResult func importBackup(_ incoming: TrainingData, mergedOnto base: TrainingData? = nil) async -> Bool {
+    /// A picked backup waiting to be confirmed: the library it restores and, with Sync Between Devices on, how many
+    /// workouts this device synced that the restore deletes from the other devices.
+    struct RestorePreview: Sendable {
+        let library: TrainingData
+        let lost: Int
+        /// The library and the synced workouts both were worked out from. A sync replica is merged onto that library.
+        fileprivate let local: TrainingData
+        fileprivate let synced: Set<UUID>?
+    }
+    /// Reads a picked backup for its confirmation, off the main thread. With Sync Between Devices on, a replica that
+    /// starts over first takes up this device's copy in the folder, as the next sync would, so the count is that sync's.
+    func previewRestore(_ bytes: Data) async throws -> RestorePreview {
+        commitPendingText()
+        let local = data
+        let library = try await Task.detached(priority: .userInitiated) { try LocalRepository.restoring(bytes, onto: local) }.value
+        let deviceSync = syncConfiguration.deviceSync
+        if deviceSync { await resumeSyncReplica() }
+        return RestorePreview(library: library, lost: deviceSync ? syncedWorkoutsMissing(from: library) : 0, local: local, synced: syncState?.sessionIDs)
+    }
+    /// Replaces the library with a confirmed backup. A restore whose library or synced workouts changed after its
+    /// preview, as when a sync brings in another device's workout, is refused: the confirmation did not count that.
+    @discardableResult func importBackup(_ preview: RestorePreview) async -> Bool {
         guard readyToSave() else { return false }
         commitPendingText()
         pendingSave = .restore
         let before = data
-        // Apple Health access is granted per device, so a restore keeps this device's Health choices.
-        var next = incoming
+        // Apple Health is per device, so a restore keeps this device's Health choices and the copies it still has to
+        // delete there.
+        var next = preview.library
         next.settings.health = before.settings.health
+        next.queueHealthCopiesForDeletion(before.healthCopiesToDelete ?? [])
         // Restore was explicitly confirmed, including its deletion count.
         next.clearSyncRecovery()
         do {
@@ -746,9 +767,10 @@ final class AppStore: ObservableObject {
             if let saver {
                 let replacement = try await saver.prepare(next)
                 let previous = storageBlocked ? nil : try await saver.prepare(before)
-                // A change from the Lock Screen or another device was not
-                // part of the replacement the user confirmed.
-                guard data == before, base.map({ $0 == before }) ?? true else { throw TrainingError.invalid("Your data changed. Choose the backup again.") }
+                // A change from the Lock Screen or another device was not part of what the lifter confirmed.
+                guard data == before, before == preview.local, syncState?.sessionIDs == preview.synced else {
+                    throw TrainingError.invalid("Your data changed. Choose the backup again.")
+                }
                 try saver.restore(replacement, preserving: previous)
             } else {
                 _ = try next.validated()

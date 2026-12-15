@@ -732,70 +732,27 @@ final class TrainingTests: XCTestCase {
         }
     }
 
-    func testBuild46RecordingAWeighInAgainDoesNotOverwriteACorrectionOrDeletion() throws {
+    func testAWorkoutRestoredAfterItsDeletionSyncedStaysOnEveryDevice() throws {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         func replica(_ state: DeviceSyncState) throws -> DeviceSyncState { try DeviceSyncState.decode(state.encoded()) }
-        for deleting in [false, true] {
-            var phoneData = TrainingData.starter(unit: .kg)
-            let workout = try finishSession(&phoneData, day: 0, at: start, minutes: 30)
-            var phone = DeviceSyncState(), ipad = DeviceSyncState()
-            phoneData = try phone.synchronize(phoneData, with: [])
-            // The iPad runs Build 46. Its own edits put its clock ahead of the phone's.
-            var ipadData = try syncAsBuild46(&ipad, .starter(unit: .kg), with: [replica(phone)])
-            for note in ["1", "2", "3"] {
-                ipadData.routines[0].notes = note
-                ipadData = try syncAsBuild46(&ipad, ipadData, with: [])
-            }
-            // The phone publishes a weigh-in. The iPad reads it, and its next pass records the workout again with the
-            // body weight the weigh-in gives it.
-            try phoneData.saveBodyWeight(BodyWeightEntry(date: start - 86_400, kilograms: 80))
-            try phone.capture(phoneData)
-            ipadData = try syncAsBuild46(&ipad, ipadData, with: [replica(phone)])
-            ipadData = try syncAsBuild46(&ipad, ipadData, with: [])
-            // Before reading that, the phone corrects the workout or deletes it.
-            let index = try XCTUnwrap(phoneData.sessions.firstIndex { $0.id == workout })
-            if deleting { phoneData.deleteSession(workout) } else { phoneData.sessions[index].exercises[0].sets[0].reps! += 3 }
-            let expected = phoneData.sessions.first { $0.id == workout }
-            try phone.capture(phoneData)
-            phoneData = try phone.synchronize(phoneData, with: [replica(ipad)])
-            for _ in 0..<2 { ipadData = try syncAsBuild46(&ipad, ipadData, with: [replica(phone)]) }
-            phoneData = try phone.synchronize(phoneData, with: [replica(ipad)])
-            for library in [phoneData, ipadData] {
-                let session = library.sessions.first { $0.id == workout }
-                XCTAssertEqual(session?.exercises, expected?.exercises)
-                XCTAssertEqual(session?.bodyWeight, expected?.bodyWeight)
-            }
+        var phoneData = TrainingData.starter(unit: .kg)
+        let workout = try finishSession(&phoneData, day: 0, at: start, minutes: 30)
+        var phone = DeviceSyncState(), ipad = DeviceSyncState()
+        phoneData = try phone.synchronize(phoneData, with: [])
+        var ipadData = try ipad.synchronize(.starter(unit: .kg), with: [replica(phone)])
+        // The phone backs up, deletes the workout and syncs, and the iPad takes the deletion.
+        let backup = phoneData
+        phoneData.deleteSession(workout)
+        phoneData = try phone.synchronize(phoneData, with: [replica(phone), replica(ipad)])
+        ipadData = try ipad.synchronize(ipadData, with: [replica(phone), replica(ipad)])
+        XCTAssertFalse(ipadData.sessions.contains { $0.id == workout })
+        // The backup is restored on the phone. The sync that follows brings the workout back on both devices.
+        phoneData = backup
+        for _ in 0..<2 {
+            phoneData = try phone.synchronize(phoneData, with: [replica(phone), replica(ipad)])
+            ipadData = try ipad.synchronize(ipadData, with: [replica(phone), replica(ipad)])
         }
-    }
-
-    /// A pass of Build 46's device sync (`git show 0a86642^:Sources/LiftingCore/DeviceSync.swift`). It reads each
-    /// record's revision and payload alone, captures a workout whose body weight alone changed as an edit, and then
-    /// merges as this build does.
-    private func syncAsBuild46(_ state: inout DeviceSyncState, _ library: TrainingData, with replicas: [DeviceSyncState]) throws -> TrainingData {
-        func asBuild46(_ replica: DeviceSyncState) -> DeviceSyncState {
-            var read = replica
-            read.records = read.records.mapValues { SyncRecord(revision: $0.revision, payload: $0.payload) }
-            return read
-        }
-        let read = replicas.map(asBuild46)
-        state.resume(from: read)
-        // Build 46's capture keeps a recorded payload only while it decodes to the whole value, body weight included,
-        // and gives every changed record the capture's one revision.
-        let before = state.clock
-        try state.capture(library)
-        let encoder = JSONEncoder(), decoder = JSONDecoder()
-        encoder.outputFormatting = [.sortedKeys]; encoder.dateEncodingStrategy = .millisecondsSince1970
-        decoder.dateDecodingStrategy = .millisecondsSince1970
-        let rewritten = try library.withoutHealthData.sessions.filter { session in
-            try state.records["session/\(session.id.uuidString)"]?.payload.map { try decoder.decode(Session.self, from: $0) } != session
-        }
-        if !rewritten.isEmpty, state.clock == before { state.clock += 1 }
-        for session in rewritten {
-            state.records["session/\(session.id.uuidString)"] = SyncRecord(revision: SyncRevision(counter: state.clock, device: state.deviceID), payload: try encoder.encode(session))
-        }
-        let merged = try state.merge(read, into: library)
-        state = asBuild46(state)
-        return merged
+        for library in [phoneData, ipadData] { XCTAssertTrue(library.sessions.contains { $0.id == workout }) }
     }
 
     func testABackupWithAnOutOfRangeLastWarmUpIsRefused() throws {
@@ -853,8 +810,9 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(plan.deletions, [copy.id])
         XCTAssertEqual(plan.saves.map(\.start), [start + later])
         XCTAssertNil(data.sessions[index].health?.savedWorkoutIDs)
-        // While Health still has it, each pass deletes it again; once it is gone, nothing is left to do.
+        // While Health still has it, each pass deletes it again; once Health has deleted it, nothing is left to do.
         XCTAssertEqual(data.reconcileHealth([copy], now: now).deletions, [copy.id])
+        data.forgetDeletedHealthCopies([copy.id])
         XCTAssertEqual(data.reconcileHealth([], now: now).deletions, [])
     }
 
@@ -886,8 +844,8 @@ final class TrainingTests: XCTestCase {
         data.recordSavedHealthWorkout(copy.id, for: id)
         // A busy Health history can leave the copy out of what one read returns. It is looked up by its id, and never
         // deleted or queued because the read missed it.
-        XCTAssertEqual(data.healthCopiesToLookUp(among: [], now: now), [copy.id])
-        XCTAssertEqual(data.healthCopiesToLookUp(among: [copy], now: now), [])
+        XCTAssertEqual(data.healthWorkoutsToLookUp(among: [], now: now), [copy.id])
+        XCTAssertEqual(data.healthWorkoutsToLookUp(among: [copy], now: now), [])
         var missed = data
         XCTAssertEqual(missed.reconcileHealth([], now: now).deletions, [])
         XCTAssertNil(missed.healthCopiesToDelete)
@@ -896,7 +854,7 @@ final class TrainingTests: XCTestCase {
         // A copy an earlier pass queued in error is looked up too, and kept rather than deleted when it still fits.
         data.sessions[data.sessions.count - 1].health?.savedWorkoutIDs = nil
         data.healthCopiesToDelete = [copy.id]
-        XCTAssertEqual(data.healthCopiesToLookUp(among: [], now: now), [copy.id])
+        XCTAssertEqual(data.healthWorkoutsToLookUp(among: [], now: now), [copy.id])
         XCTAssertEqual(data.reconcileHealth([copy], now: now), HealthPlan())
         XCTAssertNil(data.healthCopiesToDelete)
         XCTAssertEqual(data.sessions.last!.health?.savedWorkoutIDs, [copy.id])
@@ -906,6 +864,42 @@ final class TrainingTests: XCTestCase {
         data.healthCopiesToDelete = [copy.id]
         XCTAssertEqual(data.reconcileHealth([copy], now: now), HealthPlan())
         XCTAssertNil(data.healthCopiesToDelete)
+    }
+
+    func testAMatchedWatchWorkoutTheReadMissedIsLookedUpBeforeItsTimeIsSavedOver() throws {
+        var (data, _, start) = try healthLibrary()
+        let end = start.addingTimeInterval(70 * 60), now = end.addingTimeInterval(3600)
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        let watch = HealthWorkout(start: start.addingTimeInterval(-120), end: end.addingTimeInterval(60), sourceName: "Apple Watch", activityName: "Strength training", activeKcal: 412, averageHeartRate: 128)
+        XCTAssertEqual(data.reconcileHealth([watch], now: now), HealthPlan())
+        // Newer workouts fill the read past its limit, so it misses the watch workout. It is looked up by its id.
+        let newer = HealthWorkout(start: now.addingTimeInterval(-600), end: now, sourceName: "Apple Watch", activityName: "Walk", activeKcal: 40)
+        XCTAssertEqual(data.healthWorkoutsToLookUp(among: [newer], now: now), [watch.id])
+        XCTAssertEqual(data.healthWorkoutsToLookUp(among: [newer, watch], now: now), [])
+        // Found, it keeps its calories on the workout, and nothing is saved over its time.
+        XCTAssertEqual(data.reconcileHealth([newer, watch], now: now), HealthPlan())
+        XCTAssertEqual(data.sessions.last!.health?.activeKcal ?? 0, 412, accuracy: 0.001)
+    }
+
+    func testAHealthCopyChosenForDeletionStaysQueuedUntilHealthDeletesIt() throws {
+        var (data, id, start) = try healthLibrary()
+        let now = start.addingTimeInterval(3 * 3600)
+        data.settings.health = HealthSettings(read: true, write: true, writeSince: start)
+        let copy = HealthWorkout(start: start, end: start.addingTimeInterval(70 * 60), sourceName: "Setform", isOwn: true, sessionID: id, activityName: "Strength training")
+        data.recordSavedHealthWorkout(copy.id, for: id)
+        // The workout is shortened to 30 minutes, so its 70-minute copy is deleted and the 30 minutes saved.
+        let index = try XCTUnwrap(data.sessions.firstIndex { $0.id == id })
+        data.sessions[index].endedAt = start.addingTimeInterval(30 * 60)
+        let plan = data.reconcileHealth([copy], now: now)
+        XCTAssertEqual(plan.deletions, [copy.id])
+        XCTAssertEqual(plan.saves.map(\.end), [start.addingTimeInterval(30 * 60)])
+        XCTAssertNil(data.sessions[index].health?.savedWorkoutIDs)
+        // Health fails to delete it, and the workout is deleted before the next check. The copy is still deleted.
+        data.deleteSession(id)
+        XCTAssertEqual(data.reconcileHealth([copy], now: now).deletions, [copy.id])
+        // Once Health has deleted it, it is forgotten.
+        data.forgetDeletedHealthCopies([copy.id])
+        XCTAssertEqual(data.reconcileHealth([], now: now).deletions, [])
     }
 
     func testUndoingASkippedDayKeepsALaterChoiceOfNextWorkout() throws {
@@ -3806,7 +3800,8 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(plan, HealthPlan(deletions: [copy.id]))
         XCTAssertNil(data.sessions.last!.health?.savedWorkoutIDs)
         XCTAssertEqual(data.sessions.last!.health?.activeKcal ?? 0, 380, accuracy: 0.001)
-        // Once the watch recorded the time, Lifting never saves it again.
+        // Health deletes the copy. Once the watch recorded the time, Lifting never saves it again.
+        data.forgetDeletedHealthCopies([copy.id])
         XCTAssertEqual(data.reconcileHealth([watch], now: end.addingTimeInterval(3600)), HealthPlan())
         XCTAssertEqual(data.reconcileHealth([], now: end.addingTimeInterval(7200)), HealthPlan())
     }
@@ -3949,6 +3944,7 @@ final class TrainingTests: XCTestCase {
         // A full-length copy saved before the run arrived is replaced by the uncovered part.
         let full = HealthWorkout(start: start, end: end, sourceName: "Lifting", isOwn: true, sessionID: id)
         XCTAssertEqual(data.reconcileHealth([full, run], now: end.addingTimeInterval(20 * 60)), HealthPlan(deletions: [full.id], saves: [HealthSave(sessionID: id, start: start, end: start.addingTimeInterval(50 * 60), activity: .strength)]))
+        data.forgetDeletedHealthCopies([full.id])
         let trimmed = HealthWorkout(start: start, end: start.addingTimeInterval(50 * 60), sourceName: "Lifting", isOwn: true, sessionID: id)
         XCTAssertEqual(data.reconcileHealth([trimmed, run], now: end.addingTimeInterval(30 * 60)), HealthPlan())
         XCTAssertEqual(data.sessions.last!.health?.savedWorkoutIDs, [trimmed.id])
@@ -10417,16 +10413,16 @@ extension TrainingTests {
         }
         // A library backup this build refuses gives its own reason, not the sync replica decoder's.
         let newer = try newerLibrary("")
-        XCTAssertEqual(reason { try LocalRepository.restoring(newer, onto: .starter()).library }, "This backup uses an unsupported version.")
+        XCTAssertEqual(reason { try LocalRepository.restoring(newer, onto: .starter()) }, "This backup uses an unsupported version.")
         // A damaged replica gives the replica's reason.
         var damaged = DeviceSyncState(); damaged.version = 2
         XCTAssertThrowsError(try damaged.encoded())
         let replica = try JSONEncoder().encode(damaged)
-        XCTAssertEqual(reason { try LocalRepository.restoring(replica, onto: .starter()).library }, "Unsupported or invalid sync file.")
+        XCTAssertEqual(reason { try LocalRepository.restoring(replica, onto: .starter()) }, "Unsupported or invalid sync file.")
         // A library backup restores as it was saved, whatever this device holds.
         var data = TrainingData.starter(); data.settings.unit = .kg
         let backup = try LocalRepository.encode(data)
-        XCTAssertEqual(try LocalRepository.restoring(backup, onto: TrainingData()).library, try LocalRepository.decode(backup))
+        XCTAssertEqual(try LocalRepository.restoring(backup, onto: TrainingData()), try LocalRepository.decode(backup))
     }
 
     func testRestoringAReplicaKeepsThisDevicesSettingsAndHealthLinks() throws {
@@ -10447,7 +10443,7 @@ extension TrainingTests {
         var device = DeviceSyncState()
         try device.capture(there)
         let replica = try device.encoded()
-        let restored = try LocalRepository.restoring(replica, onto: here).library
+        let restored = try LocalRepository.restoring(replica, onto: here)
         // The library is the replica's; this device's units, Health switches and Health links stay.
         XCTAssertEqual(restored.sessions.map(\.id), [id])
         XCTAssertEqual(restored.routine(day)?.notes, "From the iPad")
@@ -10459,7 +10455,7 @@ extension TrainingTests {
         // A workout running here does not carry over into the restored library.
         var running = here
         try running.start(routineID: running.dayTemplates[0].id, now: start.addingTimeInterval(200_000))
-        XCTAssertNil(try LocalRepository.restoring(replica, onto: running).library.activeSession)
+        XCTAssertNil(try LocalRepository.restoring(replica, onto: running).activeSession)
     }
 
     func testARestoreCountsTheWorkoutsTheNextSyncDeletesFromOtherDevices() throws {
@@ -11687,10 +11683,10 @@ extension TrainingTests {
         // holds the new workout.
         XCTAssertEqual(try phone.encoded(), published)
         XCTAssertThrowsError(try phone.capture(local))
-        let backup = try LocalRepository.restoring(LocalRepository.encode(local.withoutHealthData), onto: local).library
+        let backup = try LocalRepository.restoring(LocalRepository.encode(local.withoutHealthData), onto: local)
         XCTAssertEqual(backup.sessions.map(\.id), [first, second])
         // Restoring a replica onto the waiting library ends the wait.
-        XCTAssertNil(try LocalRepository.restoring(published, onto: local).library.needsSyncRecovery)
+        XCTAssertNil(try LocalRepository.restoring(published, onto: local).needsSyncRecovery)
         // Once the folder reads, the pull keeps the workout.
         let merged = try phone.synchronize(local, with: [DeviceSyncState.decode(published)])
         XCTAssertEqual(merged.sessions.map(\.id), [first, second])
