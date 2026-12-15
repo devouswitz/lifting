@@ -69,6 +69,8 @@ final class AppStore: ObservableObject {
     @Published var weightRequest: SetAddress?
     /// When the current rest began, so the rest ring keeps its scale across ±15 and reopening the workout.
     @Published var restStartedAt: Date? { didSet { refreshLiveActivity() } }
+    /// When the current rest began. A relaunch forgets `restStartedAt`; the rest then dates from the last set logged.
+    var restStart: Date? { restStartedAt ?? data.activeSession?.exercises.flatMap(\.sets).compactMap(\.completedAt).max() }
     /// Bumped when a workout ends, so Train returns to its first screen.
     @Published var trainRevision = 0
     /// Screens pushed on Train. Cleared when a workout ends.
@@ -687,7 +689,7 @@ final class AppStore: ObservableObject {
         #if os(iOS)
         if liveActivity.restEnded == nil { liveActivity.restEnded = { [weak self] in self?.refreshLiveActivity() } }
         let next = data.activeSession?.nextSet
-        liveActivity.show(data, restStartedAt: restStartedAt, fill: next.flatMap { fillCount($0.set, in: $0.exercise) })
+        liveActivity.show(data, restStart: restStart, fill: next.flatMap { fillCount($0.set, in: $0.exercise) })
         #endif
     }
     /// Waits until the Lock Screen and Dynamic Island show the newest state and the newest rest's alert is registered.

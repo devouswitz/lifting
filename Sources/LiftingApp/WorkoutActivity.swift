@@ -25,8 +25,8 @@ final class WorkoutActivity {
     /// Shows the workout as it stands now, or ends the activity when there is none. Only the newest state
     /// is sent; a call made while another is being applied replaces it. `fill` is the count checking the
     /// next set will log, when Settings fills one.
-    func show(_ data: TrainingData, restStartedAt: Date?, fill: Double? = nil) {
-        wanted = data.activeSession.map { Target(attributes: Self.attributes(data.settings), state: Self.state($0, data, restStartedAt, fill)) }
+    func show(_ data: TrainingData, restStart: Date?, fill: Double? = nil) {
+        wanted = data.activeSession.map { Target(attributes: Self.attributes(data.settings), state: Self.state($0, data, restStart, fill)) }
         timeRestEnd(wanted?.state.restDone == false ? wanted?.state.restEnd : nil)
         guard applying == nil else { return }
         applying = Task {
@@ -87,11 +87,9 @@ final class WorkoutActivity {
                                          completedLight: colors.hex(.completed, dark: false), completedDark: colors.hex(.completed, dark: true))
     }
 
-    private static func state(_ session: Session, _ data: TrainingData, _ restStartedAt: Date?, _ fill: Double?) -> WorkoutActivityAttributes.ContentState {
+    private static func state(_ session: Session, _ data: TrainingData, _ restStart: Date?, _ fill: Double?) -> WorkoutActivityAttributes.ContentState {
         let next = session.nextSet
         let paused = (session.pauses ?? []).reduce(0) { $0 + $1.duration }
-        // After a relaunch the rest's start is the set that began it.
-        let restStart = restStartedAt ?? session.exercises.flatMap(\.sets).compactMap(\.completedAt).max()
         let now = Date()
         return .init(name: session.name, exercise: next?.exercise.name, detail: next.map { nextSetText($0, unit: data.unit(for: $0.exercise.exerciseID), fill: fill) },
                      completed: session.completedSets, total: session.totalSets,

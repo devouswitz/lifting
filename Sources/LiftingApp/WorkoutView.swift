@@ -350,7 +350,6 @@ struct TightLabelStyle: LabelStyle {
 struct RestBar: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
-    @State private var total: Double = 1
     /// The rest that last ran out. Each rest has its own end, so each one vibrates.
     @State private var ended: Date?
     @State private var drag = StepDrag()
@@ -368,10 +367,12 @@ struct RestBar: View {
                 // Whether the rest itself has run out, whatever a drag is showing.
                 let ran = deadline <= context.date
                 let ink = over ? palette.on(.rest) : palette.rest
+                // The ring measures the whole rest, from its start, so it keeps its scale across ±15 and a relaunch.
+                let total = max(1, deadline.timeIntervalSince(store.restStart ?? context.date))
                 HStack(spacing: buttonHeight > 44 ? 8 : 12) {
                     ZStack {
                         Circle().stroke(ink.opacity(0.25), lineWidth: 4)
-                        Circle().trim(from: 0, to: over ? 1 : total > 0 ? remaining / total : 0).stroke(ink, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
+                        Circle().trim(from: 0, to: over ? 1 : remaining / total).stroke(ink, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
                     }.frame(width: 30, height: 30).accessibilityHidden(true)
                     Text(over ? "Rest done" : clockText(remaining)).font(.system(size: timeSize, weight: .bold).monospacedDigit()).foregroundStyle(over ? palette.on(.rest) : Color.primary)
                         .lineLimit(1).minimumScaleFactor(0.7)
@@ -416,11 +417,6 @@ struct RestBar: View {
                 .onChange(of: ran) { _, value in if value, Date().timeIntervalSince(deadline) < 2 { ended = deadline } }
             }
             .sensoryFeedback(.warning, trigger: ended) { _, new in new != nil && store.data.settings.haptics }
-            .task(id: deadline) {
-                // After a relaunch the rest's start is the set that began it, as on the Lock Screen.
-                let start = store.restStartedAt ?? store.data.activeSession?.exercises.flatMap(\.sets).compactMap(\.completedAt).max()
-                total = max(1, deadline.timeIntervalSince(start ?? Date()))
-            }
             .slideTransition(from: .bottom)
             .onDisappear(perform: resetDrag)
         }
