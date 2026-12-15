@@ -459,7 +459,7 @@ private struct LiftCard: View {
                 figureRow(series)
                 figures(series, points: points).padding(.top, -12)
             } else {
-                liftMenu(lines: nil)
+                liftMenu
                 VStack(alignment: .leading, spacing: 4) {
                     // The measure's name sits beside the figure it names; tapping the figure moves to the next measure.
                     figureRow(series)
@@ -511,7 +511,7 @@ private struct LiftCard: View {
         return text.contentTransition(.numericText()).accessibilityIdentifier("progress.goal")
     }
 
-    private func liftMenu(lines: Int?) -> some View {
+    private var liftMenu: some View {
         Menu {
             if let compare {
                 Button("Compare Lifts", systemImage: "chart.line.uptrend.xyaxis", action: compare)
@@ -521,7 +521,7 @@ private struct LiftCard: View {
             Picker("Lift", selection: $liftID.animatedSet()) { ForEach(lifts) { Text($0.name).tag($0.id) } }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(lift.name).font(.title3.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(lines).multilineTextAlignment(.leading)
+                Text(lift.name).font(.title3.weight(.semibold)).foregroundStyle(Color.primary).multilineTextAlignment(.leading)
                 Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary)
             }
         }
@@ -809,7 +809,6 @@ struct LiftSeries {
         best = regular.count >= 2 ? TrainingData.bestPoint(regular) : nil
     }
 
-    var latestIsBest: Bool { best != nil && best?.id == latest?.id }
     func points(since: Date) -> [ProgressPoint] { points.filter { $0.date >= since } }
 }
 
@@ -978,7 +977,6 @@ struct GoalValueRow: View {
 
 struct ExerciseProgress: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     let exerciseID: UUID
     let programID: UUID?
@@ -1064,7 +1062,7 @@ struct ExerciseProgress: View {
                     ProgressLineChart(tracks: tracks, metric: metric, unit: unit, height: 260, barMetrics: [.volume, .duration, .distance])
                     if !tracks.isEmpty {
                         Divider()
-                        ProgressStatistics(tracks: tracks, metric: metric, unit: unit)
+                        ProgressStatistics(tracks: tracks, metric: metric)
                     }
                 }
                 .card()
@@ -1416,7 +1414,6 @@ struct ProgressPlan: Identifiable {
 
 struct ProgressTrack: Identifiable {
     let id: UUID
-    let exerciseID: UUID
     let label: String
     let colorIndex: Int
     let points: [ProgressPoint]
@@ -1674,7 +1671,6 @@ private struct ProgressStatistics: View {
     @Environment(\.palette) private var palette
     let tracks: [ProgressTrack]
     let metric: Metric
-    let unit: WeightUnit
 
     var body: some View {
         if tracks.count == 1, let track = tracks.first {
@@ -1912,7 +1908,7 @@ private struct ProgressStatistics: View {
             // One lift's tracks read in its own unit.
             let points = points(exerciseID: exerciseID, variantID: descriptor.id, metric: metric, since: range.since, unit: data.unit(for: exerciseID))
             guard !points.isEmpty else { return nil }
-            return ProgressTrack(id: descriptor.id, exerciseID: exerciseID, label: trackLabel(descriptor.id, fallback: descriptor.label), colorIndex: index,
+            return ProgressTrack(id: descriptor.id, label: trackLabel(descriptor.id, fallback: descriptor.label), colorIndex: index,
                                  points: points, light: lightSessions(exerciseID: exerciseID, variantID: descriptor.id, metric: metric))
         }
         trackCache[key] = tracks
@@ -1928,7 +1924,7 @@ private struct ProgressStatistics: View {
         let tracks = shown.compactMap { lift -> ProgressTrack? in
             let points = points(exerciseID: lift.exercise.id, metric: metric, since: range.since, unit: data.settings.unit)
             guard !points.isEmpty else { return nil }
-            return ProgressTrack(id: lift.exercise.id, exerciseID: lift.exercise.id, label: lift.exercise.name,
+            return ProgressTrack(id: lift.exercise.id, label: lift.exercise.name,
                                  colorIndex: lift.slot, points: points, light: lightSessions(exerciseID: lift.exercise.id, metric: metric))
         }
         trackCache[key] = tracks
