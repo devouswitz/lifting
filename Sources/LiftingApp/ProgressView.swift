@@ -771,9 +771,9 @@ private struct LiftChart: View {
 
     /// The session's value, date, and sets: "238 lb", "Nov 20", "225 × 5, 5, 5".
     private func readout(_ point: ProgressPoint) -> some View {
+        // The sets logged as the lift's type now, the ones the point was drawn from (`TrainingData.measuredMode`).
         let items = sessions.first { $0.id == point.id }?.exercises.filter { item in
-            item.exerciseID == lift.id && (variantID == nil || item.variantID == variantID)
-                && item.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup }
+            item.logs(lift.id, variantID: variantID, as: lift.mode) && item.sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup }
         } ?? []
         return VStack(alignment: .leading, spacing: 2) {
             Text(measureText(point.value, metric: series.metric, unit: unit)).font(.subheadline.weight(.semibold)).monospacedDigit()
@@ -1198,7 +1198,7 @@ struct ExerciseProgress: View {
         return "At \(number(unit.display(body))) \(unit.rawValue) · \(shortDate(point.date))"
     }
 
-    /// The best's set as it was logged, so a weight from before the exercise's type changed reads as that type.
+    /// The best's set as it was logged.
     private func setDetail(_ best: LiftBest) -> String {
         guard let set = best.set else { return shortDate(best.date) }
         return "\(setText(weight: set.weight, reps: set.reps, mode: set.mode, unit: unit)) · \(shortDate(best.date))"
@@ -1765,6 +1765,7 @@ private struct ProgressStatistics: View {
     private var seriesCache: [SeriesKey: LiftSeries] = [:]
     private var measureCache: [UUID: [Metric]] = [:]
     private var liftSessionCache: [UUID: [LiftSession]] = [:]
+    private var measuredSessionCache: [UUID: [LiftSession]] = [:]
     private var recentCache: [Exercise]?
     private var lightCache: [LightKey: Set<UUID>] = [:]
     private var liftRecordCache: [UUID: [LiftRecord]] = [:]
@@ -1868,7 +1869,8 @@ private struct ProgressStatistics: View {
         return recent
     }
 
-    /// A lift's workouts in scope, oldest first (`TrainingData.liftSessions`).
+    /// A lift's workouts in scope, oldest first, whatever type each was logged as (`TrainingData.liftSessions`), so
+    /// the lift list and Last trained keep the workouts from before a type change.
     func liftSessions(_ exerciseID: UUID) -> [LiftSession] {
         if let cached = liftSessionCache[exerciseID] { return cached }
         let sessions = data(for: exerciseID).liftSessions(exerciseID: exerciseID)
@@ -1878,6 +1880,16 @@ private struct ProgressStatistics: View {
 
     /// A lift's latest workout in scope.
     func latestSession(_ exerciseID: UUID) -> LiftSession? { liftSessions(exerciseID).last }
+
+    /// A lift's workouts in scope as its measures read them: only the sets logged as its type now
+    /// (`TrainingData.measuredMode`).
+    func measuredSessions(_ exerciseID: UUID) -> [LiftSession] {
+        if let cached = measuredSessionCache[exerciseID] { return cached }
+        let own = data(for: exerciseID)
+        let sessions = own.liftSessions(exerciseID: exerciseID, mode: own.measuredMode(of: exerciseID))
+        measuredSessionCache[exerciseID] = sessions
+        return sessions
+    }
 
     /// The library with only the sessions that include an exercise, or one plan of it.
     func data(for exerciseID: UUID, variantID: UUID? = nil) -> TrainingData {
@@ -1969,7 +1981,7 @@ private struct ProgressStatistics: View {
     /// The measure the lift's workouts carry (`TrainingData.defaultMeasure`): estimated 1RM, or top weight for a
     /// lift trained above 12 reps, or most reps in a set for a bodyweight lift done without added weight.
     func defaultMeasure(for lift: Exercise) -> Metric {
-        TrainingData.defaultMeasure(liftSessions(lift.id), mode: lift.mode, measures: measures(for: lift))
+        TrainingData.defaultMeasure(measuredSessions(lift.id), mode: lift.mode, measures: measures(for: lift))
     }
 
     /// An exercise's points, across all its tracks or for one, in the unit shown.
@@ -2019,12 +2031,11 @@ private struct ProgressStatistics: View {
     /// The workouts that set a record for the lift, the same ones History stars.
     func recordSessions(_ exerciseID: UUID) -> Set<UUID> { Set(liftRecords(exerciseID).map(\.sessionID)) }
 
-    /// The lift's all-time bests (`TrainingData.liftBests`).
+    /// The lift's all-time bests (`TrainingData.liftBests`), of the sets logged as its type now.
     func liftBests(_ exerciseID: UUID) -> LiftBests {
         if let cached = liftBestsCache[exerciseID] { return cached }
-        let own = data(for: exerciseID)
-        let mode = own.exercise(exerciseID)?.mode ?? .strength
-        let bests = mode == .cardio ? LiftBests() : TrainingData.liftBests(own.liftSessions(exerciseID: exerciseID), mode: mode)
+        let mode = data(for: exerciseID).measuredMode(of: exerciseID) ?? .strength
+        let bests = mode == .cardio ? LiftBests() : TrainingData.liftBests(measuredSessions(exerciseID), mode: mode)
         liftBestsCache[exerciseID] = bests
         return bests
     }

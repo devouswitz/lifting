@@ -92,10 +92,12 @@ public struct BodyWeightTrend: Equatable, Sendable {
 }
 
 public extension TrainingData {
-    /// Each session's heaviest completed working set with a logged weight and reps, oldest first.
+    /// Each session's heaviest completed working set with a logged weight and reps, oldest first, of the sets logged
+    /// as the lift's type now (`measuredMode`).
     func topSets(exerciseID: UUID, variantID: UUID? = nil, since: Date = .distantPast) -> [TopSet] {
-        sessions.filter { $0.startedAt >= since }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
-            session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }
+        let mode = measuredMode(of: exerciseID)
+        return sessions.filter { $0.startedAt >= since }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
+            session.exercises.filter { $0.logs(exerciseID, variantID: variantID, as: mode) }
                 .flatMap(\.sets)
                 .compactMap { set -> TopSet? in
                     set.lifted.map { TopSet(sessionID: session.id, date: session.startedAt, weight: $0.weight, reps: $0.reps) }
@@ -104,10 +106,12 @@ public extension TrainingData {
         }
     }
 
-    /// Each session's cardio for an exercise, oldest first; sessions with no time or distance are left out.
+    /// Each session's cardio for an exercise, oldest first, of the sets logged as its type now (`measuredMode`);
+    /// sessions with no time or distance are left out.
     func cardioEfforts(exerciseID: UUID, variantID: UUID? = nil, programID: UUID? = nil, since: Date = .distantPast) -> [CardioEffort] {
-        sessions(inProgram: programID).filter { $0.startedAt >= since && $0.skipped != true }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
-            let sets = session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }
+        let mode = measuredMode(of: exerciseID)
+        return sessions(inProgram: programID).filter { $0.startedAt >= since && $0.skipped != true }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
+            let sets = session.exercises.filter { $0.logs(exerciseID, variantID: variantID, as: mode) }
                 .flatMap(\.sets).filter { $0.completedAt != nil && $0.plan.kind != .warmup }
             let seconds = sets.compactMap(\.seconds).reduce(0, +), meters = sets.compactMap(\.meters).reduce(0, +)
             guard seconds > 0 || meters > 0 else { return nil }
@@ -140,10 +144,12 @@ public extension TrainingData {
 
     /// For each rep count up to the most reps logged, the heaviest weight lifted for at least that many reps.
     /// A count is left out when a higher one matches its weight: 190 × 8 already says 190 for 5. Drop and MYO
-    /// mini-sets are done fatigued and left out, as they are from records. Of equal weights, the first.
+    /// mini-sets are done fatigued and left out, as they are from records. Of equal weights, the first. Only sets
+    /// logged as the lift's type now count (`measuredMode`).
     func repRecords(exerciseID: UUID, variantID: UUID? = nil, counts: [Int] = [1, 3, 5, 8, 10, 12]) -> [RepRecord] {
+        let mode = measuredMode(of: exerciseID)
         let sets = sessions.filter { $0.skipped != true }.flatMap { session in
-            session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }.flatMap(\.sets)
+            session.exercises.filter { $0.logs(exerciseID, variantID: variantID, as: mode) }.flatMap(\.sets)
                 .filter { !$0.plan.kind.isFatigued }
                 .compactMap { set -> (weight: Double, reps: Double, date: Date, sessionID: UUID)? in
                     set.lifted.map { ($0.weight, $0.reps, session.startedAt, session.id) }
