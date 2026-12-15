@@ -482,8 +482,11 @@ final class AppStore: ObservableObject {
     /// Swaps an exercise in the workout and scrolls to the card that takes it. With sets already done, the card that
     /// keeps them stays open above a new card, and the scroll starts from the higher of the two so both are in view.
     func substitute(_ exerciseID: UUID, with replacementID: UUID, future: Bool) {
-        guard let made = create({ try $0.substitute(sessionExerciseID: exerciseID, with: replacementID, future: future) }),
-              let target = made, let focus = data.activeSession?.exercises.first(where: { $0.id == exerciseID || $0.id == target }) else { return }
+        guard let made = create({ try $0.substitute(sessionExerciseID: exerciseID, with: replacementID, future: future) }) else { return }
+        // A swap ends the chance to take back the change before it, as a logged set does: the change no longer
+        // describes the cards in the place it swapped.
+        clearWorkoutUndo()
+        guard let target = made, let focus = data.activeSession?.exercises.first(where: { $0.id == exerciseID || $0.id == target }) else { return }
         focusExercise(focus.id)
     }
     /// Opens an exercise that has a set to do again after an undo, when no card is open: finishing it had closed it.
@@ -814,7 +817,6 @@ final class AppStore: ObservableObject {
         commitPendingText()
         pendingSave = .restore
         let before = data
-        var stagedClock: Int64?
         // Apple Health is per device, so a restore keeps this device's Health choices and the copies it still has to
         // delete there.
         var next = preview.library
@@ -834,16 +836,18 @@ final class AppStore: ObservableObject {
                 }
                 try saver.restore(replacement, preserving: previous)
                 // A merge staged before an earlier stop no longer describes the library, whose records are all edits now.
-                // Its clock still counts: the restore's edits come after the revisions that merge took in.
-                if let staging = syncStagingURL {
-                    stagedClock = (try? Data(contentsOf: staging)).flatMap { try? DeviceSyncState.decode($0) }?.clock
-                    try? FileManager.default.removeItem(at: staging)
+                // Its clock still counts, so it stays staged with no records: the restore's edits, whenever a pass
+                // captures them, come after the revisions that merge took in.
+                if let staging = syncStagingURL, FileManager.default.fileExists(atPath: staging.path) {
+                    let clockOnly = (try? Data(contentsOf: staging)).flatMap { try? DeviceSyncState.decode($0) }.map { staged in
+                        var kept = staged; kept.records = [:]; return kept
+                    }
+                    if (try? clockOnly?.encoded().write(to: staging, options: .atomic)) == nil { try? FileManager.default.removeItem(at: staging) }
                 }
             } else {
                 _ = try next.validated()
             }
             syncState = replica(takingUp: preview.copy)
-            if let stagedClock, syncState != nil { syncState!.clock = max(syncState!.clock, stagedClock) }
             closingSession = nil
             weightRequest = nil
             autoFocusedExerciseID = nil

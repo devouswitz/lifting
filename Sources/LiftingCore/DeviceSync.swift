@@ -96,12 +96,12 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         // A kind this build does not write has no payload here; comparing it would turn it into a deletion.
         let changed = Set(payloads.keys).union(records.keys.filter { Self.kinds.contains(Self.kind(of: $0)) }).filter { records[$0]?.payload != payloads[$0] }
             .subtracting(kept.map { "session/\($0.uuidString)" })
-        guard !changed.isEmpty else { captured = values; return }
+        // A merge saved without its replica raised the clock; a later edit comes after every revision it took in.
+        let stagedClock = staged?.clock ?? 0
+        guard !changed.isEmpty else { clock = max(clock, stagedClock); captured = values; return }
         for key in changed where payloads[key] == nil { adopted[key] = stagedCopy(of: key, in: staged, where: { $0 == nil }) }
         let edited = changed.subtracting(adopted.keys)
-        // Edits after a merge saved without its replica come after every revision that merge took in, as they would
-        // had the replica been saved: the staged replica holds the clock the merge raised.
-        let base = max(clock, adopted.values.map(\.revision.counter).max() ?? 0, edited.isEmpty ? 0 : staged?.clock ?? 0)
+        let base = max(clock, adopted.values.map(\.revision.counter).max() ?? 0, stagedClock)
         guard edited.isEmpty || base < Self.lastRevision else { throw TrainingError.invalid("Sync revision limit reached.") }
         let count = changed.reduce(into: records.count) { if records[$1] == nil { $0 += 1 } }
         guard count <= Self.recordLimit else { throw TrainingError.invalid("Too many sync records.") }

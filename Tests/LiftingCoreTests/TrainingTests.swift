@@ -8686,6 +8686,11 @@ extension TrainingTests {
         for note in ["t1", "t2", "t3", "t4", "t5", "first"] { try setup.editOnTablet(note) }
         XCTAssertGreaterThan(setup.tablet.clock, setup.phone.clock)
         var (staged, library) = try setup.mergeOnPhone()
+        // A capture with nothing to stamp, as when the library save never landed, keeps the stopped merge's clock too.
+        var unchanged = try DeviceSyncState.decode(setup.phone.encoded())
+        try unchanged.capture(setup.phoneData, adopting: staged)
+        XCTAssertEqual(unchanged.records, setup.phone.records)
+        XCTAssertEqual(unchanged.clock, staged.clock)
         // After the relaunch, before any pass, the lifter corrects the merged workout on the phone.
         library.sessions[library.sessions.firstIndex { $0.id == workout }!].notes = "phone"
         var relaunched = try DeviceSyncState.decode(setup.phone.encoded())
@@ -8705,7 +8710,9 @@ extension TrainingTests {
         let staged = try setup.mergeOnPhone().staged
         var relaunched = try DeviceSyncState.decode(setup.phone.encoded())
         try relaunched.capture(setup.phoneData, adopting: staged)
-        XCTAssertEqual(relaunched, setup.phone)
+        XCTAssertEqual(relaunched.records, setup.phone.records)
+        // The stopped merge's clock still counts, so a later edit comes after every revision it took in.
+        XCTAssertEqual(relaunched.clock, staged.clock)
         // The tablet keeps its edit, and the phone's next merge takes it.
         var tablet = setup.tablet
         XCTAssertEqual(try tablet.synchronize(setup.tabletData, with: [relaunched]).sessions.first { $0.id == workout }?.notes, "first")
@@ -8716,7 +8723,7 @@ extension TrainingTests {
         let deletion = try setup.mergeOnPhone().staged
         var again = try DeviceSyncState.decode(setup.phone.encoded())
         try again.capture(setup.phoneData, adopting: deletion)
-        XCTAssertEqual(again, setup.phone)
+        XCTAssertEqual(again.records, setup.phone.records)
     }
 
     func testSyncSurvivesADayDeletedWhileAnotherDeviceTrains() throws {

@@ -181,6 +181,23 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(store.autoFocusedExerciseID, planned.id)
     }
 
+    @MainActor func testASwapEndsTheUndoOfTheChangeBeforeIt() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        let bench = try XCTUnwrap(store.data.exercises.first { $0.name == "Bench press" })
+        let incline = try XCTUnwrap(store.data.exercises.first { $0.name == "Incline dumbbell press" })
+        store.start(try XCTUnwrap(store.data.routines.first { routine in routine.slots.contains { store.data.variant($0.variantID)?.exerciseID == bench.id } }))
+        let planned = try XCTUnwrap(store.data.activeSession?.exercises.first { $0.exerciseID == bench.id })
+        let other = try XCTUnwrap(store.data.activeSession?.exercises.first { $0.id != planned.id })
+        store.removeExercise(other.id)
+        XCTAssertNotNil(store.undoStep)
+        // After a swap, the removal can't be taken back: the pill is gone.
+        store.substitute(planned.id, with: incline.id, future: false)
+        XCTAssertNil(store.undoStep)
+    }
+
     @MainActor func testAnUnreadableLibraryKeepsRecoveryReachableUntilRestore() async throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -1092,7 +1109,7 @@ final class WorkoutEntryTests: XCTestCase {
         }
     }
 
-    @MainActor func testARestoreDropsAStagedMerge() async throws {
+    @MainActor func testARestoreKeepsOnlyTheClockOfAStagedMerge() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let phone = try syncingInstall("Phone", in: root)
@@ -1105,9 +1122,11 @@ final class WorkoutEntryTests: XCTestCase {
         try staged.encoded().write(to: staging)
         let restored = try await restore(.starter(unit: .kg), in: phone)
         XCTAssertTrue(restored)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.path))
-        // The merge's clock still counts, so the restore's edits come after the revisions it took in.
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(phone.syncState).clock, staged.clock)
+        // The merge's clock stays on disk with none of its records, so the restore's edits come after the revisions
+        // it took in even if the app ends before a pass writes the replica.
+        let kept = try DeviceSyncState.decode(Data(contentsOf: staging))
+        XCTAssertEqual(kept.clock, staged.clock)
+        XCTAssertTrue(kept.records.isEmpty)
     }
 
     @MainActor func testAMergeStoppedBeforeTheLibraryWasSavedLeavesNothingAfterARelaunch() async throws {
