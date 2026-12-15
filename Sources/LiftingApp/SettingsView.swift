@@ -166,7 +166,8 @@ struct SettingsView: View {
                     .disabled(preparingFile || store.storageBlocked)
                 Button { importingCSV = true } label: { TileLabel(title: "Import Workout Data", symbol: "square.and.arrow.down.fill", role: .action) }.accessibilityIdentifier("settings.importCSV")
                 Button { importing = true } label: { TileLabel(title: "Restore Backup", symbol: "clock.arrow.circlepath", role: .warmup) }.disabled(preparingFile || store.pendingSave != nil).accessibilityIdentifier("settings.import")
-                if store.storageBlocked { Text("Your local files were preserved. Restore a valid backup to recover.").foregroundStyle(.red) }
+                if store.libraryLocked { Text(LocalRepository.Locked().localizedDescription).foregroundStyle(.red) }
+                else if store.storageBlocked { Text("Your local files were preserved. Restore a valid backup to recover.").foregroundStyle(.red) }
             } header: { Text("Data") } footer: {
                 if let date = store.data.settings.lastBackupAt { Text("Last exported \(date.formatted(date: .abbreviated, time: .omitted)).") }
             }

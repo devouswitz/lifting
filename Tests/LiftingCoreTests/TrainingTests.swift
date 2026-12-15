@@ -10639,6 +10639,28 @@ extension TrainingTests {
         XCTAssertEqual(try keptCopies(of: "data.json.previous", in: dir), [previous])
     }
 
+    func testALibraryThePhoneKeepsLockedWaitsForTheUnlockInsteadOfRecovering() throws {
+        let files = FileManager.default
+        let dir = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: dir) }
+        let repo = LocalRepository(url: dir.appendingPathComponent("training.json"))
+        var data = TrainingData.starter()
+        try repo.save(data)
+        data.routines[0].notes = "latest"
+        try repo.save(data)
+        // Before the first unlock after a restart the library can't be opened, as a file without read permission can't.
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: repo.url.path)
+        let launch = LocalRepository(url: repo.url)
+        do { _ = try launch.load(); XCTAssertTrue(false) } catch { XCTAssertTrue(error is LocalRepository.Locked) }
+        // Nothing is kept aside, and the older `.previous` is not taken in its place.
+        XCTAssertEqual(try keptCopies(of: "training.json", in: dir), [])
+        XCTAssertEqual(try keptCopies(of: "training.json.previous", in: dir), [])
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: repo.url.path)
+        let unlocked = try XCTUnwrap(launch.load())
+        XCTAssertFalse(unlocked.recoveredBackup)
+        XCTAssertEqual(unlocked.data.routines[0].notes, "latest")
+    }
+
     func testRestoreBackupReadsEachKindOfFileWithItsOwnDecoder() throws {
         func reason(_ body: () throws -> TrainingData) -> String? {
             do { _ = try body(); return nil } catch { return error.localizedDescription }

@@ -22,6 +22,8 @@ struct SetformApp: App {
                 .onOpenURL { store.open($0) }
                 .onChange(of: phase) { _, value in
                     if value == .active {
+                        // A library the phone kept locked at launch opens now that the phone is unlocked.
+                        store.openLockedLibrary()
                         // A save that failed, as on a full disk, is tried again, and one that still fails says so.
                         store.refreshLiveActivity(); store.watchForForgottenWorkout()
                         Task { await store.retryFailedSave(); await store.syncNow(); await store.refreshHealth() }

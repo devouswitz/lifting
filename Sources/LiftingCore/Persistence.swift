@@ -41,29 +41,51 @@ public struct LocalRepository {
         } else if recovered || library.needsSyncRecovery == true { result.data.markForSyncRecovery() }
         return result
     }
-    /// `deviceSync` says whether this device syncs with others, as its saved sync configuration does.
+    /// `deviceSync` says whether this device syncs with others, as its saved sync configuration does. Throws `Locked`
+    /// while the files can't be opened yet.
     public func load(deviceSync: Bool = true) throws -> LoadResult? {
         guard FileManager.default.fileExists(atPath: url.path) else {
             guard FileManager.default.fileExists(atPath: backupURL.path) else { return nil }
-            do { return Self.loaded(try Self.decode(Data(contentsOf: backupURL)), recovered: true, deviceSync: deviceSync) }
-            catch { Self.keepUnreadable(backupURL); throw Self.unreadable }
+            return try recovered(deviceSync: deviceSync)
         }
-        do {
-            let data = try Self.decode(Data(contentsOf: url))
+        if let data = try Self.library(in: url) {
             known.record(url)
             return Self.loaded(data, recovered: false, deviceSync: deviceSync)
         }
-        catch {
-            // The next save or restore writes over the file this build refused; a copy stays for a build that reads it.
-            Self.keepUnreadable(url)
-            guard let backup = try? Self.decode(Data(contentsOf: backupURL)) else {
-                Self.keepUnreadable(backupURL)
-                throw Self.unreadable
-            }
-            return Self.loaded(backup, recovered: true, deviceSync: deviceSync)
+        // The next save or restore writes over the file this build refused; a copy stays for a build that reads it.
+        Self.keepUnreadable(url)
+        return try recovered(deviceSync: deviceSync)
+    }
+    /// The library in `.previous`, for a file that is missing or was refused. A `.previous` refused too is kept aside.
+    private func recovered(deviceSync: Bool) throws -> LoadResult {
+        guard let backup = try Self.library(in: backupURL) else {
+            Self.keepUnreadable(backupURL)
+            throw Self.unreadable
         }
+        return Self.loaded(backup, recovered: true, deviceSync: deviceSync)
+    }
+    /// The library in `file`, or nil when it can't be read or decoded. A file the system will not open yet throws
+    /// `Locked`: nothing is wrong with it.
+    private static func library(in file: URL) throws -> TrainingData? {
+        let bytes: Data
+        do { bytes = try Data(contentsOf: file) } catch where Locked.denies(error) { throw Locked() } catch { return nil }
+        return try? decode(bytes)
     }
     private static let unreadable = TrainingError.invalid("Local data could not be read. Your files were preserved. Use Restore Backup in Settings to recover.")
+    /// The library's files can't be opened yet, as before the phone is first unlocked after it restarts: until then
+    /// the app's files stay locked. They are left as they are, to be read once they open.
+    public struct Locked: LocalizedError {
+        public init() {}
+        public var errorDescription: String? { "Your data can't be opened until this iPhone is unlocked." }
+        /// Whether a read failed for want of permission, as a locked file's does.
+        static func denies(_ error: Error) -> Bool {
+            let error = error as NSError
+            if error.domain == NSCocoaErrorDomain, error.code == NSFileReadNoPermissionError { return true }
+            let posix = error.domain == NSPOSIXErrorDomain ? error : error.userInfo[NSUnderlyingErrorKey] as? NSError
+            guard let posix, posix.domain == NSPOSIXErrorDomain else { return false }
+            return posix.code == Int(EPERM) || posix.code == Int(EACCES)
+        }
+    }
     /// Copies a file that was refused when read next to it, under a name no save or restore writes: its own name and
     /// its modification time, so a file refused at every launch is kept once and a copy is never written over.
     public static func keepUnreadable(_ file: URL) {

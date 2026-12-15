@@ -53,6 +53,9 @@ final class AppStore: ObservableObject {
     /// Screens able to show `error`, in the order they appeared; the last one shows it (StoreErrorAlert).
     private(set) var errorPresenters: [UUID] = []
     @Published var storageBlocked = false
+    /// True while storage is blocked because the library's files can't be opened yet (`LocalRepository.Locked`), as
+    /// before the phone is first unlocked after it restarts. `openLockedLibrary` reads them once they open.
+    @Published private(set) var libraryLocked = false
     @Published var workoutPresented = false
     /// The workout just finished or discarded, kept so the workout screen still shows it while it slides away.
     @Published private(set) var closingSession: Session?
@@ -126,26 +129,79 @@ final class AppStore: ObservableObject {
         let root = testDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!.appendingPathComponent("Lifting", isDirectory: true)
         repository = LocalRepository(url: root.appendingPathComponent("training.json"))
         saver = SaveQueue(repository!)
-        let deviceSync = FolderSyncConfiguration.deviceSyncSaved(in: root)
+        let opened = Self.open(repository!, starter: showcase ? .showcase() : demo ? .demo() : Self.starter)
+        data = opened.data; storageBlocked = opened.blocked; libraryLocked = opened.locked; error = opened.error
+        if opened.unsaved { saveOpenedLibrary() }
+        #if os(iOS)
+        if libraryLocked {
+            _ = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.openLockedLibrary() }
+            }
+        }
+        #endif
+    }
+
+    private static var starter: TrainingData { .starter(unit: Locale.current.measurementSystem == .us ? .lb : .kg) }
+
+    /// The library as reading its file leaves the store (`open`).
+    private struct OpenedLibrary {
+        var data = TrainingData()
+        /// The file could not be read, so nothing may be saved over it.
+        var blocked = false
+        /// The file can't be opened yet (`LocalRepository.Locked`).
+        var locked = false
+        var error: String?
+        /// The library differs from its file until it is saved.
+        var unsaved = false
+    }
+
+    /// Reads the library, at launch or once the phone is unlocked (`openLockedLibrary`). `starter` is the library
+    /// for a missing file.
+    private static func open(_ repository: LocalRepository, starter: @autoclosure () -> TrainingData) -> OpenedLibrary {
+        let deviceSync = FolderSyncConfiguration.deviceSyncSaved(in: repository.url.deletingLastPathComponent())
         do {
-            let loaded = try repository!.load(deviceSync: deviceSync)
-            data = loaded?.data ?? (showcase ? .showcase() : demo ? .demo() : .starter(unit: Locale.current.measurementSystem == .us ? .lb : .kg))
-            // With device sync on, a starter library opened for a missing one waits for the next pull to take back what
-            // this device synced. Even without local revisions, the saved device ID can resume a published replica.
-            if loaded == nil, deviceSync { data.markForSyncRecovery() }
+            let loaded = try repository.load(deviceSync: deviceSync)
             // A library left waiting while device sync is off is saved without the wait, so a relaunch after sync is
             // turned on finds nothing waiting.
-            if loaded?.endedSyncRecovery == true {
-                saver?.schedule(data) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
-            }
-            if loaded?.recoveredBackup == true { error = "Recovered the previous local save. Export a backup now." }
+            var opened = OpenedLibrary(data: loaded?.data ?? starter(), unsaved: loaded?.endedSyncRecovery == true)
+            // With device sync on, a starter library opened for a missing one waits for the next pull to take back what
+            // this device synced. Even without local revisions, the saved device ID can resume a published replica.
+            if loaded == nil, deviceSync { opened.data.markForSyncRecovery() }
+            if loaded?.recoveredBackup == true { opened.error = "Recovered the previous local save. Export a backup now." }
+            return opened
+        } catch is LocalRepository.Locked {
+            return OpenedLibrary(blocked: true, locked: true)
         } catch {
-            data = TrainingData(); storageBlocked = true; self.error = error.localizedDescription
+            return OpenedLibrary(blocked: true, error: error.localizedDescription)
         }
     }
 
+    private func saveOpenedLibrary() {
+        saver?.schedule(data) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
+    }
+
+    /// Reads the library the phone kept locked at launch, once it opens, and starts what the scene starts at launch
+    /// from a library it could read: reminders, backup and sync, and Apple Health. Does nothing in any other state.
+    func openLockedLibrary() {
+        guard libraryLocked, let repository else { return }
+        let opened = Self.open(repository, starter: Self.starter)
+        guard !opened.locked else { return }
+        libraryLocked = false
+        data = opened.data; storageBlocked = opened.blocked; error = opened.error
+        if opened.unsaved { saveOpenedLibrary() }
+        guard !storageBlocked else { return }
+        refreshWorkoutReminders()
+        watchForForgottenWorkout()
+        loadSyncConfigurationOnce()
+        scheduleFolderSync()
+        Task { await startHealth() }
+    }
+
     private func editableLibrary() throws -> TrainingData {
-        guard !storageBlocked else { throw TrainingError.invalid("Use Restore Backup in Settings to recover your preserved data.") }
+        guard !storageBlocked else {
+            if libraryLocked { throw LocalRepository.Locked() }
+            throw TrainingError.invalid("Use Restore Backup in Settings to recover your preserved data.")
+        }
         return data
     }
 
@@ -752,6 +808,8 @@ final class AppStore: ObservableObject {
     /// Replaces the library with a confirmed backup. A restore whose library or synced workouts changed after its
     /// preview, as when a sync brings in another device's workout, is refused: the confirmation did not count that.
     @discardableResult func importBackup(_ preview: RestorePreview) async -> Bool {
+        // A library the phone keeps locked is not damaged, so nothing replaces it.
+        guard !libraryLocked else { error = LocalRepository.Locked().localizedDescription; return false }
         guard readyToSave() else { return false }
         commitPendingText()
         pendingSave = .restore
