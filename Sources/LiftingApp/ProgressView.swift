@@ -32,8 +32,9 @@ struct ProgressView: View {
     @AppStorage("progress.hiddenLifts") private var hiddenLifts = ""
     private static let liftCard = "progress.liftCard"
 
+    private var recordedPrograms: [RecordedProgram] { ProgressHistory.recordedPrograms(store.data) }
     private var selectedProgramID: UUID? {
-        guard let id = UUID(uuidString: savedProgramID), store.data.recordedPrograms.contains(where: { $0.id == id }) else { return nil }
+        guard let id = UUID(uuidString: savedProgramID), recordedPrograms.contains(where: { $0.id == id }) else { return nil }
         return id
     }
 
@@ -78,11 +79,11 @@ struct ProgressView: View {
                 Menu {
                     Picker("Program", selection: Binding(get: { selectedProgramID }, set: { value in withAnimation(.snappy(duration: 0.35)) { savedProgramID = value?.uuidString ?? "" } })) {
                         Text("All programs").tag(UUID?.none)
-                        ForEach(store.data.recordedPrograms) { program in Text(program.name).tag(Optional(program.id)) }
+                        ForEach(recordedPrograms) { program in Text(program.name).tag(Optional(program.id)) }
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(selectedProgramID.flatMap { store.data.program($0)?.name } ?? store.data.recordedPrograms.first { $0.id == selectedProgramID }?.name ?? "All programs").lineLimit(1)
+                        Text(selectedProgramID.flatMap { store.data.program($0)?.name } ?? recordedPrograms.first { $0.id == selectedProgramID }?.name ?? "All programs").lineLimit(1)
                         Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
                     }
                 }.accessibilityLabel("Program filter").accessibilityIdentifier("progress.program")
@@ -1797,14 +1798,29 @@ private struct ProgressStatistics: View {
     private struct Scope: Hashable {
         let programID: UUID?, includeHidden: Bool
     }
-    private static var cache: (source: Source, histories: [Scope: ProgressHistory])?
+    private static var cache: (source: Source, histories: [Scope: ProgressHistory], programs: [RecordedProgram]?)?
+
+    /// Starts the cache over once anything Progress reads has changed.
+    private static func refreshCache(for data: TrainingData) {
+        let source = Source(sessions: data.sessions, exercises: data.exercises, variants: data.variants, programs: data.programs, unit: data.settings.unit,
+                            distance: DistanceDisplay.unit, clusterSets: data.settings.clusterSets, bodyWeights: data.bodyWeights, day: Calendar.current.startOfDay(for: .now))
+        if cache?.source != source { cache = (source, [:], nil) }
+    }
+
+    /// The programs with workouts in history (`TrainingData.recordedPrograms`). Listing them sorts every workout, so
+    /// it is done once per change to history, not each time the program filter is read.
+    static func recordedPrograms(_ data: TrainingData) -> [RecordedProgram] {
+        refreshCache(for: data)
+        if let programs = cache?.programs { return programs }
+        let programs = data.recordedPrograms
+        cache?.programs = programs
+        return programs
+    }
 
     /// The Exercises view leaves out exercises hidden from Progress; an exercise's own screen, Muscles, and Cardio
     /// include them.
     static func current(_ data: TrainingData, programID: UUID? = nil, includeHidden: Bool = true) -> ProgressHistory {
-        let source = Source(sessions: data.sessions, exercises: data.exercises, variants: data.variants, programs: data.programs, unit: data.settings.unit,
-                            distance: DistanceDisplay.unit, clusterSets: data.settings.clusterSets, bodyWeights: data.bodyWeights, day: Calendar.current.startOfDay(for: .now))
-        if cache?.source != source { cache = (source, [:]) }
+        refreshCache(for: data)
         let scope = Scope(programID: programID, includeHidden: includeHidden)
         if let history = cache?.histories[scope] { return history }
         let history = ProgressHistory(data: data, programID: programID, includeHidden: includeHidden)
