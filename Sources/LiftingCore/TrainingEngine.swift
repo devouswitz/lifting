@@ -113,7 +113,7 @@ public extension TrainingData {
     /// so the list reads in the order the workout happens. Linked exercises keep their places.
     private mutating func orderAsLogged(exercise e: Int) {
         let exercises = activeSession!.exercises
-        guard exercises[e].group == nil, exercises[e].sets.filter({ $0.completedAt != nil }).count == 1 else { return }
+        guard activeSession!.linkTitle(for: exercises[e].id) == nil, exercises[e].sets.filter({ $0.completedAt != nil }).count == 1 else { return }
         var target = (exercises.indices.last { $0 != e && exercises[$0].sets.contains { $0.completedAt != nil } } ?? -1) + 1
         // Never land inside a superset or circuit.
         if target > 0, let group = exercises[target - 1].group {

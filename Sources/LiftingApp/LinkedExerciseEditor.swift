@@ -72,8 +72,10 @@ struct LinkedExerciseEditor: View {
             let start = routineID == nil ? exerciseID.flatMap { store.data.activeSession?.currentCard(of: $0)?.id } : exerciseID
             if let start, let member = members.first(where: { $0.id == start }) {
                 selection = [start]
-                if !member.group.isEmpty {
-                    originalGroup = member.group; selection = Set(members.filter { $0.group == member.group }.map(\.id))
+                // A group key the rest of its superset left, as on removing them, links nothing.
+                let linked = member.group.isEmpty ? [] : members.filter { $0.group == member.group }
+                if linked.count > 1 {
+                    originalGroup = member.group; selection = Set(linked.map(\.id))
                     rest = member.rest ?? 90; transition = member.transition ?? 0
                 }
             }

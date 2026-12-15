@@ -37,11 +37,11 @@ public extension TrainingData {
             let item = activeSession!.exercises[e]
             guard var variant = variant(item.variantID) else { throw TrainingError.invalid("Exercise unavailable.") }
             variant.workingWeight = item.workingLoad(fallback: variant.workingWeight); variant.rounding = item.roundingIncrement ?? variant.rounding
-            let copies = Self.warmupCopies(plans)
             if replacing { activeSession!.exercises[e].sets.removeAll { $0.plan.kind == .warmup && $0.completedAt == nil } }
-            let position = activeSession!.exercises[e].sets.firstIndex { $0.plan.kind != .warmup && $0.completedAt == nil } ?? activeSession!.exercises[e].sets.count
             let plates = plateSet(for: item.exerciseID)
-            activeSession!.exercises[e].sets.insert(contentsOf: copies.map { LoggedSet(plan: $0, variant: variant, plates: plates) }, at: position)
+            activeSession!.exercises[e].sets += Self.warmupCopies(plans).map { LoggedSet(plan: $0, variant: variant, plates: plates) }
+            // Laid out as every added set is: after the warm-ups there, ahead of all the work, logged sets included.
+            settleSets(e, since: item.sets)
             activeSession!.exercises[e].keepExpanded = nil
             if saveFuture { try applyWarmups(plans, toVariants: [variant.id], replacing: replacing) }
         }

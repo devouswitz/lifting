@@ -148,10 +148,10 @@ struct SetTypePicker: View {
 
 struct RepTargetFields: View {
     @Binding var plan: SetPlan
-    @State private var repSelection: RepTargetMode
-    init(plan: Binding<SetPlan>) {
-        _plan = plan
-        _repSelection = State(initialValue: RepTargetMode(plan.wrappedValue))
+    /// Read from the plan each time, so a setup loaded, reset or given another set type shows its own target. A ceiling
+    /// keeps the range fields up while a bound is typed past the other.
+    private var repSelection: RepTargetMode {
+        plan.amrap ? .amrap : plan.reps == nil ? .none : plan.repCeiling == nil ? .exact : .range
     }
     var body: some View {
         Picker("Rep target", selection: repMode.animatedSet()) { ForEach(RepTargetMode.allCases) { Text($0.rawValue).tag($0) } }.accessibilityIdentifier("plan.repMode")
@@ -176,7 +176,6 @@ struct RepTargetFields: View {
     }
     private var repMode: Binding<RepTargetMode> {
         Binding(get: { repSelection }, set: { mode in
-            repSelection = mode
             if mode != .amrap { plan.amrap = false }
             switch mode {
             case .none: plan.reps = nil; plan.repCeiling = nil

@@ -680,6 +680,50 @@ final class TrainingTests: XCTestCase {
         XCTAssertNoThrow(try LocalRepository.decode(LocalRepository.encode(data)).validated())
     }
 
+    func testWarmupsAddedAfterWorkIsLoggedGoAheadOfItAndKeepADropWithItsSet() throws {
+        var data = TrainingData.starter()
+        let day = data.dayTemplates[0]
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        let working = try XCTUnwrap(item.sets.first { $0.plan.kind == .working })
+        try data.toggleSet(exerciseID: item.id, setID: working.id)
+        let logged = try XCTUnwrap(data.activeSession!.exercises[0].sets.first { $0.id == working.id }?.completedAt)
+        try data.applyTechnique(to: item.id, plans: SetTechniques.drops(workingWeight: 50, rounding: 2.5, count: 1), isDrop: true, replaceRemaining: false, saveFuture: false)
+        let plans = [50.0, 70].map { SetPlan(kind: .warmup, load: .percent, percent: $0, reps: 5, repCeiling: nil) }
+        try data.applyWarmups(plans, toSessionExercises: [item.id], replacing: false)
+        let sets = data.activeSession!.exercises[0].sets
+        // Every warm-up comes before the work, the logged set included, and a drop still follows the set it came off.
+        let firstWork = try XCTUnwrap(sets.firstIndex { $0.plan.kind != .warmup })
+        XCTAssertFalse(sets[firstWork...].contains { $0.plan.kind == .warmup })
+        XCTAssertEqual(sets.filter { $0.plan.kind == .warmup && $0.completedAt == nil }.suffix(2).map(\.plan.percent), [50, 70])
+        XCTAssertEqual(sets.first { $0.id == working.id }?.completedAt, logged)
+        for (set, next) in zip(sets, sets.dropFirst()) where next.plan.kind == .drop { XCTAssertNotEqual(set.plan.kind, .warmup) }
+    }
+
+    func testAnExerciseLeftAloneInItsSupersetIsUnlinkedWhereverItIsRead() throws {
+        var data = TrainingData.starter()
+        data.settings.ordersExercisesAsLogged = true
+        let day = data.dayTemplates[0]
+        XCTAssertTrue(day.slots.count >= 3)
+        // A circuit in the day, of which the workout keeps two exercises; unlinking those and saving it to the day
+        // leaves the third alone, so it is unlinked too.
+        try data.linkRoutineExercises(routineID: day.id, slots: Set(day.slots.prefix(3).map(\.id)), rest: 90)
+        try data.start(routineID: day.id)
+        let third = data.activeSession!.exercises[2]
+        data.removeSessionExercise(third.id)
+        data.unlinkSessionGroup(try XCTUnwrap(data.activeSession!.exercises[0].group), saveFuture: true)
+        XCTAssertTrue(data.routine(day.id)!.slots.allSatisfy { $0.group.isEmpty })
+        // A superset whose partner was taken out of the workout links nothing: its exercise moves up when first logged.
+        try data.linkSessionExercises([data.activeSession!.exercises[0].id, data.activeSession!.exercises[1].id], rest: 90)
+        let second = data.activeSession!.exercises[1]
+        data.removeSessionExercise(data.activeSession!.exercises[0].id)
+        data.restoreSessionExercise(third, at: 0)
+        XCTAssertNotNil(data.activeSession!.exercises.first { $0.id == second.id }?.group)
+        XCTAssertNil(data.activeSession!.linkTitle(for: second.id))
+        try data.toggleSet(exerciseID: second.id, setID: try XCTUnwrap(second.sets.first { $0.completedAt == nil }).id)
+        XCTAssertEqual(data.activeSession!.exercises.first?.id, second.id)
+    }
+
     func testNamedWarmupPresetsApplyIndependentCopiesAndKeepCompletedSets() throws {
         var data = TrainingData.starter()
         let preset = WarmupPreset(name: "Descending", sets: [80.0, 60, 40].map { SetPlan(kind: .warmup, load: .percent, percent: $0, reps: 5, repCeiling: 8, rpe: 6) })

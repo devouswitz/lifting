@@ -417,14 +417,17 @@ extension AppStore {
             let state = syncState ?? DeviceSyncState(deviceID: configuration.deviceID), beforeSync = repository?.url.appendingPathExtension("before-sync"), resumed = syncMemory.resumed
             let staging = syncStagingURL
             let pass = try await Task.detached(priority: .utility) {
-                try SyncPass(snapshot: snapshot, state: state, remote: pull ? remote : nil, resumed: resumed, backup: backup, beforeSync: beforeSync, staging: staging)
+                try SyncPass(snapshot: snapshot, state: state, remote: pull ? remote : nil, resumed: resumed, backup: backup, staging: staging)
             }.value
             guard generation == syncGeneration else { return }
             // An edit made meanwhile isn't in the merge; applying it would lose that edit, and keeping the
             // captured state would later replay the older copy over the other device's change. Try again.
             if pass.merged != nil, data != snapshot { scheduleFolderSync(); return }
             if let merged = pass.merged {
-                // Saved off the main thread like an edit; the replica that holds the merge is written after it.
+                // Only a merge that is applied stages its replica, and before anything can save the merged library,
+                // so a library saved with the merge always has its revisions on disk. The library is then saved off the
+                // main thread like an edit; the replica that holds the merge is written after it.
+                if let staging, let bytes = pass.stateBytes { try bytes.write(to: staging, options: .atomic) }
                 data = merged; watchForForgottenWorkout()
                 saver?.schedule(merged) { [weak self] error in Task { @MainActor in self?.saveFailed(error) } }
             }
@@ -433,10 +436,13 @@ extension AppStore {
             var target = syncConfiguration
             let stateURL = syncStateURL, saver = self.saver, saved = syncMemory.savedState
             try await Task.detached(priority: .utility) {
+                if let beforeSync, let copy = pass.premerge { try copy.write(to: beforeSync, options: .atomic) }
                 try saver?.flush()
                 try pass.saveState(to: stateURL, staging: staging, unless: saved)
             }.value
             if pass.stateBytes != nil { syncMemory.savedState = pass.state }
+            // A restore or a change of folder meanwhile leaves the folder to the pass it starts.
+            guard generation == syncGeneration else { return }
             // Another install wrote under this device's identity, so the pass moved this device to a new one.
             target.deviceID = try saveReplicaIdentity()
             let written = try await Task.detached(priority: .utility) { [target] in
@@ -469,7 +475,7 @@ extension AppStore {
                     if !resuming.resume(from: own) || resuming.workoutsMissing(from: snapshot).isEmpty { state = resuming; resumedNow = true }
                 }
                 let pass = try? await Task.detached(priority: .utility) { [state, resumedNow] in
-                    try SyncPass(snapshot: snapshot, state: state, remote: nil, resumed: resumed || resumedNow, backup: backup, beforeSync: nil, staging: staging)
+                    try SyncPass(snapshot: snapshot, state: state, remote: nil, resumed: resumed || resumedNow, backup: backup, staging: staging)
                 }.value
                 guard generation == syncGeneration else { return }
                 if let pass {
@@ -483,6 +489,7 @@ extension AppStore {
                     try pass?.saveState(to: stateURL, staging: staging, unless: saved)
                 }.value
                 if let pass, pass.stateBytes != nil { syncMemory.savedState = pass.state }
+                guard generation == syncGeneration else { return }
                 target.deviceID = try saveReplicaIdentity()
                 let written = try await Task.detached(priority: .utility) { [target] in
                     let copy = pass == nil && backup ? try LocalRepository.encode(snapshot.withoutHealthData) : pass?.backup
@@ -504,17 +511,19 @@ private struct SyncPass: Sendable {
     /// The library after a merge that changed it; nil when nothing came from other devices.
     var merged: TrainingData?
     /// The library before that merge, without Apple Health values, for the shared folder, which may be iCloud Drive.
-    /// The local copy, with them, is written to `beforeSync`.
     var recovery: Data?
+    /// The library before that merge with them, for this device's own copy beside the library.
+    var premerge: Data?
     /// Nil while the replica waits to take up this device's own copy in the folder, and while the library waits for
     /// the pull that reconciles it.
     var stateBytes: Data?
     var backup: Data?
 
     /// `resumed` says the replica already took up this device's own copy in the folder, as a pass given `remote` does.
-    /// `staging` is where a merge writes its replica before the merged library is saved; one left there by a pass
-    /// that stopped before writing its replica gives the capture the revisions that merge saved to the library.
-    init(snapshot: TrainingData, state: DeviceSyncState, remote: [DeviceSyncState]?, resumed: Bool, backup: Bool, beforeSync: URL?, staging: URL?) throws {
+    /// `staging` is where an applied merge's replica waits for the merged library to be saved; one left there by a pass
+    /// that stopped before writing its replica gives the capture the revisions that merge saved to the library. A pass
+    /// writes no file: what it made may never be applied.
+    init(snapshot: TrainingData, state: DeviceSyncState, remote: [DeviceSyncState]?, resumed: Bool, backup: Bool, staging: URL?) throws {
         var state = state
         let waiting = remote == nil && (!resumed || snapshot.needsSyncRecovery == true)
         // An unreadable staged replica is left out, and replaced or removed with the next replica written.
@@ -523,7 +532,7 @@ private struct SyncPass: Sendable {
             let merged = try state.synchronize(snapshot, with: remote, adopting: staged)
             if merged != snapshot {
                 self.merged = merged
-                if let beforeSync { try LocalRepository.encode(snapshot).write(to: beforeSync, options: .atomic) }
+                premerge = try LocalRepository.encode(snapshot)
                 recovery = try LocalRepository.encode(snapshot.withoutHealthData)
             }
         } else if !waiting {
@@ -531,8 +540,6 @@ private struct SyncPass: Sendable {
         }
         self.state = state
         stateBytes = waiting ? nil : try state.encoded()
-        // Written before anything schedules the merged library, whose save starts at once.
-        if merged != nil, let staging, let stateBytes { try stateBytes.write(to: staging, options: .atomic) }
         self.backup = backup ? try LocalRepository.encode((merged ?? snapshot).withoutHealthData) : nil
     }
 

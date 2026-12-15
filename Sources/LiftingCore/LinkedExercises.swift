@@ -99,6 +99,8 @@ public extension TrainingData {
             let slots = Set(session.exercises.filter { $0.group == group }.compactMap(\.slotID))
             if let index = routines.firstIndex(where: { $0.id == r }) {
                 for i in routines[index].slots.indices where slots.contains(routines[index].slots[i].id) { routines[index].slots[i].group = ""; routines[index].slots[i].groupRestSeconds = nil; routines[index].slots[i].transitionSeconds = nil }
+                // A circuit in the day longer than the workout's leaves one on its own; it is unlinked too.
+                cleanRoutineGroups(index)
             }
         }
     }
