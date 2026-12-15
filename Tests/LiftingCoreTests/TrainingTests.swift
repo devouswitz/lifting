@@ -11390,6 +11390,45 @@ extension TrainingTests {
         XCTAssertEqual(edited.sessions[0].exercises.map { $0.sets.compactMap(\.repCount) }, [[6, 5], [6]])
     }
 
+    func testADayMissingAnIdenticalSetDeletedSinceItsImportDiffersFromALaterExport() throws {
+        let header = ["Date", "Exercise", "Category", "Weight (kgs)", "Reps"]
+        let morning = Array(repeating: ["2026-12-01", "Squat", "Legs", "100", "5"], count: 3)
+        // The same day again, and a later export with a set logged that evening and a workout the next day.
+        let exports = [morning, morning + [["2026-12-01", "Squat", "Legs", "100", "4"], ["2026-12-02", "Squat", "Legs", "105", "5"]]]
+        for deleted in [0, 1] {
+            var data = TrainingData()
+            XCTAssertEqual(try data.importHistory(externalImport([header] + morning)), 1)
+            let squat = data.sessions[0].exercises[0]
+            data.sessions[0].removeSets([squat.sets[deleted].id], from: squat.id)
+            let kept = data.sessions[0]
+            for rows in exports {
+                let later = try externalImport([header] + rows)
+                let additions = data.historyAdditions(in: later)
+                XCTAssertEqual([additions.daySets, additions.daysLeftOut], [0, 1])
+                var imported = data
+                XCTAssertEqual(try imported.importHistory(later), additions.workouts.count)
+                XCTAssertEqual(imported.sessions.first { $0.id == kept.id }, kept)
+                XCTAssertEqual(imported.sessions.count, 1 + additions.workouts.count)
+            }
+        }
+    }
+
+    func testADayWhoseAdditionsWouldRepeatAnExerciseIDDiffers() throws {
+        let header = ["Date", "Exercise", "Category", "Weight (kgs)", "Reps"], row = ["2026-12-01", "Squat", "Legs", "100", "5"]
+        var data = TrainingData()
+        XCTAssertEqual(try data.importHistory(externalImport([header, row])), 1)
+        let day = data.sessions[0], squat = day.exercises[0]
+        var file = try externalImport([header, row, row]).content.sessions[0]
+        let fileTrack = file.exercises[0].variantID
+        let track = { (id: UUID) in id == fileTrack ? squat.variantID : nil }
+        func continues() -> Bool { if case .continues = day.continuation(in: file, track: track) { return true } else { return false } }
+        XCTAssertTrue(continues())
+        // An exercise new to the day, under the id the day's squat has.
+        var extra = file.exercises[0]; extra.variantID = UUID()
+        file.exercises.append(extra)
+        XCTAssertFalse(continues())
+    }
+
     func testAWorkoutWithATimeIsNotGivenBackASetDeletedSinceItsImport() throws {
         let header = ["Date", "Workout Name", "Exercise Name", "Weight", "Reps"]
         let rows = [["2026-12-01 09:00:00", "Legs", "Squat", "100", "5"], ["2026-12-01 09:00:00", "Legs", "Squat", "100", "4"]]

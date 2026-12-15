@@ -93,18 +93,39 @@ extension Session {
         let continues = file.exercises.map { item in
             track(item.variantID).flatMap { id in exercises.firstIndex { $0.variantID == id && $0.group == item.group } }
         }
-        let addsSets = zip(file.exercises, continues).contains { item, e in e.map { item.sets.count > exercises[$0].sets.count } ?? true }
+        let pairs = zip(file.exercises, continues).compactMap { item, e in e.map { (file: item, library: exercises[$0]) } }
+        let addsSets = continues.contains(nil) || pairs.contains { $0.file.sets.count > $0.library.sets.count }
         guard addsSets else { return .unchanged }
         // The file's workout as far as this one goes, stored as an import stores it.
         var earlier = file
         earlier.id = id; earlier.routineID = routineID; earlier.programID = programID; earlier.programName = programName; earlier.advancesProgram = advancesProgram
-        earlier.exercises = zip(file.exercises, continues).compactMap { item, e in
-            guard let e else { return nil }
-            var cut = item.stored(exercise: exercises[e].exerciseID, track: exercises[e].variantID, mode: exercises[e].mode)
-            cut.sets = Array(cut.sets.prefix(exercises[e].sets.count))
+        earlier.exercises = pairs.map { item, had in
+            var cut = item.stored(exercise: had.exerciseID, track: had.variantID, mode: had.mode)
+            cut.sets = Array(cut.sets.prefix(had.sets.count))
             return cut
         }
-        return ExternalHistoryCSV.sameImportedWorkout(self, earlier) ? .continues(continues) : .differs
+        // The import changes only the lift and track of an exercise it adds, so this day has the ids the import's will.
+        guard ExternalHistoryCSV.sameImportedWorkout(self, earlier), pairs.allSatisfy({ $0.library.keepsSetPlaces(in: $0.file) }),
+              continued(by: file, continues: continues, new: { $0 }).hasDistinctIDs else { return .differs }
+        return .continues(continues)
+    }
+
+    /// This day's workout with what `file`, a later export of it, adds (`continuation`), in the file's order: the
+    /// later sets of each exercise it continues, and each exercise new to the day, as `new` stores it.
+    func continued(by file: Session, continues: [Int?], new: (SessionExercise) -> SessionExercise) -> Session {
+        var day = self
+        day.exercises = zip(file.exercises, continues).map { item, e in
+            guard let e else { return new(item) }
+            var continued = exercises[e]
+            continued.sets += item.sets.dropFirst(continued.sets.count)
+            return continued
+        }
+        return day
+    }
+
+    /// Whether no two exercises of the workout, and no two sets of one exercise, share an id, as a library requires.
+    var hasDistinctIDs: Bool {
+        Set(exercises.map(\.id)).count == exercises.count && exercises.allSatisfy { Set($0.sets.map(\.id)).count == $0.sets.count }
     }
 }
 
@@ -541,15 +562,9 @@ public extension TrainingData {
             session.exercises = session.exercises.map(mapped)
             next.sessions.append(session)
         }
-        // A day's later sets follow the sets it has, and its new exercises go where the file has them.
         for day in additions.days {
-            let s = next.sessions.firstIndex { $0.id == day.libraryID }!, had = next.sessions[s].exercises
-            next.sessions[s].exercises = zip(day.file.exercises, day.continues).map { item, e in
-                guard let e else { return mapped(item) }
-                var continued = had[e]
-                continued.sets += item.sets.dropFirst(continued.sets.count)
-                return continued
-            }
+            let s = next.sessions.firstIndex { $0.id == day.libraryID }!
+            next.sessions[s] = next.sessions[s].continued(by: day.file, continues: day.continues, new: mapped)
         }
         next.sessions.sort { $0.startedAt < $1.startedAt }
         next.adoptSetTypes(from: source, existingVariants: priorVariants, existingSessions: known)
@@ -572,5 +587,13 @@ private extension SessionExercise {
         if let mode { copy.mode = mode }
         if copy.muscle?.lowercased() == "other" { copy.muscle = nil }
         return copy
+    }
+
+    /// Whether each set this exercise shares with `file`, a later export's copy of it, is where the file has it. A set
+    /// deleted since the import moves the sets after it, so the file's sets past this exercise's are not all new. A
+    /// file that gives the sets other ids, as after the lift's type changed, shares none, and their values decide.
+    func keepsSetPlaces(in file: SessionExercise) -> Bool {
+        let places = Dictionary(file.sets.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return sets.indices.allSatisfy { i in places[sets[i].id].map { $0 == i } ?? true }
     }
 }
