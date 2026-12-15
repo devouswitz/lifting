@@ -11471,6 +11471,18 @@ extension TrainingTests {
             let leftOut = edited.historyAdditions(in: later)
             XCTAssertEqual([leftOut.daySets, leftOut.daysLeftOut], [0, 1])
         }
+        // The day's first comment, on a set logged later, joins notes that were empty on a line of its own.
+        let plain = [["2026-12-01", "Bench Press", "Chest", "80", "5", ""]]
+        let commented = try externalImport([header] + plain + [["2026-12-01", "Bench Press", "Chest", "80", "4", "Shoulder twinge"]])
+        XCTAssertEqual(commented.content.sessions[0].exercises[0].notes, "\nShoulder twinge")
+        var quiet = TrainingData()
+        XCTAssertEqual(try quiet.importHistory(externalImport([header] + plain)), 1)
+        XCTAssertEqual(quiet.sessions[0].exercises[0].notes, "")
+        let first = quiet.historyAdditions(in: commented)
+        XCTAssertEqual([first.daySets, first.daysLeftOut], [1, 0])
+        XCTAssertEqual(try quiet.importHistory(commented), 0)
+        XCTAssertEqual(quiet.sessions[0].exercises[0].notes, "\nShoulder twinge")
+        XCTAssertEqual(quiet.sessions[0].exercises[0].sets.compactMap(\.repCount), [5, 4])
     }
 
     func testAWorkoutWithATimeIsNotGivenBackASetDeletedSinceItsImport() throws {
