@@ -834,10 +834,14 @@ struct TargetRows: View {
 }
 
 extension AppStore {
-    /// Whether the library's catalog exercises are yet to take this build's muscles. A library waiting for device sync
-    /// to recover it waits for that first, so the change is made to the reconciled library, not to an older copy.
+    /// Whether the changes the app makes to an older library by itself can run. A blocked library can't be saved. One
+    /// waiting for device sync to recover it waits for that first, so a change is made to the reconciled library, not
+    /// to an older copy whose records sync would then count as edited over newer ones from other devices.
+    var libraryCanBeUpdated: Bool { !storageBlocked && data.needsSyncRecovery != true }
+
+    /// Whether the library's catalog exercises are yet to take this build's muscles.
     var musclesNeedRefining: Bool {
-        !storageBlocked && data.needsSyncRecovery != true && (data.settings.muscleRevision ?? 0) < TrainingData.currentMuscleRevision
+        libraryCanBeUpdated && (data.settings.muscleRevision ?? 0) < TrainingData.currentMuscleRevision
     }
 
     /// Gives an older library's catalog exercises this build's muscles, once (`TrainingData.refineMuscles`). A lifter's
@@ -847,9 +851,12 @@ extension AppStore {
         perform { $0.refineMuscles() }
     }
 
+    /// Whether lifts have a unit of their own, given by build 27 or 28, here or synced in.
+    var exerciseUnitsNeedClearing: Bool { libraryCanBeUpdated && data.exercises.contains { $0.unit != nil } }
+
     /// Gives lifts with a unit of their own the app's unit (`TrainingData.clearExerciseUnits`).
     func clearExerciseUnits() {
-        guard !storageBlocked, data.exercises.contains(where: { $0.unit != nil }) else { return }
+        guard exerciseUnitsNeedClearing else { return }
         perform { $0.clearExerciseUnits() }
     }
 }

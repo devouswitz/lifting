@@ -249,6 +249,25 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(copies, ["2", "3", "4"])
     }
 
+    @MainActor func testLaunchUpdatesWaitForALibraryWaitingForSyncRecovery() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        XCTAssertTrue(store.perform { $0.exercises[0].unit = .lb; $0.settings.muscleRevision = 0; $0.markForSyncRecovery() })
+        // Neither update runs on the copy waiting for sync, so its records are not counted as edited.
+        XCTAssertFalse(store.exerciseUnitsNeedClearing)
+        XCTAssertFalse(store.musclesNeedRefining)
+        store.clearExerciseUnits()
+        XCTAssertEqual(store.data.exercises[0].unit, .lb)
+        // Once sync has reconciled it, both run.
+        XCTAssertTrue(store.perform { $0.clearSyncRecovery() })
+        XCTAssertTrue(store.exerciseUnitsNeedClearing)
+        XCTAssertTrue(store.musclesNeedRefining)
+        store.clearExerciseUnits()
+        XCTAssertNil(store.data.exercises[0].unit)
+    }
+
     @MainActor func testAFailedSaveIsTriedAgainAndSaysWhenItStillFails() async throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
