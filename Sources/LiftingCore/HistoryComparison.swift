@@ -59,9 +59,12 @@ public struct HistoryPeriodStats {
         if recorded.isEmpty {
             restDays = nil
         } else {
+            // Only days that have passed are counted, so today is neither a rest day nor a trained one until it is over.
+            let passed = min(interval.end, calendar.startOfDay(for: now))
             let firstDay = sessions.lazy.filter { $0.endedAt != nil }.map(\.startedAt).min().map { calendar.startOfDay(for: $0) }
-            let days = max(0, calendar.dateComponents([.day], from: max(interval.start, firstDay ?? interval.start), to: end).day ?? 0)
-            restDays = max(0, days - Set(workouts.map { calendar.startOfDay(for: $0.startedAt) }).count)
+            let days = max(0, calendar.dateComponents([.day], from: max(interval.start, firstDay ?? interval.start), to: passed).day ?? 0)
+            let trained = Set(workouts.map { calendar.startOfDay(for: $0.startedAt) }).filter { $0 < passed }
+            restDays = max(0, days - trained.count)
         }
         sets = completed.count
         reps = completed.reduce(0) { $0 + ($1.repCount ?? 0) }
