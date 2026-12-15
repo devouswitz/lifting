@@ -191,7 +191,7 @@ extension ProgressView {
     static func latestSet(_ lift: Exercise, history: ProgressHistory, unit: WeightUnit) -> String {
         guard let session = history.latestSession(lift.id) else { return "" }
         // Drop and MYO mini-sets are done fatigued; they are the top set only when nothing else has reps.
-        let main = session.sets.filter { $0.kind != .drop && $0.kind != .myoMini }
+        let main = session.sets.filter { !$0.kind.isFatigued }
         guard let top = (main.isEmpty ? session.sets : main).max(by: { outlifts(($1.weight ?? 0, $1.reps), ($0.weight ?? 0, $0.reps)) }) else {
             return shortDate(session.date)
         }

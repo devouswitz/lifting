@@ -4581,28 +4581,6 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(EquipmentFamily.titles([Exercise(name: "Sled push")]), ["Equipment"])
     }
 
-    func testRecentExercisesComeFromTheNewestFinishedWorkouts() throws {
-        var data = TrainingData.starter()
-        let start = Date(timeIntervalSince1970: 1_792_000_000)
-        func train(_ day: Int, at offset: Double) throws {
-            try data.start(routineID: data.routines[day].id, now: start.addingTimeInterval(offset))
-            for item in data.activeSession!.exercises.prefix(2) {
-                try data.toggleSet(exerciseID: item.id, setID: item.sets[0].id, now: start.addingTimeInterval(offset + 60))
-            }
-            try data.finish(now: start.addingTimeInterval(offset + 600))
-        }
-        try train(0, at: 0); try train(1, at: 86_400)
-        let upper = data.routines[0].slots.prefix(2).compactMap { data.variant($0.variantID)?.exerciseID }
-        let lower = data.routines[1].slots.prefix(2).compactMap { data.variant($0.variantID)?.exerciseID }
-        XCTAssertEqual(data.recentExerciseIDs(), lower + upper)
-        XCTAssertEqual(data.recentExerciseIDs(limit: 3), Array((lower + upper).prefix(3)))
-        // A skipped workout counts for nothing.
-        let program = try XCTUnwrap(data.activeProgramID)
-        try data.skipNextDay(in: program, now: start.addingTimeInterval(172_800))
-        XCTAssertEqual(data.sessions.count, 3)
-        XCTAssertEqual(data.recentExerciseIDs(), lower + upper)
-    }
-
     func testCatalogExercisesCountTowardTheirMuscles() throws {
         var data = TrainingData.starter()
         let shrug = ExerciseCatalog.id(named: "Dumbbell shrug"), abduction = ExerciseCatalog.id(named: "Hip abduction")
@@ -11353,17 +11331,6 @@ extension TrainingTests {
         earlier.exercises.append(Exercise(name: "Stress squat ", equipment: " Barbell "))
         try earlier.importRoutines(RoutineCSV.decode(Data("day,exercise,equipment\nLegs,Stress squat,Barbell".utf8)))
         XCTAssertEqual(earlier.exercises.count, 1)
-    }
-
-    func testRecentExercisesWithNoRoomAreNone() throws {
-        var (data, _, start) = try healthLibrary()
-        try data.start(routineID: data.dayTemplates[1].id, now: start.addingTimeInterval(86_400))
-        let item = try XCTUnwrap(data.activeSession?.exercises.first)
-        try data.toggleSet(exerciseID: item.id, setID: try XCTUnwrap(item.sets.first).id, now: start.addingTimeInterval(86_460))
-        try data.finish(now: start.addingTimeInterval(87_000))
-        XCTAssertEqual(data.recentExerciseIDs(limit: 1).count, 1)
-        XCTAssertEqual(data.recentExerciseIDs(limit: 0), [])
-        XCTAssertEqual(data.recentExerciseIDs(limit: -1), [])
     }
 
     func testCategoriesIgnoreInvisibleCharacters() throws {

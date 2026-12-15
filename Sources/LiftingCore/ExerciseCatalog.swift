@@ -318,19 +318,4 @@ public extension TrainingData {
         for v in variants.indices where variants[v].substitutionSourceID.map(plans.contains) == true { variants[v].substitutionSourceID = nil }
         historyImports.removeAll { $0.exerciseID == id }
     }
-
-    /// Exercises from the newest finished workouts first, each once, that are still in the library.
-    func recentExerciseIDs(limit: Int = 8) -> [UUID] {
-        guard limit > 0 else { return [] }
-        let library = Set(exercises.map(\.id))
-        var seen = Set<UUID>(), result: [UUID] = []
-        for index in sessions.indices.sorted(by: { sessions[$0].startedAt > sessions[$1].startedAt }) where sessions[index].skipped != true {
-            for item in sessions[index].exercises where library.contains(item.exerciseID) && item.sets.contains(where: { $0.completedAt != nil }) {
-                guard seen.insert(item.exerciseID).inserted else { continue }
-                result.append(item.exerciseID)
-                if result.count == limit { return result }
-            }
-        }
-        return result
-    }
 }

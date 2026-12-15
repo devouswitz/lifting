@@ -404,7 +404,7 @@ public extension TrainingData {
         /// The set's value in a metric, or nil when the metric leaves the set out.
         func value(_ metric: Metric, repCap: Int = 12) -> Double? {
             // Drop and MYO mini-sets are done fatigued, so estimates and most reps leave them out.
-            let fatigued = set.plan.kind == .drop || set.plan.kind == .myoMini
+            let fatigued = set.plan.kind.isFatigued
             switch metric {
             // A top weight needs a rep, as records do, or a time or distance, as a carry or hold logs it: a missed
             // attempt or a set checked without a count is not one. A bodyweight lift's is the weight added or
