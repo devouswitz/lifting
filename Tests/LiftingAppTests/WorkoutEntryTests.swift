@@ -859,7 +859,7 @@ final class WorkoutEntryTests: XCTestCase {
     }
     #endif
 
-    @MainActor func testRecordsJudgeBarWeightsApartFromAddedWeightAndProgressKeepsBoth() async throws {
+    @MainActor func testRecordsJudgeEachTypeApartAndProgressMeasuresTheCurrentType() async throws {
         let store = AppStore(arguments: ["--demo"])
         var lift = Exercise(name: "Dip", mode: .strength)
         let plan = Variant(exerciseID: lift.id, label: "Day", sets: [SetPlan(reps: 8, repCeiling: nil)])
@@ -894,12 +894,17 @@ final class WorkoutEntryTests: XCTestCase {
             XCTAssertEqual(records.map(\.value), [110, 10])
             XCTAssertEqual(records.map(\.previous), [100, 5])
             XCTAssertEqual(data.sessions.flatMap { data.records(in: $0) }.map(\.value), [110, 10])
-            // Progress keeps the workouts logged before the type changed.
+            // The lift list and Last trained keep the workouts logged before the type changed.
             XCTAssertEqual(history.lifts.map(\.id), mode == .cardio ? [] : [lift.id])
             XCTAssertEqual(history.liftSessions(lift.id).count, 4)
-            XCTAssertEqual(history.liftBests(lift.id).weight?.value, mode == .cardio ? nil : 110)
-            XCTAssertEqual(data.points(exerciseID: lift.id, metric: .weight).map(\.value), [100, 110, 5, 10])
-            XCTAssertTrue(data.loggedMetrics(exerciseID: lift.id).contains(.weight))
+            XCTAssertEqual(history.latestSession(lift.id)?.id, data.sessions.last?.id)
+            // Its measures, chart and bests read only the sets logged as the type it is now.
+            let weights: [Double] = mode == .strength ? [100, 110] : mode == .bodyweight ? [5, 10] : []
+            XCTAssertEqual(data.points(exerciseID: lift.id, metric: .weight).map(\.value), weights)
+            let measured: ArraySlice<Session> = mode == .strength ? data.sessions.prefix(2) : mode == .bodyweight ? data.sessions.suffix(2) : []
+            XCTAssertEqual(history.series(lift.id, metric: .weight).points.map(\.id), measured.map(\.id))
+            XCTAssertEqual(history.measures(for: lift).contains(.weight), mode != .cardio)
+            XCTAssertEqual(history.liftBests(lift.id).weight?.value, weights.last)
         }
     }
 

@@ -5619,17 +5619,25 @@ final class TrainingTests: XCTestCase {
         check(bench, benchID)
     }
 
-    func testAChangedExerciseTypeKeepsEarlierWorkoutsOnItsChart() throws {
+    func testAChangedExerciseTypeMeasuresOnlyItsCurrentTypeAndRecordsKeepBoth() throws {
         // Two workouts as Strength, then the exercise becomes Bodyweight and two more are logged with added weight.
-        var (data, id) = liftHistory([[(100, 8, .working)], [(110, 8, .working)], [(5, 8, .working)], [(10, 8, .working)]])
+        var (data, id) = liftHistory([[(100, 5, .working)], [(110, 5, .working)], [(20, 10, .working)], [(25, 10, .working)]])
         let index = try XCTUnwrap(data.exercises.firstIndex { $0.id == id })
         data.exercises[index].mode = .bodyweight
         for s in 2...3 { data.sessions[s].exercises[0].mode = .bodyweight }
-        XCTAssertEqual(data.points(exerciseID: id, metric: .weight).map(\.value), [100, 110, 5, 10])
+        // Measures read the type the lift is now; its workouts still include every type.
+        XCTAssertEqual(data.points(exerciseID: id, metric: .weight).map(\.value), [20, 25])
+        XCTAssertEqual(data.points(exerciseID: id, metric: .topReps).map(\.value), [10, 10])
         XCTAssertTrue(data.loggedMetrics(exerciseID: id).contains(.weight))
+        XCTAssertEqual(data.topSets(exerciseID: id).map(\.weight), [20, 25])
         XCTAssertEqual(data.liftSessions(exerciseID: id).count, 4)
+        // Back to Strength: added weights are not bar weights, so they set no rep record and no top weight.
+        data.exercises[index].mode = .strength
+        XCTAssertEqual(data.points(exerciseID: id, metric: .weight).map(\.value), [100, 110])
+        XCTAssertEqual(data.repRecords(exerciseID: id).map(\.reps), [5])
+        XCTAssertEqual(data.repRecords(exerciseID: id).map(\.weight), [110])
         // Records still judge bar weights and added weights apart.
-        for (mode, weight) in [(ExerciseMode.strength, 110.0), (.bodyweight, 10)] {
+        for (mode, weight) in [(ExerciseMode.strength, 110.0), (.bodyweight, 25)] {
             let sessions = data.liftSessions(exerciseID: id, mode: mode)
             XCTAssertEqual(sessions.count, 2)
             XCTAssertEqual(TrainingData.liftRecords(sessions, exerciseID: id, mode: mode).filter { $0.kind == .weight }.map(\.value), [weight])

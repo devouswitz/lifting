@@ -91,15 +91,27 @@ public struct LiftBests: Equatable, Sendable {
     public init() {}
 }
 
+public extension SessionExercise {
+    /// Whether this is the lift as logged in a workout: of one plan when `variantID` names it, and as one type
+    /// when `mode` names it.
+    func logs(_ exerciseID: UUID, variantID: UUID? = nil, as mode: ExerciseMode? = nil) -> Bool {
+        self.exerciseID == exerciseID && (variantID == nil || self.variantID == variantID) && (mode == nil || self.mode == mode)
+    }
+}
+
 public extension TrainingData {
+    /// The type a lift's measures read its sets as: the exercise's type now. Progress charts, bests and rep records
+    /// leave out sets logged as an earlier type, so bar weights and bodyweight loads never share a figure; the lift
+    /// list, its workouts and records keep every type. Nil, every type, for an exercise no longer in the library.
+    func measuredMode(of exerciseID: UUID) -> ExerciseMode? { exercise(exerciseID)?.mode }
+
     /// A lift's workouts, oldest first. Skipped workouts and workouts with no completed non-warm-up set of the
     /// lift are left out. Every type the lift was logged as counts unless `mode` names one, as records do, judging
     /// bar weights and bodyweight loads apart after the exercise's type changes.
     func liftSessions(exerciseID: UUID, variantID: UUID? = nil, mode: ExerciseMode? = nil) -> [LiftSession] {
         sessions.filter { $0.skipped != true }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
             var lift = LiftSession(id: session.id, date: session.startedAt, sets: [], setCount: 0, volume: 0)
-            for item in session.exercises where item.exerciseID == exerciseID && (mode == nil || item.mode == mode)
-                && (variantID == nil || item.variantID == variantID) {
+            for item in session.exercises where item.logs(exerciseID, variantID: variantID, as: mode) {
                 for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup {
                     lift.setCount += 1
                     let load = item.load(of: set, bodyWeight: session.bodyWeight)

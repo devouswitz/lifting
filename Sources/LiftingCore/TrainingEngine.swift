@@ -378,13 +378,14 @@ public extension TrainingData {
         routines[r].slots[s].variantID = replacement.id
     }
 
-    /// One value per session for a metric. `repCap` is the most reps an estimated 1RM is drawn from.
+    /// One value per session for a metric, from the sets logged as the lift's type now (`measuredMode`). `repCap`
+    /// is the most reps an estimated 1RM is drawn from.
     /// The body weight ratio divides by the weigh-in in effect at the workout, or the first weigh-in for a workout
     /// logged before any; with no weigh-ins it has no points.
     func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date = .distantPast, repCap: Int = 12) -> [ProgressPoint] {
-        let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms
+        let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms, mode = measuredMode(of: exerciseID)
         return sessions.filter { $0.startedAt >= since }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
-            let sets = metricSets(session, exerciseID: exerciseID, variantID: variantID, firstWeighIn: firstWeighIn)
+            let sets = metricSets(session, exerciseID: exerciseID, variantID: variantID, mode: mode, firstWeighIn: firstWeighIn)
             let values = sets.compactMap { $0.value(metric, repCap: repCap) }
             guard !values.isEmpty else { return nil }
             let value: Double
@@ -406,10 +407,10 @@ public extension TrainingData {
     /// The metrics `points` has a point for, found in one pass over the sets rather than by building each
     /// metric's points.
     func loggedMetrics(exerciseID: UUID, variantID: UUID? = nil) -> Set<Metric> {
-        let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms
+        let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms, mode = measuredMode(of: exerciseID)
         var found: Set<Metric> = []
         for session in sessions {
-            for set in metricSets(session, exerciseID: exerciseID, variantID: variantID, firstWeighIn: firstWeighIn) {
+            for set in metricSets(session, exerciseID: exerciseID, variantID: variantID, mode: mode, firstWeighIn: firstWeighIn) {
                 for metric in Metric.allCases where !found.contains(metric) && set.value(metric) != nil { found.insert(metric) }
             }
         }
@@ -455,9 +456,9 @@ public extension TrainingData {
         }
     }
 
-    /// An exercise's completed sets past the warm-ups in one workout, or those of one plan.
-    private func metricSets(_ session: Session, exerciseID: UUID, variantID: UUID?, firstWeighIn: Double?) -> [MetricSet] {
-        session.exercises.filter { $0.exerciseID == exerciseID && (variantID == nil || $0.variantID == variantID) }.flatMap { item in
+    /// An exercise's completed sets past the warm-ups in one workout, or those of one plan, logged as `mode`.
+    private func metricSets(_ session: Session, exerciseID: UUID, variantID: UUID?, mode: ExerciseMode?, firstWeighIn: Double?) -> [MetricSet] {
+        session.exercises.filter { $0.logs(exerciseID, variantID: variantID, as: mode) }.flatMap { item in
             item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.map { set in
                 MetricSet(set: set, load: item.load(of: set, bodyWeight: session.bodyWeight), mode: item.mode, bodyWeight: session.bodyWeight ?? firstWeighIn)
             }
