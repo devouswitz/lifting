@@ -255,46 +255,11 @@ struct WorkoutView: View {
             ThemedForm {
                 if let active = store.workoutSession {
                     let session = active.includingTimedSets(at: finishedAt)
-                    Section {
-                        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout())
-                        layout {
-                            MetricTile(value: "\(session.completedSets)", label: "Sets")
-                            MetricTile(value: durationText(session.duration(at: finishedAt)), label: "Duration")
-                            let total = WorkTotal(running: session, data: store.data, at: finishedAt)
-                            MetricTile(value: total.value, label: total.caption)
-                        }.padding(.vertical, 4)
-                    } footer: {
-                        if session.completedSets == 0 { Text("No sets logged.") }
-                        else if session.completedSets < session.totalSets { Text(counted(session.totalSets - session.completedSets, "unchecked set")) }
-                    }
-                    // A timed lift still missing its load stays unchecked. Let the lifter
-                    // enter it here without restarting the timer or closing Finish.
-                    ForEach(active.exercises) { item in
-                        if let set = item.timedSet(at: finishedAt), item.requiresWeight(set) {
-                            let unit = store.data.unit(for: item.exerciseID)
-                            let value = set.weight.map { "\(weightNumber(unit.display($0))) \(unit.rawValue)" }
-                            Button {
-                                var weight = store.liveEdit(exerciseID: item.id, setID: set.id, field: .weight)
-                                weight?.next = nil
-                                weight?.previous = nil
-                                finishWeight = weight
-                            } label: {
-                                LabeledContent(item.name, value: value ?? "Weight (\(unit.rawValue))")
-                            }.accessibilityIdentifier("finish.weight.\(set.id)")
-                        }
-                    }
+                    finishTotals(session, at: finishedAt)
+                    ForEach(active.exercises) { finishWeightRow($0, at: finishedAt) }
                     Section("Name") { DeferredTextField(title: "Name", value: session.name, accepts: isValidName) { value in store.editActive { $0.name = value } }.accessibilityIdentifier("finish.name") }
                     Section("Workout note") { DeferredTextField(title: "Note", value: session.notes, axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(3...6) }
-                    Section {
-                        Button {
-                            Task { if await store.finish(at: finishedAt) { finishing = nil } }
-                        } label: {
-                            Text("Save Workout").frame(maxWidth: .infinity, minHeight: 26)
-                                .opacity(store.pendingSave == .finish ? 0 : 1)
-                                .overlay { if store.pendingSave == .finish { SwiftUI.ProgressView().tint(palette.on(.action)) } }
-                        }.buttonStyle(AccentButtonStyle()).disabled(session.completedSets == 0).accessibilityIdentifier("workout.save")
-                            .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-                    }
+                    Section { saveWorkoutButton(session, at: finishedAt) }
                     Section { Button("Cancel Workout", role: .destructive) { discard = true }.frame(maxWidth: .infinity) }
                 }
             }.formStyle(.grouped).navigationTitle("Finish Workout").inlineTitle()
@@ -312,6 +277,51 @@ struct WorkoutView: View {
         .disabled(store.pendingSave != nil)
         .interactiveDismissDisabled(store.pendingSave != nil)
         .storeErrorAlert()
+    }
+
+    /// The workout's sets, duration and total as Finish will save them, and under them how many sets are unchecked.
+    private func finishTotals(_ session: Session, at finishedAt: Date) -> some View {
+        Section {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout())
+            layout {
+                MetricTile(value: "\(session.completedSets)", label: "Sets")
+                MetricTile(value: durationText(session.duration(at: finishedAt)), label: "Duration")
+                let total = WorkTotal(running: session, data: store.data, at: finishedAt)
+                MetricTile(value: total.value, label: total.caption)
+            }.padding(.vertical, 4)
+        } footer: {
+            if session.completedSets == 0 { Text("No sets logged.") }
+            else if session.completedSets < session.totalSets { Text(counted(session.totalSets - session.completedSets, "unchecked set")) }
+        }
+    }
+
+    /// A timed lift still missing its load stays unchecked. Its row lets the lifter enter it here without restarting
+    /// the timer or closing Finish.
+    @ViewBuilder private func finishWeightRow(_ item: SessionExercise, at finishedAt: Date) -> some View {
+        if let set = item.timedSet(at: finishedAt), item.requiresWeight(set) {
+            let unit = store.data.unit(for: item.exerciseID)
+            let value = set.weight.map { "\(weightNumber(unit.display($0))) \(unit.rawValue)" }
+            Button {
+                var weight = store.liveEdit(exerciseID: item.id, setID: set.id, field: .weight)
+                weight?.next = nil
+                weight?.previous = nil
+                finishWeight = weight
+            } label: {
+                LabeledContent(item.name, value: value ?? "Weight (\(unit.rawValue))")
+            }.accessibilityIdentifier("finish.weight.\(set.id)")
+        }
+    }
+
+    /// Save Workout, showing a spinner in place of its title while the workout saves.
+    private func saveWorkoutButton(_ session: Session, at finishedAt: Date) -> some View {
+        Button {
+            Task { if await store.finish(at: finishedAt) { finishing = nil } }
+        } label: {
+            Text("Save Workout").frame(maxWidth: .infinity, minHeight: 26)
+                .opacity(store.pendingSave == .finish ? 0 : 1)
+                .overlay { if store.pendingSave == .finish { SwiftUI.ProgressView().tint(palette.on(.action)) } }
+        }.buttonStyle(AccentButtonStyle()).disabled(session.completedSets == 0).accessibilityIdentifier("workout.save")
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
     }
 }
 
