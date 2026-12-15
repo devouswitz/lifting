@@ -50,17 +50,25 @@ public struct HistoryBundle: Sendable {
     /// Workouts the file gives by their day alone, with no time or workout number. Another app can add sets to one
     /// later that day, so a later export of it can hold sets an earlier import of it did not.
     public var dayWorkouts: Set<UUID>
+    /// The notes each of the file's exercises had after none of its sets, then after each one, by the exercise's id.
+    /// A later export of a day's workout is cut back to the sets the library has with these.
+    public var notesBySets: [UUID: [String]]
     public init(content: TrainingData, warnings: [String] = [], previousSessionIDs: [UUID: [UUID]] = [:], sourceDates: [UUID: SourceCell] = [:],
                 previousVariantIDs: [UUID: [UUID]] = [:], previousExerciseIDs: [UUID: [UUID]] = [:], untypedExercises: Set<UUID> = [],
-                dayWorkouts: Set<UUID> = []) {
+                dayWorkouts: Set<UUID> = [], notesBySets: [UUID: [String]] = [:]) {
         self.content = content; self.warnings = warnings; self.previousSessionIDs = previousSessionIDs; self.sourceDates = sourceDates
         self.previousVariantIDs = previousVariantIDs; self.previousExerciseIDs = previousExerciseIDs; self.untypedExercises = untypedExercises
-        self.dayWorkouts = dayWorkouts
+        self.dayWorkouts = dayWorkouts; self.notesBySets = notesBySets
     }
     /// The id the file gives an exercise, then the ids earlier builds gave it.
     func sourceIDs(ofExercise id: UUID) -> [UUID] { [id] + previousExerciseIDs[id, default: []] }
     /// The id the file gives a track, then the ids earlier builds gave it.
     func sourceIDs(ofTrack id: UUID) -> [UUID] { [id] + previousVariantIDs[id, default: []] }
+    /// The notes the file gives `item`, one of its exercises, once its first `count` sets are logged.
+    func notes(of item: SessionExercise, afterSets count: Int) -> String {
+        guard let notes = notesBySets[item.id] else { return item.notes }
+        return notes[min(count, notes.count - 1)]
+    }
 
     /// The library workout each of the file's workouts already is, by the file's workout id: the one under its id now,
     /// or one under an id an earlier build gave it that started at the same time or was imported from rows giving
@@ -88,8 +96,8 @@ extension Session {
     }
 
     /// How `file`, a later export's copy of this day's workout, continues it. `track` gives the library track a
-    /// file's track is, if any.
-    func continuation(in file: Session, track: (UUID) -> UUID?) -> DayContinuation {
+    /// file's track is, if any, and `notes` the notes the file gives one of its exercises after a number of its sets.
+    func continuation(in file: Session, track: (UUID) -> UUID?, notes: (SessionExercise, Int) -> String) -> DayContinuation {
         let continues = file.exercises.map { item in
             track(item.variantID).flatMap { id in exercises.firstIndex { $0.variantID == id && $0.group == item.group } }
         }
@@ -102,7 +110,7 @@ extension Session {
         earlier.exercises = pairs.map { item, had in
             var cut = item.stored(exercise: had.exerciseID, track: had.variantID, mode: had.mode)
             cut.sets = Array(cut.sets.prefix(had.sets.count))
-            if had.notesContinue(in: item) { cut.notes = had.notes }
+            cut.notes = notes(item, had.sets.count)
             return cut
         }
         // The import changes only the lift and track of an exercise it adds, so this day has the ids the import's will.
@@ -483,7 +491,8 @@ public extension TrainingData {
         var days: [HistoryAdditions.Day] = [], daySets = 0, daysLeftOut = 0
         for file in bundle.content.sessions where bundle.dayWorkouts.contains(file.id) {
             guard let id = found[file.id], let library = existing[id] else { continue }
-            switch library.continuation(in: file, track: { bundle.sourceIDs(ofTrack: $0).lazy.compactMap { links[$0]?.variantID }.first }) {
+            switch library.continuation(in: file, track: { bundle.sourceIDs(ofTrack: $0).lazy.compactMap { links[$0]?.variantID }.first },
+                                        notes: bundle.notes(of:afterSets:)) {
             case .unchanged: break
             case .continues(let continues):
                 days.append((id, file, continues))
@@ -600,11 +609,5 @@ private extension SessionExercise {
     func keepsSetPlaces(in file: SessionExercise) -> Bool {
         let places = Dictionary(file.sets.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         return sets.indices.allSatisfy { i in places[sets[i].id].map { $0 == i } ?? true }
-    }
-
-    /// Whether `file`, a later export's copy of this exercise, adds sets and has these notes with lines after them,
-    /// as when a later set has a comment: a set's comment joins its exercise's notes on a line of its own.
-    func notesContinue(in file: SessionExercise) -> Bool {
-        file.sets.count > sets.count && file.notes.hasPrefix(notes + "\n")
     }
 }

@@ -162,7 +162,9 @@ public enum ExternalHistoryCSV {
     /// Whether two imports of one workout hold the same workout: the same exercises in the same order, the same
     /// sets with the same values and completion, and the same notes and times. Only the ids each import made for
     /// the workout, its exercises, its sets and their plans are left out, with what this device keeps beside the
-    /// workout rather than in it: its Apple Health link and the body weight its weigh-ins give.
+    /// workout rather than in it: its Apple Health link and the body weight its weigh-ins give. Exercise notes are
+    /// compared without leading or trailing blank lines: earlier imports began an exercise's notes with a blank line
+    /// when its first comment was on a later set.
     static func sameImportedWorkout(_ a: Session, _ b: Session) -> Bool {
         func content(_ session: Session) -> Session {
             let none = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
@@ -170,6 +172,7 @@ public enum ExternalHistoryCSV {
             copy.id = none; copy.health = nil; copy.bodyWeight = nil
             for e in copy.exercises.indices {
                 copy.exercises[e].id = none
+                copy.exercises[e].notes = copy.exercises[e].notes.trimmingCharacters(in: .whitespacesAndNewlines)
                 for s in copy.exercises[e].sets.indices { copy.exercises[e].sets[s].id = none; copy.exercises[e].sets[s].plan.id = none }
             }
             return copy
@@ -517,6 +520,7 @@ private struct HistoryAssembly {
     /// Lifts whose type the file does not name.
     private var untyped: Set<UUID> = []
     private var dayWorkouts: Set<UUID> = []
+    private var notesBySets: [UUID: [String]] = [:]
     private var skipped = 0
     private var warnings: Set<String> = ["Workout history only. Exported files may not contain saved routines or progression rules."]
 
@@ -573,7 +577,8 @@ private struct HistoryAssembly {
             var item = SessionExercise(variant: data.variants[track], exercise: data.exercises[lift])
             item.id = identity.item(of: row, session: sessionID, variant: variantID)
             item.group = group; item.sets = []
-            item.notes = notes[row.place]?.joined(separator: "\n") ?? row.notes
+            item.notes = notes[row.place]?.joined(separator: "\n") ?? ""
+            notesBySets[item.id] = [item.notes]
             data.sessions[s].exercises.append(item); e = data.sessions[s].exercises.count - 1
         }
         if row.unknownKind { warnings.insert("Unrecognized set types retained in source fields and logged as working sets.") }
@@ -586,7 +591,10 @@ private struct HistoryAssembly {
         if !options.repsAreMinimum { set.repCount = repValue }
         set.id = identity.set(of: row, session: sessionID, variant: variantID); set.completedAt = row.started; set.sourceFields = row.cells
         data.sessions[s].exercises[e].sets.append(set)
-        if !row.notes.isEmpty && !data.sessions[s].exercises[e].notes.contains(row.notes) { data.sessions[s].exercises[e].notes += "\n" + row.notes }
+        // A set's comment joins its exercise's notes on a line of its own, unless the notes already hold it.
+        let held = data.sessions[s].exercises[e].notes
+        if !row.notes.isEmpty && !held.contains(row.notes) { data.sessions[s].exercises[e].notes = held.isEmpty ? row.notes : held + "\n" + row.notes }
+        notesBySets[data.sessions[s].exercises[e].id, default: []].append(data.sessions[s].exercises[e].notes)
     }
 
     mutating func bundle() throws -> HistoryBundle {
@@ -604,6 +612,7 @@ private struct HistoryAssembly {
         if options.columns[.weight] == nil { warnings.insert("No column is mapped to Weight, so the sets have no weights.") }
         if skipped > 0 { warnings.insert(skipped == 1 ? "1 row with no values was left out." : "\(skipped) rows with no values were left out.") }
         return HistoryBundle(content: try data.validated(), warnings: warnings.sorted(), previousSessionIDs: previousSessions, sourceDates: sourceDates,
-                             previousVariantIDs: previousVariants, previousExerciseIDs: previousExercises, untypedExercises: untyped, dayWorkouts: dayWorkouts)
+                             previousVariantIDs: previousVariants, previousExerciseIDs: previousExercises, untypedExercises: untyped, dayWorkouts: dayWorkouts,
+                             notesBySets: notesBySets)
     }
 }
