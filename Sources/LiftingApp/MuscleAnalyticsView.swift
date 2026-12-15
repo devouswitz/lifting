@@ -129,7 +129,7 @@ struct MuscleAnalyticsView: View {
         var area: String?
         if case .area(let name) = selection { area = name }
         lifts = MuscleLifts(id: selection.saved, title: selection.name, target: owner, area: area, volume: volume,
-                            period: board.picked.map { periodCaption(board.periods, index: $0) } ?? "Average", lifts: rows)
+                            period: pickedPeriod(board), lifts: rows)
     }
 
     /// A lift's name now, or as it was logged when it is no longer in the library.
@@ -276,15 +276,13 @@ struct MuscleAnalyticsView: View {
 
     /// What the headline's figure is of: "Average", "Biceps · Week of Nov 22".
     private func caption(_ board: Board) -> String {
-        let period = board.picked.map { periodCaption(board.periods, index: $0) } ?? "Average"
-        return [board.selection?.name, period].compactMap { $0 }.joined(separator: " · ")
+        [board.selection?.name, pickedPeriod(board)].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// "This week so far", "Week of Nov 22", or "November 2026".
-    private func periodCaption(_ periods: [MusclePeriod], index: Int) -> String {
-        let period = periods[index]
-        if period.inProgress { return monthly ? "This month so far" : "This week so far" }
-        return monthly ? period.start.formatted(.dateTime.month(.wide).year()) : "Week of \(period.start.formatted(.dateTime.month(.abbreviated).day()))"
+    /// The week or month picked on the chart, or "Average".
+    private func pickedPeriod(_ board: Board) -> String {
+        guard let index = board.picked else { return "Average" }
+        return periodCaption(start: board.periods[index].start, inProgress: board.periods[index].inProgress, monthly: monthly)
     }
 
     /// 48k, 4.8k, or 480: volume reads at a glance.
@@ -292,11 +290,7 @@ struct MuscleAnalyticsView: View {
         value >= 10_000 ? "\(number(value / 1000, decimals: 0))k" : value >= 1000 ? "\(number(value / 1000, decimals: 1))k" : number(value, decimals: 0)
     }
 
-    /// One fixed color per area, so Arms is the same color in the ring, the bars, and the list in every range;
-    /// Other is grey.
-    private func areaColor(_ area: String) -> Color {
-        MuscleGroups.areas.firstIndex(of: area).map { progressColor($0, scheme: scheme) } ?? Color.secondary.opacity(0.5)
-    }
+    private func areaColor(_ area: String) -> Color { MuscleGroups.color(of: area, scheme: scheme) }
 
     // MARK: Headline
 
@@ -951,6 +945,14 @@ private struct MuscleMoveSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("muscles.move.cancel") } }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+extension MuscleGroups {
+    /// One fixed color per area, so Arms is the same color in the ring, the bars, and the lists in every range and
+    /// on Sets and Volume; Other is grey.
+    static func color(of area: String, scheme: ColorScheme) -> Color {
+        areas.firstIndex(of: area).map { progressColor($0, scheme: scheme) } ?? Color.secondary.opacity(0.5)
     }
 }
 

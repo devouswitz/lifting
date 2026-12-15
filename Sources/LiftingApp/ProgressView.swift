@@ -2077,6 +2077,12 @@ private func displayed(_ value: Double, metric: Metric, unit: WeightUnit) -> Dou
     }
 }
 
+/// A week or a month as the Muscles and Cardio charts name it: "This week so far", "Week of Nov 22", or "November 2026".
+func periodCaption(start: Date, inProgress: Bool, monthly: Bool) -> String {
+    if inProgress { return monthly ? "This month so far" : "This week so far" }
+    return monthly ? start.formatted(.dateTime.month(.wide).year()) : "Week of \(start.formatted(.dateTime.month(.abbreviated).day()))"
+}
+
 /// Date labels on a chart: days, or months with the year once the span passes a year, so "Mar 2025" never
 /// reads as a day.
 func axisDateFormat(span: TimeInterval) -> Date.FormatStyle {

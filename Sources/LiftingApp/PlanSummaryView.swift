@@ -134,7 +134,7 @@ struct PlanSummarySheet: View {
     private func grid(_ areas: [PlannedArea], card: Card, scale: Double) -> some View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
             ForEach(areas) { area in
-                let color = areaColor(area.name)
+                let color = MuscleGroups.color(of: area.name, scheme: scheme)
                 if area.isOneMuscle {
                     GridRow {
                         nameCell(areaName(area.name, color: color)).modifier(Spoken(name: area.name, sets: area.sets, id: "planSummary.\(card.key).\(area.name)"))
@@ -174,7 +174,7 @@ struct PlanSummarySheet: View {
     private func stacked(_ areas: [PlannedArea], card: Card, scale: Double) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(areas) { area in
-                let color = areaColor(area.name)
+                let color = MuscleGroups.color(of: area.name, scheme: scheme)
                 let open = area.isOneMuscle || isOpen(card, area)
                 VStack(alignment: .leading, spacing: 6) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -265,11 +265,6 @@ struct PlanSummarySheet: View {
         }
         .frame(height: 6).frame(minWidth: 40)
         .accessibilityHidden(true)
-    }
-
-    /// One fixed color per area, as on the Muscles screen; Other is grey.
-    private func areaColor(_ area: String) -> Color {
-        MuscleGroups.areas.firstIndex(of: area).map { progressColor($0, scheme: scheme) } ?? Color.secondary.opacity(0.5)
     }
 
     private func setsText(_ sets: Double) -> String { "\(number(sets, decimals: 1)) \(number(sets, decimals: 1) == "1" ? "set" : "sets")" }

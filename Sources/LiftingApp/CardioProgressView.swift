@@ -210,9 +210,8 @@ struct CardioProgressView: View {
         return minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
     }
 
-    /// "This week so far", "Week of Nov 22", or "November 2026".
+    /// The picked week or month; the last of several is the one in progress.
     private func caption(_ buckets: [VolumeBucket], index: Int, monthly: Bool) -> String {
-        if index == buckets.count - 1, buckets.count > 1 { return monthly ? "This month so far" : "This week so far" }
-        return monthly ? buckets[index].start.formatted(.dateTime.month(.wide).year()) : "Week of \(buckets[index].start.formatted(.dateTime.month(.abbreviated).day()))"
+        periodCaption(start: buckets[index].start, inProgress: index == buckets.count - 1 && buckets.count > 1, monthly: monthly)
     }
 }
