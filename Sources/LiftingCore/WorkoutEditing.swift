@@ -154,8 +154,9 @@ public extension TrainingData {
         if previous.completedAt == nil {
             if !previous.plan.hasSameLoad(as: plan), !(keepsEntry && previous.weightIsEdited == true) {
                 let increment = item.roundingIncrement ?? variant.rounding, plates = plateSet(for: item.exerciseID)
-                let (whole, start) = activeSession!.wholeExercise(at: e)
-                let weight = whole.plannedWeight(for: plan, at: start + s, fallback: variant.workingWeight, increment: increment, plates: plates)
+                let whole = activeSession!.wholeExercise(at: e, plan: variant.sets)
+                let place = whole.sets.firstIndex { $0.id == setID }!
+                let weight = whole.plannedWeight(for: plan, at: place, fallback: variant.workingWeight, increment: increment, plates: plates)
                 let entered = (plan.load == .working && plan.weightOverride != nil)
                     || (item.mode == .bodyweight && (plan.load == .fixed || plan.load == .none))
                 try updateWeight(weight, exerciseID: exerciseID, setID: setID, entered: entered)
@@ -673,16 +674,26 @@ extension Session {
         return exercises.indices.filter { exercises[$0].slotID == slotID }
     }
 
-    /// One exercise's sets across its cards (`slotParts`), in workout order, each with the plan of the card it is on.
-    /// An exercise swapped away and back is one exercise split across cards; the same plan in another slot is
-    /// another exercise. `sets` reads each card's sets: as they stand, or as planned (`setsAsPlanned`).
-    func slotSets(at index: Int, _ sets: KeyPath<SessionExercise, [LoggedSet]> = \.sets) -> [(set: LoggedSet, planID: UUID)] {
-        slotParts(of: index).flatMap { part in exercises[part][keyPath: sets].map { ($0, exercises[part].variantID) } }
-    }
-
-    /// The sets of the plan on the card at `index`, from every card of its slot on that plan (`slotSets`).
-    func planSets(at index: Int) -> [LoggedSet] {
-        slotSets(at: index).filter { $0.planID == exercises[index].variantID }.map(\.set)
+    /// One exercise's sets across its cards (`slotParts`), each with the plan of the card it is on. An exercise
+    /// swapped away and back is one exercise split across cards; the same plan in another slot is another exercise.
+    /// `sets` reads each card's sets: as they stand, or as planned (`setsAsPlanned`).
+    /// The sets come in workout order, except the ones `place` gives a place in a plan. A swap leaves the sets done
+    /// before it on one card and the rest on another, whatever order they were done in, so those go back in the
+    /// plan's order, as on one card: each card keeps the order of its own, and together they fill the places they
+    /// took in workout order. Any other set keeps its place.
+    func slotSets(at index: Int, _ sets: KeyPath<SessionExercise, [LoggedSet]> = \.sets,
+                  place: ((set: LoggedSet, planID: UUID)) -> Int? = { _ in nil }) -> [(set: LoggedSet, planID: UUID)] {
+        let cards = slotParts(of: index).map { part in
+            exercises[part][keyPath: sets].map { set in (entry: (set: set, planID: exercises[part].variantID), place: place((set, exercises[part].variantID))) }
+        }
+        // Of the placed sets at the head of each card, the first in the plan goes next; on a tie, the earlier card's.
+        var queues = cards.map { $0.filter { $0.place != nil } }
+        var placed: [(set: LoggedSet, planID: UUID)] = []
+        while let next = queues.indices.filter({ !queues[$0].isEmpty }).min(by: { queues[$0][0].place! < queues[$1][0].place! }) {
+            placed.append(queues[next].removeFirst().entry)
+        }
+        var inPlanOrder = placed.makeIterator()
+        return cards.joined().map { $0.place == nil ? $0.entry : inPlanOrder.next()! }
     }
 
     /// The cards of the slot of the card at `index` that are on its plan, in workout order.
@@ -690,13 +701,15 @@ extension Session {
         slotParts(of: index).filter { exercises[$0].variantID == exercises[index].variantID }
     }
 
-    /// The card at `index` holding every set of its plan in its slot (`planSets`), and where its own sets start
-    /// among them. A percentage on it is then of the working set before it, done before a swap or after it.
-    func wholeExercise(at index: Int) -> (item: SessionExercise, start: Int) {
+    /// The card at `index` holding every set of its plan in its slot, in the plan's order (`slotSets`), `plan` being
+    /// the plan's sets. A percentage on it is then of the working set before it in the plan, done before a swap or
+    /// after it, as on one card.
+    func wholeExercise(at index: Int, plan: [SetPlan]) -> SessionExercise {
         var whole = exercises[index]
-        whole.sets = planSets(at: index)
-        let start = planParts(of: index).prefix { $0 < index }.reduce(0) { $0 + exercises[$1].sets.count }
-        return (whole, start)
+        let places = plan.placesByID
+        whole.sets = slotSets(at: index) { $0.planID == whole.variantID ? places[$0.set.plan.id] : nil }
+            .filter { $0.planID == whole.variantID }.map(\.set)
+        return whole
     }
 
     /// The set of a plan that each set on a card of another plan in the slot stands in for, by the id of the set

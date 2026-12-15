@@ -12170,7 +12170,7 @@ extension TrainingTests {
         XCTAssertEqual(data.activeSession!.exercises[1].sets.map(\.plan.id), [plan.sets[0].id, plan.sets[2].id])
         let swappedBack = data
         try data.saveSessionPlan(data.activeSession!.exercises[1].id)
-        XCTAssertEqual(data.variant(plan.id)?.sets.map(\.id), [plan.sets[1].id, plan.sets[0].id, plan.sets[2].id])
+        XCTAssertEqual(data.variant(plan.id)?.sets.map(\.id), plan.sets.map(\.id))
         XCTAssertNoThrow(try data.validated())
         // Build 46 gave the first set back the second one's plan id. Save to Plan still keeps three sets, each once.
         data = swappedBack
@@ -12180,6 +12180,39 @@ extension TrainingTests {
         XCTAssertEqual(saved.sets.map(\.reps), [6, 5, 7])
         XCTAssertEqual(Set(saved.sets.map(\.id)).count, 3)
         XCTAssertNoThrow(try data.validated())
+    }
+
+    func testAnExerciseSwappedAwayAndBackAfterASetDoneOutOfOrderIsSavedAndWorkedInThePlansOrder() throws {
+        let bench = Exercise(name: "Bench press")
+        let dumbbell = Exercise(name: "Dumbbell bench press", equipment: "Dumbbell")
+        var top = SetPlan(reps: 3); top.weightOverride = 120
+        let drop = SetPlan(kind: .drop, load: .percent, percent: 80)
+        var second = drop; second.id = UUID()
+        let plan = Variant(exerciseID: bench.id, label: "Push", workingWeight: 100, rounding: 2.5, sets: [SetPlan(reps: 8), drop, top, second])
+        for onSubstitute in [false, true] {
+            var (data, day) = oneDayLibrary([bench, dumbbell], [plan])
+            try data.start(routineID: day.id)
+            let planned = data.activeSession!.exercises[0]
+            // The top set is logged first, then the bench is swapped away and back.
+            try data.toggleSet(exerciseID: planned.id, setID: planned.sets[2].id)
+            try data.substitute(sessionExerciseID: planned.id, with: dumbbell.id, future: false)
+            if onSubstitute {
+                // The first set is done on dumbbells.
+                let substitute = data.activeSession!.exercises[1]
+                try data.setLoggedWeight(40, exerciseID: substitute.id, setID: substitute.sets[0].id)
+                try data.toggleSet(exerciseID: substitute.id, setID: substitute.sets[0].id)
+            }
+            try data.substitute(sessionExerciseID: data.activeSession!.exercises[1].id, with: bench.id, future: false)
+            let back = try XCTUnwrap(data.activeSession!.exercises.last)
+            // Each drop follows the set before it in the plan, as on one card: the first is 80% of 100, not of the
+            // top set done before the swap, and the second 80% of that top set.
+            XCTAssertEqual(back.sets.map(\.weight), onSubstitute ? [80, 95] : [100, 80, 95])
+            try data.saveSessionPlan(back.id)
+            let saved = try XCTUnwrap(data.variant(plan.id))
+            XCTAssertEqual(saved.sets.map(\.id), plan.sets.map(\.id))
+            XCTAssertEqual(saved.sets.map(\.reps), [8, 8, 3, 8])
+            XCTAssertNoThrow(try data.validated())
+        }
     }
 
     func testSaveToPlanAfterSwappingAwayAndBackKeepsTheSetDoneOnTheSubstitute() throws {

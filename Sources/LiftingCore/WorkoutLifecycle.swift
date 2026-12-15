@@ -181,6 +181,9 @@ public extension TrainingData {
 }
 
 extension Array where Element: Identifiable, Element.ID == UUID {
+    /// Each item's place in the array, by id: the first, should two share an id.
+    var placesByID: [UUID: Int] { Dictionary(enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+
     /// Moves an item before or after a target. A superset or circuit moves as one block, gathered together if
     /// its members had drifted apart, and nothing lands inside a group: a drop on a member goes before or after it.
     func movingLinked(_ id: UUID, relativeTo targetID: UUID, after: Bool, group: (Element) -> String?) -> [Element] {

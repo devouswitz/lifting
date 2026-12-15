@@ -210,7 +210,7 @@ public extension TrainingData {
         // and back gives the weights done on all of its cards on the plan (`wholeExercise`).
         var taken = Set<UUID>()
         for e in current.filter({ session.exercises[$0].slotID != nil }) + current.filter({ session.exercises[$0].slotID == nil }) {
-            let item = session.wholeExercise(at: e).item
+            let item = session.wholeExercise(at: e, plan: variant(session.exercises[e].variantID)?.sets ?? [])
             guard !taken.contains(item.variantID), item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }),
                   let v = variants.firstIndex(where: { $0.id == item.variantID }) else { continue }
             if progressed.contains(item.variantID) { variants[v].takeFixedLoadsLifted(in: item) } else { variants[v].takeWeightsLifted(in: item) }
