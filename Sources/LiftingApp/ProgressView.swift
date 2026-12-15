@@ -1008,7 +1008,8 @@ struct ExerciseProgress: View {
         _selectedVariant = State(initialValue: initialVariantID)
     }
 
-    /// The metric and track last picked for this lift, so its screen opens the way it was left.
+    /// The plan, and a cardio exercise's measure, last picked here, so the screen opens the way it was left. A lift's
+    /// measure is the Progress card's (`LiftMeasures`).
     private var metricKey: String { "progress.detail.metric.\(exerciseID.uuidString)" }
     private var trackKey: String { "progress.detail.track.\(exerciseID.uuidString)" }
     private var chosenMetric: Binding<Metric> {
@@ -1048,7 +1049,10 @@ struct ExerciseProgress: View {
                         trackPicker(plans, shown: plan)
                     }
                     HStack {
-                        ProgressMetricPicker(metric: chosenMetric, metrics: ProgressHistory.metrics(for: exercise?.mode ?? .strength))
+                        Picker("Metric", selection: chosenMetric.animatedSet()) {
+                            ForEach(ProgressHistory.metrics(for: exercise?.mode ?? .strength)) { Text(metricTitle($0)).tag($0) }
+                        }
+                        .labelsHidden().pickerStyle(.menu).accessibilityIdentifier("progress.metric")
                         Spacer()
                         Text(progressUnit(metric, weightUnit: unit)).font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -1092,12 +1096,12 @@ struct ExerciseProgress: View {
             initialized = true
             // A track opened from History wins; otherwise the one last picked for this lift.
             if selectedVariant == nil { selectedVariant = UserDefaults.standard.string(forKey: trackKey).flatMap(UUID.init(uuidString:)) }
-            if let exercise, let saved = UserDefaults.standard.string(forKey: metricKey).flatMap(Metric.init(rawValue:)),
-               ProgressHistory.metrics(for: exercise.mode).contains(saved) {
+            // A cardio exercise's measure: the one last picked, otherwise the first with values. A lift charts the card's.
+            guard let exercise, exercise.mode == .cardio else { return }
+            if let saved = UserDefaults.standard.string(forKey: metricKey).flatMap(Metric.init(rawValue:)), ProgressHistory.metrics(for: .cardio).contains(saved) {
                 metric = saved
-            } else if let exercise {
-                metric = history.preferredMetric(for: exercise, variantID: history.shownPlan(selectedVariant, exerciseID: exerciseID),
-                                                 preferred: exercise.mode == .cardio ? .distance : .weight)
+            } else {
+                metric = history.preferredCardioMetric(for: exercise, variantID: history.shownPlan(selectedVariant, exerciseID: exerciseID))
             }
         }
         .toolbar {
@@ -1386,17 +1390,6 @@ struct RangeMenu: View {
         }
         .compactMenu()
         .accessibilityLabel("Range").accessibilityValue(range.spokenTitle).accessibilityIdentifier("progress.range")
-    }
-}
-
-private struct ProgressMetricPicker: View {
-    @Binding var metric: Metric
-    let metrics: [Metric]
-    var body: some View {
-        Picker("Metric", selection: $metric.animatedSet()) { ForEach(metrics) { Text(metricTitle($0)).tag($0) } }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .accessibilityIdentifier("progress.metric")
     }
 }
 
@@ -1979,12 +1972,9 @@ private struct ProgressStatistics: View {
         return light
     }
 
-    func preferredMetric(for exercise: Exercise, variantID: UUID? = nil, preferred: Metric) -> Metric {
-        let choices: [Metric] = exercise.mode == .cardio ? [preferred, .distance, .duration, .rpe] : [preferred, .weight, .reps, .duration, .distance, .rpe]
-        for choice in choices where Self.metrics(for: exercise.mode).contains(choice) {
-            if !tracks(exerciseID: exercise.id, variantID: variantID, metric: choice).isEmpty { return choice }
-        }
-        return exercise.mode == .cardio ? .duration : .weight
+    /// A cardio exercise's first measure with values: distance, then time, then RPE.
+    func preferredCardioMetric(for exercise: Exercise, variantID: UUID?) -> Metric {
+        [Metric.distance, .duration, .rpe].first { !tracks(exerciseID: exercise.id, variantID: variantID, metric: $0).isEmpty } ?? .duration
     }
 
     /// A lift's records across all its tracks (`TrainingData.liftRecords`), the ones a workout's summary lists.
