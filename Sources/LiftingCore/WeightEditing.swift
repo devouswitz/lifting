@@ -421,53 +421,68 @@ public extension TrainingData {
     /// own place back rather than a second one.
     mutating func saveSessionPlan(_ exerciseID: UUID) throws {
         guard let position = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
-              var item = activeSession?.exercises[position], let source = variant(item.variantID) else {
+              let source = variant(activeSession!.exercises[position].variantID) else {
             throw TrainingError.invalid("Exercise unavailable.")
         }
-        // A repeated lift shares a plan until saved. The original slot keeps
-        // it, or the first occurrence if the lift was added during the workout.
+        givePlanOfItsOwn(position, source: source)
+        putInDay(position)
+        let planID = activeSession!.exercises[position].variantID
+        guard let index = variants.firstIndex(where: { $0.id == planID }) else {
+            throw TrainingError.invalid("Exercise unavailable.")
+        }
+        writePlan(index, from: position, source: source)
+        // A plan saved from the workout stays, whatever becomes of the workout.
+        activeSession!.createdPlans?.removeAll { $0 == planID }
+    }
+
+    /// A repeated lift shares a plan until saved. The original slot keeps it, or the first occurrence if the lift
+    /// was added during the workout; the card at `position`, if another, takes a copy of `source`.
+    private mutating func givePlanOfItsOwn(_ position: Int, source: Variant) {
+        let item = activeSession!.exercises[position]
         let uses = activeSession!.exercises.filter { $0.variantID == item.variantID }
-        let owner = uses.first { $0.slotID != nil } ?? uses.first
-        if let owner, owner.id != item.id {
-            item.variantID = copyPlan(source, label: source.label)
-            activeSession!.exercises[position].variantID = item.variantID
+        guard let owner = uses.first(where: { $0.slotID != nil }) ?? uses.first, owner.id != item.id else { return }
+        activeSession!.exercises[position].variantID = copyPlan(source, label: source.label)
+    }
+
+    /// Points the workout's day at the plan of the card at `position`: its slot takes the plan, or an exercise added
+    /// today gets a slot (`addedSlot`).
+    private mutating func putInDay(_ position: Int) {
+        guard let routineID = activeSession!.routineID, let r = routines.firstIndex(where: { $0.id == routineID }) else { return }
+        let item = activeSession!.exercises[position]
+        if let slotID = item.slotID {
+            if let s = routines[r].slots.firstIndex(where: { $0.id == slotID }) { routines[r].slots[s].variantID = item.variantID }
+            return
         }
-        if let routineID = activeSession!.routineID, let r = routines.firstIndex(where: { $0.id == routineID }) {
-            if let slotID = item.slotID {
-                if let s = routines[r].slots.firstIndex(where: { $0.id == slotID }) { routines[r].slots[s].variantID = item.variantID }
-            } else {
-                let exercises = activeSession!.exercises
-                let held = Set(exercises.compactMap(\.slotID))
-                let slotID: UUID
-                if let own = routines[r].slots.first(where: { $0.variantID == item.variantID && !held.contains($0.id) }) {
-                    slotID = own.id
-                    // Back in the workout, so History no longer lists it as left out.
-                    if let listed = activeSession!.removedExercises?.lastIndex(of: item.name) {
-                        activeSession!.removedExercises!.remove(at: listed)
-                        if activeSession!.removedExercises!.isEmpty { activeSession!.removedExercises = nil }
-                    }
-                } else {
-                    // A place is where its first card is.
-                    let first = activeSession!.placeParts(of: position)[0]
-                    let before = exercises.prefix(first).compactMap(\.slotID).last.flatMap { id in routines[r].slots.firstIndex { $0.id == id } }
-                    let slot = RoutineSlot(variantID: item.variantID)
-                    routines[r].slots.insert(slot, at: before.map { $0 + 1 } ?? 0)
-                    slotID = slot.id
-                }
-                // The cards of the exercise's place (`Session.placeParts`) all take the slot, so they stay one place.
-                for part in activeSession!.placeParts(of: position) { activeSession!.exercises[part].slotID = slotID }
+        let slotID = addedSlot(position, routine: r)
+        // The cards of the exercise's place (`Session.placeParts`) all take the slot, so they stay one place.
+        for part in activeSession!.placeParts(of: position) { activeSession!.exercises[part].slotID = slotID }
+    }
+
+    /// The slot in the day `routines[r]` for the exercise added today at `position`: its own, when it is a planned
+    /// exercise taken out and added again, else a new one after the planned exercises before its place.
+    private mutating func addedSlot(_ position: Int, routine r: Int) -> UUID {
+        let exercises = activeSession!.exercises, item = exercises[position]
+        let held = Set(exercises.compactMap(\.slotID))
+        if let own = routines[r].slots.first(where: { $0.variantID == item.variantID && !held.contains($0.id) }) {
+            // Back in the workout, so History no longer lists it as left out.
+            if let listed = activeSession!.removedExercises?.lastIndex(of: item.name) {
+                activeSession!.removedExercises!.remove(at: listed)
+                if activeSession!.removedExercises!.isEmpty { activeSession!.removedExercises = nil }
             }
+            return own.id
         }
-        guard let index = variants.firstIndex(where: { $0.id == item.variantID }) else {
-            throw TrainingError.invalid("Exercise unavailable.")
-        }
-        // An exercise swapped away and back is saved whole: its card's sets, and in place of each set done on a card
-        // of another plan, the plan's own set it stood in for, as it was (`standIns`), in the plan's order. The
-        // card's sets carry the ids of `source`, the plan before any copy.
-        let stoodIn = Set(activeSession!.standIns(inPlaceOf: position, for: item.variantID, plan: source.sets).values.map(\.id))
-        let places = source.sets.placesByID
-        let entries: [(logged: LoggedSet?, plan: SetPlan)] = item.setsAsPlanned.map { ($0, $0.plan) }
-            .inserting(source.sets.filter { stoodIn.contains($0.id) }.map { (nil, $0) }) { places[$0.plan.id] }
+        // A place is where its first card is.
+        let first = activeSession!.placeParts(of: position)[0]
+        let before = exercises.prefix(first).compactMap(\.slotID).last.flatMap { id in routines[r].slots.firstIndex { $0.id == id } }
+        let slot = RoutineSlot(variantID: item.variantID)
+        routines[r].slots.insert(slot, at: before.map { $0 + 1 } ?? 0)
+        return slot.id
+    }
+
+    /// Writes the sets, loads and rests of the card at `position` into the plan `variants[index]`.
+    private mutating func writePlan(_ index: Int, from position: Int, source: Variant) {
+        let item = activeSession!.exercises[position]
+        let entries = planEntries(position, source: source)
         var today = item
         today.sets = entries.compactMap(\.logged)
         variants[index].sets = entries.map { entry in
@@ -500,8 +515,17 @@ public extension TrainingData {
         variants[index].warmupRestSeconds = item.warmupRestSeconds
         variants[index].failRestSeconds = item.failRestSeconds
         if let mode = exercise(item.exerciseID)?.mode, mode != item.mode { variants[index].adaptLoads(to: mode) }
-        // A plan saved from the workout stays, whatever becomes of the workout.
-        activeSession!.createdPlans?.removeAll { $0 == item.variantID }
+    }
+
+    /// The sets the card at `position` saves to its plan. An exercise swapped away and back is saved whole: its
+    /// card's sets, and in place of each set done on a card of another plan, the plan's own set it stood in for, as
+    /// it was (`standIns`), in the plan's order. The card's sets carry the ids of `source`, the plan before any copy.
+    private func planEntries(_ position: Int, source: Variant) -> [(logged: LoggedSet?, plan: SetPlan)] {
+        let item = activeSession!.exercises[position]
+        let stoodIn = Set(activeSession!.standIns(inPlaceOf: position, for: item.variantID, plan: source.sets).values.map(\.id))
+        let places = source.sets.placesByID
+        return item.setsAsPlanned.map { ($0, $0.plan) }
+            .inserting(source.sets.filter { stoodIn.contains($0.id) }.map { (nil, $0) }) { places[$0.plan.id] }
     }
 }
 
