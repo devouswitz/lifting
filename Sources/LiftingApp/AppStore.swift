@@ -832,6 +832,8 @@ final class AppStore: ObservableObject {
                     throw TrainingError.invalid("Your data changed. Choose the backup again.")
                 }
                 try saver.restore(replacement, preserving: previous)
+                // A merge staged before an earlier stop no longer describes the library, whose records are all edits now.
+                if let staging = syncStagingURL { try? FileManager.default.removeItem(at: staging) }
             } else {
                 _ = try next.validated()
             }

@@ -53,12 +53,14 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     /// unrelated edits. They must lose to any real edit regardless of device ID.
     private static let starters = [TrainingData.starter(unit: .lb), TrainingData.starter(unit: .kg)]
 
-    public mutating func capture(_ data: TrainingData) throws { try capture(data, keeping: [], reading: []) }
-    /// A capture that records no deletion of the workouts in `kept`. A changed record that one of `replicas` holds
-    /// as the library does, at a revision newer than this replica's, came from a merge saved to the library before
-    /// its replica was, as when the app stops in between. It takes that copy's revision, so the merge never comes
-    /// back as an edit made here.
-    private mutating func capture(_ data: TrainingData, keeping kept: Set<UUID>, reading replicas: [DeviceSyncState]) throws {
+    /// `staged` is the replica a merge wrote before saving the library, left when the app stopped before the merge
+    /// reached this replica. A changed record it holds as the library does, at a revision newer than this replica's,
+    /// takes that revision, so the merge never comes back as an edit made here. Any other record is captured as usual.
+    public mutating func capture(_ data: TrainingData, adopting staged: DeviceSyncState? = nil) throws {
+        try capture(data, keeping: [], adopting: staged)
+    }
+    /// A capture that records no deletion of the workouts in `kept`.
+    private mutating func capture(_ data: TrainingData, keeping kept: Set<UUID>, adopting staged: DeviceSyncState?) throws {
         guard data.needsSyncRecovery != true else {
             throw TrainingError.invalid("Waiting for device sync to recover the library.")
         }
@@ -80,7 +82,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
                        let value = try? decoder.decode(T.self, from: recorded), Self.same(value, item) { payload = recorded }
                     payloads[key] = payload
                 }
-                if !replicas.isEmpty, records[key]?.payload != payloads[key], let copy = newerCopy(of: key, in: replicas, where: { payload in
+                if staged != nil, records[key]?.payload != payloads[key], let copy = stagedCopy(of: key, in: staged, where: { payload in
                     payload.flatMap { try? decoder.decode(T.self, from: $0) }.map { Self.same($0, item) } ?? false
                 }) { adopted[key] = copy }
                 if first, Self.isStarter(item) { seeds.insert(key) }
@@ -95,7 +97,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         let changed = Set(payloads.keys).union(records.keys.filter { Self.kinds.contains(Self.kind(of: $0)) }).filter { records[$0]?.payload != payloads[$0] }
             .subtracting(kept.map { "session/\($0.uuidString)" })
         guard !changed.isEmpty else { captured = values; return }
-        for key in changed where payloads[key] == nil { adopted[key] = newerCopy(of: key, in: replicas, where: { $0 == nil }) }
+        for key in changed where payloads[key] == nil { adopted[key] = stagedCopy(of: key, in: staged, where: { $0 == nil }) }
         let edited = changed.subtracting(adopted.keys)
         guard edited.isEmpty || clock < Self.lastRevision else { throw TrainingError.invalid("Sync revision limit reached.") }
         let count = changed.reduce(into: records.count) { if records[$1] == nil { $0 += 1 } }
@@ -110,12 +112,10 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         captured = values
     }
 
-    /// The newest record `replicas` hold for `key` at a revision newer than this replica's, whose payload `matches`.
-    private func newerCopy(of key: String, in replicas: [DeviceSyncState], where matches: (Data?) -> Bool) -> SyncRecord? {
-        replicas.compactMap { $0.records[key] }
-            .filter { copy in records[key].map { $0.revision < copy.revision } ?? true }
-            .filter { matches($0.payload) }
-            .max { $0.revision < $1.revision }
+    /// The record `staged` holds for `key`, when its revision is newer than this replica's and its payload `matches`.
+    private func stagedCopy(of key: String, in staged: DeviceSyncState?, where matches: (Data?) -> Bool) -> SyncRecord? {
+        guard let copy = staged?.records[key], records[key].map({ $0.revision < copy.revision }) ?? true, matches(copy.payload) else { return nil }
+        return copy
     }
 
     /// Whether two values of a record are the same edit. A workout's body weight is left out: every device sets it
@@ -137,8 +137,8 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
 
     /// Captures the library and merges `replicas` into it. A library waiting for recovery is an older copy plus the
     /// edits made since, so it is reconciled instead of captured. A failed read or merge leaves both the marker and
-    /// revisions intact.
-    public mutating func synchronize(_ snapshot: TrainingData, with replicas: [DeviceSyncState]) throws -> TrainingData {
+    /// revisions intact. `staged` is as in `capture(_:adopting:)`.
+    public mutating func synchronize(_ snapshot: TrainingData, with replicas: [DeviceSyncState], adopting staged: DeviceSyncState? = nil) throws -> TrainingData {
         var next = self
         let tookUpCopy = next.resume(from: replicas)
         var local = snapshot
@@ -151,7 +151,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         } else {
             // The lifter confirms the deletion of workouts the library lacks against the replica this device held. A copy
             // taken up from the folder was never counted, so the workouts only it holds stay and the merge brings them back.
-            try next.capture(local, keeping: tookUpCopy ? next.workoutsMissing(from: local) : [], reading: replicas)
+            try next.capture(local, keeping: tookUpCopy ? next.workoutsMissing(from: local) : [], adopting: staged)
         }
         let merged = try next.merge(replicas, into: local)
         self = next

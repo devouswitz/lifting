@@ -169,6 +169,8 @@ extension AppStore {
     }
     var syncConfigURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent(FolderSyncConfiguration.fileName) }
     var syncStateURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.json") }
+    /// The replica a merge writes before the merged library is saved, until the replica itself is written.
+    var syncStagingURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-revisions.pending.json") }
     /// The install marker. Device backups leave this file out.
     var syncInstallURL: URL? { repository?.url.deletingLastPathComponent().appendingPathComponent("sync-install") }
     /// The workouts this device last synced that `library` lacks, counted from `replica(takingUp: copy)`. Device sync
@@ -385,7 +387,10 @@ extension AppStore {
             // Capturing, merging and encoding years of history happen off the main thread, on a snapshot.
             let snapshot = data, pull = wantsPull && snapshot.activeSession == nil, remote = read?.replicas
             let state = syncState ?? DeviceSyncState(deviceID: configuration.deviceID), beforeSync = repository?.url.appendingPathExtension("before-sync"), resumed = syncMemory.resumed
-            let pass = try await Task.detached(priority: .utility) { try SyncPass(snapshot: snapshot, state: state, remote: pull ? remote : nil, resumed: resumed, backup: backup, beforeSync: beforeSync) }.value
+            let staging = syncStagingURL
+            let pass = try await Task.detached(priority: .utility) {
+                try SyncPass(snapshot: snapshot, state: state, remote: pull ? remote : nil, resumed: resumed, backup: backup, beforeSync: beforeSync, staging: staging)
+            }.value
             guard generation == syncGeneration else { return }
             // An edit made meanwhile isn't in the merge; applying it would lose that edit, and keeping the
             // captured state would later replay the older copy over the other device's change. Try again.
@@ -401,7 +406,7 @@ extension AppStore {
             let stateURL = syncStateURL, saver = self.saver, saved = syncMemory.savedState
             try await Task.detached(priority: .utility) {
                 try saver?.flush()
-                if let stateURL, let bytes = pass.stateBytes, pass.state != saved { try bytes.write(to: stateURL, options: .atomic) }
+                try pass.saveState(to: stateURL, staging: staging, unless: saved)
             }.value
             if pass.stateBytes != nil { syncMemory.savedState = pass.state }
             // Another install wrote under this device's identity, so the pass moved this device to a new one.
@@ -427,7 +432,7 @@ extension AppStore {
             // the folder, if it hasn't yet; while that copy can't be read, or the library waits for recovery, only
             // the backup is written.
             if !syncing { syncing = true }
-            let configuration = syncConfiguration, snapshot = data, stateURL = syncStateURL, saved = syncMemory.savedState, resumed = syncMemory.resumed
+            let configuration = syncConfiguration, snapshot = data, stateURL = syncStateURL, staging = syncStagingURL, saved = syncMemory.savedState, resumed = syncMemory.resumed
             var state = syncState ?? DeviceSyncState(deviceID: configuration.deviceID), resumedNow = false
             do {
                 if configuration.deviceSync && !resumed, let own = try? await Task.detached(priority: .utility, operation: { try SyncFolderIO.own(configuration) }).value {
@@ -436,7 +441,7 @@ extension AppStore {
                     if !resuming.resume(from: own) || resuming.workoutsMissing(from: snapshot).isEmpty { state = resuming; resumedNow = true }
                 }
                 let pass = try? await Task.detached(priority: .utility) { [state, resumedNow] in
-                    try SyncPass(snapshot: snapshot, state: state, remote: nil, resumed: resumed || resumedNow, backup: backup, beforeSync: nil)
+                    try SyncPass(snapshot: snapshot, state: state, remote: nil, resumed: resumed || resumedNow, backup: backup, beforeSync: nil, staging: staging)
                 }.value
                 guard generation == syncGeneration else { return }
                 if let pass {
@@ -447,7 +452,7 @@ extension AppStore {
                 let saver = self.saver
                 try await Task.detached(priority: .utility) {
                     try saver?.flush()
-                    if let pass, let stateURL, let bytes = pass.stateBytes, pass.state != saved { try bytes.write(to: stateURL, options: .atomic) }
+                    try pass?.saveState(to: stateURL, staging: staging, unless: saved)
                 }.value
                 if let pass, pass.stateBytes != nil { syncMemory.savedState = pass.state }
                 target.deviceID = try saveReplicaIdentity()
@@ -479,21 +484,35 @@ private struct SyncPass: Sendable {
     var backup: Data?
 
     /// `resumed` says the replica already took up this device's own copy in the folder, as a pass given `remote` does.
-    init(snapshot: TrainingData, state: DeviceSyncState, remote: [DeviceSyncState]?, resumed: Bool, backup: Bool, beforeSync: URL?) throws {
+    /// `staging` is where a merge writes its replica before the merged library is saved; one left there by a pass
+    /// that stopped before writing its replica gives the capture the revisions that merge saved to the library.
+    init(snapshot: TrainingData, state: DeviceSyncState, remote: [DeviceSyncState]?, resumed: Bool, backup: Bool, beforeSync: URL?, staging: URL?) throws {
         var state = state
         let waiting = remote == nil && (!resumed || snapshot.needsSyncRecovery == true)
+        // An unreadable staged replica is left out, and replaced or removed with the next replica written.
+        let staged = staging.flatMap { try? DeviceSyncState.decode(Data(contentsOf: $0)) }
         if let remote {
-            let merged = try state.synchronize(snapshot, with: remote)
+            let merged = try state.synchronize(snapshot, with: remote, adopting: staged)
             if merged != snapshot {
                 self.merged = merged
                 if let beforeSync { try LocalRepository.encode(snapshot).write(to: beforeSync, options: .atomic) }
                 recovery = try LocalRepository.encode(snapshot.withoutHealthData)
             }
         } else if !waiting {
-            try state.capture(snapshot)
+            try state.capture(snapshot, adopting: staged)
         }
         self.state = state
         stateBytes = waiting ? nil : try state.encoded()
+        // Written before anything schedules the merged library, whose save starts at once.
+        if merged != nil, let staging, let stateBytes { try stateBytes.write(to: staging, options: .atomic) }
         self.backup = backup ? try LocalRepository.encode((merged ?? snapshot).withoutHealthData) : nil
+    }
+
+    /// Writes the replica, once the library is saved, unless `saved` is what the file already holds, and removes the
+    /// staged replica it replaces.
+    func saveState(to stateURL: URL?, staging: URL?, unless saved: DeviceSyncState?) throws {
+        guard let stateURL, let stateBytes else { return }
+        if state != saved { try stateBytes.write(to: stateURL, options: .atomic) }
+        if let staging { try? FileManager.default.removeItem(at: staging) }
     }
 }
