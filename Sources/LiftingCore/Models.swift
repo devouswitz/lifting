@@ -762,7 +762,6 @@ public enum Metric: String, CaseIterable, Identifiable, Sendable {
 public enum DistanceUnit: String, Codable, CaseIterable, Identifiable, Sendable {
     case km, mi
     public var id: String { rawValue }
-    public var title: String { self == .km ? "Kilometers" : "Miles" }
     public var meters: Double { self == .km ? 1000 : 1609.344 }
 }
 

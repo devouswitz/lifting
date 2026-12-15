@@ -7,8 +7,6 @@ public struct MuscleSummary: Identifiable, Equatable, Sendable {
     public var directSets: Double = 0
     public var secondarySets: Double = 0
     public var volume: Double = 0
-    public var reps: Double = 0
-    public var sessions: Set<UUID> = []
     public func setCount(includeSecondary: Bool) -> Double { directSets + (includeSecondary ? secondarySets * 0.5 : 0) }
 }
 
@@ -61,9 +59,6 @@ public enum MuscleGroups {
     /// hinges, and presses work them plenty.
     public static let targeted = ["Chest", "Back", "Lats", "Upper Back", "Shoulders", "Side Delts", "Rear Delts", "Biceps", "Triceps",
                                   "Quadriceps", "Hamstrings", "Glutes", "Calves"]
-    public static func parent(of muscle: String) -> String? {
-        parents.first { $0.value.contains(muscle) }?.key
-    }
     /// The broad areas, each muscle counted in one.
     public static let areas = ["Chest", "Back", "Shoulders", "Arms", "Legs", "Core"]
     /// The area a muscle belongs to, read from its words so Bicep, Side delts, Quads or Lower back land in theirs.
@@ -254,8 +249,6 @@ public extension Settings {
         return muscles.count <= 200 && muscles.values.allSatisfy { $0.isValid(upTo: MuscleTarget.volumeLimit) }
             && areas.allSatisfy { MuscleGroups.placements.contains($0.key) && $0.value.isValid(upTo: MuscleTarget.volumeLimit) }
     }
-    /// Secondary muscles get half a set. On unless turned off.
-    var countsSecondaryMuscles: Bool { get { countsSecondary ?? true } set { countsSecondary = newValue ? nil : false } }
     var muscleTargetsAreValid: Bool {
         (muscleTargets ?? [:]).count <= 200 && (muscleTargets ?? [:]).values.allSatisfy(\.isValid) && (muscleTargetDefault?.isValid ?? true)
     }
@@ -271,13 +264,11 @@ public extension Settings {
 public struct MuscleCredit: Equatable, Sendable {
     /// Session start.
     public var date: Date
-    public var sessionID: UUID
     public var exerciseID: UUID
     public var primary: String
     public var secondary: [String]
     /// Completed, not warm-up, as `Settings.clusterSets` counts them.
     public var sets: Double
-    public var reps: Double
     /// Known loads only.
     public var volume: Double
 }
@@ -511,8 +502,8 @@ public extension TrainingData {
                 let volume = sets.reduce(0.0) { $0 + (item.load(of: $1, bodyWeight: body) ?? 0) * ($1.repCount ?? 0) }
                 // Counted from the whole plan, so a skipped top set still ends the cluster before it.
                 let counted = item.sets.filter { $0.plan.kind != .warmup }.countedSets(settings.clusterSets ?? .each)
-                credits.append(MuscleCredit(date: session.startedAt, sessionID: session.id, exerciseID: item.exerciseID, primary: muscles.primary,
-                                            secondary: muscles.secondary, sets: counted, reps: sets.compactMap(\.repCount).reduce(0, +), volume: volume))
+                credits.append(MuscleCredit(date: session.startedAt, exerciseID: item.exerciseID, primary: muscles.primary,
+                                            secondary: muscles.secondary, sets: counted, volume: volume))
             }
         }
         return credits
@@ -658,16 +649,16 @@ public extension Array where Element == MuscleCredit {
         return self[start..<Swift.max(start, firstIndex(onOrAfter: until))]
     }
 
-    /// Sets, reps, and volume per muscle in `[since, until)`, most direct sets first.
+    /// Sets and volume per muscle in `[since, until)`, most direct sets first.
     func summary(since: Date, until: Date) -> [MuscleSummary] {
         var result: [String: MuscleSummary] = [:]
         for credit in slice(since: since, until: until) {
             var entry = result[credit.primary] ?? MuscleSummary(name: credit.primary)
-            entry.directSets += credit.sets; entry.reps += credit.reps; entry.volume += credit.volume; entry.sessions.insert(credit.sessionID)
+            entry.directSets += credit.sets; entry.volume += credit.volume
             result[credit.primary] = entry
             for name in credit.secondary {
                 var other = result[name] ?? MuscleSummary(name: name)
-                other.secondarySets += credit.sets; other.sessions.insert(credit.sessionID)
+                other.secondarySets += credit.sets
                 result[name] = other
             }
         }

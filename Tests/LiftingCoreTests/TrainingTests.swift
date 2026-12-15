@@ -562,7 +562,7 @@ final class TrainingTests: XCTestCase {
         let now = day(2026, 12, 14), thisMonth = calendar.dateInterval(of: .month, for: now)!.start
         // A workout in January 1980 and one this month, more than 520 months apart: the latest 520 months are drawn.
         let credits = [day(1980, 1, 15), day(2026, 12, 7)].map {
-            MuscleCredit(date: $0, sessionID: UUID(), exerciseID: UUID(), primary: "Chest", secondary: [], sets: 5, reps: 0, volume: 500)
+            MuscleCredit(date: $0, exerciseID: UUID(), primary: "Chest", secondary: [], sets: 5, volume: 500)
         }
         let months = credits.periods(since: .distantPast, until: now, monthly: true, calendar: calendar)
         XCTAssertEqual(months.count, 520)
@@ -5733,7 +5733,7 @@ final class TrainingTests: XCTestCase {
         let now = thisWeek.addingTimeInterval(3 * 86_400 + 12 * 3600)
         func credit(week: Int, day: Double = 1, _ muscle: String = "Chest", sets: Double, exercise: UUID = UUID()) -> MuscleCredit {
             MuscleCredit(date: calendar.date(byAdding: .weekOfYear, value: week, to: thisWeek)!.addingTimeInterval(day * 86_400),
-                         sessionID: UUID(), exerciseID: exercise, primary: muscle, secondary: ["Triceps"], sets: sets, reps: 0, volume: 0)
+                         exerciseID: exercise, primary: muscle, secondary: ["Triceps"], sets: sets, volume: 0)
         }
         let press = UUID(), fly = UUID()
         // Four whole weeks of 7, 14, 7, 7, and 10 so far this week.
@@ -6558,14 +6558,14 @@ final class TrainingTests: XCTestCase {
                 guard !sets.isEmpty else { continue }
                 let primary = name(item.muscle ?? data.exercise(item.exerciseID)?.muscle ?? "Other")
                 var entry = result[primary] ?? MuscleSummary(name: primary)
-                entry.directSets += Double(sets.count); entry.sessions.insert(session.id); entry.reps += sets.compactMap(\.repCount).reduce(0, +)
+                entry.directSets += Double(sets.count)
                 // A bodyweight lift before any weigh-in is weighed at the first one.
                 let body = item.mode == .bodyweight ? data.ratioBodyWeight(session) : session.bodyWeight
                 entry.volume += sets.reduce(0) { $0 + (item.load(of: $1, bodyWeight: body) ?? 0) * ($1.repCount ?? 0) }
                 result[primary] = entry
                 for secondary in Set((item.secondaryMuscles ?? data.exercise(item.exerciseID)?.secondaryMuscles ?? []).map(name)) where secondary != primary {
                     var other = result[secondary] ?? MuscleSummary(name: secondary)
-                    other.secondarySets += Double(sets.count); other.sessions.insert(session.id)
+                    other.secondarySets += Double(sets.count)
                     result[secondary] = other
                 }
             }
@@ -6620,7 +6620,7 @@ final class TrainingTests: XCTestCase {
         let now = thisWeek.addingTimeInterval(3 * 86_400 + 12 * 3600)
         func week(_ offset: Int) -> Date { calendar.date(byAdding: .weekOfYear, value: offset, to: thisWeek)! }
         func credit(week offset: Int, day: Double = 1, _ muscle: String = "Chest", sets: Double, volume: Double = 0, secondary: [String] = []) -> MuscleCredit {
-            MuscleCredit(date: week(offset).addingTimeInterval(day * 86_400), sessionID: UUID(), exerciseID: UUID(), primary: muscle, secondary: secondary, sets: sets, reps: 0, volume: volume)
+            MuscleCredit(date: week(offset).addingTimeInterval(day * 86_400), exerciseID: UUID(), primary: muscle, secondary: secondary, sets: sets, volume: volume)
         }
         // Chest 6, a week off, 9 with 4 of Biceps, 9, and 12 with 3 of Forearms so far this week.
         let credits = [credit(week: -4, sets: 6, volume: 600), credit(week: -2, sets: 9, volume: 900, secondary: ["Triceps"]), credit(week: -2, day: 3, "Biceps", sets: 4, volume: 80),
@@ -6659,7 +6659,7 @@ final class TrainingTests: XCTestCase {
         // Months give a week's worth too: the complete months' total over their weeks, the month in progress left out.
         let month = calendar.dateInterval(of: .month, for: now)!.start
         func monthCredit(_ offset: Int, sets: Double) -> MuscleCredit {
-            MuscleCredit(date: calendar.date(byAdding: .month, value: offset, to: month)!.addingTimeInterval(86_400), sessionID: UUID(), exerciseID: UUID(), primary: "Back", secondary: [], sets: sets, reps: 0, volume: 0)
+            MuscleCredit(date: calendar.date(byAdding: .month, value: offset, to: month)!.addingTimeInterval(86_400), exerciseID: UUID(), primary: "Back", secondary: [], sets: sets, volume: 0)
         }
         let months = [monthCredit(-2, sets: 40), monthCredit(-1, sets: 60), monthCredit(0, sets: 9)]
             .periods(since: .distantPast, until: month.addingTimeInterval(5 * 86_400), monthly: true, calendar: calendar)
@@ -6682,7 +6682,7 @@ final class TrainingTests: XCTestCase {
         calendar.timeZone = TimeZone(identifier: "UTC")!; calendar.firstWeekday = 2
         func day(_ month: Int, _ day: Int, hour: Int = 10) -> Date { calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))! }
         func credit(_ date: Date) -> MuscleCredit {
-            MuscleCredit(date: date, sessionID: UUID(), exerciseID: UUID(), primary: "Chest", secondary: [], sets: 5, reps: 0, volume: 0)
+            MuscleCredit(date: date, exerciseID: UUID(), primary: "Chest", secondary: [], sets: 5, volume: 0)
         }
         let sets = MuscleMeasure.sets(includeSecondary: false), now = day(12, 10, hour: 12)
         // Five sets on Mondays, Wednesdays, and Fridays from Friday, November 20, looked at on December 10. November
@@ -7225,8 +7225,8 @@ final class TrainingTests: XCTestCase {
         // The lifts behind an area follow the move.
         let start = Date(timeIntervalSince1970: 1_792_000_000)
         let curl = UUID(), wristCurl = UUID()
-        let credits = [MuscleCredit(date: start, sessionID: UUID(), exerciseID: curl, primary: "Biceps", secondary: ["Forearms"], sets: 3, reps: 0, volume: 300),
-                       MuscleCredit(date: start, sessionID: UUID(), exerciseID: wristCurl, primary: "Forearms", secondary: [], sets: 2, reps: 0, volume: 100)]
+        let credits = [MuscleCredit(date: start, exerciseID: curl, primary: "Biceps", secondary: ["Forearms"], sets: 3, volume: 300),
+                       MuscleCredit(date: start, exerciseID: wristCurl, primary: "Forearms", secondary: [], sets: 2, volume: 100)]
         let moved = MuscleAreas(["forearms": "Back"])
         let back = credits.lifts(in: .area("Back"), since: start, until: start.addingTimeInterval(86_400), measure: .sets(includeSecondary: true), areas: moved)
         XCTAssertEqual(back.map(\.exerciseID), [wristCurl, curl])
@@ -7251,7 +7251,7 @@ final class TrainingTests: XCTestCase {
         let start = Date(timeIntervalSince1970: 1_792_000_000), end = start.addingTimeInterval(7 * 86_400)
         let squat = UUID(), curl = UUID(), pressdown = UUID(), bench = UUID()
         func credit(_ exercise: UUID, _ muscle: String, _ secondary: [String] = [], sets: Double, volume: Double) -> MuscleCredit {
-            MuscleCredit(date: start.addingTimeInterval(86_400), sessionID: UUID(), exerciseID: exercise, primary: muscle, secondary: secondary, sets: sets, reps: 0, volume: volume)
+            MuscleCredit(date: start.addingTimeInterval(86_400), exerciseID: exercise, primary: muscle, secondary: secondary, sets: sets, volume: volume)
         }
         let credits = [credit(squat, "Quadriceps", ["Glutes"], sets: 6, volume: 6000), credit(curl, "Biceps", sets: 4, volume: 400),
                        credit(pressdown, "Triceps", sets: 5, volume: 700), credit(bench, "Chest", ["Triceps", "Shoulders"], sets: 6, volume: 4000)]
@@ -7332,7 +7332,7 @@ final class TrainingTests: XCTestCase {
     func testWeeklySetsDivideByTheWeeksTrainedAndCompareWithTheWeeksBefore() {
         let now = Date(timeIntervalSince1970: 1_792_300_000)
         func credit(daysAgo: Double, _ muscle: String, sets: Double) -> MuscleCredit {
-            MuscleCredit(date: now.addingTimeInterval(-daysAgo * 86_400), sessionID: UUID(), exerciseID: UUID(), primary: muscle, secondary: ["Triceps"], sets: sets, reps: 0, volume: 0)
+            MuscleCredit(date: now.addingTimeInterval(-daysAgo * 86_400), exerciseID: UUID(), primary: muscle, secondary: ["Triceps"], sets: sets, volume: 0)
         }
         // History starts 14 days ago: a 28-day window is two weeks, and there is no period before.
         let recent = [credit(daysAgo: 14, "Chest", sets: 6), credit(daysAgo: 3, "Chest", sets: 6)]

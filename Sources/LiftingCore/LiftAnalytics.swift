@@ -32,18 +32,12 @@ public struct LiftSession: Identifiable, Equatable, Sendable {
     public var setsWithoutReps: Int
     /// Load × reps where the load is known.
     public var volume: Double
-    /// Heaviest load above zero, more reps breaking a tie, then the earlier set. This and the figures below
-    /// leave out drop and MYO mini-sets.
-    public var topSet: LiftSet?
+    /// Estimated 1RM from sets of 12 reps or fewer. This and the figures below leave out drop and MYO mini-sets.
     public var estimatedMax: Double?
-    public var estimatedMaxSet: LiftSet?
     /// The same formula over sets of up to 30 reps, for lifts trained above 12.
     public var highRepMax: Double?
-    public var highRepSet: LiftSet?
     /// Most reps in one set; 0 when no set has reps.
     public var mostReps: Double
-    /// That set; of equals, the one with more entered weight.
-    public var mostRepsSet: LiftSet?
 }
 
 /// What a lift's trend measures. A lift has one basis for its whole history, so a line never mixes measures.
@@ -133,13 +127,10 @@ public extension TrainingData {
             // Drop and MYO mini-sets are done fatigued; a 12-rep drop after sets of 15 would read as the estimate.
             for set in lift.sets where !set.kind.isFatigued {
                 if let load = set.load, load > 0 {
-                    if TrainingData.heavier(set, than: lift.topSet) { lift.topSet = set }
-                    if let estimate = TrainingData.estimate(set, cap: 12), estimate > (lift.estimatedMax ?? 0) + 0.001 { lift.estimatedMax = estimate; lift.estimatedMaxSet = set }
-                    if let estimate = TrainingData.estimate(set, cap: 30), estimate > (lift.highRepMax ?? 0) + 0.001 { lift.highRepMax = estimate; lift.highRepSet = set }
+                    if let estimate = TrainingData.estimate(set, cap: 12), estimate > (lift.estimatedMax ?? 0) + 0.001 { lift.estimatedMax = estimate }
+                    if let estimate = TrainingData.estimate(set, cap: 30), estimate > (lift.highRepMax ?? 0) + 0.001 { lift.highRepMax = estimate }
                 }
-                if set.reps > lift.mostReps || (set.reps == lift.mostReps && (set.weight ?? 0) > (lift.mostRepsSet?.weight ?? 0) + 0.001) {
-                    lift.mostReps = set.reps; lift.mostRepsSet = set
-                }
+                lift.mostReps = max(lift.mostReps, set.reps)
             }
             return lift
         }
@@ -147,13 +138,6 @@ public extension TrainingData {
 
     private static func estimate(_ set: LiftSet, cap: Int) -> Double? {
         set.load.flatMap { estimatedMax(load: $0, reps: set.reps, cap: cap) }
-    }
-
-    /// A heavier load, or the same load for more reps. Of two equal sets the earlier one stays on top.
-    private static func heavier(_ set: LiftSet, than held: LiftSet?) -> Bool {
-        guard let held, let heldLoad = held.load else { return true }
-        let load = set.load ?? 0
-        return load > heldLoad + 0.001 || (sameWeight(load, heldLoad) && set.reps > held.reps)
     }
 
     /// Estimated 1RM when at least half the sessions have one, else the high-rep estimate when at least half
