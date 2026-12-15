@@ -675,6 +675,27 @@ extension Session {
         return exercises.indices.filter { exercises[$0].place == place }
     }
 
+    /// The card of the place of the card at `index` that the place's last swap went to. A swap takes every set not
+    /// done to that card, so it is the one holding a set still to do or skipped, else the one holding the set done last.
+    func currentCard(inPlaceOf index: Int) -> Int {
+        func rank(_ part: Int) -> (Int, Date) {
+            let sets = exercises[part].sets
+            return (sets.contains { $0.completedAt == nil } ? 1 : 0, sets.compactMap(\.completedAt).max() ?? .distantPast)
+        }
+        return placeParts(of: index).max { rank($0) < rank($1) }!
+    }
+
+    /// The cards in the order Save All saves them: each place at its first card, its current card
+    /// (`currentCard(inPlaceOf:)`) after its others, so the day takes the exercise the place was last swapped to.
+    var saveOrder: [UUID] {
+        exercises.indices.flatMap { index -> [UUID] in
+            let parts = placeParts(of: index)
+            guard parts.first == index else { return [] }
+            let current = currentCard(inPlaceOf: index)
+            return (parts.filter { $0 != current } + [current]).map { exercises[$0].id }
+        }
+    }
+
     /// The card on the plan `planID` among the cards of the place of the card at `index` (`placeParts`): the one an
     /// exercise swapped away from that plan left, which a swap back to it rejoins. A place holds one card per plan.
     func card(on planID: UUID, inPlaceOf index: Int) -> Int? {
