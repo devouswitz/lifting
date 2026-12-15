@@ -36,7 +36,9 @@ final class SetEditingTests: XCTestCase {
         let setID = try XCTUnwrap(item.sets.first?.id)
         func logged() -> Double? { store.data.activeSession?.exercises.first { $0.id == item.id }?.sets.first { $0.id == setID }?.rpe }
         // A set's details save each digit of a logged RPE as it is typed: 1, then 11.
-        let row = NumberRow("Logged RPE", value: Binding(get: logged, set: { rpe in store.editSet(item.id, setID) { $0.rpe = rpe } }), range: rpeScale)
+        let row = NumberRow("Logged RPE", value: Binding(get: logged, set: { rpe in
+            store.editExercise(item.id) { exercise in if let i = exercise.sets.firstIndex(where: { $0.id == setID }) { exercise.sets[i].rpe = rpe } }
+        }), range: rpeScale)
         row.value = 1
         row.value = 11
         XCTAssertNil(store.error)

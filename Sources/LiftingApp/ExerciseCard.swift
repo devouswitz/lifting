@@ -241,7 +241,6 @@ struct RestSettingsEditor: View {
     var body: some View {
         NavigationStack {
             ThemedForm {
-                StoreErrorRow()
                 Section {
                     DurationRow("Between sets", seconds: $rest)
                     DurationRow("After warm-ups", seconds: $warmupRest, placeholder: "\(clockText(Double(store.data.settings.warmupRestDefault))) default")

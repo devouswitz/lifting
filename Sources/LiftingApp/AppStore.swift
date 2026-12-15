@@ -525,9 +525,6 @@ final class AppStore: ObservableObject {
     func editExercise(_ id: UUID, _ change: (inout SessionExercise) -> Void) {
         editActive { session in if let i = session.exercises.firstIndex(where: { $0.id == id }) { change(&session.exercises[i]) } }
     }
-    func editSet(_ exerciseID: UUID, _ setID: UUID, _ change: (inout LoggedSet) -> Void) {
-        editExercise(exerciseID) { e in if let i = e.sets.firstIndex(where: { $0.id == setID }) { change(&e.sets[i]) } }
-    }
     /// Save the time and consume the running timer together. A repeated tap on Log time
     /// must not start logging a second interval while the first is being checked.
     func logTime(_ exerciseID: UUID) -> NumericEdit? {

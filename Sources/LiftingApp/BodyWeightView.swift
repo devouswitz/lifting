@@ -216,7 +216,6 @@ struct BodyWeightEditor: View {
         DraftEditor(valid: entry.isValid, changed: isNew || _entry.changed,
                     saveID: "bodyweight.save", confirmation: isNew ? "Add" : nil, save: { withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.saveBodyWeight(edited) } } }) { close in
             ThemedForm {
-                StoreErrorRow()
                 Section {
                     NumberRow("Weight (\(unit.rawValue))", value: $entry.kilograms, factor: unit.kilograms(1))
                     DatePicker("Date", selection: $entry.date, in: ...Date.now)

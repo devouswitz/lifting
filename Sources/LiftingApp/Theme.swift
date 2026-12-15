@@ -571,11 +571,6 @@ extension View {
     func storeErrorAlert() -> some View { modifier(StoreErrorAlert()) }
 }
 
-/// Errors now show in StoreErrorAlert. This draws nothing; it remains so screens that still place one compile.
-struct StoreErrorRow: View {
-    var body: some View { EmptyView() }
-}
-
 extension View {
     @ViewBuilder func compactMenu() -> some View {
         #if os(macOS)
