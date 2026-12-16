@@ -44,9 +44,15 @@ final class AppStore: ObservableObject {
     private var runningRecords: (session: Session, records: [UUID: RecordKind])?
     /// A short confirmation shown at the top of the screen, then cleared.
     @Published var notice: Notice?
-    /// The one change that can be taken back, shown as a pill above the bottom edge. It stays until it is used or
-    /// closed, a set is logged, or another change that can be taken back replaces it.
-    @Published var undoStep: UndoStep?
+    /// The one change that can be taken back, shown as a pill above the bottom edge. It goes once it has been up for
+    /// `undoSeconds` with the app in front, or sooner when it is used or closed, a set is logged, or another change
+    /// that can be taken back replaces it.
+    @Published var undoStep: UndoStep? { didSet { if undoStep?.id != oldValue?.id { undoClock?.task.cancel(); undoClock = nil } } }
+    /// The pill's time still to run, and the countdown under way while the app is in front.
+    private var undoTimeLeft: Double = 0
+    private var undoClock: (task: Task<Void, Never>, started: Date)?
+    /// False while the app is away from the front, as `leftFront` and `cameToFront` report it.
+    private(set) var inFront = true
     enum SaveAction { case finish, discard, delete, importCSV, restore }
     @Published private(set) var pendingSave: SaveAction?
     @Published var error: String?
@@ -210,6 +216,8 @@ final class AppStore: ObservableObject {
 
     /// The app came to the front.
     func cameToFront() {
+        inFront = true
+        runUndoClock()
         // A library the phone kept locked at launch opens now that the phone is unlocked.
         openLockedLibrary()
         refreshLiveActivity(); watchForForgottenWorkout()
@@ -219,6 +227,9 @@ final class AppStore: ObservableObject {
     /// The app left the front: for the app switcher, Control Center, a notification, the Lock Screen or another app.
     /// Edits are written in the background; they finish before the app can be suspended, with any text still being typed.
     func leftFront(background: Bool) {
+        // A change made as the app leaves, or while it is away, keeps its pill until the lifter has been back for its time.
+        inFront = false
+        pauseUndoClock()
         commitPendingText(); try? saver?.flush()
         #if os(iOS)
         if background { syncBeforeSuspend() }
@@ -373,15 +384,27 @@ final class AppStore: ObservableObject {
     func offerUndo(_ text: String, workout: Bool, run: @escaping () -> Bool) {
         let step = UndoStep(text: text, onWorkoutScreen: workout || workoutPresented, changesWorkout: workout, run: run)
         undoStep = step
+        undoTimeLeft = undoSeconds
         AccessibilityNotification.Announcement("\(text). Undo available.").post()
         // With VoiceOver the pill stays until the next change or Dismiss: reaching it takes longer than a glance.
         #if os(iOS)
-        if UIAccessibility.isVoiceOverRunning { return }
+        if UIAccessibility.isVoiceOverRunning { undoTimeLeft = .infinity }
         #endif
-        Task { [weak self, undoSeconds] in
-            try? await Task.sleep(for: .seconds(undoSeconds))
+        runUndoClock()
+    }
+    /// Counts down the pill's time left, while the app is in front.
+    private func runUndoClock() {
+        guard inFront, undoClock == nil, let step = undoStep, undoTimeLeft.isFinite else { return }
+        let left = undoTimeLeft
+        undoClock = (Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(left)) } catch { return }
             if self?.undoStep?.id == step.id { self?.undoStep = nil }
-        }
+        }, Date())
+    }
+    private func pauseUndoClock() {
+        guard let clock = undoClock else { return }
+        clock.task.cancel(); undoClock = nil
+        undoTimeLeft = max(0, undoTimeLeft - Date().timeIntervalSince(clock.started))
     }
     /// Takes back the offered change. A step that left the library as it was, as when what it would put back has
     /// changed since, says so instead of "Undone".
@@ -699,9 +722,11 @@ final class AppStore: ObservableObject {
         if deadline <= now { restStartedAt = now }
     }
     /// Ends the rest. Skipping one still running can be taken back, which brings it back with the time it had left.
-    func skipRest() {
+    /// Skip on the Lock Screen offers no undo (`offersUndo` false): its pill would replace the one for a change made
+    /// in the app just before, which the lifter has not seen yet.
+    func skipRest(offersUndo: Bool = true) {
         guard let deadline = data.restDeadline else { return }
-        if deadline > Date(), data.activeSession != nil { undoable("Skipped rest") { $0.restDeadline = nil } }
+        if offersUndo, deadline > Date(), data.activeSession != nil { undoable("Skipped rest") { $0.restDeadline = nil } }
         else { perform { $0.restDeadline = nil } }
     }
     /// How long "Rest done" stays before the rest clears itself, on the rest bar, the minimized bar, and the Lock Screen.

@@ -429,7 +429,7 @@ struct RestBar: View {
                         if !over { capsuleButton("−\(stepText(step))", ink: ink, fill: ink.opacity(palette.dark ? 0.2 : 0.12), width: 48) { store.adjustRest(-Double(step)) }.accessibilityLabel("Subtract \(step) seconds") }
                         capsuleButton("+\(stepText(step))", ink: ink, fill: ink.opacity(palette.dark || over ? 0.2 : 0.12), width: 48) { store.adjustRest(Double(step)) }.accessibilityLabel("Add \(step) seconds")
                     }.contextMenu { RestStepPicker() }
-                    capsuleButton(over ? "Done" : "Skip", ink: over ? palette.rest : palette.on(.rest), fill: over ? palette.on(.rest) : palette.rest, width: 56, action: store.skipRest)
+                    capsuleButton(over ? "Done" : "Skip", ink: over ? palette.rest : palette.on(.rest), fill: over ? palette.on(.rest) : palette.rest, width: 56) { store.skipRest() }
                         .accessibilityIdentifier("rest.skip")
                 }
                 .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8)

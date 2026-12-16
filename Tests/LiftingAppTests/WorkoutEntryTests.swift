@@ -211,6 +211,51 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNil(store.undoStep)
     }
 
+    @MainActor func testTheUndoPillCountsItsTimeOnlyWhileTheAppIsInFront() async throws {
+        let store = AppStore(arguments: ["--demo", "--undo-seconds", "0.6"])
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        store.removeSet(item.id, try XCTUnwrap(item.sets.last).id)
+        XCTAssertNotNil(store.undoStep)
+        // The lifter leaves for another app or locks the phone right after the change, and is away longer than the pill lasts.
+        try await Task.sleep(for: .seconds(0.2))
+        store.leftFront(background: false)
+        store.leftFront(background: true)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertNotNil(store.undoStep)
+        // Back in front, the pill has the rest of its time, and then goes.
+        store.cameToFront()
+        try await Task.sleep(for: .seconds(0.2))
+        XCTAssertNotNil(store.undoStep)
+        try await Task.sleep(for: .seconds(0.6))
+        XCTAssertNil(store.undoStep)
+        // A change made while the app is away waits for the lifter to come back too.
+        store.leftFront(background: true)
+        let next = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        store.removeSet(next.id, try XCTUnwrap(next.sets.last).id)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertNotNil(store.undoStep)
+        store.cameToFront()
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertNil(store.undoStep)
+    }
+
+    @MainActor func testTheLockScreenSkipLeavesTheUndoOfAChangeMadeInTheApp() throws {
+        let store = AppStore(arguments: ["--demo"])
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first { $0.sets.count > 2 && $0.mode != .cardio })
+        store.toggle(item.id, item.sets[0].id)
+        XCTAssertNotNil(store.data.restDeadline)
+        store.removeSet(item.id, try XCTUnwrap(item.sets.last).id)
+        XCTAssertEqual(store.undoStep?.text.hasPrefix("Deleted set"), true)
+        // Skip on the Lock Screen ends the rest and leaves the pill for the deletion, which is still the one to take back.
+        store.skipRest(offersUndo: false)
+        XCTAssertNil(store.data.restDeadline)
+        XCTAssertEqual(store.undoStep?.text.hasPrefix("Deleted set"), true)
+        store.undo()
+        XCTAssertEqual(store.data.activeSession?.exercises.first { $0.id == item.id }?.sets.count, item.sets.count)
+    }
+
     @MainActor func testAPlanChangeUndoneFromTheWorkoutScreenShowsThere() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
