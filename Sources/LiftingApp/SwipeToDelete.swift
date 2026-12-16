@@ -251,13 +251,21 @@ func dragAxis(_ translation: CGSize) -> Axis? {
     return x > y * 1.5 ? .horizontal : y > x * 1.5 ? .vertical : nil
 }
 
+/// True for a touch that starts in the strip along the bottom of the window kept for the system's home flick, the
+/// window's bottom safe-area inset: no sideways swipe begins there, so going home or to another app never skips,
+/// duplicates, or deletes a set. A window with no inset, as on a phone with a Home button, has no strip.
+func startsAtHomeEdge(y: CGFloat, windowHeight: CGFloat, bottomInset: CGFloat) -> Bool {
+    bottomInset > 0 && y >= windowHeight - bottomInset
+}
+
 /// A sideways drag, reported as the finger's location and how far it has moved. On iOS it is a UIKit
 /// pan that only begins when the finger moves more sideways than up or down, so a vertical swipe goes to the scroll
 /// view untouched. SwiftUI's DragGesture ran alongside the scroll view and made swipes that started on a set row
 /// or a chart stutter or stall.
 struct HorizontalSwipe: ViewModifier {
     /// Whether a swipe to that side has anything to do. One that has not never begins, and a swipe right that
-    /// starts at the screen's leading edge never does, so a pushed screen's back swipe is left alone.
+    /// starts at the screen's leading edge never does, so a pushed screen's back swipe is left alone. None begins
+    /// from the home-flick strip at the bottom (`startsAtHomeEdge`).
     var begins: ((_ rightward: Bool) -> Bool)? = nil
     /// Stepping needs the whole stroke. Rows start moving only once the pan is recognized.
     var fromTouchDown = false
@@ -315,6 +323,11 @@ private struct SidewaysPan: UIGestureRecognizerRepresentable {
             let rightward = travel.x > 0
             if rightward, pan.location(in: nil).x - travel.x < 28 { return false }
             return begins(rightward)
+        }
+        /// A touch that starts in the home-flick strip never reaches the pan.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let window = touch.window else { return true }
+            return !startsAtHomeEdge(y: touch.location(in: window).y, windowHeight: window.bounds.height, bottomInset: window.safeAreaInsets.bottom)
         }
         /// The scroll view decides after this pan does; both wait for the same movement, so scrolling isn't delayed.
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
