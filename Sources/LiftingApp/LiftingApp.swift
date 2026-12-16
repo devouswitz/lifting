@@ -21,20 +21,7 @@ struct SetformApp: App {
                 .onChange(of: store.exerciseUnitsNeedClearing, initial: true) { _, pending in if pending { store.clearExerciseUnits() } }
                 .onOpenURL { store.open($0) }
                 .onChange(of: phase) { _, value in
-                    if value == .active {
-                        // A library the phone kept locked at launch opens now that the phone is unlocked.
-                        store.openLockedLibrary()
-                        // A save that failed, as on a full disk, is tried again, and one that still fails says so.
-                        store.refreshLiveActivity(); store.watchForForgottenWorkout()
-                        Task { await store.retryFailedSave(); await store.syncNow(); await store.refreshHealth() }
-                    }
-                    // Edits are written in the background; finish before the app can be suspended, with any text still being typed.
-                    else {
-                        store.commitPendingText(); try? store.saver?.flush()
-                        #if os(iOS)
-                        if value == .background { store.syncBeforeSuspend() }
-                        #endif
-                    }
+                    if value == .active { store.cameToFront() } else { store.leftFront(background: value == .background) }
                 }
         }
         #if os(macOS)

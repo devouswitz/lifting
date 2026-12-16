@@ -105,11 +105,11 @@ final class AppStore: ObservableObject {
     }()
     /// How long the undo pill stays up. `--undo-seconds` lengthens it for UI tests, which take longer than a lifter
     /// between a change and its Undo.
-    let undoSeconds: Double = {
-        let arguments = ProcessInfo.processInfo.arguments
+    let undoSeconds: Double
+    private static func undoSeconds(_ arguments: [String]) -> Double {
         guard let index = arguments.firstIndex(of: "--undo-seconds"), arguments.indices.contains(index + 1), let value = Double(arguments[index + 1]) else { return 3 }
         return max(0, value)
-    }()
+    }
     var syncState: DeviceSyncState?
     var syncMemory = FolderSyncMemory()
     var syncGeneration = 0
@@ -126,6 +126,7 @@ final class AppStore: ObservableObject {
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         defer { DistanceDisplay.unit = data.settings.distance }
+        undoSeconds = Self.undoSeconds(arguments)
         let showcase = arguments.contains("--showcase")
         demo = arguments.contains("--demo") || showcase
         let directoryIndex = arguments.firstIndex(of: "--data-directory")
@@ -205,6 +206,23 @@ final class AppStore: ObservableObject {
         loadSyncConfigurationOnce()
         scheduleFolderSync()
         Task { await startHealth() }
+    }
+
+    /// The app came to the front.
+    func cameToFront() {
+        // A library the phone kept locked at launch opens now that the phone is unlocked.
+        openLockedLibrary()
+        refreshLiveActivity(); watchForForgottenWorkout()
+        // A save that failed, as on a full disk, is tried again, and one that still fails says so.
+        Task { await retryFailedSave(); await syncNow(); await refreshHealth() }
+    }
+    /// The app left the front: for the app switcher, Control Center, a notification, the Lock Screen or another app.
+    /// Edits are written in the background; they finish before the app can be suspended, with any text still being typed.
+    func leftFront(background: Bool) {
+        commitPendingText(); try? saver?.flush()
+        #if os(iOS)
+        if background { syncBeforeSuspend() }
+        #endif
     }
 
     private func editableLibrary() throws -> TrainingData {
