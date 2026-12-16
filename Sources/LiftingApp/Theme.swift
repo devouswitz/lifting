@@ -478,7 +478,8 @@ struct DeferredTextField: View {
 
 /// A note pinned to a day's plan or to a day, in a workout: one grey line under a pin. A tap or a hold turns the
 /// line into a field, in place; when the keyboard leaves, the undo pill offers the text it had before. The line
-/// takes its own taps: one that found nothing here would go to the nearest button, last time's note above it.
+/// takes its own taps: one that found nothing here would go to the nearest button, last time's note above it. On a
+/// plan's note, a tap on the pin unpins it.
 struct PinnedNote: View {
     @EnvironmentObject private var store: AppStore
     let text: String
@@ -490,11 +491,13 @@ struct PinnedNote: View {
     /// The saved text now, read when editing ends.
     let read: () -> String
     var focusChanged: (Bool) -> Void = { _ in }
+    /// A tap on the pin turns the note back into today's note. Nil where there is no today's note to take it.
+    var unpin: (() -> Void)? = nil
     let save: (String) -> Void
     @State private var original = ""
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "pin.fill").font(.caption).accessibilityHidden(true)
+            pin
             if editing {
                 DeferredTextField(title: name, value: text, axis: .vertical, startsFocused: true, focusChanged: { active in
                     focusChanged(active)
@@ -505,10 +508,21 @@ struct PinnedNote: View {
                     .onTapGesture(perform: edit)
                     .longPress("Edit \(name)", perform: edit)
                     .accessibilityLabel("\(name): \(text)").accessibilityAddTraits(.isButton).accessibilityIdentifier(identifier)
+                    .accessibilityActions { if let unpin { Button("Unpin Note", action: unpin) } }
             }
         }.font(.footnote).foregroundStyle(.secondary)
             // A card closed over the field saves it; opened again, it shows the line.
             .onDisappear { if editing { editing = false } }
+    }
+    /// The pin takes a tap in a 44-point square that ends where the text begins, so the line keeps all of its own
+    /// taps and its layout. The square reaches into the card's margin and the gaps above and below the line.
+    @ViewBuilder private var pin: some View {
+        let icon = Image(systemName: "pin.fill").font(.caption).accessibilityHidden(true)
+        if let unpin, !editing {
+            icon.overlay(alignment: .trailing) {
+                Color.clear.frame(width: 44, height: 44).contentShape(Rectangle()).offset(x: 6).onTapGesture(perform: unpin)
+            }
+        } else { icon }
     }
     private func edit() { original = read(); withAnimation(.snappy(duration: 0.25)) { editing = true } }
     /// The field saves what is left in it as the keyboard goes, so the comparison waits for that.

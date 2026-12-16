@@ -474,6 +474,21 @@ final class AppStore: ObservableObject {
             self?.perform { try $0.undoPin(variantID: variantID, before: old, pinned: pinned, today: text == nil ? today : nil, exerciseID: exerciseID) } ?? false
         }
     }
+    /// Turns the note pinned to the plan an exercise is on in this workout back into today's note, under anything
+    /// already written there. The undo pill pins it again.
+    func unpinNote(_ exerciseID: UUID) {
+        commitPendingText()
+        guard let item = activeExercise(exerciseID), let pinned = data.variant(item.variantID)?.notes,
+              !pinned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let before = item.notes, variantID = item.variantID
+        var changed = false
+        withAnimation(.snappy) { changed = perform { $0.unpinSessionNote(exerciseID) } }
+        guard changed, let after = activeExercise(exerciseID)?.notes else { return }
+        Haptic.light.play()
+        offerUndo("Unpinned note", workout: true) { [weak self] in
+            self?.perform { $0.undoUnpin(variantID: variantID, pinned: pinned, before: before, after: after, exerciseID: exerciseID) } ?? false
+        }
+    }
     /// Passes over a set still to do: it stays in its place, struck through, and leaves the counts. No rest starts
     /// and a running one keeps going. The undo pill makes it a set to do again, and reopens its exercise if
     /// skipping its last set closed it.

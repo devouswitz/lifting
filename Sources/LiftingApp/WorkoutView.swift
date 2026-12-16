@@ -585,7 +585,8 @@ struct WorkoutExerciseCard: View {
                 if let from = item.substitutedFrom { Label("Instead of \(from)", systemImage: "arrow.triangle.2.circlepath").font(.footnote).foregroundStyle(.secondary) }
                 if !item.recurringNotes.isEmpty || pinEditing {
                     PinnedNote(text: item.recurringNotes, editing: $pinEditing, identifier: "workout.\(exerciseID).pinned",
-                               read: { [store] in store.data.variant(item.variantID)?.notes ?? "" }, focusChanged: { noteFocused = $0 }) { [store] value in
+                               read: { [store] in store.data.variant(item.variantID)?.notes ?? "" }, focusChanged: { noteFocused = $0 },
+                               unpin: { [store] in store.unpinNote(exerciseID) }) { [store] value in
                         store.perform { $0.setPinnedNote(value, variantID: item.variantID) }
                     }
                 }

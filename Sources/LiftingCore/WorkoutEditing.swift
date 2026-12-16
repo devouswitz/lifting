@@ -476,6 +476,25 @@ public extension TrainingData {
         if let today, let e { activeSession!.exercises[e].notes = Self.adding(activeSession!.exercises[e].notes, to: today) }
     }
 
+    /// Unpins the note on the plan an exercise of the running workout is on: its text goes into today's note, under
+    /// anything already written there, and the plan has no pinned note.
+    mutating func unpinSessionNote(_ exerciseID: UUID) {
+        guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+        let variantID = activeSession!.exercises[e].variantID
+        guard let pinned = variant(variantID)?.notes, !pinned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        activeSession!.exercises[e].notes = Self.adding(pinned, to: activeSession!.exercises[e].notes)
+        setPinnedNote("", variantID: variantID)
+    }
+
+    /// Takes back an unpin. `pinned` goes back on the plan, under any note pinned there since. Today's note goes
+    /// back from `after`, what the unpin made it, to `before`; one edited since keeps that edit.
+    mutating func undoUnpin(variantID: UUID, pinned: String, before: String, after: String, exerciseID: UUID) {
+        if let current = variant(variantID)?.notes { setPinnedNote(Self.adding(pinned, to: current), variantID: variantID) }
+        if let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }), activeSession!.exercises[e].notes == after {
+            activeSession!.exercises[e].notes = before
+        }
+    }
+
     /// Copies a note, such as last time's, into today's note on an exercise of the running workout, on a new
     /// line under anything already written there.
     mutating func addSessionNote(_ text: String, exerciseID: UUID) {

@@ -13581,6 +13581,39 @@ extension TrainingTests {
         XCTAssertEqual(data.variant(variantID)?.notes, pinned)
     }
 
+    func testUnpinningMovesThePinnedNoteIntoTodaysNoteAndTheUndoPinsItAgain() throws {
+        var data = TrainingData.starter()
+        let variantID = data.routines[0].slots[0].variantID
+        data.setPinnedNote("Seat 4", variantID: variantID)
+        try data.start(routineID: data.routines[0].id)
+        let item = data.activeSession!.exercises[0]
+        XCTAssertEqual(item.recurringNotes, "Seat 4")
+        data.activeSession!.exercises[0].notes = "Elbow sore"
+        data.unpinSessionNote(item.id)
+        // The pinned text goes under what today's note already says, and the plan keeps no pinned note.
+        XCTAssertEqual(data.activeSession!.exercises[0].notes, "Elbow sore\nSeat 4")
+        XCTAssertEqual(data.variant(variantID)?.notes, "")
+        XCTAssertEqual(data.activeSession!.exercises[0].recurringNotes, "")
+        data.undoUnpin(variantID: variantID, pinned: "Seat 4", before: "Elbow sore", after: "Elbow sore\nSeat 4", exerciseID: item.id)
+        XCTAssertEqual(data.variant(variantID)?.notes, "Seat 4")
+        XCTAssertEqual(data.activeSession!.exercises[0].recurringNotes, "Seat 4")
+        XCTAssertEqual(data.activeSession!.exercises[0].notes, "Elbow sore")
+
+        // Edits made since the unpin stay: a note pinned since keeps its line, and today's note keeps what was typed.
+        data.unpinSessionNote(item.id)
+        data.setPinnedNote("Pause at the bottom", variantID: variantID)
+        data.activeSession!.exercises[0].notes = "Seat 5"
+        data.undoUnpin(variantID: variantID, pinned: "Seat 4", before: "Elbow sore", after: "Elbow sore\nSeat 4", exerciseID: item.id)
+        XCTAssertEqual(data.variant(variantID)?.notes, "Pause at the bottom\nSeat 4")
+        XCTAssertEqual(data.activeSession!.exercises[0].notes, "Seat 5")
+
+        // With nothing pinned there is nothing to move.
+        data.setPinnedNote("  ", variantID: variantID)
+        data.unpinSessionNote(item.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].notes, "Seat 5")
+        XCTAssertEqual(data.variant(variantID)?.notes, "  ")
+    }
+
     func testLoggingASetOnASkippedDayInHistoryMakesItAWorkout() throws {
         var data = TrainingData.starter()
         try data.createProgram(name: "Test", templateIDs: data.dayTemplates.map(\.id))
