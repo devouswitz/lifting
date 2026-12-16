@@ -44,9 +44,18 @@ final class AppStore: ObservableObject {
     private var runningRecords: (session: Session, records: [UUID: RecordKind])?
     /// A short confirmation shown at the top of the screen, then cleared.
     @Published var notice: Notice?
-    /// The one change that can be taken back, shown as a pill above the bottom edge. It stays until it is used or
-    /// closed, a set is logged, or another change that can be taken back replaces it.
-    @Published var undoStep: UndoStep?
+    /// The one change that can be taken back, shown as a pill above the bottom edge. It goes once it has been up for
+    /// `undoSeconds` with the app in front, or sooner when it is used or closed, a set is logged, or another change
+    /// that can be taken back replaces it.
+    @Published var undoStep: UndoStep? { didSet { if undoStep?.id != oldValue?.id { undoExpiry?.cancel(); undoExpiry = nil } } }
+    private var undoExpiry: Task<Void, Never>?
+    /// When the app last came to the front, by the system's uptime, or nil while it is away, as `leftFront` and
+    /// `cameToFront` report it; and the time spent in front before that.
+    private var frontSince: TimeInterval? = ProcessInfo.processInfo.systemUptime
+    private var frontBefore: TimeInterval = 0
+    var inFront: Bool { frontSince != nil }
+    /// Seconds the app has spent in front since launch.
+    var frontTime: TimeInterval { frontBefore + (frontSince.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0) }
     enum SaveAction { case finish, discard, delete, importCSV, restore }
     @Published private(set) var pendingSave: SaveAction?
     @Published var error: String?
@@ -56,7 +65,13 @@ final class AppStore: ObservableObject {
     /// True while storage is blocked because the library's files can't be opened yet (`LocalRepository.Locked`), as
     /// before the phone is first unlocked after it restarts. `openLockedLibrary` reads them once they open.
     @Published private(set) var libraryLocked = false
-    @Published var workoutPresented = false
+    /// The workout screen is up. Kept on the device for a library on disk, so a workout still running when the
+    /// app is launched again, as after iOS ended it in the background, opens on the screen it was left on
+    /// (`reopenWorkout`).
+    @Published var workoutPresented = false {
+        didSet { if workoutPresented != oldValue, repository != nil { UserDefaults.standard.set(workoutPresented, forKey: Self.workoutScreenKey) } }
+    }
+    static let workoutScreenKey = "workout.screen"
     /// The workout just finished or discarded, kept so the workout screen still shows it while it slides away.
     @Published private(set) var closingSession: Session?
     /// The workout the workout screen shows: the active one, or the one it is closing on.
@@ -105,11 +120,11 @@ final class AppStore: ObservableObject {
     }()
     /// How long the undo pill stays up. `--undo-seconds` lengthens it for UI tests, which take longer than a lifter
     /// between a change and its Undo.
-    let undoSeconds: Double = {
-        let arguments = ProcessInfo.processInfo.arguments
+    let undoSeconds: Double
+    private static func undoSeconds(_ arguments: [String]) -> Double {
         guard let index = arguments.firstIndex(of: "--undo-seconds"), arguments.indices.contains(index + 1), let value = Double(arguments[index + 1]) else { return 3 }
         return max(0, value)
-    }()
+    }
     var syncState: DeviceSyncState?
     var syncMemory = FolderSyncMemory()
     var syncGeneration = 0
@@ -126,6 +141,7 @@ final class AppStore: ObservableObject {
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         defer { DistanceDisplay.unit = data.settings.distance }
+        undoSeconds = Self.undoSeconds(arguments)
         let showcase = arguments.contains("--showcase")
         demo = arguments.contains("--demo") || showcase
         let directoryIndex = arguments.firstIndex(of: "--data-directory")
@@ -140,6 +156,7 @@ final class AppStore: ObservableObject {
         data = opened.data; storageBlocked = opened.blocked; libraryLocked = opened.locked; error = opened.error
         if opened.unsaved { scheduleSave(data) }
         if !libraryLocked && !storageBlocked { settleStagedMerge() }
+        if !libraryLocked && !storageBlocked { reopenWorkout() }
         #if os(iOS)
         if libraryLocked {
             _ = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
@@ -200,11 +217,42 @@ final class AppStore: ObservableObject {
         if opened.unsaved { scheduleSave(data) }
         guard !storageBlocked else { return }
         settleStagedMerge()
+        reopenWorkout()
         refreshWorkoutReminders()
         watchForForgottenWorkout()
         loadSyncConfigurationOnce()
         scheduleFolderSync()
         Task { await startHealth() }
+    }
+
+    /// At launch, or once a library the phone kept locked opens: a running workout whose screen was up when the app
+    /// last ran opens on it again, over the tab it was left on. One untouched long enough to be asked about
+    /// (`forgottenWorkoutPrompt`) is asked about first, from that tab, as before; Keep Going opens it.
+    private func reopenWorkout() {
+        guard repository != nil, let session = data.activeSession, session.forgottenSince(at: Date()) == nil,
+              UserDefaults.standard.object(forKey: Self.workoutScreenKey) as? Bool ?? true else { return }
+        workoutPresented = true
+    }
+
+    /// The app came to the front.
+    func cameToFront() {
+        if frontSince == nil { frontSince = ProcessInfo.processInfo.systemUptime }
+        // A library the phone kept locked at launch opens now that the phone is unlocked.
+        openLockedLibrary()
+        refreshLiveActivity(); watchForForgottenWorkout()
+        // A save that failed, as on a full disk, is tried again, and one that still fails says so.
+        Task { await retryFailedSave(); await syncNow(); await refreshHealth() }
+    }
+    /// The app left the front: for the app switcher, Control Center, a notification, the Lock Screen or another app.
+    /// Edits are written in the background; they finish before the app can be suspended, with any text still being typed.
+    func leftFront(background: Bool) {
+        // A change made as the app leaves, or while it is away, keeps its pill until the lifter has been back for its
+        // time, and other timed changes to the screen wait for him too (`waitInFront`).
+        if let since = frontSince { frontBefore += ProcessInfo.processInfo.systemUptime - since; frontSince = nil }
+        commitPendingText(); try? saver?.flush()
+        #if os(iOS)
+        if background { syncBeforeSuspend() }
+        #endif
     }
 
     private func editableLibrary() throws -> TrainingData {
@@ -360,9 +408,21 @@ final class AppStore: ObservableObject {
         #if os(iOS)
         if UIAccessibility.isVoiceOverRunning { return }
         #endif
-        Task { [weak self, undoSeconds] in
-            try? await Task.sleep(for: .seconds(undoSeconds))
+        undoExpiry = Task { [weak self, undoSeconds] in
+            do { try await self?.waitInFront(undoSeconds) } catch { return }
             if self?.undoStep?.id == step.id { self?.undoStep = nil }
+        }
+    }
+    /// Returns once the app has spent `seconds` in front, from now: time away from the front, in another app or
+    /// with the phone locked, does not count, so a change timed to the screen never lands the moment the lifter
+    /// comes back. Throws when the task is cancelled.
+    func waitInFront(_ seconds: Double) async throws {
+        let end = frontTime + seconds
+        while true {
+            try Task.checkCancellation()
+            let left = end - frontTime
+            if left <= 0 { return }
+            try await Task.sleep(for: .seconds(inFront ? left : 0.05))
         }
     }
     /// Takes back the offered change. A step that left the library as it was, as when what it would put back has
@@ -681,21 +741,27 @@ final class AppStore: ObservableObject {
         if deadline <= now { restStartedAt = now }
     }
     /// Ends the rest. Skipping one still running can be taken back, which brings it back with the time it had left.
-    func skipRest() {
+    /// Skip on the Lock Screen offers no undo (`offersUndo` false): its pill would replace the one for a change made
+    /// in the app just before, which the lifter has not seen yet.
+    func skipRest(offersUndo: Bool = true) {
         guard let deadline = data.restDeadline else { return }
-        if deadline > Date(), data.activeSession != nil { undoable("Skipped rest") { $0.restDeadline = nil } }
+        if offersUndo, deadline > Date(), data.activeSession != nil { undoable("Skipped rest") { $0.restDeadline = nil } }
         else { perform { $0.restDeadline = nil } }
     }
     /// How long "Rest done" stays before the rest clears itself, on the rest bar, the minimized bar, and the Lock Screen.
     static let restDoneShown: TimeInterval = 60
     private var restDoneClear: Task<Void, Never>?
-    /// Clears a rest once it has been done for `restDoneShown`, unless a newer rest has replaced it.
+    /// Clears a rest once it has been done for `restDoneShown` with the app in front, unless a newer rest has
+    /// replaced it. A rest that ran out while the app was away shows Rest done for that long once the lifter is back.
     func clearRestDone() {
         restDoneClear?.cancel(); restDoneClear = nil
         guard let deadline = data.restDeadline else { return }
         restDoneClear = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(max(0, deadline.addingTimeInterval(Self.restDoneShown).timeIntervalSinceNow)))
-            guard !Task.isCancelled, let self, self.data.restDeadline == deadline else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
+                try await self?.waitInFront(Self.restDoneShown)
+            } catch { return }
+            guard let self, self.data.restDeadline == deadline else { return }
             self.perform { $0.restDeadline = nil }
         }
     }

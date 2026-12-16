@@ -953,7 +953,7 @@ final class CoreFlowTests: XCTestCase {
         expect("Undo working set 1")
         backgroundAndTerminate()
         launch(arguments)
-        tap("workout.resume")
+        expect("workout.finish")
         tap("Undo working set 1")
         expect("0 of 19")
         expectLabel(reps, holds: "when checked")
@@ -2842,7 +2842,7 @@ final class CoreFlowTests: XCTestCase {
         expect("1 of 3")
         backgroundAndTerminate()
         launch(arguments)
-        tap("workout.resume")
+        expect("workout.finish")
         expect("Undo working set 1")
         expect("Working set 1, Reps, 11")
         expect("Working set 1, Weight, 225")
@@ -2939,7 +2939,7 @@ final class CoreFlowTests: XCTestCase {
         // Killed with no chance to tidy up: the set must already be on disk.
         app.terminate()
         launch(["--data-directory", directory])
-        tap("workout.resume")
+        expect("workout.finish")
         expect("1 of 11")
         expect("Undo working set 1")
         app.terminate()
@@ -2977,6 +2977,27 @@ final class CoreFlowTests: XCTestCase {
         expectLabel(setCell("reps"), holds: "12")
     }
 
+    func testARunningWorkoutOpensAgainOnTheScreenItWasLeftOn() {
+        let directory = temporaryRoot().path
+        launch(["--data-directory", directory])
+        startWorkout(collapsed: false)
+        tap("Complete working set 1")
+        expect("1 of 11")
+        // iOS ends the app in the background with the workout up: the next launch opens on the workout, not Train.
+        backgroundAndTerminate()
+        launch(["--data-directory", directory])
+        expect("workout.finish")
+        expect("Undo working set 1")
+        // Minimized first, it opens on Train with the workout in the bar.
+        tap("Minimize workout")
+        expect("workout.resume")
+        backgroundAndTerminate()
+        launch(["--data-directory", directory])
+        expect("workout.resume")
+        expectGone("workout.finish")
+        app.terminate()
+    }
+
     func testCorrectedWeightAndRepsSurviveBackgroundAndRelaunch() {
         let directory = temporaryRoot().path
         let arguments = ["--data-directory", directory, "-AppleLocale", "en_US"]
@@ -2998,7 +3019,7 @@ final class CoreFlowTests: XCTestCase {
         app.buttons["Done"].firstMatch.tap()
         backgroundAndTerminate()
         launch(arguments)
-        tap("workout.resume")
+        expect("workout.finish")
         expect("1 of 11")
         expect("Undo working set 1")
         expect("Working set 1, Weight, 115.5")

@@ -215,4 +215,14 @@ final class SetEditingTests: XCTestCase {
         let day = try XCTUnwrap(store.create { try $0.addDay(to: program.id, name: "Arms") })
         XCTAssertEqual(store.data.routine(day)?.name, "Arms")
     }
+
+    func testNoSwipeBeginsInTheHomeFlickStripAtTheBottomOfTheWindow() {
+        // An iPhone with a home indicator: an 852-point window with a 34-point bottom inset.
+        XCTAssertTrue(startsAtHomeEdge(y: 840, windowHeight: 852, bottomInset: 34))
+        XCTAssertTrue(startsAtHomeEdge(y: 818, windowHeight: 852, bottomInset: 34))
+        XCTAssertFalse(startsAtHomeEdge(y: 817, windowHeight: 852, bottomInset: 34))
+        XCTAssertFalse(startsAtHomeEdge(y: 400, windowHeight: 852, bottomInset: 34))
+        // A phone with a Home button has no strip.
+        XCTAssertFalse(startsAtHomeEdge(y: 666, windowHeight: 667, bottomInset: 0))
+    }
 }

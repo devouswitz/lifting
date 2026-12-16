@@ -211,6 +211,51 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNil(store.undoStep)
     }
 
+    @MainActor func testTheUndoPillCountsItsTimeOnlyWhileTheAppIsInFront() async throws {
+        let store = AppStore(arguments: ["--demo", "--undo-seconds", "0.6"])
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        store.removeSet(item.id, try XCTUnwrap(item.sets.last).id)
+        XCTAssertNotNil(store.undoStep)
+        // The lifter leaves for another app or locks the phone right after the change, and is away longer than the pill lasts.
+        try await Task.sleep(for: .seconds(0.2))
+        store.leftFront(background: false)
+        store.leftFront(background: true)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertNotNil(store.undoStep)
+        // Back in front, the pill has the rest of its time, and then goes.
+        store.cameToFront()
+        try await Task.sleep(for: .seconds(0.2))
+        XCTAssertNotNil(store.undoStep)
+        try await Task.sleep(for: .seconds(0.6))
+        XCTAssertNil(store.undoStep)
+        // A change made while the app is away waits for the lifter to come back too.
+        store.leftFront(background: true)
+        let next = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        store.removeSet(next.id, try XCTUnwrap(next.sets.last).id)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertNotNil(store.undoStep)
+        store.cameToFront()
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertNil(store.undoStep)
+    }
+
+    @MainActor func testTheLockScreenSkipLeavesTheUndoOfAChangeMadeInTheApp() throws {
+        let store = AppStore(arguments: ["--demo"])
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first { $0.sets.count > 2 && $0.mode != .cardio })
+        store.toggle(item.id, item.sets[0].id)
+        XCTAssertNotNil(store.data.restDeadline)
+        store.removeSet(item.id, try XCTUnwrap(item.sets.last).id)
+        XCTAssertEqual(store.undoStep?.text.hasPrefix("Deleted set"), true)
+        // Skip on the Lock Screen ends the rest and leaves the pill for the deletion, which is still the one to take back.
+        store.skipRest(offersUndo: false)
+        XCTAssertNil(store.data.restDeadline)
+        XCTAssertEqual(store.undoStep?.text.hasPrefix("Deleted set"), true)
+        store.undo()
+        XCTAssertEqual(store.data.activeSession?.exercises.first { $0.id == item.id }?.sets.count, item.sets.count)
+    }
+
     @MainActor func testAPlanChangeUndoneFromTheWorkoutScreenShowsThere() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -1795,6 +1840,98 @@ final class WorkoutEntryTests: XCTestCase {
         var cleared = session.exercises[0].sets[0]; cleared.plan.restSeconds = nil
         XCTAssertEqual(own.base, session.shownRest(after: cleared, in: session.exercises[0], settings: store.data.settings).map(Double.init))
         XCTAssertNotEqual(own.base, 120)
+    }
+
+    @MainActor func testAWorkoutRunningAtLaunchOpensOnTheScreenItWasLeftOn() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder); UserDefaults.standard.removeObject(forKey: AppStore.workoutScreenKey) }
+        let arguments = ["--showcase", "--data-directory", folder.path]
+        func relaunch() throws -> AppStore {
+            let store = AppStore(arguments: arguments)
+            store.pendingSync?.cancel()
+            return store
+        }
+        let first = try relaunch()
+        first.start(try XCTUnwrap(first.data.routines.first))
+        XCTAssertTrue(first.workoutPresented)
+        try first.saver?.flush()
+        // iOS ends the app in the background with the workout screen up: the next launch opens on it.
+        let second = try relaunch()
+        XCTAssertNotNil(second.data.activeSession)
+        XCTAssertTrue(second.workoutPresented)
+        // Minimized to another tab first: the next launch opens on that tab, with the workout in the bar.
+        second.workoutPresented = false
+        XCTAssertFalse(try relaunch().workoutPresented)
+        // With nothing kept yet, as on the first launch of this build, a running workout opens on its screen.
+        UserDefaults.standard.removeObject(forKey: AppStore.workoutScreenKey)
+        XCTAssertTrue(try relaunch().workoutPresented)
+        // A workout left untouched long enough to ask about asks first, from the tab under it; Keep Going opens it.
+        var data = TrainingData.starter(unit: .lb)
+        let left = Date().addingTimeInterval(-2 * 3600)
+        try data.start(routineID: data.routines[0].id, now: left)
+        data.activeSession!.lastActivityAt = left
+        try LocalRepository(url: folder.appendingPathComponent("training.json")).save(data)
+        UserDefaults.standard.set(true, forKey: AppStore.workoutScreenKey)
+        let forgotten = try relaunch()
+        XCTAssertFalse(forgotten.workoutPresented)
+        forgotten.watchForForgottenWorkout()
+        XCTAssertTrue(forgotten.forgottenWorkoutPrompt)
+        forgotten.resumeForgotten()
+        XCTAssertTrue(forgotten.workoutPresented)
+    }
+
+    @MainActor func testADemoLaunchNeverOpensOnTheWorkout() throws {
+        defer { UserDefaults.standard.removeObject(forKey: AppStore.workoutScreenKey) }
+        UserDefaults.standard.set(true, forKey: AppStore.workoutScreenKey)
+        let store = AppStore(arguments: ["--demo"])
+        XCTAssertFalse(store.workoutPresented)
+        store.start(try XCTUnwrap(store.data.routines.first))
+        store.workoutPresented = false
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: AppStore.workoutScreenKey))
+    }
+
+    @MainActor func testARestThatRanOutWhileTheAppWasAwayStillShowsDoneWhenTheLifterComesBack() async throws {
+        let store = AppStore(arguments: ["--showcase"])
+        var data = TrainingData.starter(unit: .lb)
+        try data.start(routineID: data.routines[0].id)
+        data.restDeadline = Date().addingTimeInterval(90)
+        store.data = data
+        // The phone is locked during the rest, and it ran out two minutes before the lifter comes back.
+        store.leftFront(background: false)
+        store.leftFront(background: true)
+        let ended = Date().addingTimeInterval(-120)
+        store.perform { $0.restDeadline = ended }
+        try await Task.sleep(for: .seconds(0.3))
+        store.cameToFront()
+        try await Task.sleep(for: .seconds(0.3))
+        // Rest done is still on screen, for its minute from now.
+        XCTAssertEqual(store.data.restDeadline, ended)
+        // A rest that runs out with the app in front waits its minute too, never clearing early.
+        store.perform { $0.restDeadline = Date() }
+        try await Task.sleep(for: .seconds(0.3))
+        XCTAssertNotNil(store.data.restDeadline)
+    }
+
+    @MainActor func testAWaitForTimeInFrontLeavesOutTimeAway() async throws {
+        let store = AppStore(arguments: ["--demo"])
+        var done = false
+        let wait = Task { try await store.waitInFront(0.5); done = true }
+        try await Task.sleep(for: .seconds(0.2))
+        store.leftFront(background: true)
+        try await Task.sleep(for: .seconds(0.8))
+        XCTAssertFalse(done)
+        store.cameToFront()
+        try await Task.sleep(for: .seconds(0.15))
+        XCTAssertFalse(done)
+        try await Task.sleep(for: .seconds(0.4))
+        XCTAssertTrue(done)
+        // Cancelling the wait ends it without its change.
+        var cancelled = true
+        let other = Task { do { try await store.waitInFront(0.2); cancelled = false } catch {} }
+        other.cancel()
+        try await Task.sleep(for: .seconds(0.4))
+        XCTAssertTrue(cancelled)
+        _ = wait
     }
 
     @MainActor func testAnUndoThatPutsNothingBackSaysSoInsteadOfUndone() throws {

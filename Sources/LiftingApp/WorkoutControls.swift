@@ -21,7 +21,7 @@ extension WorkoutControl {
         let store = AppStore.shared
         switch self {
         case .skipRest(let restID):
-            if let restID, store.data.currentRestID == restID, Self.takesStep() { store.skipRest() }
+            if let restID, store.data.currentRestID == restID, Self.takesStep() { store.skipRest(offersUndo: false) }
         case .adjustRest(let seconds, let restID):
             if let restID, store.data.currentRestID == restID { store.adjustRest(Double(seconds)) }
         case .completeSet(let exerciseID, let setID):
