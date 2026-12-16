@@ -167,13 +167,6 @@ struct SetTypeEditor: View {
                     }
                 } header: { Text("Each set") }
                 Section {
-                    Picker("Sets", selection: counting(\.sets)) {
-                        ForEach(SetShare.allCases) { Text($0.title).tag($0) }
-                    }.accessibilityIdentifier("settype.sets")
-                    Toggle("Volume", isOn: counting(\.volume)).accessibilityIdentifier("settype.volume")
-                    Toggle("Records", isOn: counting(\.records)).accessibilityIdentifier("settype.records")
-                } header: { Text("Counts toward") }
-                Section {
                     Toggle("No rest before it", isOn: Binding(get: { type.noRestBefore == true }, set: { type.noRestBefore = $0 ? true : nil })).accessibilityIdentifier("settype.noRest")
                     // The rows under it come in or leave as the count passes zero; other steps change at once.
                     Stepper(value: Binding(get: { type.more ?? 0 }, set: { value in
@@ -191,6 +184,13 @@ struct SetTypeEditor: View {
                                     presets: [0, 10, 15, 20, 30, 60], maximum: 3600)
                     }
                 } header: { Text("In a row") }
+                Section {
+                    Picker("Sets", selection: counting(\.sets)) {
+                        ForEach(SetShare.allCases) { Text($0.title).tag($0) }
+                    }.accessibilityIdentifier("settype.sets")
+                    Toggle("Volume", isOn: counting(\.volume)).accessibilityIdentifier("settype.volume")
+                    Toggle("Records", isOn: counting(\.records)).accessibilityIdentifier("settype.records")
+                } header: { Text("Counts toward") }
                 if !isNew {
                     Section { Button("Delete Set Type", role: .destructive) { deleting = true } }
                 }
