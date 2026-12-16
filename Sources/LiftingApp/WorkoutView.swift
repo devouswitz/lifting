@@ -594,7 +594,8 @@ struct WorkoutExerciseCard: View {
                 }
                 if !item.sets.isEmpty { setTable(item) }
                 ExerciseActions(addTitle: item.mode == .cardio ? "Add Interval" : item.sets.last?.plan.kind == .myoMini ? "Add Mini-set" : "Add Set",
-                                quickAdds: item.mode != .cardio, adder: adder(item), customize: { sheet = .technique($0) }, identifier: "workout.\(exerciseID)")
+                                quickAdds: item.mode != .cardio, adder: adder(item), customize: { sheet = .technique($0) }, identifier: "workout.\(exerciseID)",
+                                choosesType: item.sets.last?.plan.kind != .myoMini)
             }
             .task(id: autoCollapseReady) {
                 guard autoCollapseReady else { return }

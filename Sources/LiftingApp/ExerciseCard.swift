@@ -323,9 +323,16 @@ struct SetAdder {
         case .custom(let id): typed(types.first { $0.id == id }?.countsAs ?? .working, id)
         }
     }
+    /// A set of the type chosen by holding Add Set. Working changes the copy's type, as the other types do, so it
+    /// adds a working set also after a failure set or a MYO set, which a tap on Add Set would repeat.
+    func add(_ choice: QuickAdd, types: [CustomSetType]) {
+        if choice == .working { typed(.working, nil) } else { run(choice, types: types) }
+    }
+    /// What holding Add Set offers: Working, then what a quick-add button can be.
+    static func choices(_ data: TrainingData) -> [QuickAdd] { [.working] + QuickAdd.options(data) }
 }
 
-/// Add Set and the two quick-add buttons under an exercise.
+/// Add Set and the two quick-add buttons under an exercise. Holding Add Set chooses the type of the set it adds.
 struct ExerciseActions: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -334,11 +341,14 @@ struct ExerciseActions: View {
     let adder: SetAdder
     let customize: (Technique) -> Void
     var identifier: String? = nil
+    /// Add Mini-set repeats the MYO cluster's mini-set and takes a tap only.
+    var choosesType = true
     var body: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         layout {
             // A new set's row comes in and the card grows to it, as a duplicated set's does.
             Button { withAnimation(.snappy(duration: 0.35)) { adder.set() } } label: { Label(addTitle, systemImage: "plus").lineLimit(1).minimumScaleFactor(0.75) }.buttonStyle(FieldButtonStyle())
+                .modifier(AddSetTypes(enabled: quickAdds && choosesType, adder: adder))
             if quickAdds {
                 ForEach(0..<2, id: \.self) { index in
                     QuickAddButton(index: index, run: { slot in withAnimation(.snappy(duration: 0.35)) { adder.run(slot, types: store.data.customSetTypes) } }, customize: customize)
@@ -347,5 +357,29 @@ struct ExerciseActions: View {
                 }
             }
         }.padding(.top, 2)
+    }
+}
+
+/// The hold on Add Set: a list of the set types, each adding a set of that type the way its quick-add button does.
+private struct AddSetTypes: ViewModifier {
+    @EnvironmentObject private var store: AppStore
+    let enabled: Bool
+    let adder: SetAdder
+    func body(content: Content) -> some View {
+        if enabled {
+            let choices = SetAdder.choices(store.data)
+            content
+                .contextMenu {
+                    ForEach(choices, id: \.self) { choice in Button(choice.title(store.data)) { add(choice) } }
+                }
+                .accessibilityHint("Hold to choose the set type")
+                .accessibilityActions {
+                    ForEach(choices, id: \.self) { choice in Button("Add \(choice.title(store.data)) Set") { add(choice) } }
+                }
+        } else { content }
+    }
+    private func add(_ choice: QuickAdd) {
+        store.learn(.quick)
+        withAnimation(.snappy(duration: 0.35)) { adder.add(choice, types: store.data.customSetTypes) }
     }
 }
