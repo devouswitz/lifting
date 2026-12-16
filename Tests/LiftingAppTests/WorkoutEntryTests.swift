@@ -1552,6 +1552,24 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(store.recordKind(try XCTUnwrap(data.activeSession?.exercises.first?.sets.first)), .weight)
     }
 
+    func testAWorkoutsDistanceLeavesOutASetTypeWhoseVolumeDoesNotCount() throws {
+        var data = TrainingData()
+        var type = CustomSetType(name: "Cool-down", badge: "C")
+        type.count(SetTypeCounting(sets: .whole, volume: false, records: false))
+        try data.saveSetType(type)
+        let row = Exercise(name: "Row", mode: .cardio)
+        let variant = Variant(exerciseID: row.id, label: "Day", sets: [SetPlan(load: .none, reps: nil, repCeiling: nil, meters: 1000)])
+        var item = SessionExercise(variant: variant, exercise: row)
+        let first = LoggedSet(plan: variant.sets[0], variant: variant)
+        var counted = first, cooled = first
+        counted.meters = 2000; counted.completedAt = Date()
+        cooled.id = UUID(); cooled.plan.id = UUID(); cooled.plan.customTypeID = type.id; cooled.meters = 500; cooled.completedAt = Date()
+        item.sets = [counted, cooled]
+        let session = Session(name: "Row", endedAt: Date(), exercises: [item])
+        var alone = session; alone.exercises[0].sets = [counted]
+        XCTAssertEqual(WorkTotal(session, settings: data.settings, counting: data.counting).value, WorkTotal(alone, settings: data.settings, counting: data.counting).value)
+    }
+
     @MainActor func testChangingASetTypesChoicesRefreshesTheRecordStar() throws {
         let store = AppStore(arguments: ["--showcase"])
         let lift = Exercise(name: "Bench", mode: .strength)

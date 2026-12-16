@@ -260,7 +260,7 @@ struct WorkTotal {
         if volume <= 0 {
             var meters = 0.0, seconds = 0.0
             for item in session.exercises {
-                for set in item.sets where set.completedAt != nil {
+                for set in item.sets where set.completedAt != nil && counting.volume(set.plan) {
                     meters += set.meters ?? 0
                     seconds += set.seconds ?? 0
                 }
@@ -279,7 +279,7 @@ struct WorkTotal {
         measure = .volume; amount = unit.display(volume); self.unit = unit.rawValue
         value = "\(grouped(amount)) \(unit.rawValue)"
         if settings.showsWarmupVolume == true {
-            let warmup = session.uncountedVolume(counting)
+            let warmup = session.warmupVolume(counting)
             if warmup > 0 { note = "+\(grouped(unit.display(warmup))) \(unit.rawValue) warm-up" }
         }
     }

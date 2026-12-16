@@ -368,6 +368,6 @@ import LiftingCore
 }
 
 extension SessionExercise {
-    /// Whether a set that counts toward anything was completed, which is what Progress counts as the exercise being logged.
-    func hasLoggedWork(_ counting: SetCounting) -> Bool { sets.contains { $0.completedAt != nil && counting.any($0.plan) } }
+    /// Whether a set with a place on the lift's charts was completed, which is what Progress counts as the exercise being logged.
+    func hasLoggedWork(_ counting: SetCounting) -> Bool { sets.contains { $0.completedAt != nil && counting.charted($0.plan) } }
 }

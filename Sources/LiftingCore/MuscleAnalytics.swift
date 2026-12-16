@@ -26,22 +26,23 @@ public enum ClusterCount: String, Codable, CaseIterable, Identifiable, Sendable 
 public extension Array where Element == LoggedSet {
     /// What these sets, in order, count as toward a muscle's weekly sets; only completed ones count, each by its share
     /// (`SetCounting.sets`), so a warm-up adds nothing and a type counted as half adds half of what it would. Under
-    /// `cluster`, a set and the drops or mini-sets after it are one cluster, counted once if any of it was done, so a
-    /// drop whose top set was skipped counts as its cluster's one.
+    /// `cluster`, a top set and the drops or mini-sets after it are one cluster, counted once if any of it was done, at
+    /// the top set's share, so a drop whose top set was skipped counts as its cluster's one. A warm-up that counts
+    /// for nothing is no top set: drops right after it count as their own cluster.
     func countedSets(_ rule: ClusterCount, counting: SetCounting = SetCounting()) -> Double {
-        var total = 0.0, counted = false
+        var total = 0.0, counted = false, top: Double?
         for set in self {
-            let share = counting.sets(set.plan)
-            guard share > 0 else { continue }
-            let follows = set.plan.kind.isFatigued
-            if !follows { counted = false }
+            let share = counting.sets(set.plan), follows = set.plan.kind.isFatigued
+            if !follows { counted = false; top = set.plan.kind == .warmup && share == 0 ? nil : share }
             guard set.completedAt != nil else { continue }
             switch rule {
             case .each: total += share
             case .half: total += follows ? share / 2 : share
-            case .cluster: total += counted ? 0 : share
+            case .cluster:
+                guard !counted, follows || top != nil else { continue }
+                total += follows ? top ?? share : share
+                counted = true
             }
-            counted = true
         }
         return total
     }

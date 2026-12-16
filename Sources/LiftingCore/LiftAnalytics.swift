@@ -26,8 +26,8 @@ public struct LiftSession: Identifiable, Equatable, Sendable {
     public var date: Date
     /// Completed sets that can be bests (`SetCounting.records`), with reps, in logged order.
     public var sets: [LiftSet]
-    /// Completed sets that count toward volume, with or without reps.
-    public var setCount: Int
+    /// Completed sets, each by its share (`SetCounting.sets`), with or without reps.
+    public var setCount: Double
     /// Load × reps where the load is known, of the sets that count toward volume.
     public var volume: Double
     /// Estimated 1RM from sets of 12 reps or fewer. This and `highRepMax` leave out drop and MYO mini-sets.
@@ -73,8 +73,8 @@ public struct LiftBest: Equatable, Sendable {
     public var date: Date
     /// The set, for a best set by one set; nil for a workout's volume.
     public var set: LiftSet?
-    /// Sets that count toward the workout's volume, for a volume best.
-    public var setCount: Int
+    /// The workout's sets of the lift (`LiftSession.setCount`), for a volume best.
+    public var setCount: Double
 }
 
 /// A lift's all-time bests, judged as records are: across all its tracks, drop and MYO mini-sets left out of
@@ -105,8 +105,8 @@ public extension TrainingData {
     /// list, its workouts and records keep every type. Nil, every type, for an exercise no longer in the library.
     func measuredMode(of exerciseID: UUID) -> ExerciseMode? { exercise(exerciseID)?.mode }
 
-    /// A lift's workouts, oldest first. Skipped workouts and workouts with no completed set of the lift that counts
-    /// toward anything (`SetCounting.any`) are left out. Every type the lift was logged as counts unless `mode` names
+    /// A lift's workouts, oldest first. Skipped workouts and workouts with no completed set of the lift that has a
+    /// place on its charts (`SetCounting.charted`) are left out. Every type the lift was logged as counts unless `mode` names
     /// one, as records do, judging bar weights and bodyweight loads apart after the exercise's type changes.
     func liftSessions(exerciseID: UUID, variantID: UUID? = nil, mode: ExerciseMode? = nil) -> [LiftSession] {
         let counting = counting
@@ -114,14 +114,13 @@ public extension TrainingData {
             var lift = LiftSession(id: session.id, date: session.startedAt, sets: [], setCount: 0, volume: 0)
             var counted = false
             for item in session.exercises where item.logs(exerciseID, variantID: variantID, as: mode) {
-                for set in item.sets where set.completedAt != nil && counting.any(set.plan) {
+                for set in item.sets where set.completedAt != nil {
+                    lift.setCount += counting.sets(set.plan)
+                    guard counting.charted(set.plan) else { continue }
                     counted = true
                     let load = item.load(of: set, bodyWeight: session.bodyWeight)
-                    if counting.volume(set.plan) {
-                        lift.setCount += 1
-                        // Volume counts a half rep, as the workout's total and the volume chart do.
-                        if let load, let reps = set.repCount { lift.volume += load * reps }
-                    }
+                    // Volume counts a half rep, as the workout's total and the volume chart do.
+                    if counting.volume(set.plan), let load, let reps = set.repCount { lift.volume += load * reps }
                     guard counting.records(set.plan), let reps = set.repCount, reps >= 1 else { continue }
                     lift.sets.append(LiftSet(setID: set.id, weight: set.weight, load: load, reps: reps, kind: set.plan.kind, mode: item.mode))
                 }

@@ -35,7 +35,6 @@ public struct SetTypeCounting: Codable, Equatable, Sendable {
     public init(sets: SetShare, volume: Bool, records: Bool) { self.sets = sets; self.volume = volume; self.records = records }
     /// All on, as a set that counts, or all off, as a warm-up.
     public init(all on: Bool) { self.init(sets: on ? .whole : .none, volume: on, records: on) }
-    public var countsAny: Bool { sets != .none || volume || records }
 }
 
 /// A user-named set type, built from a few rules: whether it counts, its weight, reps, and RPE, whether it
@@ -52,8 +51,8 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
     /// Warm-up when it counts toward nothing; failure when its first set goes to failure. Kept for earlier builds,
     /// which read only this, and for the kind its sets are.
     public var countsAs: SetKind
-    /// The lifter's choices of what its sets count toward. Nil, for a type that has never had them, counts each
-    /// set as its kind does, so its sets count as they always have (`SetCounting`).
+    /// The lifter's choices of what its sets count toward. Nil, for a type that has never had them, counts all or
+    /// nothing as `countsAs` says (`counting`).
     public var countsToward: SetTypeCounting? = nil
     // The rules. Types made before them have none (`weight` nil): they copy the set before and count as
     // `countsAs`, and the editor fills the rules in from that.
@@ -89,14 +88,14 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
     /// Lighter than the set before and straight after it: the engine's drop, which takes the rest off the set before.
     public var isDrop: Bool { weight == .lighter && noRestBefore == true }
     public var counts: Bool { countsAs != .warmup }
-    /// What its sets count toward, as the editor shows it: the lifter's choices, or for a type without them, all
-    /// or nothing as `countsAs` says.
+    /// What its sets count toward, as the editor shows it and every count reads it: the lifter's choices, or for a
+    /// type without them, all or nothing as `countsAs` says.
     public var counting: SetTypeCounting { countsToward ?? SetTypeCounting(all: counts) }
-    /// Stores the choices and what earlier builds read from them: counting toward anything is a working set (a
-    /// failure set when it goes to failure), toward nothing a warm-up.
+    /// Stores the choices and what earlier builds read from them: a type whose sets count is a working set (a failure
+    /// set when it goes to failure), and one whose sets do not is a warm-up, whatever its volume and records.
     public mutating func count(_ choices: SetTypeCounting) {
         countsToward = choices
-        if !choices.countsAny { countsAs = .warmup } else if countsAs == .warmup { countsAs = toFailure == true ? .failure : .working }
+        if choices.sets == .none { countsAs = .warmup } else if countsAs == .warmup { countsAs = toFailure == true ? .failure : .working }
     }
     public var isValid: Bool {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -204,14 +203,15 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
-/// What each set counts toward, one rule per question: a custom type's choices where it has them, and otherwise the
-/// set's kind, a warm-up counting toward nothing. A type's choices apply to all its sets, logged before them too.
+/// What each set counts toward, one rule per question: a custom type's choices (`CustomSetType.counting`), those of
+/// a deleted type it was logged as (`SetPlan.countedAs`), and otherwise the set's kind, a warm-up counting toward
+/// nothing. A type's choices apply to all its sets, logged before them too.
 public struct SetCounting: Equatable, Sendable {
     private var choices: [UUID: SetTypeCounting] = [:]
     public init(_ types: [CustomSetType] = []) {
-        for type in types { if let choice = type.countsToward, choices[type.id] == nil { choices[type.id] = choice } }
+        for type in types where choices[type.id] == nil { choices[type.id] = type.counting }
     }
-    private func choice(_ plan: SetPlan) -> SetTypeCounting? { plan.customTypeID.flatMap { choices[$0] } }
+    private func choice(_ plan: SetPlan) -> SetTypeCounting? { plan.customTypeID.flatMap { choices[$0] } ?? plan.countedAs }
 
     /// A set's share of a count of sets: Muscles' sets, weekly targets, a lift's sets. A drop or MYO mini-set's share
     /// then follows `Settings.clusterSets` (`countedSets`).
@@ -220,11 +220,11 @@ public struct SetCounting: Equatable, Sendable {
     public func volume(_ plan: SetPlan) -> Bool { choice(plan)?.volume ?? (plan.kind != .warmup) }
     /// Whether a set can be a best (heaviest, estimated 1RM, reps at a weight) and is drawn on a lift's charts of them.
     public func records(_ plan: SetPlan) -> Bool { choice(plan)?.records ?? (plan.kind != .warmup) }
-    /// A set's share of a workout's set total, which counts every set done, warm-ups too, unless its type's choice
-    /// says otherwise.
+    /// A set's share of a workout's set total, which counts every set done, built-in warm-ups too, and a custom
+    /// type's sets by its Sets choice.
     public func total(_ plan: SetPlan) -> Double { choice(plan)?.sets.value ?? 1 }
-    /// Whether a set counts toward anything, so its lift has logged work.
-    public func any(_ plan: SetPlan) -> Bool { sets(plan) > 0 || volume(plan) || records(plan) }
+    /// Whether a set has a place on its lift's charts, by its volume or as a best, so its lift has logged work.
+    public func charted(_ plan: SetPlan) -> Bool { volume(plan) || records(plan) }
 }
 
 public extension TrainingData {
@@ -264,8 +264,17 @@ public extension TrainingData {
         _ = try validated()
     }
 
-    /// Removes a custom type. Sets that used it keep what they counted as and show that built-in name.
+    /// Removes a custom type. Sets that used it keep what they counted as and show that built-in name: the sets done
+    /// keep its choices (`SetPlan.countedAs`), and the ones still to do count as their kinds.
     mutating func removeSetType(_ id: UUID) {
+        if let counting = setType(id)?.counting {
+            for i in sessions.indices { for e in sessions[i].exercises.indices { for s in sessions[i].exercises[e].sets.indices
+                where sessions[i].exercises[e].sets[s].plan.customTypeID == id { sessions[i].exercises[e].sets[s].plan.countedAs = counting } } }
+            for e in (activeSession?.exercises.indices ?? 0..<0) {
+                for s in activeSession!.exercises[e].sets.indices where activeSession!.exercises[e].sets[s].plan.customTypeID == id
+                    && activeSession!.exercises[e].sets[s].completedAt != nil { activeSession!.exercises[e].sets[s].plan.countedAs = counting }
+            }
+        }
         customSetTypes.removeAll { $0.id == id }
         for v in variants.indices { for s in variants[v].sets.indices where variants[v].sets[s].customTypeID == id { variants[v].sets[s].customTypeID = nil } }
         for e in (activeSession?.exercises.indices ?? 0..<0) {
