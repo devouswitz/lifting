@@ -224,5 +224,40 @@ final class SetEditingTests: XCTestCase {
         XCTAssertFalse(startsAtHomeEdge(y: 400, windowHeight: 852, bottomInset: 34))
         // A phone with a Home button has no strip.
         XCTAssertFalse(startsAtHomeEdge(y: 666, windowHeight: 667, bottomInset: 0))
+
+    func testHoldingAddSetAddsASetOfTheChosenType() throws {
+        var data = TrainingData.starter(unit: .lb)
+        let paused = CustomSetType(name: "Paused", badge: "P", countsAs: .warmup)
+        try data.saveSetType(paused)
+        XCTAssertEqual(SetAdder.choices(data), [.working, .drop, .myo, .warmup, .failure, .custom(paused.id)])
+        try data.start(routineID: data.routines[0].id)
+        let item = try XCTUnwrap(data.activeSession?.exercises.first { $0.mode == .strength })
+        // The workout card's adder.
+        var techniques: [Technique] = []
+        let adder = SetAdder(set: { _ = try? data.addSessionSet(to: item.id) }, warmup: { _ = try? data.addSessionSet(to: item.id, warmup: true) },
+                             typed: { kind, id in try? data.addTypedSet(to: item.id, kind: kind, customTypeID: id) },
+                             technique: { techniques.append($0) })
+        func sets() -> [LoggedSet] { data.activeSession!.exercises.first { $0.id == item.id }!.sets }
+
+        // After a failure set, a tap repeats it; Working from the hold adds a working set.
+        adder.add(.failure, types: data.customSetTypes)
+        XCTAssertEqual(sets().last?.plan.kind, .failure)
+        adder.set()
+        XCTAssertEqual(sets().last?.plan.kind, .failure)
+        adder.add(.working, types: data.customSetTypes)
+        XCTAssertEqual(sets().last?.plan.kind, .working)
+        XCTAssertNil(sets().last?.plan.customTypeID)
+        XCTAssertEqual(sets().last?.plan.amrap, false)
+
+        // A warm-up goes among the warm-ups, a custom type takes its own kind, and Drop and MYO add their chains.
+        let count = sets().count
+        adder.add(.warmup, types: data.customSetTypes)
+        XCTAssertEqual(sets().count, count + 1)
+        XCTAssertEqual(sets().first?.plan.kind, .warmup)
+        adder.add(.custom(paused.id), types: data.customSetTypes)
+        XCTAssertTrue(sets().contains { $0.plan.customTypeID == paused.id && $0.plan.kind == .warmup })
+        adder.add(.drop, types: data.customSetTypes)
+        adder.add(.myo, types: data.customSetTypes)
+        XCTAssertEqual(techniques, [.drop, .myo])
     }
 }

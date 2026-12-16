@@ -585,7 +585,8 @@ struct WorkoutExerciseCard: View {
                 if let from = item.substitutedFrom { Label("Instead of \(from)", systemImage: "arrow.triangle.2.circlepath").font(.footnote).foregroundStyle(.secondary) }
                 if !item.recurringNotes.isEmpty || pinEditing {
                     PinnedNote(text: item.recurringNotes, editing: $pinEditing, identifier: "workout.\(exerciseID).pinned",
-                               read: { [store] in store.data.variant(item.variantID)?.notes ?? "" }, focusChanged: { noteFocused = $0 }) { [store] value in
+                               read: { [store] in store.data.variant(item.variantID)?.notes ?? "" }, focusChanged: { noteFocused = $0 },
+                               unpin: { [store] in store.unpinNote(exerciseID) }) { [store] value in
                         store.perform { $0.setPinnedNote(value, variantID: item.variantID) }
                     }
                 }
@@ -594,7 +595,8 @@ struct WorkoutExerciseCard: View {
                 }
                 if !item.sets.isEmpty { setTable(item) }
                 ExerciseActions(addTitle: item.mode == .cardio ? "Add Interval" : item.sets.last?.plan.kind == .myoMini ? "Add Mini-set" : "Add Set",
-                                quickAdds: item.mode != .cardio, adder: adder(item), customize: { sheet = .technique($0) }, identifier: "workout.\(exerciseID)")
+                                quickAdds: item.mode != .cardio, adder: adder(item), customize: { sheet = .technique($0) }, identifier: "workout.\(exerciseID)",
+                                choosesType: item.sets.last?.plan.kind != .myoMini)
             }
             .task(id: autoCollapseReady) {
                 guard autoCollapseReady else { return }

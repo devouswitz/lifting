@@ -1975,4 +1975,25 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(store.restStartedAt, restarted)
         XCTAssertEqual(store.data.restDeadline, restarted.addingTimeInterval(15))
     }
+
+    @MainActor func testTappingThePinTurnsThePinnedNoteIntoTodaysNoteWithAnUndo() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        store.perform { $0.setPinnedNote("Seat 4", variantID: item.variantID) }
+        store.editExercise(item.id) { $0.notes = "Elbow sore" }
+        store.unpinNote(item.id)
+        XCTAssertEqual(store.activeExercise(item.id)?.notes, "Elbow sore\nSeat 4")
+        XCTAssertEqual(store.activeExercise(item.id)?.recurringNotes, "")
+        XCTAssertEqual(store.data.variant(item.variantID)?.notes, "")
+        XCTAssertEqual(store.undoStep?.text, "Unpinned note")
+        store.undo()
+        XCTAssertNil(store.error)
+        XCTAssertEqual(store.activeExercise(item.id)?.notes, "Elbow sore")
+        XCTAssertEqual(store.activeExercise(item.id)?.recurringNotes, "Seat 4")
+        XCTAssertEqual(store.data.variant(item.variantID)?.notes, "Seat 4")
+    }
 }
