@@ -2,6 +2,18 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Edits kept across leaving the app, Add Set by type, unpin, set type counting, build 49 (December 15, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/gestures` at `df4e3df`.
+
+- Fixed, leaving and coming back: the undo pill's three seconds count only while Setform is in front, so a change made as the app is left still has its pill on return, and Skip on the Lock Screen leaves the app's pill alone; a note or name field with the keyboard takes in a copy, a pin or an undo made elsewhere and saves only what was typed, so leaving the app no longer saves its old text over them; a workout running when iOS ended the app reopens on the workout screen if that is where it was left (the forgotten-workout question still comes first); no swipe starts in the home-indicator strip, so the flick home cannot skip, duplicate or delete a set; a finished card's close and a finished rest's minute count only time in front.
+- Added: holding Add Set lists Working, Drop, MYO, Warm-up, Failure and the custom types, and adds one of the type chosen. A tap on a pinned note's pin in a workout moves it back into today's note, with Undo.
+- Added: a custom set type's Counts toward choices: Sets (Count as a Set, Count as Half, Don't Count), Volume and Records. A type with none stored counts as its editor shows it. A type is a warm-up whenever Sets is Don't Count. A deleted type's done sets keep counting as it said (`countedAs` on the set). Builds 47 and 48 read a Half or Volume-only type as a working set. Sets of a custom warm-up type leave workout and History set totals; built-in warm-ups stay in them.
+- Fixed: the record star in a running workout read no custom types.
+- Reviewed: an independent review of the set type change found no difference for libraries without stored choices and eight issues for edited types, all fixed with tests that failed first.
+- `./scripts/check.sh`: 596 core tests passed. `swift test`: 87 app tests passed. The full UI suite passed 105 of 106; the set type editor test could not reach a row the new section pushed down, the section was moved after the rules, and both set type editor tests then passed. Typecheck against the iOS simulator SDK was clean.
+- Not checked: on a device (the home-strip check against real flicks, reopening after iOS ends the app, the editor's new section); real HealthKit; two devices syncing; iPad.
+
 ## Three-second undo, an app code pass, build 48 (December 15, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/gestures` at `ab3194d`.
