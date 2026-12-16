@@ -224,6 +224,7 @@ final class SetEditingTests: XCTestCase {
         XCTAssertFalse(startsAtHomeEdge(y: 400, windowHeight: 852, bottomInset: 34))
         // A phone with a Home button has no strip.
         XCTAssertFalse(startsAtHomeEdge(y: 666, windowHeight: 667, bottomInset: 0))
+    }
 
     func testHoldingAddSetAddsASetOfTheChosenType() throws {
         var data = TrainingData.starter(unit: .lb)
