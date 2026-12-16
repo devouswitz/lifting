@@ -65,7 +65,13 @@ final class AppStore: ObservableObject {
     /// True while storage is blocked because the library's files can't be opened yet (`LocalRepository.Locked`), as
     /// before the phone is first unlocked after it restarts. `openLockedLibrary` reads them once they open.
     @Published private(set) var libraryLocked = false
-    @Published var workoutPresented = false
+    /// The workout screen is up. Kept on the device for a library on disk, so a workout still running when the
+    /// app is launched again, as after iOS ended it in the background, opens on the screen it was left on
+    /// (`reopenWorkout`).
+    @Published var workoutPresented = false {
+        didSet { if workoutPresented != oldValue, repository != nil { UserDefaults.standard.set(workoutPresented, forKey: Self.workoutScreenKey) } }
+    }
+    static let workoutScreenKey = "workout.screen"
     /// The workout just finished or discarded, kept so the workout screen still shows it while it slides away.
     @Published private(set) var closingSession: Session?
     /// The workout the workout screen shows: the active one, or the one it is closing on.
@@ -150,6 +156,7 @@ final class AppStore: ObservableObject {
         data = opened.data; storageBlocked = opened.blocked; libraryLocked = opened.locked; error = opened.error
         if opened.unsaved { scheduleSave(data) }
         if !libraryLocked && !storageBlocked { settleStagedMerge() }
+        if !libraryLocked && !storageBlocked { reopenWorkout() }
         #if os(iOS)
         if libraryLocked {
             _ = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
@@ -210,11 +217,21 @@ final class AppStore: ObservableObject {
         if opened.unsaved { scheduleSave(data) }
         guard !storageBlocked else { return }
         settleStagedMerge()
+        reopenWorkout()
         refreshWorkoutReminders()
         watchForForgottenWorkout()
         loadSyncConfigurationOnce()
         scheduleFolderSync()
         Task { await startHealth() }
+    }
+
+    /// At launch, or once a library the phone kept locked opens: a running workout whose screen was up when the app
+    /// last ran opens on it again, over the tab it was left on. One untouched long enough to be asked about
+    /// (`forgottenWorkoutPrompt`) is asked about first, from that tab, as before; Keep Going opens it.
+    private func reopenWorkout() {
+        guard repository != nil, let session = data.activeSession, session.forgottenSince(at: Date()) == nil,
+              UserDefaults.standard.object(forKey: Self.workoutScreenKey) as? Bool ?? true else { return }
+        workoutPresented = true
     }
 
     /// The app came to the front.

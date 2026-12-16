@@ -1842,6 +1842,54 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNotEqual(own.base, 120)
     }
 
+    @MainActor func testAWorkoutRunningAtLaunchOpensOnTheScreenItWasLeftOn() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder); UserDefaults.standard.removeObject(forKey: AppStore.workoutScreenKey) }
+        let arguments = ["--showcase", "--data-directory", folder.path]
+        func relaunch() throws -> AppStore {
+            let store = AppStore(arguments: arguments)
+            store.pendingSync?.cancel()
+            return store
+        }
+        let first = try relaunch()
+        first.start(try XCTUnwrap(first.data.routines.first))
+        XCTAssertTrue(first.workoutPresented)
+        try first.saver?.flush()
+        // iOS ends the app in the background with the workout screen up: the next launch opens on it.
+        let second = try relaunch()
+        XCTAssertNotNil(second.data.activeSession)
+        XCTAssertTrue(second.workoutPresented)
+        // Minimized to another tab first: the next launch opens on that tab, with the workout in the bar.
+        second.workoutPresented = false
+        XCTAssertFalse(try relaunch().workoutPresented)
+        // With nothing kept yet, as on the first launch of this build, a running workout opens on its screen.
+        UserDefaults.standard.removeObject(forKey: AppStore.workoutScreenKey)
+        XCTAssertTrue(try relaunch().workoutPresented)
+        // A workout left untouched long enough to ask about asks first, from the tab under it; Keep Going opens it.
+        var data = TrainingData.starter(unit: .lb)
+        let left = Date().addingTimeInterval(-2 * 3600)
+        try data.start(routineID: data.routines[0].id, now: left)
+        data.activeSession!.lastActivityAt = left
+        try LocalRepository(url: folder.appendingPathComponent("training.json")).save(data)
+        UserDefaults.standard.set(true, forKey: AppStore.workoutScreenKey)
+        let forgotten = try relaunch()
+        XCTAssertFalse(forgotten.workoutPresented)
+        forgotten.watchForForgottenWorkout()
+        XCTAssertTrue(forgotten.forgottenWorkoutPrompt)
+        forgotten.resumeForgotten()
+        XCTAssertTrue(forgotten.workoutPresented)
+    }
+
+    @MainActor func testADemoLaunchNeverOpensOnTheWorkout() throws {
+        defer { UserDefaults.standard.removeObject(forKey: AppStore.workoutScreenKey) }
+        UserDefaults.standard.set(true, forKey: AppStore.workoutScreenKey)
+        let store = AppStore(arguments: ["--demo"])
+        XCTAssertFalse(store.workoutPresented)
+        store.start(try XCTUnwrap(store.data.routines.first))
+        store.workoutPresented = false
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: AppStore.workoutScreenKey))
+    }
+
     @MainActor func testARestThatRanOutWhileTheAppWasAwayStillShowsDoneWhenTheLifterComesBack() async throws {
         let store = AppStore(arguments: ["--showcase"])
         var data = TrainingData.starter(unit: .lb)
