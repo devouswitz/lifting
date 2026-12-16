@@ -13,7 +13,12 @@ func setText(weight: Double?, reps: Double, mode: ExerciseMode, unit: WeightUnit
 /// A logged count: "8", "8.5".
 func repsText(_ count: Double) -> String { number(count, decimals: 2) }
 
-/// A change in a reps total: "+12", "−0.5", or "same".
+/// A set total, which a type counted as half can make fractional: "12", "12.5".
+func setTotal(_ value: Double) -> String { number(value, decimals: 2) }
+/// "12.5 sets", "1 set".
+func countedSets(_ value: Double) -> String { "\(setTotal(value)) \(setTotal(value) == "1" ? "set" : "sets")" }
+
+/// A change in a reps or sets total: "+12", "−0.5", or "same".
 func repsDelta(_ value: Double) -> String {
     let change = (value * 100).rounded() / 100
     return change.rounded() == change ? delta(change) : "\(change > 0 ? "+" : "−")\(repsText(abs(change)))"
@@ -247,15 +252,15 @@ struct WorkTotal {
         if session.exercises.contains(where: { $0.mode == .bodyweight }) {
             current.bodyWeight = data.sessionBodyWeight(at: date)
         }
-        self.init(current, settings: data.settings)
+        self.init(current, settings: data.settings, counting: data.counting)
     }
 
-    init(_ session: Session, settings: LiftingCore.Settings) {
-        let unit = settings.unit, volume = session.volume
+    init(_ session: Session, settings: LiftingCore.Settings, counting: SetCounting) {
+        let unit = settings.unit, volume = session.volume(counting)
         if volume <= 0 {
             var meters = 0.0, seconds = 0.0
             for item in session.exercises {
-                for set in item.sets where set.completedAt != nil {
+                for set in item.sets where set.completedAt != nil && counting.volume(set.plan) {
                     meters += set.meters ?? 0
                     seconds += set.seconds ?? 0
                 }
@@ -274,7 +279,7 @@ struct WorkTotal {
         measure = .volume; amount = unit.display(volume); self.unit = unit.rawValue
         value = "\(grouped(amount)) \(unit.rawValue)"
         if settings.showsWarmupVolume == true {
-            let warmup = session.warmupVolume
+            let warmup = session.warmupVolume(counting)
             if warmup > 0 { note = "+\(grouped(unit.display(warmup))) \(unit.rawValue) warm-up" }
         }
     }

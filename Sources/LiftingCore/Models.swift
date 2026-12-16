@@ -97,8 +97,11 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
     public var rpe: Double?
     public var amrap: Bool
     public var restSeconds: Int?
-    /// A user-named set type. `kind` still decides how the set counts.
+    /// A user-named set type. Its choices decide what the set counts toward (`SetCounting`), and `kind` how it is done.
     public var customTypeID: UUID?
+    /// What a done set of a custom type since deleted counts toward: the type's choices when it was deleted.
+    /// Optional so earlier saves and backups decode; earlier builds count the set as its kind.
+    public var countedAs: SetTypeCounting? = nil
     /// A custom "lighter" set can count as ordinary work while joining a drop
     /// chain (`isReduction`). Older plans have only the built-in drop kind to go by.
     var reducesPrevious: Bool?
@@ -570,13 +573,19 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
                 ended.compactMap { item in item.slotID == nil ? nil : item.substitutedFrom.map { (item.name, $0) } },
                 removedExercises ?? [])
     }
-    public var volume: Double { volume(warmups: false) }
-    public var warmupVolume: Double { volume(warmups: true) }
-    private func volume(warmups: Bool) -> Double {
+    /// The volume of the sets done that count toward it (`SetCounting.volume`).
+    public func volume(_ counting: SetCounting = SetCounting()) -> Double { volume { counting.volume($0) } }
+    /// The volume of the warm-ups done that do not count toward it.
+    public func warmupVolume(_ counting: SetCounting = SetCounting()) -> Double { volume { $0.kind == .warmup && !counting.volume($0) } }
+    private func volume(of included: (SetPlan) -> Bool) -> Double {
         exercises.reduce(0) { total, exercise in
-            exercise.sets.filter { $0.completedAt != nil && ($0.plan.kind == .warmup) == warmups }
+            exercise.sets.filter { $0.completedAt != nil && included($0.plan) }
                 .reduce(total) { $0 + (exercise.load(of: $1, bodyWeight: bodyWeight) ?? 0) * ($1.repCount ?? 0) }
         }
+    }
+    /// The workout's set total: the sets done, each by its share (`SetCounting.total`).
+    public func countedSets(_ counting: SetCounting = SetCounting()) -> Double {
+        exercises.flatMap(\.sets).filter { $0.completedAt != nil }.reduce(0) { $0 + counting.total($1.plan) }
     }
 }
 

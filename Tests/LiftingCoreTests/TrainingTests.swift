@@ -566,7 +566,7 @@ final class TrainingTests: XCTestCase {
         var (data, id) = liftHistory([[(100, 5, .working), (100, 0, .working)]])
         data.sessions[0].exercises[0].sets[1].repCount = 0.5
         let sessions = data.liftSessions(exerciseID: id)
-        XCTAssertEqual(data.sessions[0].volume, 550)
+        XCTAssertEqual(data.sessions[0].volume(), 550)
         XCTAssertEqual(data.points(exerciseID: id, metric: .volume).map(\.value), [550])
         XCTAssertEqual(sessions.map(\.volume), [550])
         XCTAssertEqual(TrainingData.liftBests(sessions, mode: .strength).volume?.value, 550)
@@ -3866,7 +3866,7 @@ final class TrainingTests: XCTestCase {
         let added = data.activeSession!.exercises[0].sets.last!
         XCTAssertEqual(added.plan.customTypeID, backoff.id); XCTAssertEqual(added.plan.kind, .working); XCTAssertNil(added.completedAt)
         try data.toggleSet(exerciseID: item.id, setID: added.id)
-        XCTAssertGreaterThan(data.activeSession!.volume, 0)
+        XCTAssertGreaterThan(data.activeSession!.volume(), 0)
         try data.addTypedSet(to: item.id, kind: .warmup)
         // A warm-up joins the warm-ups ahead of the work.
         let sets = data.activeSession!.exercises[0].sets
@@ -4581,9 +4581,9 @@ final class TrainingTests: XCTestCase {
         for set in item.sets { data.activeSession!.exercises[0].sets[data.activeSession!.exercises[0].sets.firstIndex { $0.id == set.id }!].reps = 5; try data.toggleSet(exerciseID: item.id, setID: set.id) }
         try data.finish(now: start.addingTimeInterval(1800))
         XCTAssertEqual(data.sessions.last?.bodyWeight, 80)
-        XCTAssertEqual(data.sessions.last?.volume, (90 + 90 + 60) * 5)
+        XCTAssertEqual(data.sessions.last?.volume(), (90 + 90 + 60) * 5)
         try data.saveBodyWeight(BodyWeightEntry(date: start, kilograms: 82))
-        XCTAssertEqual(data.sessions.last?.volume, (92 + 92 + 62) * 5)
+        XCTAssertEqual(data.sessions.last?.volume(), (92 + 92 + 62) * 5)
         let restored = try LocalRepository.decode(LocalRepository.encode(data))
         XCTAssertEqual(restored.bodyWeights.count, 2)
         var sync = DeviceSyncState(); try sync.capture(data)
@@ -5126,8 +5126,8 @@ final class TrainingTests: XCTestCase {
         for set in item.sets.prefix(3) { try data.toggleSet(exerciseID: item.id, setID: set.id) }
         let session = data.activeSession!
         let warm = item.sets.prefix(2).reduce(0.0) { $0 + ($1.weight ?? 0) * Double($1.reps ?? 0) }
-        XCTAssertEqual(session.warmupVolume, warm, accuracy: 0.001)
-        XCTAssertEqual(session.volume, (item.sets[2].weight ?? 0) * Double(item.sets[2].reps ?? 0), accuracy: 0.001)
+        XCTAssertEqual(session.warmupVolume(), warm, accuracy: 0.001)
+        XCTAssertEqual(session.volume(), (item.sets[2].weight ?? 0) * Double(item.sets[2].reps ?? 0), accuracy: 0.001)
     }
 
     func testBuild8ReviewRegressions() throws {
@@ -5783,7 +5783,7 @@ final class TrainingTests: XCTestCase {
             return (data, exercise.id)
         }
         let (data, id) = history([8, 8.5])
-        XCTAssertEqual(data.sessions[1].volume, 850)
+        XCTAssertEqual(data.sessions[1].volume(), 850)
         let sessions = data.liftSessions(exerciseID: id)
         XCTAssertEqual(sessions[1].estimatedMax ?? 0, 128.333, accuracy: 0.001)
         XCTAssertEqual(data.points(exerciseID: id, metric: .topReps).map(\.value), [8, 8.5])
@@ -6945,7 +6945,7 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(try reader(warmup), "external")
         let session = try externalImport(warmup).content.sessions[0]
         XCTAssertEqual(session.exercises[0].sets[0].plan.kind, .warmup)
-        XCTAssertEqual(session.volume, 0)
+        XCTAssertEqual(session.volume(), 0)
         // Logged-set columns alone still read as before.
         XCTAssertEqual(try reader([["date", "workout", "exercise", "weight_kg", "reps", "kind"], ["2026-12-01T12:00:00Z", "Push", "Bench press", "40", "10", "warmup"]]), "history")
     }
@@ -7040,7 +7040,7 @@ final class TrainingTests: XCTestCase {
         var session = bundle.content.sessions[0]
         session.exercises.removeAll { $0.name != "Ring reach" }
         session.bodyWeight = 80
-        XCTAssertEqual(session.volume, 450)
+        XCTAssertEqual(session.volume(), 450)
     }
 
     func testStrongZerosInColumnsASetDoesNotUseAreNotLogged() throws {
@@ -7144,7 +7144,7 @@ final class TrainingTests: XCTestCase {
                                                  ["2026-11-01 18:02:11", "Pull", "Lat Pulldown (Cable)", "2", "50", "8"]])
         let session = bundle.content.sessions[0], item = session.exercises[0]
         XCTAssertEqual(item.mode, .strength)
-        XCTAssertEqual(session.volume, 400)
+        XCTAssertEqual(session.volume(), 400)
         XCTAssertNil(item.load(of: item.sets[0], bodyWeight: 80))
         XCTAssertEqual(bundle.content.liftSessions(exerciseID: item.exerciseID).first?.volume, 400)
     }
@@ -7588,7 +7588,7 @@ final class TrainingTests: XCTestCase {
         let pullUp = data.sessions[0].exercises[0].exerciseID
         XCTAssertEqual(data.points(exerciseID: pullUp, metric: .volume).map(\.value), [800, 900])
         XCTAssertEqual(data.liftSessions(exerciseID: pullUp).map(\.volume), [800, 900])
-        XCTAssertEqual(data.sessions.map(\.volume), [800, 900])
+        XCTAssertEqual(data.sessions.map { $0.volume() }, [800, 900])
         // A workout with its own weigh-in keeps it when an earlier one is logged later.
         try data.saveBodyWeight(BodyWeightEntry(date: data.sessions[0].startedAt.addingTimeInterval(-86_400), kilograms: 70))
         XCTAssertEqual(data.muscleCredits().map(\.volume), [700, 900])
@@ -10726,7 +10726,7 @@ extension TrainingTests {
         XCTAssertNil(sets.first { $0.completedAt != nil }?.skipped)
         // Sets, volume, the lift's history, records, estimated max, and the CSV count only what was done.
         XCTAssertEqual(saved.completedSets, 1); XCTAssertEqual(saved.totalSets, 1)
-        XCTAssertEqual(saved.volume, 500, accuracy: 0.001)
+        XCTAssertEqual(saved.volume(), 500, accuracy: 0.001)
         let lift = try XCTUnwrap(data.liftSessions(exerciseID: bench.exerciseID).last)
         XCTAssertEqual(lift.setCount, 1); XCTAssertEqual(lift.volume, 500, accuracy: 0.001)
         XCTAssertEqual(data.points(exerciseID: bench.exerciseID, metric: .weight).last?.value, 100)
@@ -14072,6 +14072,259 @@ extension TrainingTests {
         XCTAssertEqual(ExternalHistoryCSV.exerciseMode(named: "bodyweight_assisted_reps"), .bodyweight)
         XCTAssertEqual(ExternalHistoryCSV.exerciseMode(named: "reps_only"), .bodyweight)
         XCTAssertEqual(ExternalHistoryCSV.exerciseMode(named: "distance_duration"), .cardio)
+    }
+}
+
+extension TrainingTests {
+    /// The starter's first lift logged twice: a week before, three sets of 90 × 5; then two sets of 100 × 5 and two of
+    /// `type` at 120 × 5 (`kind` each), all done. The type is saved before the workouts and its choices after them,
+    /// as a lifter changes a type's choices once its sets are logged.
+    private func typedWorkouts(_ choices: SetTypeCounting?, kind: SetKind = .working, countsAs: SetKind = .working) throws -> (data: TrainingData, type: CustomSetType) {
+        var data = TrainingData.starter(); let day = data.dayTemplates[0]
+        var type = CustomSetType(name: "Paused", badge: "P", countsAs: countsAs)
+        try data.saveSetType(type)
+        try data.start(routineID: day.id)
+        var session = data.activeSession!
+        session.exercises = [session.exercises[0]]
+        XCTAssertEqual(session.exercises[0].mode, .strength)
+        let template = session.exercises[0].sets.first { $0.plan.kind == .working }!
+        func sets(_ entries: [(UUID?, Double)]) -> [LoggedSet] {
+            entries.map { typeID, weight in
+                var set = template; set.id = UUID(); set.plan.id = UUID(); set.plan.kind = typeID == nil ? .working : kind
+                set.plan.customTypeID = typeID; set.completedAt = session.startedAt; set.skipped = nil; set.weight = weight; set.reps = 5
+                return set
+            }
+        }
+        var earlier = session; earlier.id = UUID()
+        earlier.startedAt = session.startedAt.addingTimeInterval(-7 * 86_400); earlier.endedAt = earlier.startedAt.addingTimeInterval(3600)
+        earlier.exercises[0].sets = sets([(nil, 90), (nil, 90), (nil, 90)])
+        session.endedAt = session.startedAt.addingTimeInterval(3600)
+        session.exercises[0].sets = sets([(nil, 100), (nil, 100), (type.id, 120), (type.id, 120)])
+        data.sessions = [earlier, session]; data.activeSession = nil
+        if let choices { type.count(choices); try data.saveSetType(type) }
+        return (data, data.customSetTypes[0])
+    }
+
+    func testEachSetTypeChoiceCountsInMusclesWorkoutTotalsAndRecords() throws {
+        // Sets, volume, records; then the muscle's sets, its volume, the workout's set total, its volume, and its
+        // heaviest set's record weight.
+        let cases: [(SetTypeCounting, Double, Double, Double, Double, Double)] = [
+            (SetTypeCounting(all: true), 4, 2200, 4, 2200, 120),
+            (SetTypeCounting(sets: .half, volume: false, records: false), 3, 1000, 3, 1000, 100),
+            (SetTypeCounting(sets: .none, volume: true, records: false), 2, 2200, 2, 2200, 100),
+            (SetTypeCounting(sets: .none, volume: false, records: true), 2, 1000, 2, 1000, 120),
+            (SetTypeCounting(all: false), 2, 1000, 2, 1000, 100),
+        ]
+        for (choices, muscleSets, muscleVolume, total, volume, heaviest) in cases {
+            let (data, _) = try typedWorkouts(choices)
+            let session = data.sessions[1], id = session.exercises[0].exerciseID, counting = data.counting
+            let credit = try XCTUnwrap(data.muscleCredits().last)
+            XCTAssertEqual(credit.sets, muscleSets); XCTAssertEqual(credit.volume, muscleVolume, accuracy: 0.01)
+            XCTAssertEqual(session.countedSets(counting), total)
+            XCTAssertEqual(session.volume(counting), volume, accuracy: 0.01)
+            // A lift's workouts, charts, and records read the same choices.
+            let lift = try XCTUnwrap(data.liftSessions(exerciseID: id).last)
+            XCTAssertEqual(lift.volume, volume, accuracy: 0.01)
+            XCTAssertEqual(data.points(exerciseID: id, metric: .volume).last?.value ?? 0, volume, accuracy: 0.01)
+            XCTAssertEqual(data.points(exerciseID: id, metric: .weight).last?.value ?? 0, heaviest, accuracy: 0.01)
+            XCTAssertEqual(data.topSets(exerciseID: id).last?.weight ?? 0, heaviest, accuracy: 0.01)
+            let record = try XCTUnwrap(data.records(in: session).first { $0.kind == .weight })
+            XCTAssertEqual(record.value, heaviest, accuracy: 0.01)
+            XCTAssertEqual(TrainingData.liftBests(data.liftSessions(exerciseID: id), mode: .strength).weight?.value ?? 0, heaviest, accuracy: 0.01)
+            let periods = HistoryPeriodStats(interval: DateInterval(start: session.startedAt, duration: 3600), sessions: data.sessions, calendar: .current,
+                                             now: session.startedAt.addingTimeInterval(86_400), counting: counting)
+            XCTAssertEqual(periods.sets, total)
+            XCTAssertEqual(periods.volume, volume, accuracy: 0.01)
+        }
+    }
+
+    func testARunningWorkoutJudgesItsRecordsByItsSetTypesChoices() throws {
+        for records in [true, false] {
+            var (data, type) = try typedWorkouts(nil)
+            type.count(SetTypeCounting(sets: .whole, volume: true, records: records)); try data.saveSetType(type)
+            // The second workout, still running.
+            var running = data.sessions.removeLast(); running.endedAt = nil
+            data.activeSession = running
+            let found = data.records(inRunning: running) { id, mode in data.liftSessions(exerciseID: id, mode: mode) }
+            let heaviest = try XCTUnwrap(found.first { $0.kind == .weight })
+            XCTAssertEqual(heaviest.value, records ? 120 : 100, accuracy: 0.01)
+        }
+    }
+
+    func testASetTypeWithNoChoicesCountsAsItsEditorShowsIt() throws {
+        // A type that counts: its two sets count fully.
+        var (data, type) = try typedWorkouts(nil)
+        XCTAssertNil(type.countsToward); XCTAssertEqual(type.counting, SetTypeCounting(all: true))
+        XCTAssertEqual(data.muscleCredits().last?.sets, 4)
+        XCTAssertEqual(data.sessions[1].countedSets(data.counting), 4)
+        // A type that counts as a warm-up now counts toward nothing, the sets it logged as working ones too, as the
+        // editor shows it and as storing that same state counts them.
+        (data, type) = try typedWorkouts(nil, countsAs: .warmup)
+        XCTAssertEqual(type.counting, SetTypeCounting(all: false))
+        let shown = (data.muscleCredits().last?.sets, data.sessions[1].countedSets(data.counting), data.sessions[1].volume(data.counting))
+        XCTAssertEqual(shown.0, 2); XCTAssertEqual(shown.1, 2); XCTAssertEqual(shown.2, 1000, accuracy: 0.01)
+        type.count(SetTypeCounting(all: false)); try data.saveSetType(type)
+        XCTAssertEqual(data.muscleCredits().last?.sets, shown.0)
+        XCTAssertEqual(data.sessions[1].countedSets(data.counting), shown.1)
+        XCTAssertEqual(data.sessions[1].volume(data.counting), shown.2, accuracy: 0.01)
+        // Its warm-up sets leave the workout's set total, as they do once it has choices; a built-in warm-up stays
+        // in it and counts toward nothing else, as it always has.
+        (data, type) = try typedWorkouts(nil, kind: .warmup, countsAs: .warmup)
+        XCTAssertEqual(data.sessions[1].countedSets(data.counting), 2)
+        var warmup = data.sessions[1].exercises[0].sets[0]; warmup.id = UUID(); warmup.plan.id = UUID(); warmup.plan.kind = .warmup
+        data.sessions[1].exercises[0].sets.insert(warmup, at: 0)
+        XCTAssertEqual(data.muscleCredits().last?.sets, 2)
+        XCTAssertEqual(data.sessions[1].countedSets(data.counting), 3)
+        XCTAssertEqual(data.sessions[1].volume(data.counting), 1000, accuracy: 0.01)
+    }
+
+    func testADeletedSetTypesDoneSetsKeepCountingAsItsChoicesSaid() throws {
+        var (data, type) = try typedWorkouts(SetTypeCounting(sets: .half, volume: true, records: false))
+        let id = data.sessions[1].exercises[0].exerciseID
+        func counts(_ data: TrainingData) -> [Double] {
+            let session = data.sessions[1]
+            return [data.muscleCredits().last?.sets ?? -1, session.countedSets(data.counting), session.volume(data.counting),
+                    data.records(in: session).first { $0.kind == .weight }?.value ?? -1, data.liftSessions(exerciseID: id).last?.setCount ?? -1]
+        }
+        let before = counts(data)
+        XCTAssertEqual(before, [3, 3, 2200, 100, 3])
+        // A running workout's done set of the type keeps the choices too; one still to do counts as its kind.
+        try data.start(routineID: data.dayTemplates[0].id)
+        let item = data.activeSession!.exercises[0]
+        for _ in 0..<2 { try data.addTypedSet(to: item.id, kind: .working, customTypeID: type.id) }
+        let added = data.activeSession!.exercises[0].sets.suffix(2).map(\.id)
+        try data.toggleSet(exerciseID: item.id, setID: added[0])
+        data.removeSetType(type.id)
+        XCTAssertEqual(counts(data), before)
+        let live = data.activeSession!.exercises[0].sets.filter { added.contains($0.id) }
+        XCTAssertEqual(live.map { data.counting.sets($0.plan) }, [0.5, 1])
+        // Kept in a backup and through sync.
+        let restored = try LocalRepository.decode(LocalRepository.encode(data))
+        XCTAssertEqual(counts(restored), before)
+        var state = DeviceSyncState(); try state.capture(data)
+        var receiver = DeviceSyncState(); let synced = try receiver.merge([state], into: TrainingData())
+        XCTAssertEqual(synced.sessions.flatMap(\.exercises).flatMap(\.sets).filter { $0.plan.customTypeID == type.id }.map { synced.counting.sets($0.plan) }, [0.5, 0.5])
+    }
+
+    func testAClusterCountsByItsTopSetWhateverCameBefore() throws {
+        var data = TrainingData.starter()
+        var half = CustomSetType(name: "Partial", badge: "P"); half.count(SetTypeCounting(sets: .half, volume: true, records: true))
+        var none = CustomSetType(name: "Feeder", badge: "F"); none.count(SetTypeCounting(sets: .none, volume: true, records: true))
+        try data.saveSetType(half); try data.saveSetType(none)
+        let template = LoggedSet(plan: SetPlan(), variant: data.variants[0])
+        func sets(_ entries: [(SetKind, UUID?, Bool)]) -> [LoggedSet] {
+            entries.map { kind, typeID, done in
+                var set = template; set.id = UUID(); set.plan.id = UUID(); set.plan.kind = kind; set.plan.customTypeID = typeID
+                set.completedAt = done ? Date() : nil; set.skipped = done ? nil : true
+                return set
+            }
+        }
+        let counting = data.counting
+        // A Don't Count top set (logged as working before its choices) closes the cluster before it, so its drop
+        // counts as its own cluster's, nothing, whether the set before was done or skipped.
+        for done in [true, false] {
+            let closed = sets([(.working, nil, done), (.working, none.id, true), (.drop, nil, true)])
+            XCTAssertEqual(closed.countedSets(.cluster, counting: counting), done ? 1 : 0)
+        }
+        // A half top set's cluster counts half, done or skipped with its drop done.
+        XCTAssertEqual(sets([(.working, half.id, true), (.drop, nil, true)]).countedSets(.cluster, counting: counting), 0.5)
+        XCTAssertEqual(sets([(.working, half.id, false), (.drop, nil, true)]).countedSets(.cluster, counting: counting), 0.5)
+        // A drop straight after the warm-ups is a cluster of its own.
+        XCTAssertEqual(sets([(.warmup, nil, true), (.drop, nil, true)]).countedSets(.cluster, counting: counting), 1)
+    }
+
+    func testASetsOnlyTypeAddsALiftsSetsButNoWorkoutToItsCharts() throws {
+        let (data, _) = try typedWorkouts(SetTypeCounting(sets: .half, volume: false, records: false))
+        let id = data.sessions[1].exercises[0].exerciseID
+        XCTAssertEqual(data.liftSessions(exerciseID: id).last?.setCount, 3)
+        // A workout of only the type's sets is no workout of the lift's charts, latest or otherwise.
+        var only = data
+        only.sessions[1].exercises[0].sets.removeAll { $0.plan.customTypeID == nil }
+        XCTAssertEqual(only.liftSessions(exerciseID: id).map(\.id), [data.sessions[0].id])
+        XCTAssertEqual(only.muscleCredits().last?.sets, 1)
+    }
+
+    func testAWorkoutsWarmupVolumeIsOnlyItsWarmups() throws {
+        // A working type whose volume does not count is left out of both; a warm-up type whose volume counts is in the total.
+        var (data, _) = try typedWorkouts(SetTypeCounting(sets: .whole, volume: false, records: true))
+        XCTAssertEqual(data.sessions[1].warmupVolume(data.counting), 0)
+        (data, _) = try typedWorkouts(SetTypeCounting(sets: .none, volume: true, records: false), kind: .warmup, countsAs: .warmup)
+        XCTAssertEqual(data.customSetTypes[0].countsAs, .warmup)
+        XCTAssertEqual(data.sessions[1].warmupVolume(data.counting), 0)
+        XCTAssertEqual(data.sessions[1].volume(data.counting), 2200, accuracy: 0.01)
+        (data, _) = try typedWorkouts(SetTypeCounting(all: false), kind: .warmup, countsAs: .warmup)
+        XCTAssertEqual(data.sessions[1].warmupVolume(data.counting), 1200, accuracy: 0.01)
+    }
+
+    func testAHalfSetTypeCountsHalfInWeeklyTargetsAndUnderTheDropAndMyoSetting() throws {
+        var data = TrainingData.starter(); let day = data.dayTemplates[0]
+        var half = CustomSetType(name: "Partial", badge: "P", countsAs: .working)
+        half.count(SetTypeCounting(sets: .half, volume: true, records: false))
+        try data.saveSetType(half)
+        try data.start(routineID: day.id)
+        let item = data.activeSession!.exercises[0]
+        let muscle = data.muscles(of: item, exercise: data.exercise(item.exerciseID)).primary
+        let before = try XCTUnwrap(data.plannedWork(session: data.activeSession!).muscles[muscle]).direct
+        try data.addTypedSet(to: item.id, kind: .working, customTypeID: half.id)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.last?.plan.customTypeID, half.id)
+        XCTAssertEqual(data.plannedWork(session: data.activeSession!).muscles[muscle]?.direct, before + 0.5)
+        // A type counted as half adds half of what its set would: a drop of it is half of what Drop and MYO Sets gives a drop.
+        let template = data.activeSession!.exercises[0].sets[0]
+        let sets = [(SetKind.working, nil), (.drop, half.id)].map { kind, typeID -> LoggedSet in
+            var set = template; set.id = UUID(); set.plan.id = UUID(); set.plan.kind = kind; set.plan.customTypeID = typeID; set.completedAt = Date()
+            return set
+        }
+        XCTAssertEqual(sets.countedSets(.each, counting: data.counting), 1.5)
+        XCTAssertEqual(sets.countedSets(.half, counting: data.counting), 1.25)
+        XCTAssertEqual(sets.countedSets(.cluster, counting: data.counting), 1)
+        XCTAssertEqual(sets.countedSets(.half), 1.5)
+    }
+
+    func testSetTypeChoicesRoundTripAndAreReadAsEarlierBuildsReadThem() throws {
+        // What Build 47 and 48 read: a working set when its sets count, a failure set when it goes to failure, and
+        // otherwise a warm-up, whatever its volume and records.
+        var type = CustomSetType(name: "Partial", badge: "P", countsAs: .warmup)
+        type.count(SetTypeCounting(sets: .half, volume: false, records: false)); XCTAssertEqual(type.countsAs, .working)
+        type.count(SetTypeCounting(sets: .none, volume: true, records: true)); XCTAssertEqual(type.countsAs, .warmup)
+        type.count(SetTypeCounting(all: false)); XCTAssertEqual(type.countsAs, .warmup)
+        type.toFailure = true; type.count(SetTypeCounting(sets: .whole, volume: false, records: false)); XCTAssertEqual(type.countsAs, .failure)
+        type.count(SetTypeCounting(sets: .none, volume: false, records: true)); XCTAssertEqual(type.countsAs, .warmup)
+        // Saving corrects a stored kind that disagrees with the choices, as a sync from another device could leave it.
+        var data = TrainingData.starter()
+        type.countsAs = .working; try data.saveSetType(type)
+        XCTAssertEqual(data.customSetTypes[0].countsAs, .warmup)
+        XCTAssertEqual(data.customSetTypes[0].countsToward, SetTypeCounting(sets: .none, volume: false, records: true))
+
+        // A backup and a sync keep the choices.
+        let restored = try LocalRepository.decode(LocalRepository.encode(data))
+        XCTAssertEqual(restored.customSetTypes, data.customSetTypes)
+        var state = DeviceSyncState(); try state.capture(data)
+        var receiver = DeviceSyncState(); let synced = try receiver.merge([state], into: TrainingData())
+        XCTAssertEqual(synced.customSetTypes[0].countsToward, data.customSetTypes[0].countsToward)
+
+        // A library from an earlier build has no choices; its types count all or nothing as `countsAs` says,
+        // whatever kind each set was logged as, and a set of no type counts as its kind.
+        try data.saveSetType(CustomSetType(name: "Back-off", badge: "B", countsAs: .working))
+        let encoded = try LocalRepository.encode(data)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var types = try XCTUnwrap(json["customSetTypes"] as? [[String: Any]])
+        XCTAssertNotNil(types[0]["countsToward"])
+        types[0]["countsToward"] = nil; json["customSetTypes"] = types
+        let older = try LocalRepository.decode(JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(older.customSetTypes[0].countsToward)
+        XCTAssertEqual(older.customSetTypes.map(\.counting), [SetTypeCounting(all: false), SetTypeCounting(all: true)])
+        for kind in [SetKind.working, .warmup] {
+            var plan = SetPlan(kind: kind)
+            plan.customTypeID = older.customSetTypes[0].id
+            XCTAssertEqual([older.counting.sets(plan), older.counting.total(plan)], [0, 0])
+            XCTAssertFalse(older.counting.volume(plan)); XCTAssertFalse(older.counting.records(plan))
+            plan.customTypeID = older.customSetTypes[1].id
+            XCTAssertEqual([older.counting.sets(plan), older.counting.total(plan)], [1, 1])
+            XCTAssertTrue(older.counting.volume(plan)); XCTAssertTrue(older.counting.records(plan))
+            plan.customTypeID = nil
+            XCTAssertEqual([older.counting.sets(plan), older.counting.total(plan)], [kind == .warmup ? 0 : 1, 1])
+            XCTAssertEqual(older.counting.volume(plan), kind != .warmup)
+        }
     }
 }
 

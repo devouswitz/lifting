@@ -38,9 +38,9 @@ public func outlifts(_ a: (weight: Double, reps: Double), _ b: (weight: Double, 
 }
 
 public extension LoggedSet {
-    /// A completed working set with a weight and reps, the kind that can be a best.
-    var lifted: (weight: Double, reps: Double)? {
-        guard completedAt != nil, plan.kind != .warmup, let weight, weight > 0, let reps = repCount, reps >= 1 else { return nil }
+    /// A completed set that can be a best (`SetCounting.records`), with a weight and reps.
+    func lifted(_ counting: SetCounting) -> (weight: Double, reps: Double)? {
+        guard completedAt != nil, counting.records(plan), let weight, weight > 0, let reps = repCount, reps >= 1 else { return nil }
         return (weight, reps)
     }
 }
@@ -104,7 +104,7 @@ public extension TrainingData {
         // Saved, it takes the weigh-in in effect when it ends, as `sessionBodyWeight` gives it.
         running.bodyWeight = running.bodyWeight ?? sessionBodyWeight(at: now)
         // The workout on its own, so its sets are gathered exactly as a saved workout's are.
-        var alone = TrainingData(); alone.sessions = [running]
+        var alone = TrainingData(); alone.sessions = [running]; alone.customSetTypes = customSetTypes
         var records: [LiftRecord] = []
         for id in Self.liftOrder(session) {
             guard let mode = session.exercises.first(where: { $0.exerciseID == id && $0.mode != .cardio })?.mode,

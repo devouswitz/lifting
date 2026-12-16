@@ -23,6 +23,8 @@ final class AppStore: ObservableObject {
             // A weigh-in or change of lift mode can affect today's record without
             // changing any earlier workout or even the active set.
             if oldValue.bodyWeights != data.bodyWeights || oldValue.exercises != data.exercises { runningRecords = nil }
+            // A set type's choices change what its sets count toward, logged ones too.
+            if oldValue.customSetTypes != data.customSetTypes { liftHistory = [:]; runningRecords = nil }
             DistanceDisplay.unit = data.settings.distance
             // The count Complete Set fills comes from history, so an edit there changes what the Lock Screen shows.
             if historyChanged || oldValue.activeSession != data.activeSession || oldValue.restDeadline != data.restDeadline || oldValue.settings != data.settings { refreshLiveActivity() }

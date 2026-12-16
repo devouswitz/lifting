@@ -165,8 +165,14 @@ struct SetTypeEditor: View {
                         Text("None").tag(Double?.none)
                         ForEach(Array(stride(from: 6.0, through: 10.0, by: 0.5)), id: \.self) { Text(number($0)).tag(Optional($0)) }
                     }
-                    Toggle("Counts toward progress", isOn: counts).accessibilityIdentifier("settype.counts")
                 } header: { Text("Each set") }
+                Section {
+                    Picker("Sets", selection: counting(\.sets)) {
+                        ForEach(SetShare.allCases) { Text($0.title).tag($0) }
+                    }.accessibilityIdentifier("settype.sets")
+                    Toggle("Volume", isOn: counting(\.volume)).accessibilityIdentifier("settype.volume")
+                    Toggle("Records", isOn: counting(\.records)).accessibilityIdentifier("settype.records")
+                } header: { Text("Counts toward") }
                 Section {
                     Toggle("No rest before it", isOn: Binding(get: { type.noRestBefore == true }, set: { type.noRestBefore = $0 ? true : nil })).accessibilityIdentifier("settype.noRest")
                     // The rows under it come in or leave as the count passes zero; other steps change at once.
@@ -205,11 +211,14 @@ struct SetTypeEditor: View {
             type.percent = value == .lighter ? 20 : value == .ofWorking ? (type.counts ? 80 : 50) : nil
         })
     }
-    /// Whether it counts, kept with what earlier builds read: warm-up, failure, or working.
-    private var counts: Binding<Bool> {
-        Binding(get: { type.counts }, set: { on in
-            type.countsAs = on ? (type.toFailure == true ? .failure : .working) : .warmup
-            if !on && type.weight == .lighter { type.weight = .ofWorking; type.percent = 50 }
+    /// One of what it counts toward. Changing one stores all three, with what earlier builds read from them
+    /// (`CustomSetType.count`).
+    private func counting<Value>(_ choice: WritableKeyPath<SetTypeCounting, Value>) -> Binding<Value> {
+        Binding(get: { type.counting[keyPath: choice] }, set: { value in
+            var choices = type.counting
+            choices[keyPath: choice] = value
+            type.count(choices)
+            if !type.counts && type.weight == .lighter { type.weight = .ofWorking; type.percent = 50 }
         })
     }
     private var toFailure: Binding<Bool> {

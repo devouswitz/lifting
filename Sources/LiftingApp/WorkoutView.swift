@@ -295,7 +295,7 @@ struct WorkoutView: View {
         Section {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout())
             layout {
-                MetricTile(value: "\(session.completedSets)", label: "Sets")
+                MetricTile(value: setTotal(session.countedSets(store.data.counting)), label: "Sets")
                 MetricTile(value: durationText(session.duration(at: finishedAt)), label: "Duration")
                 let total = WorkTotal(running: session, data: store.data, at: finishedAt)
                 MetricTile(value: total.value, label: total.caption)

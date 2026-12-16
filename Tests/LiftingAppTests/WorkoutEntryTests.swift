@@ -1597,6 +1597,56 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(store.recordKind(try XCTUnwrap(data.activeSession?.exercises.first?.sets.first)), .weight)
     }
 
+    func testAWorkoutsDistanceLeavesOutASetTypeWhoseVolumeDoesNotCount() throws {
+        var data = TrainingData()
+        var type = CustomSetType(name: "Cool-down", badge: "C")
+        type.count(SetTypeCounting(sets: .whole, volume: false, records: false))
+        try data.saveSetType(type)
+        let row = Exercise(name: "Row", mode: .cardio)
+        let variant = Variant(exerciseID: row.id, label: "Day", sets: [SetPlan(load: .none, reps: nil, repCeiling: nil, meters: 1000)])
+        var item = SessionExercise(variant: variant, exercise: row)
+        let first = LoggedSet(plan: variant.sets[0], variant: variant)
+        var counted = first, cooled = first
+        counted.meters = 2000; counted.completedAt = Date()
+        cooled.id = UUID(); cooled.plan.id = UUID(); cooled.plan.customTypeID = type.id; cooled.meters = 500; cooled.completedAt = Date()
+        item.sets = [counted, cooled]
+        let session = Session(name: "Row", endedAt: Date(), exercises: [item])
+        var alone = session; alone.exercises[0].sets = [counted]
+        XCTAssertEqual(WorkTotal(session, settings: data.settings, counting: data.counting).value, WorkTotal(alone, settings: data.settings, counting: data.counting).value)
+    }
+
+    @MainActor func testChangingASetTypesChoicesRefreshesTheRecordStar() throws {
+        let store = AppStore(arguments: ["--showcase"])
+        let lift = Exercise(name: "Bench", mode: .strength)
+        let variant = Variant(exerciseID: lift.id, label: "Day", workingWeight: 100, sets: [SetPlan(load: .working, reps: 5, repCeiling: nil), SetPlan(load: .working, reps: 5, repCeiling: nil)])
+        var day = Routine(name: "Day")
+        day.slots = [RoutineSlot(variantID: variant.id)]
+        var data = TrainingData()
+        data.exercises = [lift]; data.variants = [variant]; data.routines = [day]
+        var type = CustomSetType(name: "Paused", badge: "P")
+        try data.saveSetType(type)
+        let now = Date()
+        // A week ago, 100 × 5 and then 130 × 5 of the type; today, 120 × 5.
+        for (start, weights) in [(now.addingTimeInterval(-7 * 86400), [100.0, 130]), (now.addingTimeInterval(-600), [120])] {
+            try data.start(routineID: day.id, now: start)
+            if weights.count == 2 { data.activeSession!.exercises[0].sets[1].plan.customTypeID = type.id }
+            let item = try XCTUnwrap(data.activeSession?.exercises.first)
+            for (index, weight) in weights.enumerated() {
+                try data.setLoggedWeight(weight, exerciseID: item.id, setID: item.sets[index].id)
+                try data.toggleSet(exerciseID: item.id, setID: item.sets[index].id, now: start.addingTimeInterval(Double(60 * (index + 1))))
+            }
+            if weights.count == 2 { try data.finish(now: start.addingTimeInterval(300)) }
+        }
+        store.data = data
+        let set = try XCTUnwrap(data.activeSession?.exercises.first?.sets.first)
+        XCTAssertEqual(set.weight, 120)
+        XCTAssertNil(store.recordKind(set))
+        // The type's 130 no longer counts toward records, so today's 120 is the heaviest.
+        type.count(SetTypeCounting(sets: .whole, volume: true, records: false))
+        XCTAssertTrue(store.perform { try $0.saveSetType(type) })
+        XCTAssertEqual(store.recordKind(set), .weight)
+    }
+
     @MainActor func testAWeighInWhileLiftingRefreshesTheRecordStar() async throws {
         let store = AppStore(arguments: ["--showcase"])
         let lift = Exercise(name: "Pull-up", mode: .bodyweight)
@@ -1625,10 +1675,10 @@ final class WorkoutEntryTests: XCTestCase {
         let live = WorkTotal(running: try XCTUnwrap(store.data.activeSession), data: store.data, at: now)
         var saved = store.data
         try saved.finish(now: now)
-        let history = WorkTotal(try XCTUnwrap(saved.sessions.last), settings: saved.settings)
+        let history = WorkTotal(try XCTUnwrap(saved.sessions.last), settings: saved.settings, counting: saved.counting)
         XCTAssertEqual(live.value, history.value)
         XCTAssertEqual(live.caption, history.caption)
-        XCTAssertEqual(saved.sessions.last?.volume, 640)
+        XCTAssertEqual(saved.sessions.last?.volume(), 640)
         XCTAssertTrue(store.perform { $0.removeBodyWeight(entry.id) })
         XCTAssertNil(store.recordKind(set))
     }

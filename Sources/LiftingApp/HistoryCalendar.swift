@@ -65,7 +65,7 @@ struct HistoryCalendar: View {
                             statistic("Rest days", value: stats.restDays.map(String.init) ?? "No data", delta: restDelta(stats, previousStats))
                         }
                         GridRow {
-                            statistic("Sets", value: "\(stats.sets)", delta: delta(Double(stats.sets - previousStats.sets)))
+                            statistic("Sets", value: setTotal(stats.sets), delta: repsDelta(stats.sets - previousStats.sets))
                             statistic("Reps", value: repsText(stats.reps), delta: repsDelta(stats.reps - previousStats.reps))
                         }
                         GridRow {

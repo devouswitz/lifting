@@ -70,7 +70,7 @@ struct HistoryView: View {
         VStack(spacing: 0) {
             ForEach(Array(sessions.enumerated()), id: \.element.id) { position, session in
                 NavigationLink { SessionDetail(sessionID: session.id) } label: {
-                    HistoryWorkoutRow(session: session, title: index.title(session), settings: store.data.settings)
+                    HistoryWorkoutRow(session: session, title: index.title(session), settings: store.data.settings, counting: index.counting)
                 }.buttonStyle(.plain).accessibilityIdentifier("history.workout.\(session.id)")
                 if position < sessions.count - 1 { Divider().padding(.leading, 58) }
             }
@@ -83,13 +83,13 @@ struct HistoryView: View {
 /// these instead of sorting and scanning every workout again.
 @MainActor final class HistoryIndex {
     private struct Source: Equatable {
-        let sessions: [Session], exercises: [Exercise], programs: [TrainingProgram], calendar: Calendar
+        let sessions: [Session], exercises: [Exercise], programs: [TrainingProgram], counting: SetCounting, calendar: Calendar
     }
     private static var cache: (source: Source, index: HistoryIndex)?
     private static var generations = 0
 
     static func current(_ data: TrainingData) -> HistoryIndex {
-        let source = Source(sessions: data.sessions, exercises: data.exercises, programs: data.programs, calendar: .current)
+        let source = Source(sessions: data.sessions, exercises: data.exercises, programs: data.programs, counting: data.counting, calendar: .current)
         if let cache, cache.source == source { return cache.index }
         generations += 1
         let index = HistoryIndex(data, calendar: source.calendar, generation: generations)
@@ -109,6 +109,8 @@ struct HistoryView: View {
     let workoutDays: [Date: Int]
     /// Days with only skipped workouts.
     let skippedDays: Set<Date>
+    /// How the workouts' sets count.
+    let counting: SetCounting
     /// When each day was last trained, by day ID.
     let lastTrained: [UUID: Date]
     private var allMonths: [HistoryMonth]?
@@ -118,7 +120,7 @@ struct HistoryView: View {
     private lazy var credits: [MuscleCredit] = data.muscleCredits()
 
     private init(_ data: TrainingData, calendar: Calendar, generation: Int) {
-        self.data = data; self.calendar = calendar; self.generation = generation
+        self.data = data; self.calendar = calendar; self.generation = generation; counting = data.counting
         sorted = data.sessions.sorted { $0.startedAt > $1.startedAt }
         titles = Dictionary(data.sessions.map { ($0.id, data.title(for: $0)) }, uniquingKeysWith: { first, _ in first })
         byDay = Dictionary(grouping: sorted) { calendar.startOfDay(for: $0.startedAt) }
@@ -170,7 +172,7 @@ struct HistoryView: View {
         let key = ComparisonKey(period: period, month: month, today: calendar.startOfDay(for: now))
         if let known = comparisons[key] { return known }
         let ranges = period.ranges(month: month, now: now, calendar: calendar)
-        let (current, previous) = HistoryPeriodStats.compared(ranges, sessions: data.sessions, calendar: calendar, now: now)
+        let (current, previous) = HistoryPeriodStats.compared(ranges, sessions: data.sessions, calendar: calendar, now: now, counting: counting)
         func averages(_ interval: DateInterval, workouts: Int) -> [String: Double] {
             guard workouts > 0 else { return [:] }
             let rows = credits.summary(since: interval.start, until: interval.end).filter { $0.volume > 0 }
@@ -211,6 +213,7 @@ private struct HistoryWorkoutRow: View {
     let session: Session
     let title: String
     let settings: LiftingCore.Settings
+    let counting: SetCounting
     @ScaledMetric(relativeTo: .title3) private var dateWidth = 30.0
 
     var body: some View {
@@ -223,9 +226,9 @@ private struct HistoryWorkoutRow: View {
                 Text(title).font(.headline).foregroundStyle(session.skipped == true ? .secondary : .primary)
                 if session.skipped == true { Text("Skipped").font(.caption).foregroundStyle(.secondary) }
                 else {
-                    let total = WorkTotal(session, settings: settings)
+                    let total = WorkTotal(session, settings: settings, counting: counting)
                     let exercises = session.exercises.filter { $0.sets.contains { $0.completedAt != nil } }.count
-                    Text([counted(exercises, "exercise"), counted(session.completedSets, "set"), clockText(session.duration()), total.listValue, total.note, session.health?.activeKcal.map { "\(grouped($0)) kcal" }]
+                    Text([counted(exercises, "exercise"), countedSets(session.countedSets(counting)), clockText(session.duration()), total.listValue, total.note, session.health?.activeKcal.map { "\(grouped($0)) kcal" }]
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     let changes = session.planChanges, changed = changes.added.count + changes.swapped.count + changes.removed.count
@@ -314,10 +317,11 @@ struct SessionDetail: View {
                 // At accessibility text sizes the figures stack, so none breaks across lines in a third of the width.
                 let metrics = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
                 metrics {
-                    detailMetric("Sets", value: "\(session.completedSets)", change: earlier.map { delta(Double(session.completedSets - $0.completedSets)) })
+                    let counting = store.data.counting
+                    detailMetric("Sets", value: setTotal(session.countedSets(counting)), change: earlier.map { repsDelta(session.countedSets(counting) - $0.countedSets(counting)) })
                     detailMetric("Duration", value: clockText(session.duration()), change: earlier.map { timeDelta(session.duration() - $0.duration()) })
-                    let total = WorkTotal(session, settings: store.data.settings)
-                    detailMetric(total.caption, value: total.value, change: earlier.flatMap { total.change(from: WorkTotal($0, settings: store.data.settings)) })
+                    let total = WorkTotal(session, settings: store.data.settings, counting: counting)
+                    detailMetric(total.caption, value: total.value, change: earlier.flatMap { total.change(from: WorkTotal($0, settings: store.data.settings, counting: counting)) })
                 }
                 if let earlier {
                     let sameYear = Calendar.current.isDate(earlier.startedAt, equalTo: session.startedAt, toGranularity: .year)
