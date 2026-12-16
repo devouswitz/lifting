@@ -24,19 +24,22 @@ public enum ClusterCount: String, Codable, CaseIterable, Identifiable, Sendable 
 }
 
 public extension Array where Element == LoggedSet {
-    /// What these work sets, in order, count as toward a muscle's weekly sets; only completed ones count. Under
-    /// `cluster`, a set and the drops or mini-sets after it are one cluster, counted once if any of it was done, so
-    /// a drop whose top set was skipped counts as its cluster's one.
-    func countedSets(_ rule: ClusterCount) -> Double {
+    /// What these sets, in order, count as toward a muscle's weekly sets; only completed ones count, each by its share
+    /// (`SetCounting.sets`), so a warm-up adds nothing and a type counted as half adds half of what it would. Under
+    /// `cluster`, a set and the drops or mini-sets after it are one cluster, counted once if any of it was done, so a
+    /// drop whose top set was skipped counts as its cluster's one.
+    func countedSets(_ rule: ClusterCount, counting: SetCounting = SetCounting()) -> Double {
         var total = 0.0, counted = false
         for set in self {
+            let share = counting.sets(set.plan)
+            guard share > 0 else { continue }
             let follows = set.plan.kind.isFatigued
             if !follows { counted = false }
             guard set.completedAt != nil else { continue }
             switch rule {
-            case .each: total += 1
-            case .half: total += follows ? 0.5 : 1
-            case .cluster: total += counted ? 0 : 1
+            case .each: total += share
+            case .half: total += follows ? share / 2 : share
+            case .cluster: total += counted ? 0 : share
             }
             counted = true
         }
@@ -252,9 +255,9 @@ public struct MuscleCredit: Equatable, Sendable {
     public var exerciseID: UUID
     public var primary: String
     public var secondary: [String]
-    /// Completed, not warm-up, as `Settings.clusterSets` counts them.
+    /// Completed, as `SetCounting.sets` and `Settings.clusterSets` count them.
     public var sets: Double
-    /// Known loads only.
+    /// Known loads only, of the sets that count toward volume.
     public var volume: Double
 }
 
@@ -449,18 +452,19 @@ public extension TrainingData {
     /// One entry per logged strength or bodyweight exercise per workout, oldest first.
     func muscleCredits(programID: UUID? = nil) -> [MuscleCredit] {
         let library = Dictionary(exercises.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let counting = counting
         var credits: [MuscleCredit] = []
         for session in sessions(inProgram: programID).sorted(by: { $0.startedAt < $1.startedAt }) where session.skipped != true {
             for item in session.exercises where item.mode != .cardio {
-                let sets = item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }
-                guard !sets.isEmpty else { continue }
+                let done = item.sets.filter { $0.completedAt != nil }
+                guard done.contains(where: { counting.sets($0.plan) > 0 || counting.volume($0.plan) }) else { continue }
                 let muscles = muscles(of: item, exercise: library[item.exerciseID])
                 // A bodyweight lift logged before any weigh-in is weighed at the first one, as the body weight ratio is,
                 // so its volume does not start from nothing at the first weigh-in.
                 let body = item.mode == .bodyweight ? ratioBodyWeight(session) : session.bodyWeight
-                let volume = sets.reduce(0.0) { $0 + (item.load(of: $1, bodyWeight: body) ?? 0) * ($1.repCount ?? 0) }
+                let volume = done.filter { counting.volume($0.plan) }.reduce(0.0) { $0 + (item.load(of: $1, bodyWeight: body) ?? 0) * ($1.repCount ?? 0) }
                 // Counted from the whole plan, so a skipped top set still ends the cluster before it.
-                let counted = item.sets.filter { $0.plan.kind != .warmup }.countedSets(settings.clusterSets ?? .each)
+                let counted = item.sets.countedSets(settings.clusterSets ?? .each, counting: counting)
                 credits.append(MuscleCredit(date: session.startedAt, exerciseID: item.exerciseID, primary: muscles.primary,
                                             secondary: muscles.secondary, sets: counted, volume: volume))
             }

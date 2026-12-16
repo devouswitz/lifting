@@ -6,7 +6,7 @@ public func estimatedMax(load: Double, reps: Double, cap: Int = 12) -> Double? {
     return reps == 1 ? load : load * (1 + reps / 30)
 }
 
-/// A completed working set of a lift, with a rep count.
+/// A completed set of a lift that can be a best (`SetCounting.records`), with a rep count.
 public struct LiftSet: Equatable, Sendable {
     public var setID: UUID
     /// As entered; the added weight for bodyweight lifts.
@@ -24,11 +24,11 @@ public struct LiftSession: Identifiable, Equatable, Sendable {
     /// The session.
     public var id: UUID
     public var date: Date
-    /// Completed, not warm-up, with reps, in logged order.
+    /// Completed sets that can be bests (`SetCounting.records`), with reps, in logged order.
     public var sets: [LiftSet]
-    /// Completed, not warm-up, with or without reps.
+    /// Completed sets that count toward volume, with or without reps.
     public var setCount: Int
-    /// Load × reps where the load is known.
+    /// Load × reps where the load is known, of the sets that count toward volume.
     public var volume: Double
     /// Estimated 1RM from sets of 12 reps or fewer. This and `highRepMax` leave out drop and MYO mini-sets.
     public var estimatedMax: Double?
@@ -105,23 +105,28 @@ public extension TrainingData {
     /// list, its workouts and records keep every type. Nil, every type, for an exercise no longer in the library.
     func measuredMode(of exerciseID: UUID) -> ExerciseMode? { exercise(exerciseID)?.mode }
 
-    /// A lift's workouts, oldest first. Skipped workouts and workouts with no completed non-warm-up set of the
-    /// lift are left out. Every type the lift was logged as counts unless `mode` names one, as records do, judging
-    /// bar weights and bodyweight loads apart after the exercise's type changes.
+    /// A lift's workouts, oldest first. Skipped workouts and workouts with no completed set of the lift that counts
+    /// toward anything (`SetCounting.any`) are left out. Every type the lift was logged as counts unless `mode` names
+    /// one, as records do, judging bar weights and bodyweight loads apart after the exercise's type changes.
     func liftSessions(exerciseID: UUID, variantID: UUID? = nil, mode: ExerciseMode? = nil) -> [LiftSession] {
-        sessions.filter { $0.skipped != true }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
+        let counting = counting
+        return sessions.filter { $0.skipped != true }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
             var lift = LiftSession(id: session.id, date: session.startedAt, sets: [], setCount: 0, volume: 0)
+            var counted = false
             for item in session.exercises where item.logs(exerciseID, variantID: variantID, as: mode) {
-                for set in item.sets where set.completedAt != nil && set.plan.kind != .warmup {
-                    lift.setCount += 1
+                for set in item.sets where set.completedAt != nil && counting.any(set.plan) {
+                    counted = true
                     let load = item.load(of: set, bodyWeight: session.bodyWeight)
-                    // Volume counts a half rep, as the workout's total and the volume chart do.
-                    if let load, let reps = set.repCount { lift.volume += load * reps }
-                    guard let reps = set.repCount, reps >= 1 else { continue }
+                    if counting.volume(set.plan) {
+                        lift.setCount += 1
+                        // Volume counts a half rep, as the workout's total and the volume chart do.
+                        if let load, let reps = set.repCount { lift.volume += load * reps }
+                    }
+                    guard counting.records(set.plan), let reps = set.repCount, reps >= 1 else { continue }
                     lift.sets.append(LiftSet(setID: set.id, weight: set.weight, load: load, reps: reps, kind: set.plan.kind, mode: item.mode))
                 }
             }
-            guard lift.setCount > 0 else { return nil }
+            guard counted else { return nil }
             // Drop and MYO mini-sets are done fatigued; a 12-rep drop after sets of 15 would read as the estimate.
             for set in lift.sets where !set.kind.isFatigued {
                 if let estimate = TrainingData.estimate(set, cap: 12), estimate > (lift.estimatedMax ?? 0) + 0.001 { lift.estimatedMax = estimate }

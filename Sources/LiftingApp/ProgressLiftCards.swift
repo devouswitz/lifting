@@ -145,7 +145,7 @@ struct LiftCard: View {
             }
             // One chart for every lift, plan, measure, and range, so Charts moves its marks from one to the next.
             LiftChart(lift: lift, series: series, points: points, allTimeBest: allTimeBest(series), range: range, unit: unit,
-                      sessions: history.data(for: lift.id).sessions, variantID: variantID, goal: lift.goal.flatMap { $0.metric == measure ? $0.shown(in: unit) : nil })
+                      sessions: history.data(for: lift.id).sessions, counting: history.counting, variantID: variantID, goal: lift.goal.flatMap { $0.metric == measure ? $0.shown(in: unit) : nil })
                 .longPress(goalAction, teaches: .goal, perform: requestGoal)
             HStack(spacing: 8) {
                 RangeMenu(range: $range)
@@ -315,6 +315,7 @@ private struct LiftChart: View {
     let unit: WeightUnit
     /// The lift's sessions in scope, for a selected session's sets.
     let sessions: [Session]
+    let counting: SetCounting
     /// The plan charted, whose sets a selected session lists; nil is all of them.
     let variantID: UUID?
     /// The lift's goal in this measure, as shown.
@@ -440,7 +441,7 @@ private struct LiftChart: View {
     /// The session's value, date, and sets: "238 lb", "Nov 20", "225 × 5, 5, 5".
     private func readout(_ point: ProgressPoint) -> some View {
         // The sets logged as the lift's type now, the ones the point was drawn from (`TrainingData.measuredMode`).
-        let items = sessions.first { $0.id == point.id }?.exercises.filter { $0.logs(lift.id, variantID: variantID, as: lift.mode) && $0.hasLoggedWork } ?? []
+        let items = sessions.first { $0.id == point.id }?.exercises.filter { $0.logs(lift.id, variantID: variantID, as: lift.mode) && $0.hasLoggedWork(counting) } ?? []
         return VStack(alignment: .leading, spacing: 2) {
             Text(measureText(point.value, metric: series.metric, unit: unit)).font(.subheadline.weight(.semibold)).monospacedDigit()
             Text(series.light.contains(point.id) ? "\(shortDate(point.date)) · light day" : shortDate(point.date)).font(.caption).foregroundStyle(.secondary)

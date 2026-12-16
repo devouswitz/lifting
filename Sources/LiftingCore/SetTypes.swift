@@ -12,6 +12,32 @@ public enum SetTypeWeight: String, Codable, CaseIterable, Identifiable, Sendable
     public var id: String { rawValue }
 }
 
+/// How much a custom type's set adds to a count of sets.
+public enum SetShare: String, Codable, CaseIterable, Identifiable, Sendable {
+    case whole, half, none
+    public var id: String { rawValue }
+    public var title: String {
+        switch self { case .whole: return "Count as a Set"; case .half: return "Count as Half"; case .none: return "Don't Count" }
+    }
+    public var value: Double {
+        switch self { case .whole: return 1; case .half: return 0.5; case .none: return 0 }
+    }
+}
+
+/// What a custom type's sets count toward: set counts, volume, and records.
+public struct SetTypeCounting: Codable, Equatable, Sendable {
+    /// Muscles' sets, weekly targets, and the set totals of a workout, History, and a lift.
+    public var sets: SetShare
+    /// Volume, total reps, time, and distance: what adds up.
+    public var volume: Bool
+    /// Bests (heaviest, estimated 1RM, reps at a weight) and the charts of a lift's best sets.
+    public var records: Bool
+    public init(sets: SetShare, volume: Bool, records: Bool) { self.sets = sets; self.volume = volume; self.records = records }
+    /// All on, as a set that counts, or all off, as a warm-up.
+    public init(all on: Bool) { self.init(sets: on ? .whole : .none, volume: on, records: on) }
+    public var countsAny: Bool { sets != .none || volume || records }
+}
+
 /// A user-named set type, built from a few rules: whether it counts, its weight, reps, and RPE, whether it
 /// starts with no rest, and how many sets follow it. Those rules make every built-in type (`preset`).
 /// Each set it adds is one of the built-in kinds (`kind(following:)`), so volume, records, progression,
@@ -23,9 +49,12 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
     public var badge: String
     /// Hex color such as "#FF9500". Nil uses the Drop and MYO color role.
     public var color: String?
-    /// Warm-up when it does not count toward progress; failure when its first set goes to failure.
-    /// Kept for earlier builds, which read only this.
+    /// Warm-up when it counts toward nothing; failure when its first set goes to failure. Kept for earlier builds,
+    /// which read only this, and for the kind its sets are.
     public var countsAs: SetKind
+    /// The lifter's choices of what its sets count toward. Nil, for a type that has never had them, counts each
+    /// set as its kind does, so its sets count as they always have (`SetCounting`).
+    public var countsToward: SetTypeCounting? = nil
     // The rules. Types made before them have none (`weight` nil): they copy the set before and count as
     // `countsAs`, and the editor fills the rules in from that.
     public var weight: SetTypeWeight? = nil
@@ -60,6 +89,15 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
     /// Lighter than the set before and straight after it: the engine's drop, which takes the rest off the set before.
     public var isDrop: Bool { weight == .lighter && noRestBefore == true }
     public var counts: Bool { countsAs != .warmup }
+    /// What its sets count toward, as the editor shows it: the lifter's choices, or for a type without them, all
+    /// or nothing as `countsAs` says.
+    public var counting: SetTypeCounting { countsToward ?? SetTypeCounting(all: counts) }
+    /// Stores the choices and what earlier builds read from them: counting toward anything is a working set (a
+    /// failure set when it goes to failure), toward nothing a warm-up.
+    public mutating func count(_ choices: SetTypeCounting) {
+        countsToward = choices
+        if !choices.countsAny { countsAs = .warmup } else if countsAs == .warmup { countsAs = toFailure == true ? .failure : .working }
+    }
     public var isValid: Bool {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let mark = badge.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -166,7 +204,33 @@ public struct CustomSetType: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+/// What each set counts toward, one rule per question: a custom type's choices where it has them, and otherwise the
+/// set's kind, a warm-up counting toward nothing. A type's choices apply to all its sets, logged before them too.
+public struct SetCounting: Equatable, Sendable {
+    private var choices: [UUID: SetTypeCounting] = [:]
+    public init(_ types: [CustomSetType] = []) {
+        for type in types { if let choice = type.countsToward, choices[type.id] == nil { choices[type.id] = choice } }
+    }
+    private func choice(_ plan: SetPlan) -> SetTypeCounting? { plan.customTypeID.flatMap { choices[$0] } }
+
+    /// A set's share of a count of sets: Muscles' sets, weekly targets, a lift's sets. A drop or MYO mini-set's share
+    /// then follows `Settings.clusterSets` (`countedSets`).
+    public func sets(_ plan: SetPlan) -> Double { choice(plan)?.sets.value ?? (plan.kind == .warmup ? 0 : 1) }
+    /// Whether a set adds to what adds up: volume, total reps, time, and distance.
+    public func volume(_ plan: SetPlan) -> Bool { choice(plan)?.volume ?? (plan.kind != .warmup) }
+    /// Whether a set can be a best (heaviest, estimated 1RM, reps at a weight) and is drawn on a lift's charts of them.
+    public func records(_ plan: SetPlan) -> Bool { choice(plan)?.records ?? (plan.kind != .warmup) }
+    /// A set's share of a workout's set total, which counts every set done, warm-ups too, unless its type's choice
+    /// says otherwise.
+    public func total(_ plan: SetPlan) -> Double { choice(plan)?.sets.value ?? 1 }
+    /// Whether a set counts toward anything, so its lift has logged work.
+    public func any(_ plan: SetPlan) -> Bool { sets(plan) > 0 || volume(plan) || records(plan) }
+}
+
 public extension TrainingData {
+    /// How this library's sets count (`SetCounting`).
+    var counting: SetCounting { SetCounting(customSetTypes) }
+
     func setType(_ id: UUID?) -> CustomSetType? { id.flatMap { id in customSetTypes.first { $0.id == id } } }
     func setType(named name: String) -> CustomSetType? { customSetTypes.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
 
@@ -176,6 +240,7 @@ public extension TrainingData {
         var type = value
         type.name = type.name.trimmingCharacters(in: .whitespacesAndNewlines)
         type.badge = type.badge.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if let choices = type.countsToward { type.count(choices) }
         guard type.isValid else { throw TrainingError.invalid("Name the set type, give it a 1-3 character badge, and choose what it counts as.") }
         guard !customSetTypes.contains(where: { $0.id != type.id && $0.name.caseInsensitiveCompare(type.name) == .orderedSame }),
               !SetKind.allCases.contains(where: { $0.title.caseInsensitiveCompare(type.name) == .orderedSame }) else { throw TrainingError.invalid("A set type with that name already exists.") }

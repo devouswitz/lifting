@@ -570,13 +570,19 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
                 ended.compactMap { item in item.slotID == nil ? nil : item.substitutedFrom.map { (item.name, $0) } },
                 removedExercises ?? [])
     }
-    public var volume: Double { volume(warmups: false) }
-    public var warmupVolume: Double { volume(warmups: true) }
-    private func volume(warmups: Bool) -> Double {
+    /// The volume of the sets done that count toward it (`SetCounting.volume`).
+    public func volume(_ counting: SetCounting = SetCounting()) -> Double { volume(counting, counted: true) }
+    /// The volume of the sets done that do not, such as warm-ups.
+    public func uncountedVolume(_ counting: SetCounting = SetCounting()) -> Double { volume(counting, counted: false) }
+    private func volume(_ counting: SetCounting, counted: Bool) -> Double {
         exercises.reduce(0) { total, exercise in
-            exercise.sets.filter { $0.completedAt != nil && ($0.plan.kind == .warmup) == warmups }
+            exercise.sets.filter { $0.completedAt != nil && counting.volume($0.plan) == counted }
                 .reduce(total) { $0 + (exercise.load(of: $1, bodyWeight: bodyWeight) ?? 0) * ($1.repCount ?? 0) }
         }
+    }
+    /// The workout's set total: the sets done, each by its share (`SetCounting.total`).
+    public func countedSets(_ counting: SetCounting = SetCounting()) -> Double {
+        exercises.flatMap(\.sets).filter { $0.completedAt != nil }.reduce(0) { $0 + counting.total($1.plan) }
     }
 }
 

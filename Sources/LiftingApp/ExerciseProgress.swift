@@ -301,7 +301,7 @@ struct ExerciseProgress: View {
 
     private func resultSessions(_ history: ProgressHistory, plan: UUID?) -> [Session] {
         history.data(for: exerciseID).sessions.filter { session in
-            session.startedAt >= range.since && session.exercises.contains { $0.logs(exerciseID, variantID: plan) && $0.hasLoggedWork }
+            session.startedAt >= range.since && session.exercises.contains { $0.logs(exerciseID, variantID: plan) && $0.hasLoggedWork(history.counting) }
         }
         .sorted { $0.startedAt > $1.startedAt }
     }
@@ -315,7 +315,7 @@ struct ExerciseProgress: View {
                 Text(store.data.title(for: session)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
             }
-            ForEach(session.exercises.filter { $0.logs(exerciseID, variantID: plan) && $0.hasLoggedWork }) { item in
+            ForEach(session.exercises.filter { $0.logs(exerciseID, variantID: plan) && $0.hasLoggedWork(history.counting) }) { item in
                 VStack(alignment: .leading, spacing: 5) {
                     if namesPlans { Text(history.trackLabel(item.variantID, fallback: item.label)).font(.caption.weight(.medium)).foregroundStyle(.secondary) }
                     Text(loggedExerciseSummary(item, unit: unit))
