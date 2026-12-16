@@ -598,7 +598,8 @@ struct WorkoutExerciseCard: View {
             }
             .task(id: autoCollapseReady) {
                 guard autoCollapseReady else { return }
-                do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+                // Counted with the app in front: a set logged from the Lock Screen closes its card once the lifter is back.
+                do { try await store.waitInFront(0.65) } catch { return }
                 withAnimation(.smooth(duration: 0.35)) { store.collapseCompleted(exerciseID) }
             }
             .sheet(item: $sheet) { sheetContent($0, item: item).environmentObject(store) }

@@ -1842,6 +1842,50 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNotEqual(own.base, 120)
     }
 
+    @MainActor func testARestThatRanOutWhileTheAppWasAwayStillShowsDoneWhenTheLifterComesBack() async throws {
+        let store = AppStore(arguments: ["--showcase"])
+        var data = TrainingData.starter(unit: .lb)
+        try data.start(routineID: data.routines[0].id)
+        data.restDeadline = Date().addingTimeInterval(90)
+        store.data = data
+        // The phone is locked during the rest, and it ran out two minutes before the lifter comes back.
+        store.leftFront(background: false)
+        store.leftFront(background: true)
+        let ended = Date().addingTimeInterval(-120)
+        store.perform { $0.restDeadline = ended }
+        try await Task.sleep(for: .seconds(0.3))
+        store.cameToFront()
+        try await Task.sleep(for: .seconds(0.3))
+        // Rest done is still on screen, for its minute from now.
+        XCTAssertEqual(store.data.restDeadline, ended)
+        // A rest that runs out with the app in front waits its minute too, never clearing early.
+        store.perform { $0.restDeadline = Date() }
+        try await Task.sleep(for: .seconds(0.3))
+        XCTAssertNotNil(store.data.restDeadline)
+    }
+
+    @MainActor func testAWaitForTimeInFrontLeavesOutTimeAway() async throws {
+        let store = AppStore(arguments: ["--demo"])
+        var done = false
+        let wait = Task { try await store.waitInFront(0.5); done = true }
+        try await Task.sleep(for: .seconds(0.2))
+        store.leftFront(background: true)
+        try await Task.sleep(for: .seconds(0.8))
+        XCTAssertFalse(done)
+        store.cameToFront()
+        try await Task.sleep(for: .seconds(0.15))
+        XCTAssertFalse(done)
+        try await Task.sleep(for: .seconds(0.4))
+        XCTAssertTrue(done)
+        // Cancelling the wait ends it without its change.
+        var cancelled = true
+        let other = Task { do { try await store.waitInFront(0.2); cancelled = false } catch {} }
+        other.cancel()
+        try await Task.sleep(for: .seconds(0.4))
+        XCTAssertTrue(cancelled)
+        _ = wait
+    }
+
     @MainActor func testAnUndoThatPutsNothingBackSaysSoInsteadOfUndone() throws {
         let store = AppStore(arguments: ["--showcase"])
         var data = TrainingData.starter(unit: .lb)
