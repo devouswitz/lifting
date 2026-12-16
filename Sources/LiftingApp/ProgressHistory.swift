@@ -11,6 +11,8 @@ import LiftingCore
         let label: String
     }
     let data: TrainingData
+    /// How the library's sets count (`SetCounting`).
+    let counting: SetCounting
     let exercises: [Exercise]
     /// Each exercise's plans logged as its type now, in track order: by plan name, then id.
     private let descriptors: [UUID: [Descriptor]]
@@ -47,8 +49,8 @@ import LiftingCore
 
     private struct Source: Equatable {
         let sessions: [Session], exercises: [Exercise], variants: [Variant], programs: [TrainingProgram], unit: WeightUnit, distance: DistanceUnit
-        /// How drop and MYO mini-sets count toward muscles.
-        let clusterSets: ClusterCount?
+        /// How drop and MYO mini-sets count toward muscles, and how each set counts.
+        let clusterSets: ClusterCount?, counting: SetCounting
         /// The body weight ratio divides by weigh-ins, including ones logged after every workout.
         let bodyWeights: [BodyWeightEntry]
         /// Ranges run back from today, so a new day starts fresh.
@@ -62,7 +64,7 @@ import LiftingCore
     /// Starts the cache over once anything Progress reads has changed.
     private static func refreshCache(for data: TrainingData) {
         let source = Source(sessions: data.sessions, exercises: data.exercises, variants: data.variants, programs: data.programs, unit: data.settings.unit,
-                            distance: DistanceDisplay.unit, clusterSets: data.settings.clusterSets, bodyWeights: data.bodyWeights, day: Calendar.current.startOfDay(for: .now))
+                            distance: DistanceDisplay.unit, clusterSets: data.settings.clusterSets, counting: data.counting, bodyWeights: data.bodyWeights, day: Calendar.current.startOfDay(for: .now))
         if cache?.source != source { cache = (source, [:], nil) }
     }
 
@@ -95,6 +97,7 @@ import LiftingCore
         }
         data.sessions = data.sessions(inProgram: programID)
         self.data = data
+        counting = data.counting
         let measuredModes = Dictionary(data.exercises.map { ($0.id, data.measuredMode(of: $0.id)) }, uniquingKeysWith: { first, _ in first })
         var loggedIDs: Set<UUID> = []
         // Each plan's latest exercise logged as its lift's type now. A plan's measures read only those sets, so a plan
@@ -104,7 +107,7 @@ import LiftingCore
         for session in data.sessions {
             for id in Set(session.exercises.map(\.exerciseID)) { sessions[id, default: []].append(session) }
             for id in Set(session.exercises.map(\.variantID)) { planSessions[id, default: []].append(session) }
-            for item in session.exercises where item.hasLoggedWork {
+            for item in session.exercises where item.hasLoggedWork(counting) {
                 loggedIDs.insert(item.exerciseID)
                 if item.logs(item.exerciseID, as: measuredModes[item.exerciseID] ?? nil) { measuredPlans[item.variantID] = item }
             }
@@ -365,6 +368,6 @@ import LiftingCore
 }
 
 extension SessionExercise {
-    /// Whether a set past the warm-ups was completed, which is what Progress counts as the exercise being logged.
-    var hasLoggedWork: Bool { sets.contains { $0.completedAt != nil && $0.plan.kind != .warmup } }
+    /// Whether a set with a place on the lift's charts was completed, which is what Progress counts as the exercise being logged.
+    func hasLoggedWork(_ counting: SetCounting) -> Bool { sets.contains { $0.completedAt != nil && counting.charted($0.plan) } }
 }

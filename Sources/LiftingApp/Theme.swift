@@ -408,6 +408,35 @@ struct AccentButtonStyle: ButtonStyle {
 /// A name can't be blank or longer than 200 characters.
 func isValidName(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.count <= 200 }
 
+/// What a note or name field shows against the saved value. Only what was typed since the field last saved or took
+/// the saved value is saved, so a change made elsewhere while the field has the keyboard, such as last time's note
+/// copied in or an undo, is never written back over by the text the field still showed.
+struct TextDraft: Equatable {
+    private(set) var text: String
+    /// Typed and not saved yet.
+    private(set) var typed = false
+    /// Text this field saved, until its saved form comes back as the value.
+    private var sent: String?
+    init(_ value: String) { text = value }
+    mutating func type(_ new: String) {
+        guard new != text else { return }
+        text = new; typed = true
+    }
+    /// `saved` was saved, by the field or by the store just before it changed the same value.
+    mutating func markSaved(_ saved: String) {
+        if text == saved { typed = false }
+        sent = saved
+    }
+    /// The saved value is now `value`. With nothing typed and not saved, the field shows it, unless it is the field's
+    /// own text coming back, perhaps without the spaces around a name, which leaves what is being typed alone. Typing
+    /// not saved yet stays, and is what the field saves.
+    mutating func savedChanged(to value: String) {
+        let own = sent.map { value == $0 || value == $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? false
+        sent = nil
+        if !typed && !own { text = value }
+    }
+}
+
 /// A text field for a saved note or name. Typing stays in the field and is saved after a short pause, when
 /// editing ends, when the field leaves the screen, and when the app leaves the foreground, so a keystroke never
 /// revalidates and saves the whole library. Text not saved yet is also held by the store, which saves it before
@@ -427,26 +456,26 @@ struct DeferredTextField: View {
     var focus = 0
     var focusChanged: (Bool) -> Void = { _ in }
     let save: (String) -> Void
-    @State private var draft = ""
+    @State private var draft = TextDraft("")
     @State private var pending: Task<Void, Never>?
     @State private var key = UUID().uuidString
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField(title, text: $draft, axis: axis).focused($focused)
+        TextField(title, text: Binding(get: { draft.text }, set: { draft.type($0) }), axis: axis).focused($focused)
             .onAppear {
-                draft = value
+                draft = TextDraft(value)
                 if startsFocused { DispatchQueue.main.async { focused = true } }
             }
             .onChange(of: focus) { _, _ in focused = true }
-            .onChange(of: draft) { _, text in schedule(text) }
-            // A change made elsewhere, such as a sync or an undo, shows unless the field is being typed in.
-            .onChange(of: value) { _, saved in if !focused && pending == nil { draft = saved } }
+            .onChange(of: draft.text) { _, _ in schedule() }
+            // A change made elsewhere, such as a sync, an undo, or a note copied in, shows unless typing is waiting to be saved.
+            .onChange(of: value) { _, saved in draft.savedChanged(to: saved) }
             .onChange(of: focused) { _, active in
                 focusChanged(active)
                 guard !active else { return }
                 commit()
-                if !accepts(draft) { draft = value }
+                if !accepts(draft.text) { draft = TextDraft(value) }
             }
             .onChange(of: phase) { _, now in
                 guard now != .active else { return }
@@ -457,28 +486,32 @@ struct DeferredTextField: View {
             .onDisappear { commit() }
             .onSubmit { focused = false }
     }
-    private func schedule(_ text: String) {
+    private func schedule() {
         pending?.cancel(); pending = nil
-        guard text != value, accepts(text) else { store.releaseText(key); return }
-        store.holdText(key) { [save] in save(text) }
+        guard draft.typed, accepts(draft.text) else { store.releaseText(key); return }
+        let text = draft.text, held = $draft
+        store.holdText(key) { [save] in save(text); held.wrappedValue.markSaved(text) }
         pending = Task { @MainActor in
             try? await Task.sleep(for: .seconds(0.5))
             guard !Task.isCancelled else { return }
             pending = nil
             store.releaseText(key)
-            save(text)
+            // The store may have saved it already, before a change of its own such as last time's note copied in.
+            guard draft.typed, draft.text == text else { return }
+            save(text); draft.markSaved(text)
         }
     }
     private func commit() {
         pending?.cancel(); pending = nil
         store.releaseText(key)
-        if draft != value, accepts(draft) { save(draft) }
+        if draft.typed, accepts(draft.text) { save(draft.text); draft.markSaved(draft.text) }
     }
 }
 
 /// A note pinned to a day's plan or to a day, in a workout: one grey line under a pin. A tap or a hold turns the
 /// line into a field, in place; when the keyboard leaves, the undo pill offers the text it had before. The line
-/// takes its own taps: one that found nothing here would go to the nearest button, last time's note above it.
+/// takes its own taps: one that found nothing here would go to the nearest button, last time's note above it. On a
+/// plan's note, a tap on the pin unpins it.
 struct PinnedNote: View {
     @EnvironmentObject private var store: AppStore
     let text: String
@@ -490,11 +523,13 @@ struct PinnedNote: View {
     /// The saved text now, read when editing ends.
     let read: () -> String
     var focusChanged: (Bool) -> Void = { _ in }
+    /// A tap on the pin turns the note back into today's note. Nil where there is no today's note to take it.
+    var unpin: (() -> Void)? = nil
     let save: (String) -> Void
     @State private var original = ""
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "pin.fill").font(.caption).accessibilityHidden(true)
+            pin
             if editing {
                 DeferredTextField(title: name, value: text, axis: .vertical, startsFocused: true, focusChanged: { active in
                     focusChanged(active)
@@ -505,10 +540,21 @@ struct PinnedNote: View {
                     .onTapGesture(perform: edit)
                     .longPress("Edit \(name)", perform: edit)
                     .accessibilityLabel("\(name): \(text)").accessibilityAddTraits(.isButton).accessibilityIdentifier(identifier)
+                    .accessibilityActions { if let unpin { Button("Unpin Note", action: unpin) } }
             }
         }.font(.footnote).foregroundStyle(.secondary)
             // A card closed over the field saves it; opened again, it shows the line.
             .onDisappear { if editing { editing = false } }
+    }
+    /// The pin takes a tap in a 44-point square that ends where the text begins, so the line keeps all of its own
+    /// taps and its layout. The square reaches into the card's margin and the gaps above and below the line.
+    @ViewBuilder private var pin: some View {
+        let icon = Image(systemName: "pin.fill").font(.caption).accessibilityHidden(true)
+        if let unpin, !editing {
+            icon.overlay(alignment: .trailing) {
+                Color.clear.frame(width: 44, height: 44).contentShape(Rectangle()).offset(x: 6).onTapGesture(perform: unpin)
+            }
+        } else { icon }
     }
     private func edit() { original = read(); withAnimation(.snappy(duration: 0.25)) { editing = true } }
     /// The field saves what is left in it as the keyboard goes, so the comparison waits for that.

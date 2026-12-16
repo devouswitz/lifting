@@ -1,14 +1,14 @@
 import Foundation
 
 /// The sets per muscle and the volume a workout holds as planned: each set still to do as its plan has it, and each
-/// one done as logged. Sets count as Progress > Muscles counts them once the workout is done (`muscleCredits`):
-/// warm-ups are left out, drop and MYO mini-sets follow `Settings.clusterSets`, and a secondary muscle gets the
-/// whole set here, halved where it is read (`MuscleAmount.value`).
+/// one done as logged. Sets count as Progress > Muscles counts them once the workout is done (`muscleCredits`): each
+/// by `SetCounting`, warm-ups left out, drop and MYO mini-sets following `Settings.clusterSets`, and a secondary
+/// muscle getting the whole set here, halved where it is read (`MuscleAmount.value`).
 public struct PlannedWork: Equatable, Sendable {
     /// Each muscle's sets as the primary muscle and as a secondary one, and the volume of the lifts it is the
     /// primary muscle of.
     public var muscles: [String: MuscleAmount] = [:]
-    /// Weight times reps over the working sets that have both, in kilograms. Nil when no set has both.
+    /// Weight times reps over the sets that count toward volume and have both, in kilograms. Nil when no set has both.
     public var volume: Double?
     public init() {}
 
@@ -104,23 +104,22 @@ public extension TrainingData {
     /// its logged reps to the volume; one still to do, its weight times its count if one is entered, else its
     /// target's low end: the bottom of a range or an AMRAP goal. A set without a weight or a count adds no volume.
     internal func plannedWork(_ items: [SessionExercise], bodyWeight: Double?) -> PlannedWork {
-        let rule = settings.clusterSets ?? .each
+        let rule = settings.clusterSets ?? .each, counting = counting
         var work = PlannedWork()
         for item in items where item.mode != .cardio {
-            let sets = item.sets.filter { $0.plan.kind != .warmup }
-            let planned = sets.map { set -> LoggedSet in
+            let planned = item.sets.map { set -> LoggedSet in
                 var done = set
                 if done.isPending { done.completedAt = .distantPast }
                 return done
             }
-            let counted = planned.countedSets(rule)
-            guard counted > 0 else { continue }
+            let counted = planned.countedSets(rule, counting: counting)
             var volume: Double?
-            for set in sets where !set.isSkipped {
+            for set in item.sets where !set.isSkipped && counting.volume(set.plan) {
                 let reps = set.completedAt != nil ? set.repCount : set.repCount ?? set.plan.reps.map(Double.init)
                 guard let reps, let load = item.load(of: set, bodyWeight: bodyWeight) else { continue }
                 volume = (volume ?? 0) + load * reps
             }
+            guard counted > 0 || volume != nil else { continue }
             let muscles = muscles(of: item, exercise: exercise(item.exerciseID))
             var primary = work.muscles[muscles.primary] ?? MuscleAmount()
             primary.direct += counted; primary.volume += volume ?? 0

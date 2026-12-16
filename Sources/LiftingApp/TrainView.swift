@@ -92,7 +92,7 @@ struct WeekSummary: View {
             // Each day's workouts, newest first.
             let daySessions = days.map { history.sessions(on: $0) ?? [] }
             let trained = daySessions.map { $0.filter { $0.skipped != true } }
-            let volumes = trained.map { $0.reduce(0) { $0 + $1.volume } }
+            let volumes = trained.map { $0.reduce(0) { $0 + $1.volume(history.counting) } }
             let workouts = trained.reduce(0) { $0 + $1.count }
             let total = volumes.reduce(0, +), top = max(volumes.max() ?? 0, 1)
             VStack(alignment: .leading, spacing: 10) {

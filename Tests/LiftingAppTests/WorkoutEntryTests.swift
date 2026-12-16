@@ -211,6 +211,51 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNil(store.undoStep)
     }
 
+    @MainActor func testTheUndoPillCountsItsTimeOnlyWhileTheAppIsInFront() async throws {
+        let store = AppStore(arguments: ["--demo", "--undo-seconds", "0.6"])
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        store.removeSet(item.id, try XCTUnwrap(item.sets.last).id)
+        XCTAssertNotNil(store.undoStep)
+        // The lifter leaves for another app or locks the phone right after the change, and is away longer than the pill lasts.
+        try await Task.sleep(for: .seconds(0.2))
+        store.leftFront(background: false)
+        store.leftFront(background: true)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertNotNil(store.undoStep)
+        // Back in front, the pill has the rest of its time, and then goes.
+        store.cameToFront()
+        try await Task.sleep(for: .seconds(0.2))
+        XCTAssertNotNil(store.undoStep)
+        try await Task.sleep(for: .seconds(0.6))
+        XCTAssertNil(store.undoStep)
+        // A change made while the app is away waits for the lifter to come back too.
+        store.leftFront(background: true)
+        let next = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        store.removeSet(next.id, try XCTUnwrap(next.sets.last).id)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertNotNil(store.undoStep)
+        store.cameToFront()
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertNil(store.undoStep)
+    }
+
+    @MainActor func testTheLockScreenSkipLeavesTheUndoOfAChangeMadeInTheApp() throws {
+        let store = AppStore(arguments: ["--demo"])
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first { $0.sets.count > 2 && $0.mode != .cardio })
+        store.toggle(item.id, item.sets[0].id)
+        XCTAssertNotNil(store.data.restDeadline)
+        store.removeSet(item.id, try XCTUnwrap(item.sets.last).id)
+        XCTAssertEqual(store.undoStep?.text.hasPrefix("Deleted set"), true)
+        // Skip on the Lock Screen ends the rest and leaves the pill for the deletion, which is still the one to take back.
+        store.skipRest(offersUndo: false)
+        XCTAssertNil(store.data.restDeadline)
+        XCTAssertEqual(store.undoStep?.text.hasPrefix("Deleted set"), true)
+        store.undo()
+        XCTAssertEqual(store.data.activeSession?.exercises.first { $0.id == item.id }?.sets.count, item.sets.count)
+    }
+
     @MainActor func testAPlanChangeUndoneFromTheWorkoutScreenShowsThere() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -1552,6 +1597,56 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(store.recordKind(try XCTUnwrap(data.activeSession?.exercises.first?.sets.first)), .weight)
     }
 
+    func testAWorkoutsDistanceLeavesOutASetTypeWhoseVolumeDoesNotCount() throws {
+        var data = TrainingData()
+        var type = CustomSetType(name: "Cool-down", badge: "C")
+        type.count(SetTypeCounting(sets: .whole, volume: false, records: false))
+        try data.saveSetType(type)
+        let row = Exercise(name: "Row", mode: .cardio)
+        let variant = Variant(exerciseID: row.id, label: "Day", sets: [SetPlan(load: .none, reps: nil, repCeiling: nil, meters: 1000)])
+        var item = SessionExercise(variant: variant, exercise: row)
+        let first = LoggedSet(plan: variant.sets[0], variant: variant)
+        var counted = first, cooled = first
+        counted.meters = 2000; counted.completedAt = Date()
+        cooled.id = UUID(); cooled.plan.id = UUID(); cooled.plan.customTypeID = type.id; cooled.meters = 500; cooled.completedAt = Date()
+        item.sets = [counted, cooled]
+        let session = Session(name: "Row", endedAt: Date(), exercises: [item])
+        var alone = session; alone.exercises[0].sets = [counted]
+        XCTAssertEqual(WorkTotal(session, settings: data.settings, counting: data.counting).value, WorkTotal(alone, settings: data.settings, counting: data.counting).value)
+    }
+
+    @MainActor func testChangingASetTypesChoicesRefreshesTheRecordStar() throws {
+        let store = AppStore(arguments: ["--showcase"])
+        let lift = Exercise(name: "Bench", mode: .strength)
+        let variant = Variant(exerciseID: lift.id, label: "Day", workingWeight: 100, sets: [SetPlan(load: .working, reps: 5, repCeiling: nil), SetPlan(load: .working, reps: 5, repCeiling: nil)])
+        var day = Routine(name: "Day")
+        day.slots = [RoutineSlot(variantID: variant.id)]
+        var data = TrainingData()
+        data.exercises = [lift]; data.variants = [variant]; data.routines = [day]
+        var type = CustomSetType(name: "Paused", badge: "P")
+        try data.saveSetType(type)
+        let now = Date()
+        // A week ago, 100 × 5 and then 130 × 5 of the type; today, 120 × 5.
+        for (start, weights) in [(now.addingTimeInterval(-7 * 86400), [100.0, 130]), (now.addingTimeInterval(-600), [120])] {
+            try data.start(routineID: day.id, now: start)
+            if weights.count == 2 { data.activeSession!.exercises[0].sets[1].plan.customTypeID = type.id }
+            let item = try XCTUnwrap(data.activeSession?.exercises.first)
+            for (index, weight) in weights.enumerated() {
+                try data.setLoggedWeight(weight, exerciseID: item.id, setID: item.sets[index].id)
+                try data.toggleSet(exerciseID: item.id, setID: item.sets[index].id, now: start.addingTimeInterval(Double(60 * (index + 1))))
+            }
+            if weights.count == 2 { try data.finish(now: start.addingTimeInterval(300)) }
+        }
+        store.data = data
+        let set = try XCTUnwrap(data.activeSession?.exercises.first?.sets.first)
+        XCTAssertEqual(set.weight, 120)
+        XCTAssertNil(store.recordKind(set))
+        // The type's 130 no longer counts toward records, so today's 120 is the heaviest.
+        type.count(SetTypeCounting(sets: .whole, volume: true, records: false))
+        XCTAssertTrue(store.perform { try $0.saveSetType(type) })
+        XCTAssertEqual(store.recordKind(set), .weight)
+    }
+
     @MainActor func testAWeighInWhileLiftingRefreshesTheRecordStar() async throws {
         let store = AppStore(arguments: ["--showcase"])
         let lift = Exercise(name: "Pull-up", mode: .bodyweight)
@@ -1580,10 +1675,10 @@ final class WorkoutEntryTests: XCTestCase {
         let live = WorkTotal(running: try XCTUnwrap(store.data.activeSession), data: store.data, at: now)
         var saved = store.data
         try saved.finish(now: now)
-        let history = WorkTotal(try XCTUnwrap(saved.sessions.last), settings: saved.settings)
+        let history = WorkTotal(try XCTUnwrap(saved.sessions.last), settings: saved.settings, counting: saved.counting)
         XCTAssertEqual(live.value, history.value)
         XCTAssertEqual(live.caption, history.caption)
-        XCTAssertEqual(saved.sessions.last?.volume, 640)
+        XCTAssertEqual(saved.sessions.last?.volume(), 640)
         XCTAssertTrue(store.perform { $0.removeBodyWeight(entry.id) })
         XCTAssertNil(store.recordKind(set))
     }
@@ -1797,6 +1892,98 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertNotEqual(own.base, 120)
     }
 
+    @MainActor func testAWorkoutRunningAtLaunchOpensOnTheScreenItWasLeftOn() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder); UserDefaults.standard.removeObject(forKey: AppStore.workoutScreenKey) }
+        let arguments = ["--showcase", "--data-directory", folder.path]
+        func relaunch() throws -> AppStore {
+            let store = AppStore(arguments: arguments)
+            store.pendingSync?.cancel()
+            return store
+        }
+        let first = try relaunch()
+        first.start(try XCTUnwrap(first.data.routines.first))
+        XCTAssertTrue(first.workoutPresented)
+        try first.saver?.flush()
+        // iOS ends the app in the background with the workout screen up: the next launch opens on it.
+        let second = try relaunch()
+        XCTAssertNotNil(second.data.activeSession)
+        XCTAssertTrue(second.workoutPresented)
+        // Minimized to another tab first: the next launch opens on that tab, with the workout in the bar.
+        second.workoutPresented = false
+        XCTAssertFalse(try relaunch().workoutPresented)
+        // With nothing kept yet, as on the first launch of this build, a running workout opens on its screen.
+        UserDefaults.standard.removeObject(forKey: AppStore.workoutScreenKey)
+        XCTAssertTrue(try relaunch().workoutPresented)
+        // A workout left untouched long enough to ask about asks first, from the tab under it; Keep Going opens it.
+        var data = TrainingData.starter(unit: .lb)
+        let left = Date().addingTimeInterval(-2 * 3600)
+        try data.start(routineID: data.routines[0].id, now: left)
+        data.activeSession!.lastActivityAt = left
+        try LocalRepository(url: folder.appendingPathComponent("training.json")).save(data)
+        UserDefaults.standard.set(true, forKey: AppStore.workoutScreenKey)
+        let forgotten = try relaunch()
+        XCTAssertFalse(forgotten.workoutPresented)
+        forgotten.watchForForgottenWorkout()
+        XCTAssertTrue(forgotten.forgottenWorkoutPrompt)
+        forgotten.resumeForgotten()
+        XCTAssertTrue(forgotten.workoutPresented)
+    }
+
+    @MainActor func testADemoLaunchNeverOpensOnTheWorkout() throws {
+        defer { UserDefaults.standard.removeObject(forKey: AppStore.workoutScreenKey) }
+        UserDefaults.standard.set(true, forKey: AppStore.workoutScreenKey)
+        let store = AppStore(arguments: ["--demo"])
+        XCTAssertFalse(store.workoutPresented)
+        store.start(try XCTUnwrap(store.data.routines.first))
+        store.workoutPresented = false
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: AppStore.workoutScreenKey))
+    }
+
+    @MainActor func testARestThatRanOutWhileTheAppWasAwayStillShowsDoneWhenTheLifterComesBack() async throws {
+        let store = AppStore(arguments: ["--showcase"])
+        var data = TrainingData.starter(unit: .lb)
+        try data.start(routineID: data.routines[0].id)
+        data.restDeadline = Date().addingTimeInterval(90)
+        store.data = data
+        // The phone is locked during the rest, and it ran out two minutes before the lifter comes back.
+        store.leftFront(background: false)
+        store.leftFront(background: true)
+        let ended = Date().addingTimeInterval(-120)
+        store.perform { $0.restDeadline = ended }
+        try await Task.sleep(for: .seconds(0.3))
+        store.cameToFront()
+        try await Task.sleep(for: .seconds(0.3))
+        // Rest done is still on screen, for its minute from now.
+        XCTAssertEqual(store.data.restDeadline, ended)
+        // A rest that runs out with the app in front waits its minute too, never clearing early.
+        store.perform { $0.restDeadline = Date() }
+        try await Task.sleep(for: .seconds(0.3))
+        XCTAssertNotNil(store.data.restDeadline)
+    }
+
+    @MainActor func testAWaitForTimeInFrontLeavesOutTimeAway() async throws {
+        let store = AppStore(arguments: ["--demo"])
+        var done = false
+        let wait = Task { try await store.waitInFront(0.5); done = true }
+        try await Task.sleep(for: .seconds(0.2))
+        store.leftFront(background: true)
+        try await Task.sleep(for: .seconds(0.8))
+        XCTAssertFalse(done)
+        store.cameToFront()
+        try await Task.sleep(for: .seconds(0.15))
+        XCTAssertFalse(done)
+        try await Task.sleep(for: .seconds(0.4))
+        XCTAssertTrue(done)
+        // Cancelling the wait ends it without its change.
+        var cancelled = true
+        let other = Task { do { try await store.waitInFront(0.2); cancelled = false } catch {} }
+        other.cancel()
+        try await Task.sleep(for: .seconds(0.4))
+        XCTAssertTrue(cancelled)
+        _ = wait
+    }
+
     @MainActor func testAnUndoThatPutsNothingBackSaysSoInsteadOfUndone() throws {
         let store = AppStore(arguments: ["--showcase"])
         var data = TrainingData.starter(unit: .lb)
@@ -1837,5 +2024,26 @@ final class WorkoutEntryTests: XCTestCase {
         store.undo()
         XCTAssertEqual(store.restStartedAt, restarted)
         XCTAssertEqual(store.data.restDeadline, restarted.addingTimeInterval(15))
+    }
+
+    @MainActor func testTappingThePinTurnsThePinnedNoteIntoTodaysNoteWithAnUndo() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AppStore(arguments: ["--showcase", "--data-directory", folder.path])
+        defer { store.pendingSync?.cancel() }
+        store.start(try XCTUnwrap(store.data.routines.first))
+        let item = try XCTUnwrap(store.data.activeSession?.exercises.first)
+        store.perform { $0.setPinnedNote("Seat 4", variantID: item.variantID) }
+        store.editExercise(item.id) { $0.notes = "Elbow sore" }
+        store.unpinNote(item.id)
+        XCTAssertEqual(store.activeExercise(item.id)?.notes, "Elbow sore\nSeat 4")
+        XCTAssertEqual(store.activeExercise(item.id)?.recurringNotes, "")
+        XCTAssertEqual(store.data.variant(item.variantID)?.notes, "")
+        XCTAssertEqual(store.undoStep?.text, "Unpinned note")
+        store.undo()
+        XCTAssertNil(store.error)
+        XCTAssertEqual(store.activeExercise(item.id)?.notes, "Elbow sore")
+        XCTAssertEqual(store.activeExercise(item.id)?.recurringNotes, "Seat 4")
+        XCTAssertEqual(store.data.variant(item.variantID)?.notes, "Seat 4")
     }
 }

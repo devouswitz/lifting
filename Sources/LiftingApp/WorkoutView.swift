@@ -295,7 +295,7 @@ struct WorkoutView: View {
         Section {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout())
             layout {
-                MetricTile(value: "\(session.completedSets)", label: "Sets")
+                MetricTile(value: setTotal(session.countedSets(store.data.counting)), label: "Sets")
                 MetricTile(value: durationText(session.duration(at: finishedAt)), label: "Duration")
                 let total = WorkTotal(running: session, data: store.data, at: finishedAt)
                 MetricTile(value: total.value, label: total.caption)
@@ -429,7 +429,7 @@ struct RestBar: View {
                         if !over { capsuleButton("−\(stepText(step))", ink: ink, fill: ink.opacity(palette.dark ? 0.2 : 0.12), width: 48) { store.adjustRest(-Double(step)) }.accessibilityLabel("Subtract \(step) seconds") }
                         capsuleButton("+\(stepText(step))", ink: ink, fill: ink.opacity(palette.dark || over ? 0.2 : 0.12), width: 48) { store.adjustRest(Double(step)) }.accessibilityLabel("Add \(step) seconds")
                     }.contextMenu { RestStepPicker() }
-                    capsuleButton(over ? "Done" : "Skip", ink: over ? palette.rest : palette.on(.rest), fill: over ? palette.on(.rest) : palette.rest, width: 56, action: store.skipRest)
+                    capsuleButton(over ? "Done" : "Skip", ink: over ? palette.rest : palette.on(.rest), fill: over ? palette.on(.rest) : palette.rest, width: 56) { store.skipRest() }
                         .accessibilityIdentifier("rest.skip")
                 }
                 .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8)
@@ -585,7 +585,8 @@ struct WorkoutExerciseCard: View {
                 if let from = item.substitutedFrom { Label("Instead of \(from)", systemImage: "arrow.triangle.2.circlepath").font(.footnote).foregroundStyle(.secondary) }
                 if !item.recurringNotes.isEmpty || pinEditing {
                     PinnedNote(text: item.recurringNotes, editing: $pinEditing, identifier: "workout.\(exerciseID).pinned",
-                               read: { [store] in store.data.variant(item.variantID)?.notes ?? "" }, focusChanged: { noteFocused = $0 }) { [store] value in
+                               read: { [store] in store.data.variant(item.variantID)?.notes ?? "" }, focusChanged: { noteFocused = $0 },
+                               unpin: { [store] in store.unpinNote(exerciseID) }) { [store] value in
                         store.perform { $0.setPinnedNote(value, variantID: item.variantID) }
                     }
                 }
@@ -594,11 +595,13 @@ struct WorkoutExerciseCard: View {
                 }
                 if !item.sets.isEmpty { setTable(item) }
                 ExerciseActions(addTitle: item.mode == .cardio ? "Add Interval" : item.sets.last?.plan.kind == .myoMini ? "Add Mini-set" : "Add Set",
-                                quickAdds: item.mode != .cardio, adder: adder(item), customize: { sheet = .technique($0) }, identifier: "workout.\(exerciseID)")
+                                quickAdds: item.mode != .cardio, adder: adder(item), customize: { sheet = .technique($0) }, identifier: "workout.\(exerciseID)",
+                                choosesType: item.sets.last?.plan.kind != .myoMini)
             }
             .task(id: autoCollapseReady) {
                 guard autoCollapseReady else { return }
-                do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+                // Counted with the app in front: a set logged from the Lock Screen closes its card once the lifter is back.
+                do { try await store.waitInFront(0.65) } catch { return }
                 withAnimation(.smooth(duration: 0.35)) { store.collapseCompleted(exerciseID) }
             }
             .sheet(item: $sheet) { sheetContent($0, item: item).environmentObject(store) }

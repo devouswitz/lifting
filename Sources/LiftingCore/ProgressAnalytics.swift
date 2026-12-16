@@ -1,6 +1,6 @@
 import Foundation
 
-/// An exercise's heaviest completed working set in one session.
+/// An exercise's heaviest completed set that can be a best, in one session.
 public struct TopSet: Equatable, Sendable {
     public var sessionID: UUID
     public var date: Date
@@ -66,7 +66,7 @@ public extension Calendar {
 }
 
 /// Body weight smoothed over the seven days up to each weigh-in.
-/// One session's cardio for an exercise: its completed, non-warm-up sets' time and distance added up.
+/// One session's cardio for an exercise: the time and distance of its completed sets that count toward volume, added up.
 public struct CardioEffort: Equatable, Sendable {
     public var sessionID: UUID
     public var date: Date
@@ -92,27 +92,27 @@ public struct BodyWeightTrend: Equatable, Sendable {
 }
 
 public extension TrainingData {
-    /// Each session's heaviest completed working set with a logged weight and reps, oldest first, of the sets logged
-    /// as the lift's type now (`measuredMode`).
+    /// Each session's heaviest completed set that can be a best, with a logged weight and reps, oldest first, of the
+    /// sets logged as the lift's type now (`measuredMode`).
     func topSets(exerciseID: UUID, variantID: UUID? = nil, since: Date = .distantPast) -> [TopSet] {
-        let mode = measuredMode(of: exerciseID)
+        let mode = measuredMode(of: exerciseID), counting = counting
         return sessions.filter { $0.startedAt >= since }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
             session.exercises.filter { $0.logs(exerciseID, variantID: variantID, as: mode) }
                 .flatMap(\.sets)
                 .compactMap { set -> TopSet? in
-                    set.lifted.map { TopSet(sessionID: session.id, date: session.startedAt, weight: $0.weight, reps: $0.reps) }
+                    set.lifted(counting).map { TopSet(sessionID: session.id, date: session.startedAt, weight: $0.weight, reps: $0.reps) }
                 }
                 .max { outlifts(($1.weight, $1.reps), ($0.weight, $0.reps)) }
         }
     }
 
-    /// Each session's cardio for an exercise, oldest first, of the sets logged as its type now (`measuredMode`);
-    /// sessions with no time or distance are left out.
+    /// Each session's cardio for an exercise, oldest first, of the sets logged as its type now (`measuredMode`) that
+    /// count toward volume; sessions with no time or distance are left out.
     func cardioEfforts(exerciseID: UUID, variantID: UUID? = nil, programID: UUID? = nil, since: Date = .distantPast) -> [CardioEffort] {
-        let mode = measuredMode(of: exerciseID)
+        let mode = measuredMode(of: exerciseID), counting = counting
         return sessions(inProgram: programID).filter { $0.startedAt >= since && $0.skipped != true }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
             let sets = session.exercises.filter { $0.logs(exerciseID, variantID: variantID, as: mode) }
-                .flatMap(\.sets).filter { $0.completedAt != nil && $0.plan.kind != .warmup }
+                .flatMap(\.sets).filter { $0.completedAt != nil && counting.volume($0.plan) }
             let seconds = sets.compactMap(\.seconds).reduce(0, +), meters = sets.compactMap(\.meters).reduce(0, +)
             guard seconds > 0 || meters > 0 else { return nil }
             let timed = sets.filter { ($0.seconds ?? 0) > 0 && ($0.meters ?? 0) > 0 }
@@ -147,12 +147,12 @@ public extension TrainingData {
     /// mini-sets are done fatigued and left out, as they are from records. Of equal weights, the first. Only sets
     /// logged as the lift's type now count (`measuredMode`).
     func repRecords(exerciseID: UUID, variantID: UUID? = nil, counts: [Int] = [1, 3, 5, 8, 10, 12]) -> [RepRecord] {
-        let mode = measuredMode(of: exerciseID)
+        let mode = measuredMode(of: exerciseID), counting = counting
         let sets = sessions.filter { $0.skipped != true }.flatMap { session in
             session.exercises.filter { $0.logs(exerciseID, variantID: variantID, as: mode) }.flatMap(\.sets)
                 .filter { !$0.plan.kind.isFatigued }
                 .compactMap { set -> (weight: Double, reps: Double, date: Date, sessionID: UUID)? in
-                    set.lifted.map { ($0.weight, $0.reps, session.startedAt, session.id) }
+                    set.lifted(counting).map { ($0.weight, $0.reps, session.startedAt, session.id) }
                 }
         }
         let records = counts.compactMap { count in
@@ -164,16 +164,17 @@ public extension TrainingData {
     }
 
     /// Cardio time in seconds, or distance in meters, per week (or month), from completed sets of cardio
-    /// exercises. Each period is drawn whole, so the first bar is never a partial week; a first month the first
+    /// exercises that count toward volume. Each period is drawn whole, so the first bar is never a partial week; a first month the first
     /// cardio came partway through has the share of it since that day, and the month in progress the share up to
     /// `until`, as the Muscles periods count their days. Empty periods are kept so gaps show.
     /// `exerciseID` limits the amounts to one exercise; the periods are the same for every exercise, so one
     /// exercise's bars stack on another's.
     func cardioBuckets(programID: UUID? = nil, since: Date, until: Date = .now, exerciseID: UUID? = nil, distance: Bool, monthly: Bool, calendar: Calendar = .current) -> [VolumeBucket] {
+        let counting = counting
         let cardio = sessions(inProgram: programID).filter { $0.skipped != true }.map { session -> (date: Date, all: Double, amount: Double) in
             var all = 0.0, amount = 0.0
             for item in session.exercises where item.mode == .cardio {
-                let logged = item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.reduce(0.0) { $0 + ((distance ? $1.meters : $1.seconds) ?? 0) }
+                let logged = item.sets.filter { $0.completedAt != nil && counting.volume($0.plan) }.reduce(0.0) { $0 + ((distance ? $1.meters : $1.seconds) ?? 0) }
                 all += logged
                 if exerciseID == nil || item.exerciseID == exerciseID { amount += logged }
             }

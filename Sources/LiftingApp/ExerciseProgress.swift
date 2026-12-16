@@ -176,7 +176,7 @@ struct ExerciseProgress: View {
             bests.estimatedMax.map { ("Est. 1RM", measureText(unit.display($0.value), metric: .estimatedMax, unit: unit), setDetail($0), $0.sessionID) },
             ratio.map { ("Body weight ratio", measureText($0.value, metric: .bodyWeightRatio, unit: unit), ratioDetail($0), $0.id) },
             bests.weight.map { ($0.set?.mode == .bodyweight ? "Added weight" : "Top weight", "\(weightNumber(unit.display($0.value))) \(unit.rawValue)", setDetail($0), $0.sessionID) },
-            bests.volume.map { ("Volume", "\(grouped(unit.display($0.value))) \(unit.rawValue)", "\($0.setCount) set\($0.setCount == 1 ? "" : "s") · \(shortDate($0.date))", $0.sessionID) },
+            bests.volume.map { ("Volume", "\(grouped(unit.display($0.value))) \(unit.rawValue)", "\(countedSets($0.setCount)) · \(shortDate($0.date))", $0.sessionID) },
             bests.reps.map { ("Most reps", repsText($0.value), setDetail($0), $0.sessionID) },
         ].compactMap { $0 }
         if !rows.isEmpty {
@@ -301,7 +301,7 @@ struct ExerciseProgress: View {
 
     private func resultSessions(_ history: ProgressHistory, plan: UUID?) -> [Session] {
         history.data(for: exerciseID).sessions.filter { session in
-            session.startedAt >= range.since && session.exercises.contains { $0.logs(exerciseID, variantID: plan) && $0.hasLoggedWork }
+            session.startedAt >= range.since && session.exercises.contains { $0.logs(exerciseID, variantID: plan) && $0.hasLoggedWork(history.counting) }
         }
         .sorted { $0.startedAt > $1.startedAt }
     }
@@ -315,7 +315,7 @@ struct ExerciseProgress: View {
                 Text(store.data.title(for: session)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
             }
-            ForEach(session.exercises.filter { $0.logs(exerciseID, variantID: plan) && $0.hasLoggedWork }) { item in
+            ForEach(session.exercises.filter { $0.logs(exerciseID, variantID: plan) && $0.hasLoggedWork(history.counting) }) { item in
                 VStack(alignment: .leading, spacing: 5) {
                     if namesPlans { Text(history.trackLabel(item.variantID, fallback: item.label)).font(.caption.weight(.medium)).foregroundStyle(.secondary) }
                     Text(loggedExerciseSummary(item, unit: unit))

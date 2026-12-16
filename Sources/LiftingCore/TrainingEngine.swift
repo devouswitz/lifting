@@ -384,9 +384,9 @@ public extension TrainingData {
     /// The body weight ratio divides by the weigh-in in effect at the workout, or the first weigh-in for a workout
     /// logged before any; with no weigh-ins it has no points.
     func points(exerciseID: UUID, variantID: UUID? = nil, metric: Metric, since: Date = .distantPast, repCap: Int = 12) -> [ProgressPoint] {
-        let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms, mode = measuredMode(of: exerciseID)
+        let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms, mode = measuredMode(of: exerciseID), counting = counting
         return sessions.filter { $0.startedAt >= since }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
-            let sets = metricSets(session, exerciseID: exerciseID, variantID: variantID, mode: mode, firstWeighIn: firstWeighIn)
+            let sets = metricSets(session, exerciseID: exerciseID, variantID: variantID, mode: mode, firstWeighIn: firstWeighIn, counting: counting)
             let values = sets.compactMap { $0.value(metric, repCap: repCap) }
             guard !values.isEmpty else { return nil }
             let value: Double
@@ -408,17 +408,17 @@ public extension TrainingData {
     /// The metrics `points` has a point for, found in one pass over the sets rather than by building each
     /// metric's points.
     func loggedMetrics(exerciseID: UUID, variantID: UUID? = nil) -> Set<Metric> {
-        let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms, mode = measuredMode(of: exerciseID)
+        let firstWeighIn = bodyWeights.min { $0.date < $1.date }?.kilograms, mode = measuredMode(of: exerciseID), counting = counting
         var found: Set<Metric> = []
         for session in sessions {
-            for set in metricSets(session, exerciseID: exerciseID, variantID: variantID, mode: mode, firstWeighIn: firstWeighIn) {
+            for set in metricSets(session, exerciseID: exerciseID, variantID: variantID, mode: mode, firstWeighIn: firstWeighIn, counting: counting) {
                 for metric in Metric.allCases where !found.contains(metric) && set.value(metric) != nil { found.insert(metric) }
             }
         }
         return found
     }
 
-    /// A completed set past the warm-ups, as `points` and `loggedMetrics` read it.
+    /// A completed set that counts toward volume or records, as `points` and `loggedMetrics` read it.
     private struct MetricSet {
         let set: LoggedSet
         /// What the set moved: `SessionExercise.load(of:bodyWeight:)`.
@@ -427,9 +427,16 @@ public extension TrainingData {
         let mode: ExerciseMode
         /// The weigh-in a body weight ratio divides by.
         let bodyWeight: Double?
+        /// Whether it adds to the metrics that add up (`SetCounting.volume`) and is drawn in the ones of best sets
+        /// (`SetCounting.records`).
+        let volume: Bool, records: Bool
 
         /// The set's value in a metric, or nil when the metric leaves the set out.
         func value(_ metric: Metric, repCap: Int = 12) -> Double? {
+            switch metric {
+            case .volume, .reps, .duration, .distance, .pace: guard volume else { return nil }
+            default: guard records else { return nil }
+            }
             // Drop and MYO mini-sets are done fatigued, so estimates and most reps leave them out.
             let fatigued = set.plan.kind.isFatigued
             switch metric {
@@ -457,11 +464,15 @@ public extension TrainingData {
         }
     }
 
-    /// An exercise's completed sets past the warm-ups in one workout, or those of one plan, logged as `mode`.
-    private func metricSets(_ session: Session, exerciseID: UUID, variantID: UUID?, mode: ExerciseMode?, firstWeighIn: Double?) -> [MetricSet] {
+    /// An exercise's completed sets that count toward volume or records in one workout, or those of one plan, logged
+    /// as `mode`.
+    private func metricSets(_ session: Session, exerciseID: UUID, variantID: UUID?, mode: ExerciseMode?, firstWeighIn: Double?, counting: SetCounting) -> [MetricSet] {
         session.exercises.filter { $0.logs(exerciseID, variantID: variantID, as: mode) }.flatMap { item in
-            item.sets.filter { $0.completedAt != nil && $0.plan.kind != .warmup }.map { set in
-                MetricSet(set: set, load: item.load(of: set, bodyWeight: session.bodyWeight), mode: item.mode, bodyWeight: session.bodyWeight ?? firstWeighIn)
+            item.sets.filter { $0.completedAt != nil }.compactMap { set in
+                let volume = counting.volume(set.plan), records = counting.records(set.plan)
+                guard volume || records else { return nil }
+                return MetricSet(set: set, load: item.load(of: set, bodyWeight: session.bodyWeight), mode: item.mode, bodyWeight: session.bodyWeight ?? firstWeighIn,
+                                 volume: volume, records: records)
             }
         }
     }

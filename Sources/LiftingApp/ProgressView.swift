@@ -303,7 +303,7 @@ extension ProgressView {
         guard liftSlots.isEmpty || (!ids.isEmpty && !ids.contains(where: { store.data.exercise($0) != nil })) else { return }
         var count: [UUID: Int] = [:], last: [UUID: Date] = [:]
         for session in history.data.sessions {
-            for item in Set(session.exercises.filter(\.hasLoggedWork).map(\.exerciseID)) {
+            for item in Set(session.exercises.filter { $0.hasLoggedWork(history.counting) }.map(\.exerciseID)) {
                 count[item, default: 0] += 1
                 last[item] = max(last[item] ?? .distantPast, session.startedAt)
             }

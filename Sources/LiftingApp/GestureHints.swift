@@ -20,7 +20,7 @@ enum GestureHint: String, CaseIterable {
         case .weight: return "Hold a set's weight to make it fixed or a percentage."
         case .badge: return "Hold a set's number for its details, or hold and drag to move the set."
         case .move: return "Hold an exercise's name and drag to move it."
-        case .quick: return "Hold a button beside Add Set for its setup or to change it."
+        case .quick: return "Hold Add Set to choose the set type, or a button beside it for its setup or to change it."
         case .rest: return "Hold Rest for warm-up and missed-target rest."
         case .note: return "Hold a note to pin it to this day."
         case .setup: return lifts ? "Hold the working weight or the space beside Rest to write an exercise's setup." : "Hold the space beside Rest to write an exercise's setup."

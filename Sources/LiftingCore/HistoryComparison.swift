@@ -40,7 +40,8 @@ public enum ComparisonPeriod: String, CaseIterable, Identifiable {
 public struct HistoryPeriodStats {
     public let workouts: Int
     public let restDays: Int?
-    public let sets: Int
+    /// Each workout's set total (`Session.countedSets`) added up.
+    public let sets: Double
     public let reps: Double
     public let duration: Double
     public let volume: Double
@@ -50,12 +51,12 @@ public struct HistoryPeriodStats {
     /// The stats of a period and of the one before it. Rest days count over the same days of each: the current
     /// period's days that have passed, and as many from the start of the previous.
     public static func compared(_ ranges: (current: DateInterval, previous: DateInterval), sessions: [Session], calendar: Calendar,
-                                now: Date = Date()) -> (current: Self, previous: Self) {
+                                now: Date = Date(), counting: SetCounting = SetCounting()) -> (current: Self, previous: Self) {
         let current = ranges.current
         let unpassed = calendar.dateComponents([.day], from: passedEnd(of: current, now: now, calendar: calendar), to: current.end).day ?? 0
         let previousEnd = calendar.date(byAdding: .day, value: -unpassed, to: ranges.previous.end) ?? ranges.previous.end
-        return (Self(interval: current, sessions: sessions, calendar: calendar, now: now),
-                Self(interval: ranges.previous, sessions: sessions, calendar: calendar, now: now, restDaysEnd: previousEnd))
+        return (Self(interval: current, sessions: sessions, calendar: calendar, now: now, counting: counting),
+                Self(interval: ranges.previous, sessions: sessions, calendar: calendar, now: now, restDaysEnd: previousEnd, counting: counting))
     }
 
     /// The end of the days of `interval` that have passed, so today is neither a rest day nor a trained one until it
@@ -63,7 +64,7 @@ public struct HistoryPeriodStats {
     static func passedEnd(of interval: DateInterval, now: Date, calendar: Calendar) -> Date { min(interval.end, calendar.startOfDay(for: now)) }
 
     /// Rest days count up to `restDaysEnd`, by default the end of the days that have passed.
-    public init(interval: DateInterval, sessions: [Session], calendar: Calendar, now: Date = Date(), restDaysEnd: Date? = nil) {
+    public init(interval: DateInterval, sessions: [Session], calendar: Calendar, now: Date = Date(), restDaysEnd: Date? = nil, counting: SetCounting = SetCounting()) {
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
         let end = min(interval.end, tomorrow)
         let recorded = sessions.filter { $0.endedAt != nil && $0.startedAt >= interval.start && $0.startedAt < end }
@@ -81,10 +82,10 @@ public struct HistoryPeriodStats {
             let trained = Set(workouts.map { calendar.startOfDay(for: $0.startedAt) }).filter { $0 < passed }
             restDays = max(0, days - trained.count)
         }
-        sets = completed.count
+        sets = workouts.reduce(0) { $0 + $1.countedSets(counting) }
         reps = completed.reduce(0) { $0 + ($1.repCount ?? 0) }
         duration = workouts.reduce(0) { $0 + $1.duration() }
-        volume = workouts.reduce(0) { $0 + $1.volume }
+        volume = workouts.reduce(0) { $0 + $1.volume(counting) }
     }
 }
 
