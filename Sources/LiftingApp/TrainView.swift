@@ -39,7 +39,7 @@ struct TrainView: View {
         }
         .background(palette.background)
         .navigationTitle("Train")
-        .navigationDestination(for: DayRoute.self) { RoutineEditor(routineID: $0.id) }
+        .navigationDestination(for: DayRoute.self) { RoutineEditor(routineID: $0.id, forNextWorkout: true) }
         .navigationDestination(for: SessionRoute.self) { SessionDetail(sessionID: $0.id) }
     }
 
@@ -314,6 +314,11 @@ struct DayMenu: View {
     private var isNext: Bool { program?.id == store.data.activeProgramID && place == 0 }
     var body: some View {
         Menu {
+            if !onTrain, store.data.hasUnsavedChanges(day.id) {
+                Button("Save Day", systemImage: "square.and.arrow.down") { store.saveDayChanges(day) }
+                Button("Discard Changes", systemImage: "arrow.uturn.backward", role: .destructive) { withAnimation(.snappy(duration: 0.35)) { store.discardDayChanges(day) } }
+                Divider()
+            }
             if let onRename { Button("Rename Day", systemImage: "pencil", action: onRename) }
             if let onWarmups { Button("Warm-ups for Day", systemImage: "flame", action: onWarmups).disabled(day.slots.isEmpty) }
             if let onSummary { Button("Sets and Volume", systemImage: "chart.bar.xaxis", action: onSummary).disabled(day.slots.isEmpty && program == nil) }

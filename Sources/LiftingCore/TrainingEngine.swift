@@ -19,6 +19,7 @@ public extension TrainingData {
         for index in activeSession!.exercises.indices { activeSession!.exercises[index].collapsed = index != 0 }
         // The workout's own note starts empty. The day's note belongs to the day and is read from it.
         restDeadline = nil
+        releaseHeldDay(started: routine.id)
     }
 
     /// Logs or unlogs a set. `previous` is last time's set in the same place, which a range or AMRAP set

@@ -154,12 +154,14 @@ public extension TrainingData {
             programs[p].nextDayIndex = next.flatMap { programs[p].dayIDs.firstIndex(of: $0) } ?? (programs[p].dayIDs.isEmpty ? 0 : oldIndex % programs[p].dayIDs.count)
         }
         routines.removeAll { $0.id == dayID }
+        pruneHeldDays()
     }
 
     mutating func removeProgram(_ id: UUID) {
         let owned = Set(program(id)?.dayIDs ?? [])
         programs.removeAll { $0.id == id }
         routines.removeAll { owned.contains($0.id) }
+        pruneHeldDays()
         if activeProgramID == id { activeProgramID = programs.first?.id }
     }
 

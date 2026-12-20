@@ -296,9 +296,19 @@ final class AppStore: ObservableObject {
         do { try await saver?.retryFailedWrite() } catch { saveFailed(error) }
     }
 
+    /// Days whose screen was opened from Train, or that have changes held already: their edits are for the next
+    /// workout only, until Save Day (`TrainingData.holdingChanges`). Counted, as one day can be open twice.
+    private var heldDayScreens: [UUID: Int] = [:]
+    func holdChanges(to dayID: UUID) { heldDayScreens[dayID, default: 0] += 1 }
+    func releaseChanges(to dayID: UUID) {
+        heldDayScreens[dayID, default: 0] -= 1
+        if heldDayScreens[dayID, default: 0] <= 0 { heldDayScreens[dayID] = nil }
+    }
+
     @discardableResult func perform(saveBeforePublishing: Bool = false, _ change: (inout TrainingData) throws -> Void) -> Bool {
         do {
-            guard let next = try Self.edit(editableLibrary(), change)?.library else { return true }
+            let held = Set(heldDayScreens.keys)
+            guard let next = try Self.edit(editableLibrary(), { held.isEmpty ? try change(&$0) : try $0.holdingChanges(to: held, change) })?.library else { return true }
             if saveBeforePublishing {
                 try saver?.write(next)
             } else {
@@ -802,6 +812,19 @@ final class AppStore: ObservableObject {
     }
     @discardableResult func add(_ exercises: [Exercise], to routineID: UUID) -> Bool {
         perform { try $0.addExercises(exercises.map(\.id), to: routineID) }
+    }
+    /// Keeps a day's held changes for every workout after the next one too.
+    func saveDayChanges(_ day: Routine) {
+        if perform({ $0.saveDayChanges(day.id) }) { announce("Saved \(day.name)") }
+    }
+    /// Puts a day back as saved. The notice offers Undo, which brings the changes back, still held.
+    func discardDayChanges(_ day: Routine) {
+        guard let saved = data.savedVersion(of: day.id) else { return }
+        var changed: HeldDay?
+        guard perform({ changed = $0.discardDayChanges(day.id) }), let changed else { return }
+        announce("Discarded changes to \(day.name)", symbol: "arrow.uturn.backward.circle.fill", role: .failure) { [weak self] in
+            self?.perform { try $0.restoreDayChanges(changed, over: saved) } ?? false
+        }
     }
     /// Takes an exercise out of a day at once. The notice offers Undo, which puts it back in its place.
     func removeSlot(_ slotID: UUID, from routineID: UUID) {

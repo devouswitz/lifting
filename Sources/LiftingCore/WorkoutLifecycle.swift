@@ -115,8 +115,14 @@ public extension TrainingData {
     mutating func discardWorkout() {
         guard let session = activeSession else { return }
         activeSession = nil; restDeadline = nil
-        let used = Set(routines.flatMap { $0.slots.map(\.variantID) } + sessions.flatMap { $0.exercises.map(\.variantID) } + historyImports.map(\.variantID))
-        let unused = Set(session.createdPlans ?? []).subtracting(used)
+        dropUnusedPlans(Set(session.createdPlans ?? []))
+    }
+
+    /// Deletes the plans in `ids` that nothing uses: no day, workout, import, or plan swapped in for it refers to it.
+    internal mutating func dropUnusedPlans(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        let used = Set(routines.flatMap { $0.slots.map(\.variantID) } + sessions.flatMap { $0.exercises.map(\.variantID) } + (activeSession?.exercises.map(\.variantID) ?? []) + historyImports.map(\.variantID))
+        let unused = ids.subtracting(used)
         let sources = Set(variants.filter { !unused.contains($0.id) }.compactMap(\.substitutionSourceID))
         variants.removeAll { unused.contains($0.id) && !sources.contains($0.id) }
     }

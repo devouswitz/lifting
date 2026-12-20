@@ -14334,3 +14334,125 @@ private extension TrainingData {
         muscleCredits(programID: programID).summary(since: since, until: .distantFuture)
     }
 }
+
+extension TrainingTests {
+    /// The starter's first day, with its first plan and an exercise not in it.
+    private func heldDaySetUp(_ data: inout TrainingData) throws -> (day: UUID, plan: Variant, other: UUID) {
+        let day = try XCTUnwrap(data.programs.first?.nextDayID)
+        let plan = try XCTUnwrap(data.routine(day)?.slots.first.flatMap { data.variant($0.variantID) })
+        let inDay = Set(data.routine(day)!.slots.compactMap { data.variant($0.variantID)?.exerciseID })
+        let other = try XCTUnwrap(data.exercises.first { !inDay.contains($0.id) }).id
+        return (day, plan, other)
+    }
+
+    func testChangesBeforeAWorkoutAreForThatWorkoutOnly() throws {
+        var data = TrainingData.starter()
+        let (day, plan, other) = try heldDaySetUp(&data)
+        let saved = data.routine(day)!
+        var heavier = plan; heavier.workingWeight += 20; heavier.sets.append(SetPlan())
+        try data.holdingChanges(to: [day]) { d in
+            d.variants[d.variants.firstIndex { $0.id == plan.id }!] = heavier
+            try d.addExercises([other], to: day)
+            d.routines[d.routines.firstIndex { $0.id == day }!].notes = "Light knees"
+        }
+        XCTAssertTrue(data.hasUnsavedChanges(day))
+        XCTAssertEqual(data.savedVersion(of: day)?.day, saved)
+        // A rename is kept at once and is not a held change.
+        data.holdingChanges(to: [day]) { d in d.routines[d.routines.firstIndex { $0.id == day }!].name = "Heavy" }
+        let added = data.routine(day)!.slots.last!.variantID
+
+        try data.start(routineID: day)
+        let session = try XCTUnwrap(data.activeSession)
+        XCTAssertEqual(session.name, "Heavy")
+        XCTAssertEqual(session.exercises.count, saved.slots.count + 1)
+        XCTAssertEqual(session.exercises.first?.sets.count, plan.sets.count + 1)
+        XCTAssertEqual(session.exercises.last?.exerciseID, other)
+        // The day is back as saved, under its new name, and the plan made for the added exercise goes with the workout.
+        var back = saved; back.name = "Heavy"
+        XCTAssertEqual(data.routine(day), back)
+        XCTAssertEqual(data.variant(plan.id), plan)
+        XCTAssertNil(data.heldDays)
+        XCTAssertFalse(data.hasUnsavedChanges(day))
+        XCTAssertNotNil(data.variant(added))
+        data.discardWorkout()
+        XCTAssertNil(data.variant(added))
+        XCTAssertEqual(data.routine(day), back)
+    }
+
+    func testSaveDayKeepsTheChangesForEveryWorkout() throws {
+        var data = TrainingData.starter()
+        let (day, _, other) = try heldDaySetUp(&data)
+        try data.holdingChanges(to: [day]) { try $0.addExercises([other], to: day) }
+        let changed = data.routine(day)!
+        data.saveDayChanges(day)
+        XCTAssertFalse(data.hasUnsavedChanges(day))
+        try data.start(routineID: day)
+        XCTAssertEqual(data.routine(day), changed)
+        XCTAssertEqual(data.activeSession?.exercises.last?.exerciseID, other)
+    }
+
+    func testDiscardChangesPutsTheDayBackAndUndoBringsThemBack() throws {
+        var data = TrainingData.starter()
+        let (day, plan, other) = try heldDaySetUp(&data)
+        let saved = data.routine(day)!
+        try data.holdingChanges(to: [day]) { d in
+            try d.addExercises([other], to: day)
+            d.removeSlot(saved.slots[0].id, from: day)
+        }
+        let changed = data.routine(day)!
+        let added = changed.slots.last!.variantID
+        let held = try XCTUnwrap(data.savedVersion(of: day))
+        let undo = try XCTUnwrap(data.discardDayChanges(day))
+        XCTAssertEqual(data.routine(day), saved)
+        XCTAssertEqual(data.variant(plan.id), plan)
+        XCTAssertNil(data.variant(added))
+        XCTAssertFalse(data.hasUnsavedChanges(day))
+        try data.restoreDayChanges(undo, over: held)
+        XCTAssertEqual(data.routine(day), changed)
+        XCTAssertNotNil(data.variant(added))
+        XCTAssertTrue(data.hasUnsavedChanges(day))
+        // Undoing an edit by hand leaves nothing held.
+        data.holdingChanges(to: [day]) { d in
+            d.routines[d.routines.firstIndex { $0.id == day }!].slots = saved.slots
+        }
+        XCTAssertNil(data.heldDays)
+    }
+
+    func testDaysNotHeld() throws {
+        var data = TrainingData.starter()
+        let (day, _, other) = try heldDaySetUp(&data)
+        // A day whose workout is running keeps what is changed in it, as does an empty day being built.
+        try data.start(routineID: day)
+        try data.holdingChanges(to: [day]) { try $0.addExercises([other], to: day) }
+        XCTAssertNil(data.heldDays)
+        let program = data.programs[0].id
+        let empty = try data.addDay(to: program, name: "New")
+        try data.holdingChanges(to: [empty]) { try $0.addExercises([other], to: empty) }
+        XCTAssertNil(data.heldDays)
+        // A change elsewhere holds nothing, and a deleted day's saved version goes with it.
+        data.discardWorkout()
+        data.holdingChanges(to: [day]) { $0.settings.fillsRepsOnCheck.toggle() }
+        XCTAssertNil(data.heldDays)
+        try data.holdingChanges(to: [day]) { try $0.addExercises([other], to: day) }
+        XCTAssertTrue(data.hasUnsavedChanges(day))
+        data.removeDay(day)
+        XCTAssertNil(data.heldDays)
+    }
+
+    func testHeldChangesSurviveARelaunchAndOlderLibrariesStillRead() throws {
+        var data = TrainingData.starter()
+        let (day, _, other) = try heldDaySetUp(&data)
+        try data.holdingChanges(to: [day]) { try $0.addExercises([other], to: day) }
+        let restored = try LocalRepository.decode(LocalRepository.encode(data))
+        XCTAssertEqual(restored.heldDays, data.heldDays)
+        XCTAssertTrue(restored.hasUnsavedChanges(day))
+        // A library without the field, or with one this build can't read, still opens with its days as they are.
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: LocalRepository.encode(data)) as? [String: Any])
+        json["heldDays"] = nil
+        XCTAssertNil(try LocalRepository.decode(JSONSerialization.data(withJSONObject: json)).heldDays)
+        json["heldDays"] = ["not a day"]
+        let odd = try LocalRepository.decode(JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(odd.heldDays)
+        XCTAssertEqual(odd.routine(day), data.routine(day))
+    }
+}

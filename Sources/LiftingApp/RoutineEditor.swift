@@ -6,6 +6,10 @@ struct RoutineEditor: View {
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     let routineID: UUID
+    /// Opened from Train, before the day is started: changes are for the next workout only, until Save Day. A day
+    /// with changes held already holds them wherever it opens.
+    var forNextWorkout = false
+    @State private var holding = false
     @State private var picker = false
     @State private var lifted: LiftedRow?
     @State private var rows = RowFrames()
@@ -70,7 +74,11 @@ struct RoutineEditor: View {
             Button("Save") { update { $0.name = name.trimmingCharacters(in: .whitespacesAndNewlines) } }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 200)
             Button("Cancel", role: .cancel) {}
         }
-        .onAppear { if expanded == nil { expanded = routine?.slots.first?.id } }
+        .onAppear {
+            if expanded == nil { expanded = routine?.slots.first?.id }
+            if !holding, forNextWorkout || store.data.hasUnsavedChanges(routineID) { holding = true; store.holdChanges(to: routineID) }
+        }
+        .onDisappear { if holding { holding = false; store.releaseChanges(to: routineID) } }
         .sheet(isPresented: $picker) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.add(exercises, to: routineID) } }).sheetSize() }
         .sheet(item: $linking) { LinkedExerciseEditor(routineID: routineID, exerciseID: $0.id).sheetSize() }
         .sheet(item: $swapping) { target in

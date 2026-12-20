@@ -778,6 +778,7 @@ extension TrainingData {
     mutating func tidyAfterReading() {
         joinSplitExercises()
         separateSharedPlans()
+        pruneHeldDays()
     }
 
     /// Joins the exercises an earlier build split across two cards, in every workout, finished or running
