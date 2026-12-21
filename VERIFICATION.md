@@ -2,6 +2,18 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Changes to a day for its next workout, build 50 (December 21, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`.
+
+- Added: a day opened from Train before it is started takes changes for its next workout only. Save Day in its toolbar keeps them, Discard Changes puts the day back with Undo, and Train shows the day with them, marked Changed. Cancelling the workout brings them back to the day.
+- Added: when exercises were added, removed, swapped, or reordered, the Finish sheet has Save changes to the day, off until switched on.
+- Changed: a weight changed for one workout goes back after it. Plans whose weights were not changed progress as usual.
+- Changed: the changes are kept beside the saved day, not in its place, so other screens and device sync read the day as saved. They stay on the device they were made on.
+- Changed: History lists a planned exercise with no set done as left out from the plan. One swapped and not done stays a swap, and a skipped workout lists nothing left out.
+- `./scripts/check.sh`: 609 core tests passed. `swift test`: 87 app tests passed. The full UI suite passed, 107 of 107.
+- Not checked: on a device; two devices syncing (core tests only); real HealthKit; iPad.
+
 ## Edits kept across leaving the app, Add Set by type, unpin, set type counting, build 49 (December 15, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/gestures` at `df4e3df`.
