@@ -368,15 +368,17 @@ final class CoreFlowTests: XCTestCase {
         tap("workout.finish")
         XCTAssertTrue(app.staticTexts["Duration"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["0 s"].exists, "Expected the workout's duration on the finish sheet")
-        // Finish opens the saved workout, which compares it with the last Push day and lists the change from the plan.
+        // Finish opens the saved workout, which compares it with the last Push day and lists the changes from the
+        // plan: the swap, and the planned exercises left with nothing done.
         tap("workout.save")
         expect("history.compared")
         expect("Swapped Overhead press for Seated dumbbell press")
+        expect("Left out Incline dumbbell press, Cable lateral raise, and Triceps pressdown")
         leaveSavedWorkout()
 
         selectTab("History")
         tap("Log")
-        expect("1 change from the plan")
+        expect("4 changes from the plan")
     }
 
     func testSwapMidExerciseKeepsTheSetsDoneInView() {

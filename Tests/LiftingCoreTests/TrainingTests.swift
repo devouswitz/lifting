@@ -368,13 +368,14 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(pendingSet.plan.repTarget, session.exercises[1].sets[lastPlanned].plan.repTarget)
         XCTAssertEqual(pendingSet.reps, pendingSet.plan.initialReps)
 
-        // Deleting every set of an exercise takes it out, and a planned exercise is listed as left out.
+        // Deleting every set of an exercise takes it out, and a planned exercise is listed as left out, ahead of the
+        // planned one left with nothing done.
         session.removeSets(Set(session.exercises[1].sets.map(\.id)), from: second.id)
         XCTAssertFalse(session.exercises.contains { $0.id == second.id })
-        XCTAssertEqual(session.planChanges.removed, [second.name])
+        XCTAssertEqual(session.planChanges.removed, [second.name, "Cable lateral raise"])
         session.removeExercise(first.id)
         XCTAssertTrue(session.exercises.allSatisfy { $0.id != first.id })
-        XCTAssertEqual(session.planChanges.removed, [second.name, first.name])
+        XCTAssertEqual(session.planChanges.removed, [second.name, first.name, "Cable lateral raise"])
 
         data.sessions[0] = session
         XCTAssertNoThrow(try data.validated())
@@ -3077,11 +3078,12 @@ final class TrainingTests: XCTestCase {
             XCTAssertNil(data.activeSession!.removedExercises)
             XCTAssertEqual(data.activeSession!.exercises.map(\.id), swapped.exercises.map(\.id))
         }
-        // In History, the same: the incline press taken out of the finished workout leaves Bench press in its place.
+        // In History, the same: the incline press taken out of the finished workout leaves Bench press in its place,
+        // and only the planned exercises left with nothing done are left out.
         data.removeSessionExercise(inclineID)
         try data.finish()
         let finished = try XCTUnwrap(data.sessions.last)
-        XCTAssertEqual(finished.planChanges.removed, [])
+        XCTAssertEqual(finished.planChanges.removed, ["Barbell row", "Cable lateral raise"])
         var edited = swapped
         edited.removeExercise(inclineID)
         XCTAssertNil(edited.removedExercises)
@@ -14454,5 +14456,24 @@ extension TrainingTests {
         let odd = try LocalRepository.decode(JSONSerialization.data(withJSONObject: json))
         XCTAssertNil(odd.heldDays)
         XCTAssertEqual(odd.routine(day), data.routine(day))
+    }
+}
+
+extension TrainingTests {
+    func testPlannedExercisesLeftUndoneWhenAWorkoutEndsAreLeftOut() throws {
+        var data = TrainingData.starter()
+        let day = try XCTUnwrap(data.programs.first?.nextDayID)
+        try data.start(routineID: day)
+        let names = data.activeSession!.exercises.map(\.name)
+        XCTAssertGreaterThan(names.count, 1)
+        // While the workout runs nothing is left out yet.
+        let first = data.activeSession!.exercises[0]
+        try data.toggleSet(exerciseID: first.id, setID: first.sets[0].id)
+        XCTAssertEqual(data.activeSession!.planChanges.removed, [])
+        try data.finish()
+        XCTAssertEqual(data.sessions.last!.planChanges.removed, Array(names.dropFirst()))
+        // A skipped workout was skipped whole, so it lists nothing left out.
+        var skipped = data.sessions.last!; skipped.skipped = true
+        XCTAssertEqual(skipped.planChanges.removed, [])
     }
 }

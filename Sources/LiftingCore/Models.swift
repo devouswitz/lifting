@@ -562,16 +562,23 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
         let pausedSeconds = (pauses ?? []).reduce(0) { $0 + $1.duration }
         return max(0, (endedAt ?? pausedAt ?? now).timeIntervalSince(startedAt) - pausedSeconds)
     }
-    /// How the workout departed from its day: exercises added, swapped in for another, and taken out.
-    /// A workout that was not started from a day has no plan to depart from. Each place (`SessionExercise.place`)
-    /// counts once, as the exercise it ended as: an added one is listed as added whatever it was swapped to, and a
-    /// planned one swapped more than once is listed with the exercise it ended as.
+    /// How the workout departed from its day: exercises added, swapped in for another, and left out, whether taken
+    /// out or, once the workout is over, planned and left with no set done. One swapped and then not done is listed as
+    /// swapped, so each place is one change. A skipped workout leaves out nothing: it was skipped whole. A workout that was not started from a day has no plan to depart from. Each place
+    /// (`SessionExercise.place`) counts once, as the exercise it ended as: an added one is listed as added whatever it
+    /// was swapped to, and a planned one swapped more than once is listed with the exercise it ended as.
     public var planChanges: (added: [String], swapped: [(name: String, from: String)], removed: [String]) {
         guard routineID != nil else { return ([], [], []) }
-        let ended = exercises.indices.filter { placeParts(of: $0).first == $0 }.map { exercises[currentCard(inPlaceOf: $0)] }
+        let places = exercises.indices.filter { placeParts(of: $0).first == $0 }
+        let ended = places.map { exercises[currentCard(inPlaceOf: $0)] }
+        let undone = endedAt == nil || skipped == true ? [] : places.filter { place in
+            let sets = placeParts(of: place).flatMap { exercises[$0].sets }
+            let item = exercises[currentCard(inPlaceOf: place)]
+            return item.slotID != nil && item.substitutedFrom == nil && !sets.isEmpty && !sets.contains { $0.completedAt != nil }
+        }.map { exercises[currentCard(inPlaceOf: $0)].name }
         return (ended.filter { $0.slotID == nil }.map(\.name),
                 ended.compactMap { item in item.slotID == nil ? nil : item.substitutedFrom.map { (item.name, $0) } },
-                removedExercises ?? [])
+                (removedExercises ?? []) + undone)
     }
     /// The volume of the sets done that count toward it (`SetCounting.volume`).
     public func volume(_ counting: SetCounting = SetCounting()) -> Double { volume { counting.volume($0) } }
