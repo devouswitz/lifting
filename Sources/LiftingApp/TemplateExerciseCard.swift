@@ -4,6 +4,7 @@ import LiftingCore
 /// An exercise in a saved day: the same card as the live workout, editing the prescription instead of logged sets.
 struct TemplateExerciseCard: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.changingDay) private var changingDay
     @Environment(\.palette) private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -58,14 +59,14 @@ struct TemplateExerciseCard: View {
             ExerciseInfoRow(exerciseID: variant.exerciseID, swap: swap, load: workingLoadSummary(variant.sets, weights: weights, mode: mode, unit: unit),
                             rest: variant.restSeconds,
                             warmupRest: variant.sets.contains { $0.kind == .warmup } ? variant.warmupRestSeconds ?? store.data.settings.warmupRestDefault : nil,
-                            editRest: { sheet = .keypad(.rest(variant.restSeconds, context: exercise?.name) { seconds in var edited = variant; edited.restSeconds = seconds; return store.saveVariant(edited) }) },
+                            editRest: { sheet = .keypad(.rest(variant.restSeconds, context: exercise?.name) { seconds in var edited = variant; edited.restSeconds = seconds; return store.saveVariant(edited, forNextWorkout: changingDay) }) },
                             editWarmupRest: {
                                 sheet = .keypad(.rest(variant.warmupRestSeconds ?? store.data.settings.warmupRestDefault, title: "Rest After Warm-ups", context: exercise?.name) { seconds in
-                                    var edited = variant; edited.warmupRestSeconds = seconds; return store.saveVariant(edited)
+                                    var edited = variant; edited.warmupRestSeconds = seconds; return store.saveVariant(edited, forNextWorkout: changingDay)
                                 })
                             }, restSettings: { sheet = .rest }, setup: exercise?.setup, editSetup: { sheet = .setup })
             DeferredTextField(title: "Add a note", value: variant.notes, axis: .vertical) { value in
-                var edited = variant; edited.notes = value; _ = store.saveVariant(edited)
+                var edited = variant; edited.notes = value; _ = store.saveVariant(edited, forNextWorkout: changingDay)
             }.font(.subheadline).lineLimit(1...5).padding(.bottom, 4)
             if !typeSize.isAccessibilitySize {
                 HStack(spacing: 8) {
@@ -104,9 +105,9 @@ struct TemplateExerciseCard: View {
         guard let index = before.sets.firstIndex(where: { $0.id == plan.id }) else { return }
         let badge = setBadge(before.sets, index: index, types: store.data.customSetTypes)
         variant.removeSet(plan.id)
-        guard let after = store.data.variant(before.id), after != before else { return }
-        store.announce("Deleted set \(badge)", symbol: "trash.fill", role: .failure) { [weak store] in
-            store?.perform { d in
+        guard let after = store.library(for: changingDay).variant(before.id), after != before else { return }
+        store.announce("Deleted set \(badge)", symbol: "trash.fill", role: .failure) { [weak store, changingDay] in
+            store?.perform(forNextWorkout: changingDay) { d in
                 guard let i = d.variants.firstIndex(where: { $0.id == before.id }), d.variants[i] == after else {
                     throw TrainingError.invalid("This has changed since, so it can't be undone.")
                 }
@@ -133,10 +134,10 @@ struct TemplateExerciseCard: View {
         case .load(let plan):
             let inherited = variant.inheritedWeight(for: plan, plates: store.data.plateSet(for: variant.exerciseID))
             LoadRuleEditor(plan: plan, unit: unit, suggestedWeight: inherited, mode: mode) { edited in update(plan.id) { $0 = edited } }
-        case .details(let plan): TemplatePlanEditor(variant: variant, plan: plan) { edited in store.saveVariant(edited) }.sheetSize()
+        case .details(let plan): TemplatePlanEditor(variant: variant, plan: plan) { edited in store.saveVariant(edited, forNextWorkout: changingDay) }.sheetSize()
         case .technique(let technique):
             TechniqueEditor(technique: technique, exerciseID: variant.exerciseID) { plans, replace, _ in
-                var edited = variant; edited.addTechnique(technique, plans: plans, replacing: replace); return store.saveVariant(edited)
+                var edited = variant; edited.addTechnique(technique, plans: plans, replacing: replace); return store.saveVariant(edited, forNextWorkout: changingDay)
             }.sheetSize()
         case .settings: PlanSettingsEditor(variant: variant).sheetSize()
         case .warmups: WarmupsSheet(variantID: variant.id).sheetSize()
@@ -191,7 +192,7 @@ struct TemplateExerciseCard: View {
         guard var plan = edited.sets.first(where: { $0.id == id }) else { return false }
         change(&plan)
         edited.replaceSet(plan)
-        return store.saveVariant(edited)
+        return store.saveVariant(edited, forNextWorkout: changingDay)
     }
     private func open(_ id: UUID, _ field: SetField) {
         if let edit = numericEdit(id, field: field) { sheet = .keypad(edit) }
@@ -216,7 +217,7 @@ struct TemplateExerciseCard: View {
         ) { value in
             if field == .weight, let value {
                 var edited = variant; edited.setWeight(unit.kilograms(value), for: id, mode: mode)
-                return store.saveVariant(edited)
+                return store.saveVariant(edited, forNextWorkout: changingDay)
             }
             return update(id) { plan in
                 switch field {
@@ -247,7 +248,7 @@ struct TemplateExerciseCard: View {
         return ids[index + offset]
     }
     private func saveReps(_ edited: SetPlan) -> Bool {
-        var changed = variant; changed.setRepTarget(edited); return store.saveVariant(changed)
+        var changed = variant; changed.setRepTarget(edited); return store.saveVariant(changed, forNextWorkout: changingDay)
     }
     private func duplicate(_ plan: SetPlan) {
         var edited = variant; edited.duplicateSet(plan.id); variant = edited

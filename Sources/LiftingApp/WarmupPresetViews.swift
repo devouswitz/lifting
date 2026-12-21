@@ -32,6 +32,8 @@ struct WarmupPresetLibrary: View {
 /// workout it can tick every exercise in the workout.
 struct WarmupsSheet: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.changingDay) private var changingDay
+    private var library: TrainingData { store.library(for: changingDay) }
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     private enum Scope { case day(UUID), variant(UUID), sessionExercise(UUID), preset }
@@ -240,8 +242,8 @@ struct WarmupsSheet: View {
     private var items: [Item] {
         switch scope {
         case .preset: return []
-        case .day(let id): return dayItems(store.data.routine(id))
-        case .variant(let id): return dayItems(store.data.routines.first { $0.slots.contains { $0.variantID == id } }, fallback: id)
+        case .day(let id): return dayItems(library.routine(id))
+        case .variant(let id): return dayItems(library.routines.first { $0.slots.contains { $0.variantID == id } }, fallback: id)
         case .sessionExercise:
             return (store.data.activeSession?.exercises ?? []).filter { $0.mode != .cardio }
                 .map { Item(id: $0.id, name: $0.name, warmups: $0.sets.map(\.plan).filter { $0.kind == .warmup },
@@ -251,7 +253,7 @@ struct WarmupsSheet: View {
     private func dayItems(_ day: Routine?, fallback: UUID? = nil) -> [Item] {
         let ids = day?.slots.map(\.variantID) ?? fallback.map { [$0] } ?? []
         return ids.compactMap { id in
-            guard let v = store.data.variant(id), let e = store.data.exercise(v.exerciseID), e.mode != .cardio else { return nil }
+            guard let v = library.variant(id), let e = store.data.exercise(v.exerciseID), e.mode != .cardio else { return nil }
             let warmups = v.sets.filter { $0.kind == .warmup }
             return Item(id: v.id, name: e.name, warmups: warmups, removable: !warmups.isEmpty)
         }
@@ -269,7 +271,7 @@ struct WarmupsSheet: View {
     /// The weights the rows resolve against, for the opened exercise.
     private var basis: Variant? {
         switch scope {
-        case .variant(let id): return store.data.variant(id)
+        case .variant(let id): return library.variant(id)
         case .sessionExercise(let id):
             guard let item = store.activeExercise(id), var variant = store.data.variant(item.variantID) else { return nil }
             // Today's first load already includes its percentage and any entered weight.
@@ -349,7 +351,7 @@ struct WarmupsSheet: View {
         let last = !edited && sourceName != nil ? WarmupPreset(id: presetIDForSource ?? UUID(), name: sourceName!, sets: plans) : WarmupPreset(name: "Last Warm-ups", sets: plans)
         let ids = selected, replacing = replacing
         let live = isLive
-        guard store.perform({ data in
+        guard store.perform(forNextWorkout: changingDay, { data in
             data.settings.lastWarmups = last
             if live { try data.applyWarmups(plans, toSessionExercises: ids, replacing: replacing) }
             else { try data.applyWarmups(plans, toVariants: ids, replacing: replacing) }
@@ -374,10 +376,10 @@ struct WarmupsSheet: View {
             return
         }
         var removed: [UUID: [SetPlan]] = [:]
-        guard store.perform({ removed = $0.removeWarmups(fromVariants: ids) }) else { return }
+        guard store.perform(forNextWorkout: changingDay, { removed = $0.removeWarmups(fromVariants: ids) }) else { return }
         let taken = removed
-        store.announce(text, symbol: "trash.fill", role: .failure) { [weak store] in
-            store?.perform { $0.restoreWarmups(taken) } ?? false
+        store.announce(text, symbol: "trash.fill", role: .failure) { [weak store, changingDay] in
+            store?.perform(forNextWorkout: changingDay) { $0.restoreWarmups(taken) } ?? false
         }
         dismiss()
     }

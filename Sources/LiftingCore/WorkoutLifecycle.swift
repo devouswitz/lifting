@@ -111,17 +111,23 @@ public extension TrainingData {
 
     /// Throws the running workout away, with the plans it made (`Session.createdPlans`) that nothing else uses: no
     /// day, workout in History, import, or plan swapped in for it refers to it. A plan that was there before the
-    /// workout stays.
+    /// workout stays. Changes its day was given for this workout wait for the next one again.
     mutating func discardWorkout() {
         guard let session = activeSession else { return }
         activeSession = nil; restDeadline = nil
         dropUnusedPlans(Set(session.createdPlans ?? []))
+        takeChangesBack(from: session)
     }
 
-    /// Deletes the plans in `ids` that nothing uses: no day, workout, import, or plan swapped in for it refers to it.
+    /// Deletes the plans in `ids` that nothing uses: no day, saved or as changed for its next workout, workout, import,
+    /// or plan swapped in for it refers to it.
     internal mutating func dropUnusedPlans(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
-        let used = Set(routines.flatMap { $0.slots.map(\.variantID) } + sessions.flatMap { $0.exercises.map(\.variantID) } + (activeSession?.exercises.map(\.variantID) ?? []) + historyImports.map(\.variantID))
+        var used = Set(routines.flatMap { $0.slots.map(\.variantID) } + sessions.flatMap { $0.exercises.map(\.variantID) } + (activeSession?.exercises.map(\.variantID) ?? []) + historyImports.map(\.variantID))
+        for changes in dayChanges ?? [] {
+            used.formUnion(changes.slots.map(\.variantID))
+            used.formUnion(changes.plans.compactMap(\.substitutionSourceID))
+        }
         let unused = ids.subtracting(used)
         let sources = Set(variants.filter { !unused.contains($0.id) }.compactMap(\.substitutionSourceID))
         variants.removeAll { unused.contains($0.id) && !sources.contains($0.id) }
@@ -166,10 +172,14 @@ public extension TrainingData {
         routines[r].slots.removeAll { $0.id == slotID }
     }
     /// Puts an exercise taken out of a day back in its place, or last in a day that is shorter now. Refused once the
-    /// day is deleted or has the exercise again.
-    mutating func restoreSlot(_ slot: RoutineSlot, at index: Int, in routineID: UUID) throws {
+    /// day is deleted or has the exercise again. `plans` come back with it when they went with it, as from a day
+    /// changed for its next workout (`planWithSource`).
+    mutating func restoreSlot(_ slot: RoutineSlot, at index: Int, in routineID: UUID, plans: [Variant] = []) throws {
         guard let r = routines.firstIndex(where: { $0.id == routineID }) else { throw TrainingError.invalid("The day has been deleted since, so this can't be undone.") }
         guard !routines[r].slots.contains(where: { $0.id == slot.id }) else { throw TrainingError.invalid("The exercise is back in the day already.") }
+        for plan in plans {
+            if let v = variants.firstIndex(where: { $0.id == plan.id }) { variants[v] = plan } else { variants.append(plan) }
+        }
         routines[r].slots.insert(slot, at: min(index, routines[r].slots.count))
     }
 

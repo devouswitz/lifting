@@ -355,9 +355,10 @@ public extension TrainingData {
     /// Carries plans' rounding and progression steps, and the workout's rounding, from one unit to another, for some
     /// exercises or all of them.
     private mutating func carrySteps(from old: WeightUnit, to unit: WeightUnit, exercises ids: Set<UUID>?) {
-        for v in variants.indices where ids?.contains(variants[v].exerciseID) ?? true {
-            variants[v].rounding = old.step(variants[v].rounding, standard: \.defaultRounding, to: unit)
-            variants[v].progression.increment = old.step(variants[v].progression.increment, standard: \.defaultIncrement, to: unit)
+        updatePlans { plan in
+            guard ids?.contains(plan.exerciseID) ?? true else { return }
+            plan.rounding = old.step(plan.rounding, standard: \.defaultRounding, to: unit)
+            plan.progression.increment = old.step(plan.progression.increment, standard: \.defaultIncrement, to: unit)
         }
         guard activeSession != nil else { return }
         let changed = activeSession!.exercises.indices.filter { ids?.contains(activeSession!.exercises[$0].exerciseID) ?? true }
@@ -416,8 +417,8 @@ public extension TrainingData {
     /// Makes today's version of an exercise its saved prescription: its sets, types, targets, entered loads,
     /// and rest. Inherited weights stay inherited, so later edits to the first set still flow down.
     /// The day the workout came from takes the exercise too: one swapped in replaces the planned exercise in the
-    /// day, as a swap for future sessions does, and one added today joins the day after the planned exercises
-    /// before it. A planned exercise taken out of the workout and added again is already in the day: it takes its
+    /// day, as a swap for future sessions does, and one added today, or to the day for this workout alone, joins the
+    /// day after the planned exercises before it. A planned exercise taken out of the workout and added again is already in the day: it takes its
     /// own place back rather than a second one.
     mutating func saveSessionPlan(_ exerciseID: UUID) throws {
         guard let position = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
@@ -433,6 +434,7 @@ public extension TrainingData {
         writePlan(index, from: position, source: source)
         // A plan saved from the workout stays, whatever becomes of the workout.
         activeSession!.createdPlans?.removeAll { $0 == planID }
+        activeSession!.dayChanges?.planWasSaved(planID)
     }
 
     /// A repeated lift shares a plan until saved. The original slot keeps it, or the first occurrence if the lift
@@ -450,7 +452,13 @@ public extension TrainingData {
         guard let routineID = activeSession!.routineID, let r = routines.firstIndex(where: { $0.id == routineID }) else { return }
         let item = activeSession!.exercises[position]
         if let slotID = item.slotID {
-            if let s = routines[r].slots.firstIndex(where: { $0.id == slotID }) { routines[r].slots[s].variantID = item.variantID }
+            if let s = routines[r].slots.firstIndex(where: { $0.id == slotID }) {
+                routines[r].slots[s].variantID = item.variantID
+            } else if let changed = activeSession!.dayChanges?.slots, let place = changed.firstIndex(where: { $0.id == slotID }) {
+                // Added to the day for this workout alone: it joins the day after the exercises before it.
+                let before = changed.prefix(place).compactMap { slot in routines[r].slots.firstIndex { $0.id == slot.id } }.last
+                routines[r].slots.insert(RoutineSlot(id: slotID, variantID: item.variantID), at: before.map { $0 + 1 } ?? 0)
+            }
             return
         }
         let slotID = addedSlot(position, routine: r)

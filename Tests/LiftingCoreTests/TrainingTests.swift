@@ -14338,30 +14338,54 @@ private extension TrainingData {
 }
 
 extension TrainingTests {
-    /// The starter's first day, with its first plan and an exercise not in it.
-    private func heldDaySetUp(_ data: inout TrainingData) throws -> (day: UUID, plan: Variant, other: UUID) {
+    /// The starter's next day, with its first plan and an exercise not in it.
+    private func dayChangesSetUp(_ data: inout TrainingData) throws -> (day: UUID, plan: Variant, other: UUID) {
         let day = try XCTUnwrap(data.programs.first?.nextDayID)
         let plan = try XCTUnwrap(data.routine(day)?.slots.first.flatMap { data.variant($0.variantID) })
         let inDay = Set(data.routine(day)!.slots.compactMap { data.variant($0.variantID)?.exerciseID })
-        let other = try XCTUnwrap(data.exercises.first { !inDay.contains($0.id) }).id
+        let other = try XCTUnwrap(data.exercises.first { !inDay.contains($0.id) && $0.mode == .strength }).id
         return (day, plan, other)
+    }
+    private func setWeight(_ weight: Double, of plan: UUID, in data: inout TrainingData) {
+        let v = data.variants.firstIndex { $0.id == plan }!
+        data.variants[v].workingWeight = weight
+        for s in data.variants[v].sets.indices where data.variants[v].sets[s].load == .working { data.variants[v].sets[s].weightOverride = nil }
+    }
+    /// Checks every set of the workout at its planned weight and reps, and finishes it.
+    private func finishAsPlanned(_ data: inout TrainingData, savingDayChanges: Bool = false) throws {
+        let now = Date()
+        for e in data.activeSession!.exercises.indices {
+            for s in data.activeSession!.exercises[e].sets.indices {
+                let set = data.activeSession!.exercises[e].sets[s]
+                data.activeSession!.exercises[e].sets[s].reps = set.plan.repCeiling ?? set.plan.reps
+                data.activeSession!.exercises[e].sets[s].completedAt = now
+            }
+        }
+        try data.finish(now: now.addingTimeInterval(60), savingDayChanges: savingDayChanges)
     }
 
     func testChangesBeforeAWorkoutAreForThatWorkoutOnly() throws {
         var data = TrainingData.starter()
-        let (day, plan, other) = try heldDaySetUp(&data)
-        let saved = data.routine(day)!
+        let (day, plan, other) = try dayChangesSetUp(&data)
+        let saved = data.routine(day)!, plans = data.variants
         var heavier = plan; heavier.workingWeight += 20; heavier.sets.append(SetPlan())
-        try data.holdingChanges(to: [day]) { d in
+        try data.changeForNextWorkout(day) { d in
             d.variants[d.variants.firstIndex { $0.id == plan.id }!] = heavier
             try d.addExercises([other], to: day)
             d.routines[d.routines.firstIndex { $0.id == day }!].notes = "Light knees"
         }
-        XCTAssertTrue(data.hasUnsavedChanges(day))
-        XCTAssertEqual(data.savedVersion(of: day)?.day, saved)
-        // A rename is kept at once and is not a held change.
-        data.holdingChanges(to: [day]) { d in d.routines[d.routines.firstIndex { $0.id == day }!].name = "Heavy" }
-        let added = data.routine(day)!.slots.last!.variantID
+        XCTAssertTrue(data.hasDayChanges(day))
+        // The day and the plans read as saved everywhere else.
+        XCTAssertEqual(data.routine(day), saved)
+        XCTAssertEqual(data.variants, plans)
+        // A rename is kept at once and is not one of the changes.
+        try data.changeForNextWorkout(day) { d in d.routines[d.routines.firstIndex { $0.id == day }!].name = "Heavy" }
+        var renamed = saved; renamed.name = "Heavy"
+        XCTAssertEqual(data.routine(day), renamed)
+        let changed = data.withChanges(to: day)
+        XCTAssertEqual(changed.routine(day)?.notes, "Light knees")
+        XCTAssertEqual(changed.variant(plan.id), heavier)
+        let added = changed.routine(day)!.slots.last!.variantID
 
         try data.start(routineID: day)
         let session = try XCTUnwrap(data.activeSession)
@@ -14369,93 +14393,298 @@ extension TrainingTests {
         XCTAssertEqual(session.exercises.count, saved.slots.count + 1)
         XCTAssertEqual(session.exercises.first?.sets.count, plan.sets.count + 1)
         XCTAssertEqual(session.exercises.last?.exerciseID, other)
-        // The day is back as saved, under its new name, and the plan made for the added exercise goes with the workout.
-        var back = saved; back.name = "Heavy"
-        XCTAssertEqual(data.routine(day), back)
+        XCTAssertEqual(data.routine(day), renamed)
         XCTAssertEqual(data.variant(plan.id), plan)
-        XCTAssertNil(data.heldDays)
-        XCTAssertFalse(data.hasUnsavedChanges(day))
+        XCTAssertFalse(data.hasDayChanges(day))
         XCTAssertNotNil(data.variant(added))
+        try finishAsPlanned(&data)
+        XCTAssertNil(data.sessions.last?.dayChanges)
+        XCTAssertFalse(data.hasDayChanges(day))
+        XCTAssertEqual(data.routine(day), renamed)
+        _ = try data.validated()
+    }
+
+    func testCancellingAWorkoutGivesItsDayTheChangesBack() throws {
+        var data = TrainingData.starter()
+        let (day, plan, other) = try dayChangesSetUp(&data)
+        let library = data.variants
+        try data.changeForNextWorkout(day) { d in
+            try d.addExercises([other], to: day)
+            self.setWeight(60, of: plan.id, in: &d)
+            d.removeSlot(d.routine(day)!.slots[1].id, from: day)
+        }
+        let changes = data.dayChanges, changed = data.withChanges(to: day)
+        try data.start(routineID: day)
+        // The changes last through a relaunch during the workout.
+        data = try LocalRepository.decode(LocalRepository.encode(data))
         data.discardWorkout()
-        XCTAssertNil(data.variant(added))
-        XCTAssertEqual(data.routine(day), back)
+        XCTAssertEqual(data.dayChanges, changes)
+        XCTAssertEqual(data.withChanges(to: day), changed)
+        XCTAssertEqual(data.variants, library)
+        try data.start(routineID: day)
+        XCTAssertEqual(data.activeSession?.exercises.last?.exerciseID, other)
+        XCTAssertEqual(data.activeSession?.exercises.first?.sets.last?.weight, 60)
+        _ = try data.validated()
+    }
+
+    func testAWeightChangedForOneWorkoutGoesBackAfterIt() throws {
+        var data = TrainingData.starter()
+        let (day, plan, _) = try dayChangesSetUp(&data)
+        setWeight(100, of: plan.id, in: &data)
+        data.variants[data.variants.firstIndex { $0.id == plan.id }!].progression.mode = .linear
+        let next = try XCTUnwrap(data.routine(day)?.slots.dropFirst().compactMap { data.variant($0.variantID) }.first { data.exercise($0.exerciseID)?.mode == .strength })
+        setWeight(80, of: next.id, in: &data)
+        data.variants[data.variants.firstIndex { $0.id == next.id }!].progression.mode = .linear
+        let saved = data.variant(plan.id)!
+        try data.changeForNextWorkout(day) { self.setWeight(60, of: plan.id, in: &$0) }
+        try data.start(routineID: day)
+        XCTAssertEqual(data.activeSession?.exercises.first?.sets.last?.weight, 60)
+        try finishAsPlanned(&data)
+        XCTAssertEqual(data.variant(plan.id), saved)
+        // The day's other plans progress as they always do, and so does this one when only its sets were changed.
+        let increment = next.progression.increment
+        XCTAssertEqual(data.variant(next.id)!.workingWeight, 80 + increment, accuracy: 0.001)
+        try data.changeForNextWorkout(day) { d in d.variants[d.variants.firstIndex { $0.id == plan.id }!].sets.append(SetPlan()) }
+        XCTAssertTrue(data.hasDayChanges(day))
+        try data.start(routineID: day)
+        try finishAsPlanned(&data)
+        XCTAssertEqual(data.variant(plan.id)!.workingWeight, 100 + saved.progression.increment, accuracy: 0.001)
+        XCTAssertEqual(data.variant(plan.id)!.sets.count, saved.sets.count)
+    }
+
+    func testSaveToPlanTakesAnExerciseAddedBeforeTheWorkout() throws {
+        for all in [false, true] {
+            var data = TrainingData.starter()
+            let (day, plan, other) = try dayChangesSetUp(&data)
+            let count = data.routine(day)!.slots.count
+            try data.changeForNextWorkout(day) { d in
+                try d.addExercises([other], to: day)
+                let slots = d.routine(day)!.slots
+                d.moveSlot(slots.last!.id, routineID: day, relativeTo: slots[0].id, after: true)
+                self.setWeight(60, of: plan.id, in: &d)
+            }
+            try data.start(routineID: day)
+            let item = data.activeSession!.exercises[1]
+            XCTAssertEqual(item.exerciseID, other)
+            // Linking it for future sessions says what to do first.
+            let pair = Set(data.activeSession!.exercises.prefix(2).map(\.id))
+            var linked = data
+            do { try linked.linkSessionExercises(pair, rest: 60, saveFuture: true); XCTAssertTrue(false) }
+            catch { XCTAssertEqual(error as? TrainingError, .invalid("Save added exercises to the day before linking future sessions.")) }
+            if all { try data.saveSessionPlans() } else { try data.saveSessionPlan(item.id) }
+            XCTAssertEqual(data.routine(day)!.slots.count, count + 1)
+            XCTAssertEqual(data.routine(day)!.slots[1].variantID, item.variantID)
+            try data.linkSessionExercises(pair, rest: 60, saveFuture: true)
+            // What was saved stays when the workout is cancelled, and is in the day once.
+            data.discardWorkout()
+            XCTAssertNotNil(data.variant(item.variantID))
+            XCTAssertEqual(data.withChanges(to: day).routine(day)!.slots.count, count + 1)
+            XCTAssertEqual(data.variant(plan.id)!.workingWeight, all ? 60 : plan.workingWeight, accuracy: 0.001)
+            XCTAssertEqual(data.withChanges(to: day).variant(plan.id)!.workingWeight, 60, accuracy: 0.001)
+            _ = try data.validated()
+        }
+    }
+
+    func testFinishCanSaveTheDaysChanges() throws {
+        var data = TrainingData.starter()
+        let (day, plan, other) = try dayChangesSetUp(&data)
+        try data.changeForNextWorkout(day) { self.setWeight(60, of: plan.id, in: &$0) }
+        try data.start(routineID: day)
+        XCTAssertFalse(data.workoutHasUnsavedExercises)
+        data.discardWorkout()
+        let removed = data.routine(day)!.slots[1].id
+        try data.changeForNextWorkout(day) { d in
+            try d.addExercises([other], to: day)
+            d.removeSlot(removed, from: day)
+        }
+        let changed = data.withChanges(to: day).routine(day)!
+        try data.start(routineID: day)
+        XCTAssertTrue(data.workoutHasUnsavedExercises)
+        try finishAsPlanned(&data, savingDayChanges: true)
+        XCTAssertEqual(data.routine(day), changed)
+        XCTAssertFalse(data.hasDayChanges(day))
+        XCTAssertTrue(data.variant(plan.id)!.workingWeight >= 60)
+        XCTAssertLessThan(data.variant(plan.id)!.workingWeight, 60 + plan.progression.increment + 0.001)
+        _ = try data.validated()
+    }
+
+    func testDayChangesStayOnTheirDeviceAndLeaveProgressAlone() throws {
+        let start = TrainingData.starter()
+        var a = start, b = start
+        let (day, plan, other) = try dayChangesSetUp(&a)
+        setWeight(100, of: plan.id, in: &a)
+        var stateA = DeviceSyncState(), stateB = DeviceSyncState()
+        try stateA.capture(a)
+        b = try stateB.merge([stateA], into: b)
+        try a.changeForNextWorkout(day) { d in
+            try d.addExercises([other], to: day)
+            d.variants[d.variants.firstIndex { $0.id == plan.id }!].sets.append(SetPlan())
+        }
+        try stateA.capture(a)
+        b = try stateB.merge([stateA], into: b)
+        XCTAssertEqual(b.routine(day)?.slots.count, start.routine(day)?.slots.count)
+        XCTAssertNil(b.dayChanges)
+        // The other device moves the plan on and adds an exercise of its own to the day.
+        setWeight(110, of: plan.id, in: &b)
+        try b.addExercises([other], to: day)
+        let theirs = b.routine(day)!.slots.last!
+        try stateB.capture(b)
+        a = try stateA.merge([stateB], into: a)
+        XCTAssertTrue(a.hasDayChanges(day))
+        XCTAssertEqual(a.withChanges(to: day).routine(day)?.slots.count, start.routine(day)!.slots.count + 2)
+        XCTAssertTrue(a.withChanges(to: day).routine(day)!.slots.contains(theirs))
+        for discards in [true, false] {
+            var next = a
+            if discards { next.discardDayChanges(day) } else { try next.start(routineID: day); try finishAsPlanned(&next) }
+            XCTAssertTrue(next.variant(plan.id)!.workingWeight >= 110)
+            XCTAssertTrue(next.routine(day)!.slots.contains(theirs))
+        }
     }
 
     func testSaveDayKeepsTheChangesForEveryWorkout() throws {
         var data = TrainingData.starter()
-        let (day, _, other) = try heldDaySetUp(&data)
-        try data.holdingChanges(to: [day]) { try $0.addExercises([other], to: day) }
-        let changed = data.routine(day)!
+        let (day, plan, other) = try dayChangesSetUp(&data)
+        try data.changeForNextWorkout(day) { d in try d.addExercises([other], to: day); self.setWeight(60, of: plan.id, in: &d) }
+        let changed = data.withChanges(to: day)
         data.saveDayChanges(day)
-        XCTAssertFalse(data.hasUnsavedChanges(day))
+        XCTAssertFalse(data.hasDayChanges(day))
+        XCTAssertNil(data.dayChanges)
+        XCTAssertEqual(data.routine(day), changed.routine(day))
+        XCTAssertEqual(data.variants, changed.variants)
         try data.start(routineID: day)
-        XCTAssertEqual(data.routine(day), changed)
         XCTAssertEqual(data.activeSession?.exercises.last?.exerciseID, other)
+        data.discardWorkout()
+        XCTAssertFalse(data.hasDayChanges(day))
     }
 
     func testDiscardChangesPutsTheDayBackAndUndoBringsThemBack() throws {
         var data = TrainingData.starter()
-        let (day, plan, other) = try heldDaySetUp(&data)
-        let saved = data.routine(day)!
-        try data.holdingChanges(to: [day]) { d in
+        let (day, _, other) = try dayChangesSetUp(&data)
+        let before = data, saved = data.routine(day)!
+        try data.changeForNextWorkout(day) { d in
             try d.addExercises([other], to: day)
             d.removeSlot(saved.slots[0].id, from: day)
         }
-        let changed = data.routine(day)!
-        let added = changed.slots.last!.variantID
-        let held = try XCTUnwrap(data.savedVersion(of: day))
+        let changed = data
         let undo = try XCTUnwrap(data.discardDayChanges(day))
-        XCTAssertEqual(data.routine(day), saved)
-        XCTAssertEqual(data.variant(plan.id), plan)
-        XCTAssertNil(data.variant(added))
-        XCTAssertFalse(data.hasUnsavedChanges(day))
-        try data.restoreDayChanges(undo, over: held)
-        XCTAssertEqual(data.routine(day), changed)
-        XCTAssertNotNil(data.variant(added))
-        XCTAssertTrue(data.hasUnsavedChanges(day))
-        // Undoing an edit by hand leaves nothing held.
-        data.holdingChanges(to: [day]) { d in
-            d.routines[d.routines.firstIndex { $0.id == day }!].slots = saved.slots
-        }
-        XCTAssertNil(data.heldDays)
+        XCTAssertEqual(data, before)
+        try data.restoreDayChanges(undo)
+        XCTAssertEqual(data, changed)
+        // Taking the changes back by hand leaves none.
+        try data.changeForNextWorkout(day) { d in d.routines[d.routines.firstIndex { $0.id == day }!].slots = saved.slots }
+        XCTAssertEqual(data, before)
     }
 
-    func testDaysNotHeld() throws {
+    func testAnExerciseRemovedForOneWorkoutComesBackWithItsPlan() throws {
         var data = TrainingData.starter()
-        let (day, _, other) = try heldDaySetUp(&data)
+        let (day, _, other) = try dayChangesSetUp(&data)
+        // One added for the workout and then swapped: neither plan is in the library.
+        try data.changeForNextWorkout(day) { try $0.addExercises([other], to: day) }
+        let slotID = data.withChanges(to: day).routine(day)!.slots.last!.id
+        let inDay = Set(data.withChanges(to: day).routine(day)!.slots.compactMap { data.withChanges(to: day).variant($0.variantID)?.exerciseID })
+        let swap = data.exercises.first { !inDay.contains($0.id) && $0.mode == .strength }!.id
+        try data.changeForNextWorkout(day) { try $0.swapSlotExercise(routineID: day, slotID: slotID, to: swap) }
+        let changed = data, view = data.withChanges(to: day)
+        let slot = view.routine(day)!.slots.last!, plans = view.planWithSource(slot.variantID)
+        XCTAssertEqual(plans.count, 2)
+        try data.changeForNextWorkout(day) { $0.removeSlot(slot.id, from: day) }
+        XCTAssertFalse(data.hasDayChanges(day))
+        try data.changeForNextWorkout(day) { try $0.restoreSlot(slot, at: 99, in: day, plans: plans) }
+        XCTAssertEqual(Set(data.withChanges(to: day).variants.map(\.id)), Set(changed.withChanges(to: day).variants.map(\.id)))
+        XCTAssertEqual(data.withChanges(to: day).routine(day), view.routine(day))
+        try data.start(routineID: day)
+        XCTAssertEqual(data.activeSession?.exercises.last?.exerciseID, swap)
+        _ = try data.validated()
+        data.discardWorkout()
+        XCTAssertEqual(data.variants, changed.variants)
+        // Undoing a removal leaves nothing behind that a later saved edit could be taken for.
+        data.discardDayChanges(day)
+        let first = data.routine(day)!.slots[0], firstPlans = data.planWithSource(first.variantID)
+        try data.changeForNextWorkout(day) { $0.removeSlot(first.id, from: day) }
+        try data.changeForNextWorkout(day) { try $0.restoreSlot(first, at: 0, in: day, plans: firstPlans) }
+        XCTAssertNil(data.dayChanges)
+        data.variants[data.variants.firstIndex { $0.id == first.variantID }!].sets.append(SetPlan())
+        let edited = data.variant(first.variantID)
+        XCTAssertFalse(data.hasDayChanges(day))
+        try data.start(routineID: day)
+        XCTAssertEqual(data.variant(first.variantID), edited)
+    }
+
+    func testChangesSavedAtOnce() throws {
+        var data = TrainingData.starter()
+        let (day, _, other) = try dayChangesSetUp(&data)
         // A day whose workout is running keeps what is changed in it, as does an empty day being built.
         try data.start(routineID: day)
-        try data.holdingChanges(to: [day]) { try $0.addExercises([other], to: day) }
-        XCTAssertNil(data.heldDays)
+        try data.changeForNextWorkout(day) { try $0.addExercises([other], to: day) }
+        XCTAssertNil(data.dayChanges)
+        XCTAssertEqual(data.routine(day)?.slots.last.flatMap { data.variant($0.variantID)?.exerciseID }, other)
+        data.discardWorkout()
         let program = data.programs[0].id
         let empty = try data.addDay(to: program, name: "New")
-        try data.holdingChanges(to: [empty]) { try $0.addExercises([other], to: empty) }
-        XCTAssertNil(data.heldDays)
-        // A change elsewhere holds nothing, and a deleted day's saved version goes with it.
-        data.discardWorkout()
-        data.holdingChanges(to: [day]) { $0.settings.fillsRepsOnCheck.toggle() }
-        XCTAssertNil(data.heldDays)
-        try data.holdingChanges(to: [day]) { try $0.addExercises([other], to: day) }
-        XCTAssertTrue(data.hasUnsavedChanges(day))
+        try data.changeForNextWorkout(empty) { try $0.addExercises([other], to: empty) }
+        XCTAssertNil(data.dayChanges)
+        XCTAssertEqual(data.routine(empty)?.slots.count, 1)
+        // A change elsewhere is kept as made, a copy of the changed day included, and a deleted day's changes go with it.
+        try data.changeForNextWorkout(day) { $0.settings.fillsRepsOnCheck.toggle() }
+        XCTAssertNil(data.dayChanges)
+        try data.changeForNextWorkout(day) { try $0.addExercises([other], to: day) }
+        let count = data.withChanges(to: day).routine(day)!.slots.count
+        var copy: UUID?
+        try data.changeForNextWorkout(day) { copy = try $0.addDay(to: program, templateID: day, name: "Copy") }
+        XCTAssertEqual(data.routine(copy!)?.slots.count, count)
+        XCTAssertFalse(data.hasDayChanges(copy!))
+        XCTAssertTrue(data.hasDayChanges(day))
+        _ = try data.validated()
         data.removeDay(day)
-        XCTAssertNil(data.heldDays)
+        XCTAssertNil(data.dayChanges)
     }
 
-    func testHeldChangesSurviveARelaunchAndOlderLibrariesStillRead() throws {
+    func testEditsToTheWholeLibraryReachDayChanges() throws {
         var data = TrainingData.starter()
-        let (day, _, other) = try heldDaySetUp(&data)
-        try data.holdingChanges(to: [day]) { try $0.addExercises([other], to: day) }
-        let restored = try LocalRepository.decode(LocalRepository.encode(data))
-        XCTAssertEqual(restored.heldDays, data.heldDays)
-        XCTAssertTrue(restored.hasUnsavedChanges(day))
-        // A library without the field, or with one this build can't read, still opens with its days as they are.
-        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: LocalRepository.encode(data)) as? [String: Any])
-        json["heldDays"] = nil
-        XCTAssertNil(try LocalRepository.decode(JSONSerialization.data(withJSONObject: json)).heldDays)
-        json["heldDays"] = ["not a day"]
-        let odd = try LocalRepository.decode(JSONSerialization.data(withJSONObject: json))
-        XCTAssertNil(odd.heldDays)
-        XCTAssertEqual(odd.routine(day), data.routine(day))
+        let (day, plan, other) = try dayChangesSetUp(&data)
+        let type = CustomSetType(name: "Pause", badge: "P", countsAs: .working)
+        try data.saveSetType(type)
+        try data.changeForNextWorkout(day) { d in
+            try d.addExercises([other], to: day)
+            let v = d.variants.firstIndex { $0.id == plan.id }!
+            d.variants[v].sets[d.variants[v].sets.count - 1].customTypeID = type.id
+        }
+        let added = data.withChanges(to: day).routine(day)!.slots.last!.variantID
+        XCTAssertFalse(data.canDeleteExercise(other))
+        data.setAppUnit(data.settings.unit == .lb ? .kg : .lb)
+        XCTAssertEqual(data.withChanges(to: day).variant(added)?.rounding, data.settings.unit.defaultRounding)
+        data.removeSetType(type.id)
+        XCTAssertFalse(data.withChanges(to: day).variants.flatMap(\.sets).contains { $0.customTypeID == type.id })
+    }
+
+    func testDayChangesSurviveARelaunchAndOlderLibrariesStillRead() throws {
+        var data = TrainingData.starter()
+        let (day, plan, other) = try dayChangesSetUp(&data)
+        let saved = data
+        try data.changeForNextWorkout(day) { d in try d.addExercises([other], to: day); self.setWeight(60, of: plan.id, in: &d) }
+        XCTAssertEqual(try LocalRepository.decode(LocalRepository.encode(data)), data)
+        // A library without the field, or with changes this build can't read or use, still opens with its days as saved.
+        func json(_ data: TrainingData) throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: LocalRepository.encode(data)) as? [String: Any]) }
+        func read(_ json: [String: Any]) throws -> TrainingData { try LocalRepository.decode(JSONSerialization.data(withJSONObject: json)) }
+        var file = try json(data)
+        file["dayChanges"] = nil
+        XCTAssertEqual(try read(file), saved)
+        file["dayChanges"] = ["not a day"]
+        XCTAssertEqual(try read(file), saved)
+        var broken = data
+        broken.dayChanges![0].plans[0].restSeconds = -5
+        XCTAssertEqual(try read(json(broken)), saved)
+        // One written while a changed day was kept in place reads as the saved day with its changes.
+        let changed = data.withChanges(to: day)
+        var held = try json({ var d = changed; d.dayChanges = nil; return d }())
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        func object<T: Encodable>(_ value: T) throws -> Any { try JSONSerialization.jsonObject(with: encoder.encode(value)) }
+        held["heldDays"] = [["day": try object(saved.routine(day)!), "plans": try object(saved.routine(day)!.slots.compactMap { saved.variant($0.variantID) })]]
+        let moved = try read(held)
+        XCTAssertEqual(moved.routine(day), saved.routine(day))
+        XCTAssertEqual(moved.variant(plan.id), plan)
+        XCTAssertEqual(moved.withChanges(to: day).routine(day), changed.routine(day))
+        XCTAssertEqual(moved.withChanges(to: day).variant(plan.id), changed.variant(plan.id))
     }
 }
 

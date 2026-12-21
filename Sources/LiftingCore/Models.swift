@@ -552,6 +552,9 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
     /// The plans made for this workout, for exercises added or swapped in, that it has not saved. Cancel Workout
     /// removes the ones nothing else uses. Kept only while the workout runs.
     var createdPlans: [UUID]?
+    /// The changes made to its day for this workout alone, which it started with. Cancel Workout gives them back to
+    /// the day. Kept only while the workout runs.
+    var dayChanges: DayChanges?
     public init(id: UUID = UUID(), routineID: UUID? = nil, name: String, startedAt: Date = Date(), endedAt: Date? = nil, exercises: [SessionExercise] = []) {
         self.id = id; self.routineID = routineID; self.name = name; self.startedAt = startedAt; self.endedAt = endedAt; self.exercises = exercises; notes = ""
     }
@@ -742,10 +745,11 @@ public struct TrainingData: Codable, Equatable, Sendable {
     /// Apple Health workouts this device saved for sessions another device deleted. The next Health check
     /// deletes them. Local to this device, like the Health values themselves.
     public var healthCopiesToDelete: [UUID]?
-    /// Program days changed for their next workout only, as they were saved (`HeldDay`).
-    public var heldDays: [HeldDay]?
+    /// Changes made to program days for their next workout only (`DayChanges`). Local to this device.
+    public var dayChanges: [DayChanges]?
     public init() {}
-    enum CodingKeys: String, CodingKey { case schemaVersion, needsSyncRecovery, syncRecoveryBaseline, exercises, variants, routines, programs, warmupPresets, customSetTypes, bodyWeights, activeProgramID, sessions, historyImports, activeSession, restDeadline, settings, healthCopiesToDelete, heldDays }
+    enum CodingKeys: String, CodingKey { case schemaVersion, needsSyncRecovery, syncRecoveryBaseline, exercises, variants, routines, programs, warmupPresets, customSetTypes, bodyWeights, activeProgramID, sessions, historyImports, activeSession, restDeadline, settings, healthCopiesToDelete, dayChanges }
+    private enum EarlierKeys: String, CodingKey { case heldDays }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
@@ -765,8 +769,9 @@ public struct TrainingData: Codable, Equatable, Sendable {
         restDeadline = try c.decodeIfPresent(Date.self, forKey: .restDeadline)
         settings = try c.decode(Settings.self, forKey: .settings)
         healthCopiesToDelete = try c.decodeIfPresent([UUID].self, forKey: .healthCopiesToDelete)
-        // A saved version that can't be read is dropped rather than refuse the library: the day keeps its changes.
-        heldDays = (try? c.decodeIfPresent([HeldDay].self, forKey: .heldDays)) ?? nil
+        // Changes that can't be read are dropped rather than refuse the library: the day is as saved.
+        dayChanges = (try? c.decodeIfPresent([DayChanges].self, forKey: .dayChanges)) ?? nil
+        if let held = try? decoder.container(keyedBy: EarlierKeys.self).decodeIfPresent([HeldDay].self, forKey: .heldDays) { readHeldDays(held) }
     }
     public func exercise(_ id: UUID) -> Exercise? { exercises.first { $0.id == id } }
     public func variant(_ id: UUID) -> Variant? { variants.first { $0.id == id } }

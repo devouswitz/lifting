@@ -17,6 +17,7 @@ struct WorkoutView: View {
     @State private var finishing: FinishTime?
     @State private var finishWeight: NumericEdit?
     @State private var discard = false
+    @State private var savingDay = false
     @State private var cancelling = false
     @State private var sessionNotes = false
     @State private var summary = false
@@ -259,7 +260,7 @@ struct WorkoutView: View {
         } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Workout options").accessibilityIdentifier("workout.options")
     }
     private var finishButton: some View {
-        Button("Finish") { finishing = FinishTime(date: Date()) }.fontWeight(.semibold).primaryButtonStyle().accessibilityIdentifier("workout.finish")
+        Button("Finish") { savingDay = false; finishing = FinishTime(date: Date()) }.fontWeight(.semibold).primaryButtonStyle().accessibilityIdentifier("workout.finish")
     }
     func finishSheet(at finishedAt: Date) -> some View {
         NavigationStack {
@@ -270,6 +271,9 @@ struct WorkoutView: View {
                     ForEach(active.exercises) { finishWeightRow($0, at: finishedAt) }
                     Section("Name") { DeferredTextField(title: "Name", value: session.name, accepts: isValidName) { value in store.editActive { $0.name = value } }.accessibilityIdentifier("finish.name") }
                     Section("Workout note") { DeferredTextField(title: "Note", value: session.notes, axis: .vertical) { value in store.editActive { $0.notes = value } }.lineLimit(3...6) }
+                    if store.data.workoutHasUnsavedExercises, let day = active.routineID.flatMap(store.data.routine) {
+                        Section { Toggle("Save changes to \(day.name)", isOn: $savingDay).accessibilityIdentifier("finish.saveDay") }
+                    }
                     Section { saveWorkoutButton(session, at: finishedAt) }
                     Section { Button("Cancel Workout", role: .destructive) { discard = true }.frame(maxWidth: .infinity) }
                 }
@@ -326,7 +330,7 @@ struct WorkoutView: View {
     /// Save Workout, showing a spinner in place of its title while the workout saves.
     private func saveWorkoutButton(_ session: Session, at finishedAt: Date) -> some View {
         Button {
-            Task { if await store.finish(at: finishedAt) { finishing = nil } }
+            Task { if await store.finish(at: finishedAt, savingDayChanges: savingDay) { finishing = nil } }
         } label: {
             Text("Save Workout").frame(maxWidth: .infinity, minHeight: 26)
                 .opacity(store.pendingSave == .finish ? 0 : 1)

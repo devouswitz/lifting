@@ -23,6 +23,7 @@ struct PlanSummarySheet: View {
     @AppStorage("muscles.secondary") private var secondary = false
     /// Areas folded to their own row, each as its card's id and the area's name (`foldKey`).
     @AnimatedStorage("planSummary.folded") private var folds: String
+    @Environment(\.changingDay) private var changingDay
     let source: PlanSummarySource
     /// The widest name in any card's first column, so every card's bars start at one edge.
     @State private var nameWidth: CGFloat = 0
@@ -41,7 +42,7 @@ struct PlanSummarySheet: View {
     private var unit: WeightUnit { store.data.settings.unit }
 
     private var cards: [Card] {
-        let data = store.data
+        let data = store.library(for: changingDay)
         switch source {
         case .program(let id, _):
             let days = data.plannedDays(program: id)

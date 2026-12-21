@@ -306,6 +306,9 @@ public extension TrainingData {
         let plans = Set(variants.filter { $0.exerciseID == id }.map(\.id))
         return !(sessions + [activeSession].compactMap { $0 }).contains { $0.exercises.contains { $0.exerciseID == id } }
             && !routines.contains { $0.slots.contains { plans.contains($0.variantID) } }
+            && !((dayChanges ?? []) + [activeSession?.dayChanges].compactMap { $0 }).contains { changes in
+                changes.plans.contains { $0.exerciseID == id } || changes.slots.contains { plans.contains($0.variantID) }
+            }
     }
 
     /// Deletes an exercise nothing refers to (`canDeleteExercise`), with its plans and the import links to it.

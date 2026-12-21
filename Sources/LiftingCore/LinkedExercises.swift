@@ -86,7 +86,9 @@ public extension TrainingData {
         setSessionGroup(UUID().uuidString, rest: rest, transition: transition, places: places)
         if saveFuture, let routineID = session.routineID {
             let slots = Set(session.exercises.filter { ids.contains($0.id) }.compactMap(\.slotID))
-            guard session.exercises.filter({ ids.contains($0.id) }).allSatisfy({ $0.slotID != nil }), slots.count >= 2 else { throw TrainingError.invalid("Save added exercises to the day before linking future sessions.") }
+            // One added to the day for this workout alone has a slot the saved day does not.
+            let saved = Set(routine(routineID)?.slots.map(\.id) ?? [])
+            guard session.exercises.filter({ ids.contains($0.id) }).allSatisfy({ $0.slotID.map(saved.contains) == true }), slots.count >= 2 else { throw TrainingError.invalid("Save added exercises to the day before linking future sessions.") }
             try linkRoutineExercises(routineID: routineID, slots: slots, rest: rest, transition: transition)
         }
     }

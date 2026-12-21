@@ -531,9 +531,7 @@ public extension TrainingData {
         let old = exercises[index].mode
         exercises[index] = value
         guard value.mode != old, value.mode != .cardio else { return }
-        for v in variants.indices where variants[v].exerciseID == value.id {
-            variants[v].adaptLoads(to: value.mode)
-        }
+        updatePlans { if $0.exerciseID == value.id { $0.adaptLoads(to: value.mode) } }
     }
 }
 
@@ -778,7 +776,7 @@ extension TrainingData {
     mutating func tidyAfterReading() {
         joinSplitExercises()
         separateSharedPlans()
-        pruneHeldDays()
+        dropInvalidDayChanges()
     }
 
     /// Joins the exercises an earlier build split across two cards, in every workout, finished or running

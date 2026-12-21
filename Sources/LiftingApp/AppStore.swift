@@ -13,6 +13,7 @@ final class AppStore: ObservableObject {
     static let shared = AppStore()
     @Published var data: TrainingData {
         didSet {
+            changedLibraries = [:]
             if let weightRequest, !weightRequest.needsWeight(in: data.activeSession) { self.weightRequest = nil }
             if restStartedAt != nil, data.restDeadline == nil || oldValue.activeSession?.id != data.activeSession?.id {
                 restStartedAt = nil
@@ -296,19 +297,25 @@ final class AppStore: ObservableObject {
         do { try await saver?.retryFailedWrite() } catch { saveFailed(error) }
     }
 
-    /// Days whose screen was opened from Train, or that have changes held already: their edits are for the next
-    /// workout only, until Save Day (`TrainingData.holdingChanges`). Counted, as one day can be open twice.
-    private var heldDayScreens: [UUID: Int] = [:]
-    func holdChanges(to dayID: UUID) { heldDayScreens[dayID, default: 0] += 1 }
-    func releaseChanges(to dayID: UUID) {
-        heldDayScreens[dayID, default: 0] -= 1
-        if heldDayScreens[dayID, default: 0] <= 0 { heldDayScreens[dayID] = nil }
+    /// The library as a day's next workout sees it (`TrainingData.withChanges`), or as saved with no day.
+    func library(for dayID: UUID?) -> TrainingData {
+        guard let dayID, data.hasDayChanges(dayID) else { return data }
+        if let changed = changedLibraries[dayID] { return changed }
+        let changed = data.withChanges(to: dayID)
+        changedLibraries[dayID] = changed
+        return changed
+    }
+    private var changedLibraries: [UUID: TrainingData] = [:]
+    /// Makes a change to the library, or with a day, for that day's next workout only, until Save Day
+    /// (`TrainingData.changeForNextWorkout`).
+    @discardableResult func perform(forNextWorkout dayID: UUID?, _ change: (inout TrainingData) throws -> Void) -> Bool {
+        guard let dayID else { return perform(change) }
+        return perform { try $0.changeForNextWorkout(dayID, change) }
     }
 
     @discardableResult func perform(saveBeforePublishing: Bool = false, _ change: (inout TrainingData) throws -> Void) -> Bool {
         do {
-            let held = Set(heldDayScreens.keys)
-            guard let next = try Self.edit(editableLibrary(), { held.isEmpty ? try change(&$0) : try $0.holdingChanges(to: held, change) })?.library else { return true }
+            guard let next = try Self.edit(editableLibrary(), change)?.library else { return true }
             if saveBeforePublishing {
                 try saver?.write(next)
             } else {
@@ -616,7 +623,8 @@ final class AppStore: ObservableObject {
     /// Saves the workout and opens it on Train, where Back returns to the first screen.
     /// A forgotten workout ends when it was last touched instead of now. `end` is when Finish was tapped, so the
     /// time spent on the Finish sheet is not counted; a set logged after it moves the end to that set.
-    @discardableResult func finish(forgotten: Bool = false, at end: Date? = nil) async -> Bool {
+    /// `savingDayChanges` keeps what was changed on its day before it started, as Save Day does.
+    @discardableResult func finish(forgotten: Bool = false, at end: Date? = nil, savingDayChanges: Bool = false) async -> Bool {
         guard readyToSave(), let id = data.activeSession?.id else { return false }
         commitPendingText()
         let requested = end ?? Date()
@@ -624,7 +632,7 @@ final class AppStore: ObservableObject {
             guard let session = library.activeSession, session.id == id else { return nil }
             let lastSet = session.exercises.flatMap(\.sets).compactMap(\.completedAt).max() ?? .distantPast
             if forgotten { try library.finishForgotten() }
-            else { try library.finish(now: max(requested, lastSet)) }
+            else { try library.finish(now: max(requested, lastSet), savingDayChanges: savingDayChanges) }
             return session
         }
         guard let ending = saved else { return false }
@@ -792,9 +800,9 @@ final class AppStore: ObservableObject {
             self.perform { $0.restDeadline = nil }
         }
     }
-    @discardableResult func saveVariant(_ variant: Variant) -> Bool {
+    @discardableResult func saveVariant(_ variant: Variant, forNextWorkout dayID: UUID? = nil) -> Bool {
         var variant = variant
-        if data.exercise(variant.exerciseID)?.mode == .bodyweight, let saved = data.variant(variant.id) {
+        if data.exercise(variant.exerciseID)?.mode == .bodyweight, let saved = library(for: dayID).variant(variant.id) {
             // An edit in Weight Settings or Set Details has the same boundary
             // as an entry from the weight cell. Leave unrelated edits alone.
             let original = Dictionary(saved.sets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -805,35 +813,37 @@ final class AppStore: ObservableObject {
             }
         }
         variant.followFirstWorkingSet()
-        return perform { d in
+        return perform(forNextWorkout: dayID) { d in
             if let i = d.variants.firstIndex(where: { $0.id == variant.id }) { d.variants[i] = variant }
             else { d.variants.append(variant) }
         }
     }
-    @discardableResult func add(_ exercises: [Exercise], to routineID: UUID) -> Bool {
-        perform { try $0.addExercises(exercises.map(\.id), to: routineID) }
+    @discardableResult func add(_ exercises: [Exercise], to routineID: UUID, forNextWorkout: Bool = false) -> Bool {
+        perform(forNextWorkout: forNextWorkout ? routineID : nil) { try $0.addExercises(exercises.map(\.id), to: routineID) }
     }
-    /// Keeps a day's held changes for every workout after the next one too.
+    /// Keeps a day's changes for every workout after the next one too.
     func saveDayChanges(_ day: Routine) {
         if perform({ $0.saveDayChanges(day.id) }) { announce("Saved \(day.name)") }
     }
-    /// Puts a day back as saved. The notice offers Undo, which brings the changes back, still held.
+    /// Puts a day back as saved. The notice offers Undo, which brings the changes back.
     func discardDayChanges(_ day: Routine) {
-        guard let saved = data.savedVersion(of: day.id) else { return }
-        var changed: HeldDay?
+        var changed: DayChanges?
         guard perform({ changed = $0.discardDayChanges(day.id) }), let changed else { return }
         announce("Discarded changes to \(day.name)", symbol: "arrow.uturn.backward.circle.fill", role: .failure) { [weak self] in
-            self?.perform { try $0.restoreDayChanges(changed, over: saved) } ?? false
+            self?.perform { try $0.restoreDayChanges(changed) } ?? false
         }
     }
     /// Takes an exercise out of a day at once. The notice offers Undo, which puts it back in its place.
-    func removeSlot(_ slotID: UUID, from routineID: UUID) {
-        guard let day = data.routine(routineID), let index = day.slots.firstIndex(where: { $0.id == slotID }) else { return }
+    func removeSlot(_ slotID: UUID, from routineID: UUID, forNextWorkout: Bool = false) {
+        let library = library(for: routineID), scope = forNextWorkout ? routineID : nil
+        guard let day = library.routine(routineID), let index = day.slots.firstIndex(where: { $0.id == slotID }) else { return }
         let slot = day.slots[index]
-        let name = data.variant(slot.variantID).flatMap { data.exercise($0.exerciseID)?.name } ?? "exercise"
-        guard perform({ $0.removeSlot(slotID, from: routineID) }) else { return }
+        let name = library.variant(slot.variantID).flatMap { data.exercise($0.exerciseID)?.name } ?? "exercise"
+        // A plan changed or made for the next workout alone goes with its exercise, so Undo puts both back.
+        let plans = forNextWorkout ? library.planWithSource(slot.variantID) : []
+        guard perform(forNextWorkout: scope, { $0.removeSlot(slotID, from: routineID) }) else { return }
         announce("Removed \(name)", symbol: "trash.fill", role: .failure) { [weak self] in
-            self?.perform { try $0.restoreSlot(slot, at: index, in: routineID) } ?? false
+            self?.perform(forNextWorkout: scope) { try $0.restoreSlot(slot, at: index, in: routineID, plans: plans) } ?? false
         }
     }
     /// Answers tapped notifications. Runs as the app launches, so a Rest complete alert or reminder tapped while the

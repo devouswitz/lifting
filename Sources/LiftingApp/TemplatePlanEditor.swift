@@ -3,13 +3,15 @@ import LiftingCore
 
 struct TemplatePlanEditor: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.changingDay) private var changingDay
+    private var current: Variant? { store.library(for: changingDay).variant(variant.id) }
     @State var variant: Variant
     @State var plan: SetPlan
     let save: (Variant) -> Bool
 
     /// Saves the day without the set.
     private func removeSet() {
-        guard var edited = store.data.variant(variant.id) else { return }
+        guard var edited = current else { return }
         edited.removeSet(plan.id)
         _ = save(edited)
     }
@@ -17,7 +19,7 @@ struct TemplatePlanEditor: View {
     /// Drop or MYO chosen in the Type row. The set is converted in the day at once, as its number's list does,
     /// since converting can add mini-sets after it; what else was changed in the sheet is saved with it.
     private func convert(_ technique: Technique) {
-        guard plan.isValid, var edited = store.data.variant(variant.id), let index = edited.sets.firstIndex(where: { $0.id == plan.id }) else { return }
+        guard plan.isValid, var edited = current, let index = edited.sets.firstIndex(where: { $0.id == plan.id }) else { return }
         edited.sets[index] = plan
         edited.convertSet(plan.id, to: technique, defaults: store.data.techniqueDefaults(for: variant.exerciseID))
         guard save(edited), let converted = edited.sets.first(where: { $0.id == plan.id }) else { return }
@@ -26,7 +28,7 @@ struct TemplatePlanEditor: View {
 
     var body: some View {
         DraftEditor(valid: plan.isValid, changed: variant.sets.first { $0.id == plan.id } != plan, save: {
-            var edited = store.data.variant(variant.id) ?? variant
+            var edited = current ?? variant
             guard edited.sets.contains(where: { $0.id == plan.id }) else { return false }
             edited.replaceSet(plan)
             return save(edited)

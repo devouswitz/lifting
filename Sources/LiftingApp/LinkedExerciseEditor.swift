@@ -4,6 +4,7 @@ import LiftingCore
 struct LinkedExerciseEditor: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
+    @Environment(\.changingDay) private var changingDay
     var routineID: UUID?
     var exerciseID: UUID?
     @State private var selection: Set<UUID> = []
@@ -17,9 +18,10 @@ struct LinkedExerciseEditor: View {
     @State private var loaded = false
     struct Member: Identifiable { var id: UUID; var name: String; var group: String; var rest: Int?; var transition: Int? }
     private var members: [Member] {
-        if let routineID, let routine = store.data.routine(routineID) {
+        let library = store.library(for: changingDay)
+        if let routineID, let routine = library.routine(routineID) {
             return routine.slots.compactMap { slot in
-                guard let v = store.data.variant(slot.variantID), let e = store.data.exercise(v.exerciseID) else { return nil }
+                guard let v = library.variant(slot.variantID), let e = store.data.exercise(v.exerciseID) else { return nil }
                 return Member(id: slot.id, name: e.name, group: slot.group, rest: slot.groupRestSeconds, transition: slot.transitionSeconds)
             }
         }
@@ -33,7 +35,7 @@ struct LinkedExerciseEditor: View {
             if routineID == nil, !future {
                 return store.undoable(originalGroup == nil ? "Linked exercises" : "Changed \(selection.count > 2 ? "circuit" : "superset")") { try $0.linkSessionExercises(selection, rest: rest, transition: transition, replacing: originalGroup) }
             }
-            return store.perform { data in
+            return store.perform(forNextWorkout: changingDay) { data in
                 if let routineID { try data.linkRoutineExercises(routineID: routineID, slots: selection, rest: rest, transition: transition, replacing: originalGroup) }
                 else { try data.linkSessionExercises(selection, rest: rest, transition: transition, saveFuture: future, replacing: originalGroup) }
             }
@@ -59,7 +61,7 @@ struct LinkedExerciseEditor: View {
                     Button("Unlink Exercises", role: .destructive) {
                         let done = routineID == nil && !future
                             ? store.undoable("Unlinked exercises") { $0.unlinkSessionGroup(originalGroup) }
-                            : store.perform { d in
+                            : store.perform(forNextWorkout: changingDay) { d in
                                 if let routineID { d.unlinkRoutineGroup(routineID: routineID, group: originalGroup) }
                                 else { d.unlinkSessionGroup(originalGroup, saveFuture: future) }
                             }

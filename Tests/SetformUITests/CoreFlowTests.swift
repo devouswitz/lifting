@@ -1963,6 +1963,64 @@ final class CoreFlowTests: XCTestCase {
         expect("Seated cable row")
     }
 
+    func testADaysChangesWaitForItsNextWorkoutUntilSaved() {
+        launch()
+        // The next workout's day, opened from its title.
+        let title = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Day 1 of")).firstMatch
+        func openDay() {
+            XCTAssertTrue(title.waitForExistence(timeout: 10))
+            title.tap()
+            // The first exercise opens with the day; closed, the ones after it are on screen.
+            tap("Collapse Bench press")
+            expect("Expand Bench press")
+        }
+        openDay()
+        XCTAssertFalse(app.buttons["day.save"].exists, "Nothing to save on a day as saved")
+        expect("Expand Overhead press").swipeLeft()
+        tap("Remove Overhead press")
+        expect("day.save")
+        // Undo leaves the day as saved.
+        tap("notice.undo")
+        expect("Expand Overhead press")
+        XCTAssertTrue(app.buttons["day.save"].waitForNonExistence(timeout: 5))
+        expect("Expand Overhead press").swipeLeft()
+        tap("Remove Overhead press")
+        expect("day.save")
+
+        // The workout starts without the exercise, and cancelling it leaves the change waiting on Train.
+        tap("train.start")
+        // Without its three sets; the day behind the workout is as saved.
+        expect("0 of 16")
+        tap("workout.options"); tap("workout.cancel")
+        app.buttons["Cancel Workout"].firstMatch.tap()
+        expect("train.program")
+        XCTAssertTrue(app.staticTexts["Changed"].firstMatch.waitForExistence(timeout: 5) || title.label.contains("Changed"))
+        XCTAssertFalse(app.staticTexts["Overhead press"].exists)
+
+        // Finish offers to save it to the day; left off, the day goes back.
+        startWorkout(collapsed: false)
+        setCell("complete").tap()
+        tap("workout.finish")
+        XCTAssertEqual(app.switches["finish.saveDay"].firstMatch.value as? String, "0")
+        app.buttons["Cancel"].firstMatch.tap()
+        tap("workout.options"); tap("workout.cancel")
+        app.buttons["Cancel Workout"].firstMatch.tap()
+
+        // Discard Changes puts the day back, Undo brings the change back, and Save Day keeps it.
+        openDay()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Options for ")).firstMatch.tap()
+        app.buttons["Discard Changes"].firstMatch.tap()
+        expect("Expand Overhead press")
+        tap("notice.undo")
+        expectGone("Expand Overhead press")
+        tap("day.save")
+        XCTAssertTrue(app.buttons["day.save"].waitForNonExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        expect("train.program")
+        XCTAssertFalse(app.staticTexts["Changed"].exists || title.label.contains("Changed"))
+        XCTAssertFalse(app.staticTexts["Overhead press"].exists)
+    }
+
     func testTrainMenusHoldTodaysActionsAndASwipeSkipsTheNextWorkout() {
         launch()
         expect("train.start")

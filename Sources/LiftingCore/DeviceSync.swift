@@ -453,7 +453,7 @@ extension TrainingData {
         guard !replaced.isEmpty else { return }
         customSetTypes.removeAll { replaced[$0.id] != nil }
         func remap(_ plan: inout SetPlan) { if let id = plan.customTypeID, let keeper = replaced[id] { plan.customTypeID = keeper } }
-        for v in variants.indices { for s in variants[v].sets.indices { remap(&variants[v].sets[s]) } }
+        updatePlans { plan in for s in plan.sets.indices { remap(&plan.sets[s]) } }
         for i in sessions.indices { for e in sessions[i].exercises.indices { for s in sessions[i].exercises[e].sets.indices { remap(&sessions[i].exercises[e].sets[s].plan) } } }
         if activeSession != nil { for e in activeSession!.exercises.indices { for s in activeSession!.exercises[e].sets.indices { remap(&activeSession!.exercises[e].sets[s].plan) } } }
         settings.quickAdd = settings.quickAdd?.map { slot in

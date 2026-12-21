@@ -13,7 +13,7 @@ struct TrainView: View {
                 if let program = store.data.activeProgram {
                     programRow(program)
                     WeekSummary()
-                    if let next = program.nextDayID.flatMap(store.data.routine) {
+                    if let next = program.nextDayID.flatMap(asChanged) {
                         VStack(alignment: .leading, spacing: 10) {
                             SectionTitle(title: "Next workout")
                             NextDayCard(day: next, program: program)
@@ -70,8 +70,10 @@ struct TrainView: View {
 
     /// Days after the next one, in the order they come up.
     private func laterDays(_ program: TrainingProgram) -> [Routine] {
-        store.data.upcomingDays(program.id).dropFirst().compactMap(store.data.routine)
+        store.data.upcomingDays(program.id).dropFirst().compactMap(asChanged)
     }
+    /// The day with what was changed on it for its next workout.
+    private func asChanged(_ id: UUID) -> Routine? { store.library(for: id).routine(id) }
 }
 
 /// The card at the top of Train: this week's days as the History calendar draws them, or the week's volume
@@ -163,7 +165,10 @@ struct NextDayCard: View {
                 HStack(alignment: .firstTextBaseline) {
                     NavigationLink(value: DayRoute(id: day.id)) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(day.name).font(.title2.weight(.bold)).foregroundStyle(.primary)
+                            HStack(spacing: 8) {
+                                Text(day.name).font(.title2.weight(.bold)).foregroundStyle(.primary)
+                                if store.data.hasDayChanges(day.id) { Chip(title: "Changed", accent: true) }
+                            }
                             if let index = program.dayIDs.firstIndex(of: day.id) {
                                 Text(["Day \(index + 1) of \(program.dayIDs.count)", lastDone].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
                             }
@@ -215,7 +220,7 @@ struct ExerciseTargets: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(day.slots.enumerated()), id: \.element.id) { index, slot in
-                if let variant = store.data.variant(slot.variantID), let exercise = store.data.exercise(variant.exerciseID) {
+                if let variant = store.library(for: day.id).variant(slot.variantID), let exercise = store.data.exercise(variant.exerciseID) {
                     let target = workTarget(prescribedWork(variant.sets)) ?? ""
                     let load = workingLoadSummary(variant.sets, weights: variant.resolvedWeights(plates: store.data.plateSet(for: exercise.id)), mode: exercise.mode, unit: store.data.unit(for: exercise.id)) ?? ""
                     // At the largest text sizes the figures go under the name, so neither is cut off.
@@ -256,7 +261,7 @@ struct StartDayButton: View {
         if day.slots.isEmpty {
             Button { adding = true } label: { Label("Add Exercises", systemImage: "plus").frame(maxWidth: .infinity) }
                 .buttonStyle(AccentButtonStyle())
-                .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.add(exercises, to: day.id) } }).sheetSize() }
+                .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.add(exercises, to: day.id, forNextWorkout: store.data.hasDayChanges(day.id)) } }).sheetSize() }
         } else if store.data.activeSession?.routineID == day.id {
             Button { store.workoutPresented = true } label: { Text("Resume Workout").frame(maxWidth: .infinity) }
                 .buttonStyle(AccentButtonStyle()).accessibilityIdentifier("train.resume")
@@ -280,8 +285,11 @@ struct DayList: View {
                     NavigationLink(value: DayRoute(id: day.id)) {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(day.name).font(.headline).foregroundStyle(.primary)
-                                Text(day.slots.isEmpty ? "No exercises" : day.slots.compactMap { store.data.variant($0.variantID).flatMap { store.data.exercise($0.exerciseID)?.name } }.joined(separator: ", "))
+                                HStack(spacing: 8) {
+                                    Text(day.name).font(.headline).foregroundStyle(.primary)
+                                    if store.data.hasDayChanges(day.id) { Chip(title: "Changed", accent: true) }
+                                }
+                                Text(day.slots.isEmpty ? "No exercises" : day.slots.compactMap { store.library(for: day.id).variant($0.variantID).flatMap { store.data.exercise($0.exerciseID)?.name } }.joined(separator: ", "))
                                     .font(.subheadline).foregroundStyle(.secondary)
                                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2).fixedSize(horizontal: false, vertical: true)
                             }.frame(maxWidth: .infinity, alignment: .leading)
@@ -311,11 +319,12 @@ struct DayMenu: View {
     @State private var skipping = false
     /// Position in the upcoming order, where 0 is the next workout.
     private var place: Int? { program.flatMap { store.data.upcomingDays($0.id).firstIndex(of: day.id) } }
+    /// The day while it has changes for its next workout, so copies and exports of it are of the day as shown.
+    private var changed: UUID? { store.data.hasDayChanges(day.id) ? day.id : nil }
     private var isNext: Bool { program?.id == store.data.activeProgramID && place == 0 }
     var body: some View {
         Menu {
-            if !onTrain, store.data.hasUnsavedChanges(day.id) {
-                Button("Save Day", systemImage: "square.and.arrow.down") { store.saveDayChanges(day) }
+            if !onTrain, changed != nil {
                 Button("Discard Changes", systemImage: "arrow.uturn.backward", role: .destructive) { withAnimation(.snappy(duration: 0.35)) { store.discardDayChanges(day) } }
                 Divider()
             }
@@ -338,17 +347,17 @@ struct DayMenu: View {
             if !onTrain {
                 if let program {
                     Divider()
-                    Button("Duplicate Day", systemImage: "plus.square.on.square") { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { _ = try $0.addDay(to: program.id, templateID: day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.routines.map(\.name))) } } }
+                    Button("Duplicate Day", systemImage: "plus.square.on.square") { withAnimation(.snappy(duration: 0.35)) { _ = store.perform(forNextWorkout: changed) { _ = try $0.addDay(to: program.id, templateID: day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.routines.map(\.name))) } } }
                     Button("Copy to Saved Days", systemImage: "square.and.arrow.down.on.square") {
-                        if store.perform({ _ = try $0.saveDayAsTemplate(day.id) }) { store.announce("Copied \(day.name) to Saved Days") }
+                        if store.perform(forNextWorkout: changed, { _ = try $0.saveDayAsTemplate(day.id) }) { store.announce("Copied \(day.name) to Saved Days") }
                     }
                 } else {
                     if !store.data.programs.isEmpty {
-                        Menu { ForEach(store.data.programs) { target in Button(target.name) { if store.perform({ _ = try $0.addDay(to: target.id, templateID: day.id) }) { store.announce("Added \(day.name) to \(target.name)") } } } } label: { Label("Add to Program", systemImage: "plus.rectangle.on.rectangle") }
+                        Menu { ForEach(store.data.programs) { target in Button(target.name) { if store.perform(forNextWorkout: changed, { _ = try $0.addDay(to: target.id, templateID: day.id) }) { store.announce("Added \(day.name) to \(target.name)") } } } } label: { Label("Add to Program", systemImage: "plus.rectangle.on.rectangle") }
                     }
-                    Button("Duplicate Saved Day", systemImage: "plus.square.on.square") { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { _ = try $0.saveDayAsTemplate(day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.dayTemplates.map(\.name))) } } }
+                    Button("Duplicate Saved Day", systemImage: "plus.square.on.square") { withAnimation(.snappy(duration: 0.35)) { _ = store.perform(forNextWorkout: changed) { _ = try $0.saveDayAsTemplate(day.id, name: TrainingData.uniqueName(day.name + " copy", among: store.data.dayTemplates.map(\.name))) } } }
                 }
-                Button("Export CSV", systemImage: "square.and.arrow.up") { do { export = try .day(day.id, in: store.data) } catch { store.error = error.localizedDescription } }
+                Button("Export CSV", systemImage: "square.and.arrow.up") { do { export = try .day(day.id, in: store.library(for: day.id)) } catch { store.error = error.localizedDescription } }
                 Divider()
                 Button(program == nil ? "Delete Saved Day" : "Delete Day", systemImage: "trash", role: .destructive) { deleting = true }
             }

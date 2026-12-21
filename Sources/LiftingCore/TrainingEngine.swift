@@ -3,9 +3,11 @@ import Foundation
 public extension TrainingData {
     mutating func start(routineID: UUID, now: Date = Date()) throws {
         guard activeSession == nil else { throw TrainingError.invalid("Finish or cancel the current workout first.") }
-        guard let routine = routines.first(where: { $0.id == routineID }), !routine.slots.isEmpty else { throw TrainingError.invalid("Add an exercise to this day first.") }
+        // The day as changed for this workout, if it was.
+        let changed = withChanges(to: routineID)
+        guard let routine = changed.routine(routineID), !routine.slots.isEmpty else { throw TrainingError.invalid("Add an exercise to this day first.") }
         let items = try routine.slots.map { slot -> SessionExercise in
-            guard let variant = variant(slot.variantID), let exercise = exercise(variant.exerciseID) else { throw TrainingError.invalid("An exercise is missing.") }
+            guard let variant = changed.variant(slot.variantID), let exercise = exercise(variant.exerciseID) else { throw TrainingError.invalid("An exercise is missing.") }
             var item = SessionExercise(variant: variant, exercise: exercise, slotID: slot.id, plates: plateSet(for: exercise.id))
             item.group = slot.group.isEmpty ? nil : slot.group
             item.groupRestSeconds = slot.groupRestSeconds; item.transitionSeconds = slot.transitionSeconds
@@ -19,7 +21,7 @@ public extension TrainingData {
         for index in activeSession!.exercises.indices { activeSession!.exercises[index].collapsed = index != 0 }
         // The workout's own note starts empty. The day's note belongs to the day and is read from it.
         restDeadline = nil
-        releaseHeldDay(started: routine.id)
+        giveChangesToWorkout()
     }
 
     /// Logs or unlogs a set. `previous` is last time's set in the same place, which a range or AMRAP set
@@ -140,7 +142,9 @@ public extension TrainingData {
         activeSession!.exercises[e].rememberCluster(removed, after: set.id)
     }
 
-    mutating func finish(now: Date = Date()) throws {
+    /// Saves the workout and moves its plans on. `savingDayChanges` first writes the changes its day was given for
+    /// this workout into the day; otherwise a plan whose weights were changed for it alone keeps its saved ones.
+    mutating func finish(now: Date = Date(), savingDayChanges: Bool = false) throws {
         // A running timer counts by the device's clock; the workout's end comes after every time it holds.
         let end = max(now, activeSession?.lastTimedMoment ?? now)
         guard var session = activeSession?.includingTimedSets(at: max(now, activeSession?.startedAt ?? now)), session.completedSets > 0 else {
@@ -152,7 +156,10 @@ public extension TrainingData {
         }
         session.endedAt = end
         session.interruptedRest = nil
+        if savingDayChanges { saveWorkoutDayChanges() }
+        let temporary = plansWithTemporaryWeights
         session.createdPlans = nil
+        session.dayChanges = nil
         session.keepEndedCards()
         for index in session.exercises.indices {
             session.exercises[index].removedMiniSets = nil
@@ -165,7 +172,7 @@ public extension TrainingData {
         // so the outcome does not depend on which copy comes first.
         // History keeps the mode used in this session. If the library changed
         // mid-workout, its new plan must not take the old kind of load.
-        let current = session.exercises.filter { exercise($0.exerciseID)?.mode == $0.mode }
+        let current = session.exercises.filter { exercise($0.exerciseID)?.mode == $0.mode && !temporary.contains($0.variantID) }
         let eligible = current.filter { $0.progressionEligible && $0.mode == .strength }
         var progressed = Set<UUID>()
         for variantID in eligible.map(\.variantID).reduce(into: [UUID](), { if !$0.contains($1) { $0.append($1) } }) {

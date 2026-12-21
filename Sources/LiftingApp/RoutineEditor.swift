@@ -6,10 +6,8 @@ struct RoutineEditor: View {
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     let routineID: UUID
-    /// Opened from Train, before the day is started: changes are for the next workout only, until Save Day. A day
-    /// with changes held already holds them wherever it opens.
+    /// Opened from Train, before the day is started: changes are for the next workout only, until Save Day.
     var forNextWorkout = false
-    @State private var holding = false
     @State private var picker = false
     @State private var lifted: LiftedRow?
     @State private var rows = RowFrames()
@@ -22,7 +20,10 @@ struct RoutineEditor: View {
     @State private var renaming = false
     @State private var name = ""
     @State private var summary: PlanSummarySource?
-    private var routine: Routine? { store.data.routine(routineID) }
+    private var library: TrainingData { store.library(for: routineID) }
+    private var routine: Routine? { library.routine(routineID) }
+    /// The day, while edits are for its next workout only. A day with such changes takes more wherever it is opened.
+    private var scope: UUID? { forNextWorkout || store.data.hasDayChanges(routineID) ? routineID : nil }
 
     var body: some View {
         ScrollView {
@@ -33,13 +34,13 @@ struct RoutineEditor: View {
                     DeferredTextField(title: "Day note", value: routine.notes, axis: .vertical) { value in update { $0.notes = value } }
                         .lineLimit(1...6).padding(16).card(padding: 0)
                     if !routine.slots.isEmpty {
-                        let lifts = routine.slots.contains { store.data.variant($0.variantID).flatMap { store.data.exercise($0.exerciseID) }?.mode != .cardio }
+                        let lifts = routine.slots.contains { library.variant($0.variantID).flatMap { store.data.exercise($0.exerciseID) }?.mode != .cardio }
                         GestureHintRow(hints: GestureHint.day(lifts: lifts, moves: routine.slots.count > 1), lifts: lifts)
                     }
                     ForEach(routine.slots) { slot in
-                        if let initial = store.data.variant(slot.variantID) {
+                        if let initial = library.variant(slot.variantID) {
                             TemplateExerciseCard(
-                                variant: Binding(get: { store.data.variant(slot.variantID) ?? initial }, set: { _ = store.saveVariant($0) }),
+                                variant: Binding(get: { library.variant(slot.variantID) ?? initial }, set: { _ = store.saveVariant($0, forNextWorkout: scope) }),
                                 expanded: expanded == slot.id,
                                 groupTitle: groupTitle(slot, in: routine),
                                 toggle: { withAnimation(.snappy) { expanded = expanded == slot.id ? nil : slot.id } },
@@ -48,8 +49,8 @@ struct RoutineEditor: View {
                                 canMoveUp: routine.slots.first?.id != slot.id,
                                 canMoveDown: routine.slots.last?.id != slot.id,
                                 slotID: slot.id, reordering: reordering,
-                                remove: { store.removeSlot(slot.id, from: routineID) },
-                                swap: { id in store.perform { try $0.swapSlotExercise(routineID: routineID, slotID: slot.id, to: id) } },
+                                remove: { store.removeSlot(slot.id, from: routineID, forNextWorkout: scope != nil) },
+                                swap: { id in store.perform(forNextWorkout: scope) { try $0.swapSlotExercise(routineID: routineID, slotID: slot.id, to: id) } },
                                 substitute: { swapping = LinkTarget(id: slot.id) }
                             )
                         }
@@ -61,6 +62,9 @@ struct RoutineEditor: View {
         .reorderingScroll().background(palette.background).navigationTitle(routine?.name ?? "Day").inlineTitle()
         .toolbar {
             if let routine {
+                if store.data.hasDayChanges(routineID) {
+                    ToolbarItem(placement: .primaryAction) { Button("Save Day") { store.saveDayChanges(routine) }.accessibilityIdentifier("day.save") }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     DayMenu(day: routine, program: store.data.programForDay(routineID),
                             onDelete: { dismiss() }, onRename: { name = routine.name; renaming = true },
@@ -74,22 +78,19 @@ struct RoutineEditor: View {
             Button("Save") { update { $0.name = name.trimmingCharacters(in: .whitespacesAndNewlines) } }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 200)
             Button("Cancel", role: .cancel) {}
         }
-        .onAppear {
-            if expanded == nil { expanded = routine?.slots.first?.id }
-            if !holding, forNextWorkout || store.data.hasUnsavedChanges(routineID) { holding = true; store.holdChanges(to: routineID) }
-        }
-        .onDisappear { if holding { holding = false; store.releaseChanges(to: routineID) } }
-        .sheet(isPresented: $picker) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.add(exercises, to: routineID) } }).sheetSize() }
+        .onAppear { if expanded == nil { expanded = routine?.slots.first?.id } }
+        .sheet(isPresented: $picker) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.add(exercises, to: routineID, forNextWorkout: scope != nil) } }).sheetSize() }
         .sheet(item: $linking) { LinkedExerciseEditor(routineID: routineID, exerciseID: $0.id).sheetSize() }
         .sheet(item: $swapping) { target in
-            let current = routine?.slots.first { $0.id == target.id }.flatMap { store.data.variant($0.variantID) }.flatMap { store.data.exercise($0.exerciseID) }
-            let inDay = Set(routine?.slots.compactMap { store.data.variant($0.variantID)?.exerciseID } ?? [])
+            let current = routine?.slots.first { $0.id == target.id }.flatMap { library.variant($0.variantID) }.flatMap { store.data.exercise($0.exerciseID) }
+            let inDay = Set(routine?.slots.compactMap { library.variant($0.variantID)?.exerciseID } ?? [])
             ExercisePicker(title: "Swap Exercise", similarMuscle: current?.muscle, excluded: inDay, onSelect: { exercise in
-                store.perform { try $0.swapSlotExercise(routineID: routineID, slotID: target.id, to: exercise.id) }
+                store.perform(forNextWorkout: scope) { try $0.swapSlotExercise(routineID: routineID, slotID: target.id, to: exercise.id) }
             }).sheetSize()
         }
         .sheet(isPresented: $warmups) { WarmupsSheet(routineID: routineID).sheetSize() }
         .sheet(item: $summary) { PlanSummarySheet(source: $0).sheetSize() }
+        .environment(\.changingDay, scope)
     }
 
     private var reordering: Reordering {
@@ -98,7 +99,7 @@ struct RoutineEditor: View {
             guard let group = slots.first(where: { $0.id == id })?.group, !group.isEmpty else { return [id] }
             return slots.filter { $0.group == group }.map(\.id)
         }) { source, target, after in
-            store.perform { $0.moveSlot(source, routineID: routineID, relativeTo: target, after: after) }
+            store.perform(forNextWorkout: scope) { $0.moveSlot(source, routineID: routineID, relativeTo: target, after: after) }
         }
     }
     private func groupTitle(_ slot: RoutineSlot, in routine: Routine) -> String? {
@@ -108,15 +109,21 @@ struct RoutineEditor: View {
     }
 
     @discardableResult private func update(_ change: (inout Routine) -> Void) -> Bool {
-        store.perform { data in
+        store.perform(forNextWorkout: scope) { data in
             guard let index = data.routines.firstIndex(where: { $0.id == routineID }) else { return }
             change(&data.routines[index])
         }
     }
-    private func move(_ id: UUID, by offset: Int) { store.perform { $0.moveSlot(id, routineID: routineID, offset: offset) } }
+    private func move(_ id: UUID, by offset: Int) { store.perform(forNextWorkout: scope) { $0.moveSlot(id, routineID: routineID, offset: offset) } }
 }
 
 struct LinkTarget: Identifiable { let id: UUID }
+
+extension EnvironmentValues {
+    /// The day being changed for its next workout only, on its screen and the sheets opened from it: they read plans
+    /// with those changes (`AppStore.library`) and save edits to them. Nil where edits are saved to the library.
+    @Entry var changingDay: UUID? = nil
+}
 
 struct ExercisePicker: View {
     @EnvironmentObject var store: AppStore

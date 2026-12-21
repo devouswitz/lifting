@@ -248,10 +248,11 @@ public extension TrainingData {
         // A set right after another of the type is one of its following sets, unless it leads a cluster of its own.
         func following(_ plans: [SetPlan], _ s: Int) -> Bool { s > 0 && plans[s - 1].customTypeID == type.id && plans[s].kind != .myoActivation }
         // A set that now counts as a warm-up, or no longer does, moves to where the set tables show it.
-        for v in variants.indices where variants[v].sets.contains(where: { $0.customTypeID == type.id }) {
-            let plans = variants[v].sets
-            for s in plans.indices where plans[s].customTypeID == type.id { variants[v].sets[s].kind = type.kind(following: following(plans, s)) }
-            variants[v].sets = variants[v].sets.settled(since: plans, plan: \.self)
+        updatePlans { plan in
+            guard plan.sets.contains(where: { $0.customTypeID == type.id }) else { return }
+            let plans = plan.sets
+            for s in plans.indices where plans[s].customTypeID == type.id { plan.sets[s].kind = type.kind(following: following(plans, s)) }
+            plan.sets = plan.sets.settled(since: plans, plan: \.self)
         }
         for e in (activeSession?.exercises.indices ?? 0..<0) {
             let sets = activeSession!.exercises[e].sets, plans = sets.map(\.plan)
@@ -276,7 +277,7 @@ public extension TrainingData {
             }
         }
         customSetTypes.removeAll { $0.id == id }
-        for v in variants.indices { for s in variants[v].sets.indices where variants[v].sets[s].customTypeID == id { variants[v].sets[s].customTypeID = nil } }
+        updatePlans { plan in for s in plan.sets.indices where plan.sets[s].customTypeID == id { plan.sets[s].customTypeID = nil } }
         for e in (activeSession?.exercises.indices ?? 0..<0) {
             for s in activeSession!.exercises[e].sets.indices where activeSession!.exercises[e].sets[s].plan.customTypeID == id { activeSession!.exercises[e].sets[s].plan.customTypeID = nil }
         }
