@@ -360,6 +360,7 @@ public extension TrainingData {
             plan.rounding = old.step(plan.rounding, standard: \.defaultRounding, to: unit)
             plan.progression.increment = old.step(plan.progression.increment, standard: \.defaultIncrement, to: unit)
         }
+        for c in cycles.indices where ids?.contains(cycles[c].exerciseID) ?? true { cycles[c].carrySteps(from: old, to: unit) }
         guard activeSession != nil else { return }
         let changed = activeSession!.exercises.indices.filter { ids?.contains(activeSession!.exercises[$0].exerciseID) ?? true }
         for e in changed {
@@ -514,11 +515,12 @@ public extension TrainingData {
         }
         // Only an explicitly typed load replaces a percentage. A logged
         // suggestion still follows the working weight or training max.
-        for (offset, entry) in entries.enumerated() {
+        // A week's percentages stay percentages.
+        if cycleTable(for: variants[index].id) == nil { for (offset, entry) in entries.enumerated() {
             guard let set = entry.logged, set.weightIsEdited == true, let weight = set.weight,
                   set.plan.load == .percent || (set.plan.load == .none && item.mode != .bodyweight) else { continue }
             variants[index].fixWeight(weight, at: offset)
-        }
+        } }
         variants[index].restSeconds = item.restSeconds
         variants[index].warmupRestSeconds = item.warmupRestSeconds
         variants[index].failRestSeconds = item.failRestSeconds

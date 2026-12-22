@@ -34,7 +34,7 @@ struct ProgressView: View {
 
     private var recordedPrograms: [RecordedProgram] { ProgressHistory.recordedPrograms(store.data) }
     private var selectedProgramID: UUID? {
-        guard let id = UUID(uuidString: savedProgramID), recordedPrograms.contains(where: { $0.id == id }) else { return nil }
+        guard let id = UUID(uuidString: savedProgramID), recordedPrograms.contains(where: { $0.id == id }) || store.data.gym(id) != nil else { return nil }
         return id
     }
 
@@ -77,13 +77,19 @@ struct ProgressView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Picker("Program", selection: Binding(get: { selectedProgramID }, set: { value in withAnimation(.snappy(duration: 0.35)) { savedProgramID = value?.uuidString ?? "" } })) {
+                    let selection = Binding(get: { selectedProgramID }, set: { value in withAnimation(.snappy(duration: 0.35)) { savedProgramID = value?.uuidString ?? "" } })
+                    Picker("Program", selection: selection) {
                         Text("All programs").tag(UUID?.none)
                         ForEach(recordedPrograms) { program in Text(program.name).tag(Optional(program.id)) }
+                    }.pickerStyle(.inline)
+                    if store.data.gyms.count > 1 {
+                        Picker("Gym", selection: selection) {
+                            ForEach(store.data.gyms) { gym in Text(gym.name).tag(Optional(gym.id)) }
+                        }.pickerStyle(.inline)
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(selectedProgramID.flatMap { store.data.program($0)?.name } ?? recordedPrograms.first { $0.id == selectedProgramID }?.name ?? "All programs").lineLimit(1)
+                        Text(selectedProgramID.flatMap { store.data.program($0)?.name ?? store.data.gym($0)?.name } ?? recordedPrograms.first { $0.id == selectedProgramID }?.name ?? "All programs").lineLimit(1)
                         Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
                     }
                 }.accessibilityLabel("Program filter").accessibilityIdentifier("progress.program")
@@ -119,7 +125,7 @@ extension ProgressView {
             }
             .id(Self.liftCard)
         } else {
-            EmptyState(symbol: "chart.xyaxis.line", text: selectedProgramID == nil ? "No lifts logged." : "No lifts logged in this program.", compact: true).card()
+            EmptyState(symbol: "chart.xyaxis.line", text: selectedProgramID == nil ? "No lifts logged." : store.data.gym(selectedProgramID) != nil ? "No lifts logged at this gym." : "No lifts logged in this program.", compact: true).card()
         }
         if !lifts.isEmpty || !hidden.isEmpty { liftList(lifts, hidden: hidden, history: history, scroller: scroller) }
     }

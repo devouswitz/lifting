@@ -15,7 +15,7 @@ struct TrainView: View {
                     WeekSummary()
                     if let next = program.nextDayID.flatMap(asChanged) {
                         VStack(alignment: .leading, spacing: 10) {
-                            SectionTitle(title: "Next workout")
+                            HStack { SectionTitle(title: "Next workout"); Spacer(); GymMenu().padding(.vertical, -10) }
                             NextDayCard(day: next, program: program)
                         }
                     }
@@ -170,7 +170,7 @@ struct NextDayCard: View {
                                 if store.data.hasDayChanges(day.id) { Chip(title: "Changed", accent: true) }
                             }
                             if let index = program.dayIDs.firstIndex(of: day.id) {
-                                Text(["Day \(index + 1) of \(program.dayIDs.count)", lastDone].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                                Text(["Day \(index + 1) of \(program.dayIDs.count)", store.data.weekInProgress(programID: program.id).map(weekProgress), lastDone].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain).modifier(SkipAccessibilityAction(enabled: canSkip, skip: skip))
@@ -221,7 +221,7 @@ struct ExerciseTargets: View {
         VStack(spacing: 0) {
             ForEach(Array(day.slots.enumerated()), id: \.element.id) { index, slot in
                 if let variant = store.library(for: day.id).variant(slot.variantID), let exercise = store.data.exercise(variant.exerciseID) {
-                    let target = workTarget(prescribedWork(variant.sets)) ?? ""
+                    let target = workTarget(prescribedWork(variant.sets)) ?? (store.data.restsThisWeek(variant.id) ? "No sets" : "")
                     let load = workingLoadSummary(variant.sets, weights: variant.resolvedWeights(plates: store.data.plateSet(for: exercise.id)), mode: exercise.mode, unit: store.data.unit(for: exercise.id)) ?? ""
                     // At the largest text sizes the figures go under the name, so neither is cut off.
                     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
@@ -342,6 +342,13 @@ struct DayMenu: View {
                     Button("Make Next Workout", systemImage: "arrow.right.circle") { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { try $0.selectNextDay(day.id, in: program.id) } } }
                         .disabled(place == 0)
                 }
+            }
+            if let owner = program?.id ?? (onTrain ? nil : day.id), let place = program == nil ? store.data.weekInProgress(dayID: day.id) : store.data.weekInProgress(programID: owner) {
+                Menu {
+                    Picker("Week", selection: Binding(get: { place.number - 1 }, set: { week in withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.setWeek(week, in: owner) } } })) {
+                        ForEach(Array(store.data.weekTitles(in: owner).enumerated()), id: \.offset) { index, name in Text(name ?? "Week \(index + 1)").tag(index) }
+                    }
+                } label: { Label(weekProgress(place), systemImage: "calendar") }
             }
             // Copying, exporting and deleting a day are on the day's own screen.
             if !onTrain {

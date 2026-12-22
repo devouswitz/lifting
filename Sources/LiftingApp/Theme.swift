@@ -23,7 +23,7 @@ enum Haptic {
 }
 
 /// The change that can be taken back, as a pill above the bottom edge within reach of a thumb: what happened and
-/// Undo, which the whole pill is, and a button that closes it.
+/// Undo, which the whole pill is, and a button that closes it, as a swipe down does.
 struct UndoPill: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.palette) private var palette
@@ -37,17 +37,19 @@ struct UndoPill: View {
                         .font(.subheadline.weight(.semibold)).foregroundStyle(palette.action).fixedSize()
                 }.padding(.leading, 18).frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Undo, \(step.text)").accessibilityIdentifier("notice.undo")
-            Button { if store.undoStep == step { store.undoStep = nil } } label: {
+            Button(action: close) {
                 Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Dismiss undo").accessibilityIdentifier("notice.dismiss")
         }
         .floatingCapsule()
         .floatingShadow(dark: palette.dark)
+        .swipeAway(to: .bottom, perform: close)
         .padding(.horizontal, 12).padding(.bottom, 8)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .slideTransition(from: .bottom)
         .id(step.id)
     }
+    private func close() { if store.undoStep == step { store.undoStep = nil } }
 }
 
 /// Resolved color roles for the current appearance. Each role means one thing everywhere;
@@ -244,6 +246,33 @@ extension View {
     func floatingShadow(dark: Bool) -> some View { shadow(color: .black.opacity(dark ? 0.5 : 0.12), radius: 16, y: 4) }
     /// Slides in from an edge as it fades in, and out the same way; with Reduce Motion on, it only fades.
     func slideTransition(from edge: Edge) -> some View { modifier(SlideTransition(edge: edge)) }
+    /// Closes what floats over the page with a swipe toward the edge it came from.
+    func swipeAway(to edge: VerticalEdge, perform close: @escaping () -> Void) -> some View { modifier(SwipeAway(edge: edge, close: close)) }
+}
+
+/// Follows the finger toward the edge, and closes when let go far enough along or moving fast enough; let go sooner,
+/// it springs back. A drag that starts on it moves nothing else: not the buttons it holds, nor the list under it.
+private struct SwipeAway: ViewModifier {
+    let edge: VerticalEdge
+    let close: () -> Void
+    @State private var pull: CGFloat = 0
+    func body(content: Content) -> some View {
+        let held = content.contentShape(Capsule()).offset(y: pull * direction)
+        #if os(iOS)
+        held.gesture(OwnPan(changed: { pull = max(0, $0.height * direction) }, ended: ended, cancelled: springBack))
+        #else
+        held.highPriorityGesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .onChanged { pull = max(0, $0.translation.height * direction) }
+            .onEnded { ended($0.translation, $0.velocity) })
+        #endif
+    }
+    /// Let go to close, it leaves from where it is.
+    private func ended(_ translation: CGSize, _ velocity: CGSize) {
+        let distance = translation.height * direction
+        if distance > abs(translation.width), distance >= 24 || velocity.height * direction >= 300 { close() } else { springBack() }
+    }
+    private func springBack() { withAnimation(.snappy) { pull = 0 } }
+    private var direction: CGFloat { edge == .top ? -1 : 1 }
 }
 
 private struct SlideTransition: ViewModifier {

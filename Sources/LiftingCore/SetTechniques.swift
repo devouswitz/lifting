@@ -282,7 +282,7 @@ public extension TrainingData {
         if !warmup, set.plan.kind == .drop {
             if let source = item.sets.last(where: { ![.warmup, .drop, .myoActivation, .myoMini].contains($0.plan.kind) }) {
                 set = source
-                set.reps = source.plan.initialReps; set.rpe = nil
+                set.reps = source.plan.initialReps; set.seconds = source.plan.seconds; set.meters = source.plan.meters; set.rpe = nil
             } else {
                 var current = variant; current.workingWeight = item.workingLoad(fallback: variant.workingWeight)
                 set = LoggedSet(plan: SetPlan(load: item.mode == .strength ? .working : .none, reps: set.plan.reps, repCeiling: set.plan.repCeiling), variant: current)
@@ -303,6 +303,9 @@ public extension TrainingData {
             if let work, item.sets[work].plan.kind == .myoActivation { set.reps = 5; set.plan.reps = 5; set.plan.repCeiling = nil }
         }
         if set.plan.initialReps == nil { set.reps = nil }
+        // A lift's time and distance are what was logged, unless they are targets. An interval repeats the one before.
+        if item.mode != .cardio, set.plan.seconds == nil { set.seconds = nil }
+        if item.mode != .cardio, set.plan.meters == nil { set.meters = nil }
         let position = warmup ? item.sets.lastIndex { $0.plan.kind == .warmup }.map { $0 + 1 } ?? 0 : item.sets.count
         activeSession!.exercises[e].sets.insert(set, at: position)
         settleSets(e, since: item.sets)

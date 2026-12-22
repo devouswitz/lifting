@@ -208,7 +208,7 @@ enum RepTargetMode: String, CaseIterable, Identifiable {
 
 func setPlanSummary(_ plan: SetPlan, unit: WeightUnit) -> String {
     var parts: [String] = []
-    switch plan.load { case .percent: parts.append("\(number(plan.percent))% of working set"); case .fixed: parts.append("\(weightNumber(unit.display(plan.fixedWeight))) \(unit.rawValue)"); case .working: parts.append("Working weight"); case .none: break }
+    switch plan.load { case .percent: parts.append("\(percentText(plan, unit: unit)) of working set"); case .fixed: parts.append("\(weightNumber(unit.display(plan.fixedWeight))) \(unit.rawValue)"); case .working: parts.append("Working weight"); case .none: break }
     if let target = plan.repTarget { parts.append(plan.amrap && plan.reps == nil ? target : "\(displayTarget(target)) \(target == "1" ? "rep" : "reps")") }
     if let seconds = plan.seconds { parts.append(clockText(seconds)) }
     if let meters = plan.meters { parts.append(distanceText(meters)) }

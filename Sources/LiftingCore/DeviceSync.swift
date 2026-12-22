@@ -35,7 +35,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
     }
     private static func decoder() -> JSONDecoder { let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .millisecondsSince1970; return decoder }
     /// The record kinds this build writes. Records of other kinds come from a newer build and are left as they are.
-    static let kinds: Set<String> = ["exercise", "variant", "routine", "program", "session", "warmup", "settype", "bodyweight", "import"]
+    static let kinds: Set<String> = ["exercise", "variant", "routine", "program", "session", "warmup", "settype", "bodyweight", "import", "cycle", "weekPreset", "gym", "gymWeights"]
     static func kind(of key: String) -> String { String(key.prefix { $0 != "/" }) }
     /// The workouts this replica holds, deleted ones left out.
     public var sessionIDs: Set<UUID> {
@@ -94,6 +94,10 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         try add(data.exercises, kind: "exercise", id: \.id); try add(data.variants, kind: "variant", id: \.id)
         try add(data.routines, kind: "routine", id: \.id); try add(data.programs, kind: "program", id: \.id); try add(data.withoutHealthData.sessions, kind: "session", id: \.id)
         try add(data.warmupPresets, kind: "warmup", id: \.id); try add(data.customSetTypes, kind: "settype", id: \.id); try add(data.bodyWeights, kind: "bodyweight", id: \.id)
+        try add(data.cycles, kind: "cycle", id: \.id)
+        try add(data.weekPresets, kind: "weekPreset", id: \.id)
+        try add(data.gyms, kind: "gym", id: \.id)
+        try add(data.gymWeights, kind: "gymWeights", id: \.id)
         try add(data.historyImports, kind: "import", id: \.sourceVariantID)
         // A kind this build does not write has no payload here; comparing it would turn it into a deletion.
         let changed = Set(payloads.keys).union(records.keys.filter { Self.kinds.contains(Self.kind(of: $0)) }).filter { records[$0]?.payload != payloads[$0] }
@@ -296,6 +300,10 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         result.warmupPresets = try values("warmup", as: WarmupPreset.self)
         result.customSetTypes = try values("settype", as: CustomSetType.self)
         result.bodyWeights = try values("bodyweight", as: BodyWeightEntry.self).sorted { $0.date < $1.date }
+        result.cycles = try values("cycle", as: Cycle.self)
+        result.weekPresets = try values("weekPreset", as: WeekPreset.self)
+        result.gyms = try values("gym", as: Gym.self)
+        result.gymWeights = try values("gymWeights", as: GymWeights.self)
         // Apple Health values never travel through the shared folder; keep this device's own.
         let health = Dictionary(local.sessions.compactMap { session in session.health.map { (session.id, $0) } }, uniquingKeysWith: { first, _ in first })
         result.sessions = try values("session", as: Session.self).map { session in var value = session; value.health = health[session.id]; return value }.sorted { $0.startedAt < $1.startedAt }
@@ -322,6 +330,7 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         result.refreshSessionBodyWeights()
         result.tidyAfterReading()
         result.settleConcurrentEdits()
+        result.settleCycles()
         // Anything still broken is a damaged replica, not two ordinary edits. Reject that merge
         // atomically instead of discarding a workout or silently repairing history.
         do { result = try result.validated() }
@@ -335,6 +344,10 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         result.programs = Self.ordered(result.programs, like: local.programs, by: \.id)
         result.warmupPresets = Self.ordered(result.warmupPresets, like: local.warmupPresets, by: \.id)
         result.customSetTypes = Self.ordered(result.customSetTypes, like: local.customSetTypes, by: \.id)
+        result.cycles = Self.ordered(result.cycles, like: local.cycles, by: \.id)
+        result.weekPresets = Self.ordered(result.weekPresets, like: local.weekPresets, by: \.id)
+        result.gyms = Self.ordered(result.gyms, like: local.gyms, by: \.id)
+        result.gymWeights = Self.ordered(result.gymWeights, like: local.gymWeights, by: \.id)
         result.historyImports = Self.ordered(result.historyImports, like: local.historyImports, by: \.sourceVariantID)
         // What came back is recorded in the same merge, newer than its deletion, so the replica this device writes
         // never pairs the deletion with a use of it. A workout imported twice is recorded as deleted, so every device

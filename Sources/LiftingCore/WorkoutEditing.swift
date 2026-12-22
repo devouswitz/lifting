@@ -17,6 +17,9 @@ public extension TrainingData {
         }
     }
 
+    /// The day Previous is read from in the running workout. Nil reads every day.
+    var previousDay: UUID? { settings.sharesWeightsBetweenDays ? nil : activeSession?.routineID }
+
     /// Adds a plan made for the running workout (`Session.createdPlans`).
     internal mutating func addWorkoutPlan(_ plan: Variant) {
         variants.append(plan)
@@ -67,15 +70,24 @@ public extension TrainingData {
         let previous = done.last(exercise, like: session).flatMap(variant)
         let base = [session.programID.flatMap(program)?.name, session.name].compactMap { $0 }.joined(separator: " · ")
         return current ?? prescribed ?? previous
-            ?? newVariant(for: exercise, label: Self.uniqueName(base, among: variants.filter { $0.exerciseID == exercise.id }.map(\.label)), done: done)
+            ?? newVariant(for: exercise, label: Self.uniqueName(base, among: variants.filter { $0.exerciseID == exercise.id }.map(\.label)), done: done, day: session.routineID)
     }
 
     /// A plan for an exercise new to a day. It starts as a copy of the plan the exercise was last done with
     /// (`done`), so set types, targets, loads and rests carry over; an exercise never planned starts from the
     /// standard plan. The other day's pinned note stays with that day.
-    internal func newVariant(for exercise: Exercise, label: String, done: DonePlans) -> Variant {
-        guard var plan = done.last(exercise).flatMap(variant) ?? variants.last(where: { $0.exerciseID == exercise.id }) else {
+    /// With weights kept to each day (`Settings.sharesWeightsBetweenDays`), one for a day takes that day's own last
+    /// plan whole, and from another day's its sets without their weights.
+    internal func newVariant(for exercise: Exercise, label: String, done: DonePlans, day: UUID? = nil) -> Variant {
+        let own = day.flatMap { done.last(exercise, on: $0) }.flatMap(variant)
+        guard var plan = own ?? done.last(exercise).flatMap(variant) ?? variants.last(where: { $0.exerciseID == exercise.id }) else {
             return .standard(for: exercise, label: label, unit: settings.unit)
+        }
+        if own == nil, day != nil, !settings.sharesWeightsBetweenDays {
+            plan.workingWeight = 0
+            for index in plan.sets.indices where plan.sets[index].kind != .warmup {
+                plan.sets[index].fixedWeight = 0; plan.sets[index].clearWeightEntry()
+            }
         }
         plan.id = UUID(); plan.label = label; plan.substitutionSourceID = nil; plan.progression.failures = 0; plan.notes = ""
         plan.sets = plan.sets.map { set in var copy = set; copy.id = UUID(); return copy }
@@ -207,6 +219,8 @@ public extension TrainingData {
             revert(\.notes)
             // A removal passes the mark of a place's last swap to another card; taking it back takes the mark back.
             revert(\.lastSwappedTo)
+            // The clock a deleted set took with it, unless another has been started since.
+            if current.timerStartedAt == became.timerStartedAt, current.timerElapsed == became.timerElapsed { item.continueTimer(of: was) }
             item.sets = Self.takingBack(current.sets, before: was.sets, after: became.sets, restore: Self.undoSetChange)
             if was.sets != became.sets, current.sets != became.sets, let plan = variant(item.variantID) {
                 item.replayWeightEdits(in: current, since: became, fallback: plan.workingWeight, plates: plateSet(for: item.exerciseID))
@@ -276,7 +290,7 @@ public extension TrainingData {
         return result
     }
 
-    /// Takes a set out of the workout.
+    /// Takes a set out of the workout. A lift's clock is there for its timed sets, so it goes with the last of them.
     mutating func removeSessionSet(exerciseID: UUID, setID: UUID) {
         guard let e = activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }),
               let s = activeSession!.exercises[e].sets.firstIndex(where: { $0.id == setID }) else { return }
@@ -285,6 +299,8 @@ public extension TrainingData {
         activeSession!.exercises[e].sets.remove(at: s)
         activeSession!.exercises[e].forgetCluster(after: setID)
         settleSets(e, since: before)
+        let item = activeSession!.exercises[e]
+        if item.mode != .cardio, before[s].seconds != nil, !item.sets.contains(where: { $0.seconds != nil }) { activeSession!.exercises[e].resetTimer() }
     }
 
     /// Every change to the sets of a card in the workout ends here: the sets are laid out as a saved day's are
@@ -428,14 +444,16 @@ public extension TrainingData {
     /// workouts.
     var lastExerciseNotes: [UUID: String] {
         var notes: [UUID: String] = [:], seen: Set<UUID> = []
+        var here = activeSession ?? Session(name: "")
+        here.gymID = here.gymID ?? currentGym?.id
         for session in sessions.filter({ $0.skipped != true }).sorted(by: { $0.startedAt > $1.startedAt }) {
-            var here: Set<UUID> = []
-            for item in session.exercises where !seen.contains(item.variantID) {
-                here.insert(item.variantID)
+            var read: Set<UUID> = []
+            for item in session.exercises where !seen.contains(item.variantID) && (gyms.isEmpty || gymKey(item.exerciseID, in: session) == gymKey(item.exerciseID, in: here)) {
+                read.insert(item.variantID)
                 let note = item.notes.trimmingCharacters(in: .whitespacesAndNewlines)
                 if notes[item.variantID] == nil, !note.isEmpty { notes[item.variantID] = note }
             }
-            seen.formUnion(here)
+            seen.formUnion(read)
         }
         return notes
     }
@@ -623,8 +641,8 @@ public extension SetPlan {
 }
 
 /// Last completed sets on each plan. A plan with no history yet (a swapped or added exercise,
-/// a copied day) takes the last time the exercise was done anywhere. The same lookup drives
-/// Previous, tap-to-fill and automatic reps. Changing the exercise type must not turn a bar
+/// a copied day) takes the last time the exercise was done on its day, or, given no day, anywhere: a workout with no
+/// day, or weights shared between days (`TrainingData.previousDay`). The same lookup drives Previous, tap-to-fill and automatic reps. Changing the exercise type must not turn a bar
 /// weight into added weight or assistance.
 public struct PreviousSets {
     private struct Source: Hashable {
@@ -633,6 +651,7 @@ public struct PreviousSets {
     }
     private var byVariant: [Source: [LoggedSet]] = [:]
     private var byExercise: [Source: [LoggedSet]] = [:]
+    private var byDay: [UUID: [Source: [LoggedSet]]] = [:]
 
     public init(sessions: [Session]) {
         for session in sessions.filter({ $0.skipped != true }).sorted(by: { $0.startedAt > $1.startedAt }) {
@@ -641,14 +660,15 @@ public struct PreviousSets {
                 let lift = Source(id: item.exerciseID, mode: item.mode)
                 if byVariant[plan] == nil { byVariant[plan] = item.sets }
                 if byExercise[lift] == nil { byExercise[lift] = item.sets }
+                if let day = session.routineID, byDay[day]?[lift] == nil { byDay[day, default: [:]][lift] = item.sets }
             }
         }
     }
 
-    public func set(matching set: LoggedSet, in item: SessionExercise) -> LoggedSet? {
+    public func set(matching set: LoggedSet, in item: SessionExercise, on day: UUID? = nil) -> LoggedSet? {
         let plan = Source(id: item.variantID, mode: item.mode)
         let lift = Source(id: item.exerciseID, mode: item.mode)
-        guard let prior = byVariant[plan] ?? byExercise[lift],
+        guard let prior = byVariant[plan] ?? (day.map { byDay[$0]?[lift] } ?? byExercise[lift]),
               let index = item.sets.firstIndex(where: { $0.id == set.id }) else { return nil }
         let ordinal = item.sets.prefix(index).filter { $0.plan.kind == set.plan.kind }.count
         let match = prior.lazy.filter { $0.plan.kind == set.plan.kind }.dropFirst(ordinal).first
@@ -777,6 +797,7 @@ extension TrainingData {
         joinSplitExercises()
         separateSharedPlans()
         dropInvalidDayChanges()
+        settleCycles()
     }
 
     /// Joins the exercises an earlier build split across two cards, in every workout, finished or running
@@ -842,6 +863,11 @@ struct DonePlans {
                     .append(Use(routineID: session.routineID, name: session.name, planID: item.variantID))
             }
         }
+    }
+
+    /// The plan `exercise` was last done with on a day.
+    func last(_ exercise: Exercise, on day: UUID) -> UUID? {
+        uses[Key(exerciseID: exercise.id, mode: exercise.mode)]?.first { $0.routineID == day }?.planID
     }
 
     /// The plan `exercise` was last done with in its mode; given `session`, in a workout of the same day, or of the

@@ -85,8 +85,8 @@ struct RootView: View {
     #endif
 }
 
-/// The store's notice, dropped in from the top edge over whatever is on screen. Tap it to dismiss. A change that can be
-/// taken back shows as the undo pill at the bottom instead, above the tab bar and the minimized workout.
+/// The store's notice, dropped in from the top edge over whatever is on screen. A tap or a swipe up dismisses it. A change
+/// that can be taken back shows as the undo pill at the bottom instead, above the tab bar and the minimized workout.
 struct NoticeBanner: ViewModifier {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
@@ -104,6 +104,7 @@ struct NoticeBanner: ViewModifier {
                 .padding(.horizontal, 18).padding(.vertical, 10)
                 .floatingCapsule()
                 .floatingShadow(dark: palette.dark)
+                .swipeAway(to: .top) { store.notice = nil }
                 .padding(.horizontal, 16).padding(.top, 4)
                 .onTapGesture { store.notice = nil }
                 .slideTransition(from: .top)

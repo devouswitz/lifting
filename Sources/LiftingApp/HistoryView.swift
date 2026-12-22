@@ -83,13 +83,13 @@ struct HistoryView: View {
 /// these instead of sorting and scanning every workout again.
 @MainActor final class HistoryIndex {
     private struct Source: Equatable {
-        let sessions: [Session], exercises: [Exercise], programs: [TrainingProgram], counting: SetCounting, calendar: Calendar
+        let sessions: [Session], exercises: [Exercise], programs: [TrainingProgram], gyms: [Gym], counting: SetCounting, calendar: Calendar
     }
     private static var cache: (source: Source, index: HistoryIndex)?
     private static var generations = 0
 
     static func current(_ data: TrainingData) -> HistoryIndex {
-        let source = Source(sessions: data.sessions, exercises: data.exercises, programs: data.programs, counting: data.counting, calendar: .current)
+        let source = Source(sessions: data.sessions, exercises: data.exercises, programs: data.programs, gyms: data.gyms, counting: data.counting, calendar: .current)
         if let cache, cache.source == source { return cache.index }
         generations += 1
         let index = HistoryIndex(data, calendar: source.calendar, generation: generations)
@@ -151,7 +151,7 @@ struct HistoryView: View {
         if searchTexts == nil {
             let setups = Dictionary(data.exercises.compactMap { exercise in exercise.setup.map { (exercise.id, $0) } }, uniquingKeysWith: { first, _ in first })
             searchTexts = sorted.map { session in
-                "\(title(session)) \(session.notes) \(session.exercises.map { "\($0.name) \($0.label) \($0.notes) \($0.recurringNotes) \(setups[$0.exerciseID] ?? "")" }.joined(separator: " "))"
+                "\(title(session)) \(data.gym(of: session)?.name ?? "") \(session.notes) \(session.exercises.map { "\($0.name) \($0.label) \($0.notes) \($0.recurringNotes) \(setups[$0.exerciseID] ?? "")" }.joined(separator: " "))"
             }
         }
         let texts = searchTexts ?? []
@@ -310,7 +310,7 @@ struct SessionDetail: View {
     private func summaryCard(_ session: Session, records: [RecordSet]) -> some View {
         let earlier = store.data.previousSession(before: session)
         return VStack(alignment: .leading, spacing: 16) {
-            Text(session.startedAt, format: .dateTime.weekday(.wide).month(.wide).day().year()).font(.subheadline).foregroundStyle(.secondary)
+            Text([session.startedAt.formatted(.dateTime.weekday(.wide).month(.wide).day().year()), store.data.gym(of: session)?.name].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
             if session.skipped == true {
                 Label("Skipped", systemImage: "forward").font(.headline).foregroundStyle(.secondary)
             } else {
@@ -432,6 +432,17 @@ struct SessionDetail: View {
                 DurationRow(title: "Duration", seconds: Binding(get: { self.session?.duration() }, set: { value in
                     if let value { update { $0.changeDuration(to: value) } }
                 }), maximum: min(86400, session.longestDuration()))
+                if let gym = store.data.gym(of: session) {
+                    Picker("Gym", selection: Binding(get: { gym.id }, set: { id in store.perform { $0.setGym(id, for: sessionID) } })) {
+                        ForEach(store.data.gyms) { Text($0.name).tag($0.id) }
+                    }.accessibilityIdentifier("history.gym")
+                    if store.data.gyms.count > 1 {
+                        Menu("Use \(gym.name) For") {
+                            Button("This and Earlier Workouts") { store.perform { $0.setGym(gym.id, for: sessionID, spread: .earlier) } }
+                            Button("This and Later Workouts") { store.perform { $0.setGym(gym.id, for: sessionID, spread: .later) } }
+                        }.accessibilityIdentifier("history.gymSpread")
+                    }
+                }
                 DeferredTextField(title: "Name", value: session.name, accepts: isValidName) { value in update { $0.name = value } }
                 DeferredTextField(title: "Workout note", value: session.notes, axis: .vertical) { value in update { $0.notes = value } }
             }

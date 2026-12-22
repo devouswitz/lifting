@@ -16,6 +16,7 @@ struct SetLoadFields: View {
                           factor: unit.kilograms(1), signed: mode == .bodyweight)
             case .percent:
                 PercentControl(title: "Percent of working set", value: $plan.percent, range: 0...1000)
+                NumberRow("Plus (\(unit.rawValue))", value: Binding(get: { plan.addedWeight }, set: { plan.addedWeight = $0 == 0 ? nil : $0 }), factor: unit.kilograms(1), signed: true)
             case .fixed:
                 NumberRow(title, value: $plan.fixedWeight, factor: unit.kilograms(1), signed: mode == .bodyweight)
             case .none: EmptyView()

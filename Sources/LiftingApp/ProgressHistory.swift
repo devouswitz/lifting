@@ -53,6 +53,7 @@ import LiftingCore
         let clusterSets: ClusterCount?, counting: SetCounting
         /// The body weight ratio divides by weigh-ins, including ones logged after every workout.
         let bodyWeights: [BodyWeightEntry]
+        let gyms: [Gym], sharesFreeWeights: Bool
         /// Ranges run back from today, so a new day starts fresh.
         let day: Date
     }
@@ -64,7 +65,8 @@ import LiftingCore
     /// Starts the cache over once anything Progress reads has changed.
     private static func refreshCache(for data: TrainingData) {
         let source = Source(sessions: data.sessions, exercises: data.exercises, variants: data.variants, programs: data.programs, unit: data.settings.unit,
-                            distance: DistanceDisplay.unit, clusterSets: data.settings.clusterSets, counting: data.counting, bodyWeights: data.bodyWeights, day: Calendar.current.startOfDay(for: .now))
+                            distance: DistanceDisplay.unit, clusterSets: data.settings.clusterSets, counting: data.counting, bodyWeights: data.bodyWeights,
+                            gyms: data.gyms, sharesFreeWeights: data.settings.sharesFreeWeightsBetweenGyms, day: Calendar.current.startOfDay(for: .now))
         if cache?.source != source { cache = (source, [:], nil) }
     }
 

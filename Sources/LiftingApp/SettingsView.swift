@@ -131,6 +131,13 @@ struct SettingsView: View {
         Section {
             NavigationLink { WarmupPresetLibrary() } label: { TileLabel(title: "Warm-up Presets", symbol: "flame.fill", role: .warmup) }.accessibilityIdentifier("settings.warmups")
             NavigationLink { SetTypesView() } label: { TileLabel(title: "Set Types", symbol: "square.stack.3d.up.fill", role: .technique) }.accessibilityIdentifier("settings.settypes")
+            NavigationLink { GymsView() } label: {
+                HStack {
+                    TileLabel(title: "Gyms", symbol: "building.2.fill", role: .action)
+                    Spacer()
+                    if let gym = store.data.currentGym { Text(gym.name).foregroundStyle(.secondary).lineLimit(1) }
+                }
+            }.accessibilityIdentifier("settings.gyms")
             Toggle(isOn: setting(\.autoRest)) { TileLabel(title: "Start Rest Timer Automatically", symbol: "timer", role: .rest) }
             RestStepPicker(tiled: true)
             Picker(selection: setting(\.warmupRestDefault)) {
@@ -140,6 +147,10 @@ struct SettingsView: View {
                 Text("Off").tag(Int?.none)
                 ForEach([120, 180, 240, 300, 420], id: \.self) { Text(clockText(Double($0))).tag(Int?.some($0)) }
             } label: { TileLabel(title: "Rest After a Missed Target", symbol: "arrow.uturn.down", role: .failure) }
+            Picker(selection: setting(\.sharesWeightsBetweenDays)) {
+                Text("Each Day").tag(false)
+                Text("All Days").tag(true)
+            } label: { TileLabel(title: "Remember Weights By", symbol: "clock.arrow.circlepath", role: .action) }.accessibilityIdentifier("settings.weightsByDay")
         } header: { Text("Workout") }
         Section {
             Toggle(isOn: setting(\.completesSetOnReps)) { TileLabel(title: "Complete Set When Reps Are Entered", symbol: "checkmark.square.fill", role: .completed) }.accessibilityIdentifier("settings.completeOnReps")

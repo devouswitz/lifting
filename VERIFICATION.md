@@ -2,6 +2,19 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Weeks and program presets, gyms, weights by day, build 51 (December 21, 2026)
+
+iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`.
+
+- Added: Weeks, a table of weeks for any exercise on a saved day, with rules that change the max or the week, a max shared across days, and saved presets. New Program can start from 5/3/1 (four versions), GZCLP, Smolov, or Smolov Jr.
+- Added: gyms, each with its own plan weights, Previous, last note, and records, for all exercises or for machines and cables only. The first gym takes the workouts already logged.
+- Changed: an exercise's weights and Previous are kept to one day of one program. Settings > Workout > Remember Weights By > All Days brings back weights from any day.
+- Added: a swipe up closes a notice at the top, and a swipe down closes the undo pill.
+- Fixed: a deleted drop set left its rest timer running, and the next set added took a timer of its own.
+- Fixed, Warm-ups: edits not applied yet are kept while another chip is shown; a fixed weight given to several exercises is left off those whose working weight is not above it; a deleted preset comes back with Undo.
+- `./scripts/check.sh`: 633 core tests passed. `swift test`: 87 app tests passed. 16 related UI tests passed; two of them failed once while the Mac was heavily loaded, their swipes falling short, and passed when run again.
+- Not checked before the upload: the full UI suite; on a device; two devices syncing (core tests only); real HealthKit; iPad. Day and program CSV files leave weeks out, and history CSV files leave gyms out.
+
 ## Changes to a day for its next workout, build 50 (December 21, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`.

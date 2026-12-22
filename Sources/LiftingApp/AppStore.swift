@@ -18,7 +18,9 @@ final class AppStore: ObservableObject {
             if restStartedAt != nil, data.restDeadline == nil || oldValue.activeSession?.id != data.activeSession?.id {
                 restStartedAt = nil
             }
-            let historyChanged = oldValue.sessions != data.sessions
+            // A gym's history is read apart from the others', so another gym reads another history.
+            let gymsChanged = oldValue.gyms != data.gyms || oldValue.settings.gymsShareFreeWeights != data.settings.gymsShareFreeWeights || oldValue.activeSession?.gymID != data.activeSession?.gymID
+            let historyChanged = oldValue.sessions != data.sessions || gymsChanged
             if historyChanged { previous = nil; lastNotes = nil; liftHistory = [:]; runningRecords = nil }
             if oldValue.activeSession?.id != data.activeSession?.id { liftHistory = [:] }
             // A weigh-in or change of lift mode can affect today's record without
@@ -124,8 +126,10 @@ final class AppStore: ObservableObject {
     /// How long the undo pill stays up. `--undo-seconds` lengthens it for UI tests, which take longer than a lifter
     /// between a change and its Undo.
     let undoSeconds: Double
-    private static func undoSeconds(_ arguments: [String]) -> Double {
-        guard let index = arguments.firstIndex(of: "--undo-seconds"), arguments.indices.contains(index + 1), let value = Double(arguments[index + 1]) else { return 3 }
+    /// How long a notice stays up. `--notice-seconds` lengthens it for the UI test that swipes one away.
+    let noticeSeconds: Double
+    private static func seconds(_ flag: String, in arguments: [String], default standard: Double) -> Double {
+        guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1), let value = Double(arguments[index + 1]) else { return standard }
         return max(0, value)
     }
     var syncState: DeviceSyncState?
@@ -144,7 +148,8 @@ final class AppStore: ObservableObject {
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         defer { DistanceDisplay.unit = data.settings.distance }
-        undoSeconds = Self.undoSeconds(arguments)
+        undoSeconds = Self.seconds("--undo-seconds", in: arguments, default: 3)
+        noticeSeconds = Self.seconds("--notice-seconds", in: arguments, default: 2.5)
         let showcase = arguments.contains("--showcase")
         demo = arguments.contains("--demo") || showcase
         let directoryIndex = arguments.firstIndex(of: "--data-directory")
@@ -276,6 +281,7 @@ final class AppStore: ObservableObject {
         }) {
             next.refreshSessionBodyWeights()
         }
+        next.settleCycles(since: data)
         next.refreshBars(since: data)
         if next.activeSession != data.activeSession, next.activeSession != nil { next.activeSession?.lastActivityAt = Date() }
         try next.validateEdit(from: data)
@@ -369,8 +375,8 @@ final class AppStore: ObservableObject {
     }
 
     func previousSet(_ set: LoggedSet, in item: SessionExercise) -> LoggedSet? {
-        if previous == nil { previous = PreviousSets(sessions: data.sessions) }
-        return previous?.set(matching: set, in: item)
+        if previous == nil { previous = data.previousSets }
+        return previous?.set(matching: set, in: item, on: data.previousDay)
     }
 
     /// The note written on this plan's exercise the last time it was in a workout, when that workout had one.
@@ -408,8 +414,8 @@ final class AppStore: ObservableObject {
         if let undo { offerUndo(text, workout: false, run: undo); return }
         let notice = Notice(text: text, symbol: symbol, role: role)
         self.notice = notice
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.5))
+        Task { [weak self, noticeSeconds] in
+            try? await Task.sleep(for: .seconds(noticeSeconds))
             if self?.notice?.id == notice.id { self?.notice = nil }
         }
     }
@@ -615,7 +621,11 @@ final class AppStore: ObservableObject {
     }
     func emptyWorkout() {
         guard perform({ library in
-            if library.activeSession == nil { library.activeSession = Session(name: Session.unplannedName) }
+            if library.activeSession == nil {
+                var session = Session(name: Session.unplannedName)
+                session.gymID = library.currentGym?.id
+                library.activeSession = session
+            }
         }) else { return }
         closingSession = nil
         workoutPresented = true
@@ -627,7 +637,7 @@ final class AppStore: ObservableObject {
     @discardableResult func finish(forgotten: Bool = false, at end: Date? = nil, savingDayChanges: Bool = false) async -> Bool {
         guard readyToSave(), let id = data.activeSession?.id else { return false }
         commitPendingText()
-        let requested = end ?? Date()
+        let requested = end ?? Date(), before = data
         let saved = await saveAndPublish(.finish) { library -> Session? in
             guard let session = library.activeSession, session.id == id else { return nil }
             let lastSet = session.exercises.flatMap(\.sets).compactMap(\.completedAt).max() ?? .distantPast
@@ -639,6 +649,11 @@ final class AppStore: ObservableObject {
         closingSession = workoutPresented ? ending : nil; undoStep = nil
         workoutPresented = false; trainPath = NavigationPath([SessionRoute(id: id)]); trainRevision += 1; scheduleHealthCheck()
         Haptic.success.play()
+        let maxes = data.changedMaxes(since: before).map { change in
+            let unit = data.unit(for: change.exercise.id)
+            return "\(change.exercise.name) max \(weightNumber(unit.display(change.from))) → \(weightNumber(unit.display(change.to))) \(unit.rawValue)"
+        }
+        if !maxes.isEmpty { announce(maxes.joined(separator: "\n")) }
         return true
     }
     /// Saves an import of workout history, whose change returns what it added, and offers Undo on its notice.
@@ -659,6 +674,7 @@ final class AppStore: ObservableObject {
         }
         return true
     }
+    func chooseGym(_ id: UUID) { withAnimation(.snappy) { _ = perform { $0.chooseGym(id) } } }
     /// Deletes a workout from history, and the copy Lifting saved to Apple Health for it.
     @discardableResult func deleteSession(_ id: UUID) async -> Bool {
         let saved = await saveAndPublish(.delete) { library -> [UUID]? in

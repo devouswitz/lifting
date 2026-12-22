@@ -18,12 +18,23 @@ struct WarmupPresetLibrary: View {
                     Button("Duplicate") {
                         var copy = preset; copy.id = UUID(); copy.name = TrainingData.uniqueName(preset.name + " copy", among: store.data.warmupPresets.map(\.name)); editing = copy
                     }
-                    Button("Delete", role: .destructive) { store.perform { $0.warmupPresets.removeAll { $0.id == preset.id } } }
+                    Button("Delete", role: .destructive) { delete(preset) }
                 }
-            }.onDelete { offsets in store.perform { $0.warmupPresets.remove(atOffsets: offsets) } }
+            }.onDelete { offsets in if let index = offsets.first { delete(store.data.warmupPresets[index]) } }
             Button("New Preset", systemImage: "plus") { editing = WarmupPreset(name: "", sets: [WarmupsSheet.newRow()]) }.accessibilityIdentifier("warmups.new")
         }.formStyle(.grouped).navigationTitle("Warm-up Presets").inlineTitle()
         .sheet(item: $editing) { WarmupsSheet(preset: $0).environmentObject(store).sheetSize() }
+    }
+    /// Deletes a preset at once; the undo pill puts it back where it was.
+    private func delete(_ preset: WarmupPreset) {
+        guard let index = store.data.warmupPresets.firstIndex(where: { $0.id == preset.id }),
+              store.perform({ $0.warmupPresets.removeAll { $0.id == preset.id } }) else { return }
+        store.announce("Deleted \(preset.name)", symbol: "trash.fill", role: .failure) { [weak store] in
+            store?.perform { data in
+                guard !data.warmupPresets.contains(where: { $0.id == preset.id }) else { return }
+                data.warmupPresets.insert(preset, at: min(index, data.warmupPresets.count))
+            } ?? false
+        }
     }
 }
 
@@ -49,6 +60,8 @@ struct WarmupsSheet: View {
     private let scope: Scope
     @State private var source = Source.preset(WarmupPreset.standard.id)
     @State private var rows: [SetPlan] = []
+    /// Edits not applied yet, by the chip they were made under, kept while another chip is shown.
+    @State private var drafts: [Source: [SetPlan]] = [:]
     @State private var loaded = false
     @State private var selected: Set<UUID> = []
     @State private var replacing = true
@@ -340,9 +353,14 @@ struct WarmupsSheet: View {
         }
         // The sheet opens on the warm-ups applied last, so Apply repeats them in one tap.
         let last = store.data.settings.lastWarmups
-        pick(last.flatMap { last in presets.contains { $0.id == last.id } ? .preset(last.id) : nil } ?? (lastRows == nil ? .preset(WarmupPreset.standard.id) : .last))
+        show(last.flatMap { last in presets.contains { $0.id == last.id } ? .preset(last.id) : nil } ?? (lastRows == nil ? .preset(WarmupPreset.standard.id) : .last))
     }
-    private func pick(_ value: Source) { source = value; rows = sourceRows(value) }
+    private func pick(_ value: Source) {
+        guard value != source else { return }
+        drafts[source] = edited ? rows : nil
+        show(value)
+    }
+    private func show(_ value: Source) { source = value; rows = drafts[value] ?? sourceRows(value) }
     private func replace(_ plan: SetPlan) { if let index = rows.firstIndex(where: { $0.id == plan.id }) { rows[index] = plan } }
 
     private func apply() {
@@ -392,7 +410,7 @@ struct WarmupsSheet: View {
     }
     private func saveNewPreset() {
         let preset = WarmupPreset(name: newName, sets: rows)
-        if store.perform({ try $0.saveWarmupPreset(preset) }) { pick(.preset(preset.id)) }
+        if store.perform({ try $0.saveWarmupPreset(preset) }) { drafts[source] = nil; show(.preset(preset.id)) }
     }
     private func savePreset() {
         if storePreset() { resolved = true; dismiss() }

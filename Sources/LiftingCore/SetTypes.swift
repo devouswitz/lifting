@@ -310,7 +310,7 @@ public extension TrainingData {
             set.weight = set.plan.initialWeight(weight)
         }
         set.plan.restSeconds = nil
-        set.reps = set.plan.initialReps
+        set.reps = set.plan.initialReps; set.seconds = set.plan.seconds; set.meters = set.plan.meters
         activeSession!.exercises[e].sets.append(set)
     }
 

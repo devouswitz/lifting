@@ -24,6 +24,8 @@ public struct LiftSession: Identifiable, Equatable, Sendable {
     /// The session.
     public var id: UUID
     public var date: Date
+    /// The gym its records are judged within, when the lift is kept apart at each (`TrainingData.gymKey`).
+    public var gymID: UUID?
     /// Completed sets that can be bests (`SetCounting.records`), with reps, in logged order.
     public var sets: [LiftSet]
     /// Completed sets, each by its share (`SetCounting.sets`), with or without reps.
@@ -111,7 +113,7 @@ public extension TrainingData {
     func liftSessions(exerciseID: UUID, variantID: UUID? = nil, mode: ExerciseMode? = nil) -> [LiftSession] {
         let counting = counting
         return sessions.filter { $0.skipped != true }.sorted { $0.startedAt < $1.startedAt }.compactMap { session in
-            var lift = LiftSession(id: session.id, date: session.startedAt, sets: [], setCount: 0, volume: 0)
+            var lift = LiftSession(id: session.id, date: session.startedAt, gymID: gymKey(exerciseID, in: session), sets: [], setCount: 0, volume: 0)
             var counted = false
             for item in session.exercises where item.logs(exerciseID, variantID: variantID, as: mode) {
                 for set in item.sets where set.completedAt != nil {
@@ -133,6 +135,16 @@ public extension TrainingData {
             }
             return lift
         }
+    }
+
+    /// The highest estimated 1RM of an exercise's completed sets, from the sets records are drawn from. For a bodyweight
+    /// lift it is the weight added. `asPlanned` reads a set checked with no count as done for its planned reps.
+    internal func bestEstimate(in item: SessionExercise, bodyWeight: Double?, asPlanned: Bool = false) -> Double? {
+        item.sets.compactMap { set -> Double? in
+            guard set.completedAt != nil, counting.records(set.plan), !set.plan.kind.isFatigued, let reps = set.repCount ?? (asPlanned ? set.plan.reps.map(Double.init) : nil),
+                  let load = item.load(of: set, bodyWeight: bodyWeight), let estimate = estimatedMax(load: load, reps: reps) else { return nil }
+            return item.mode == .bodyweight ? estimate - (bodyWeight ?? 0) : estimate
+        }.max()
     }
 
     private static func estimate(_ set: LiftSet, cap: Int) -> Double? {
@@ -205,6 +217,12 @@ public extension TrainingData {
     /// Drop and MYO mini-sets are done fatigued and never count. A set holds only the strongest kind it
     /// qualifies for, and the first session is the baseline.
     static func liftRecords(_ sessions: [LiftSession], exerciseID: UUID, mode: ExerciseMode) -> [LiftRecord] {
+        // Each gym's workouts are judged against its own.
+        let places = Set(sessions.map(\.gymID))
+        if places.count > 1 {
+            return places.flatMap { place in liftRecords(sessions.filter { $0.gymID == place }, exerciseID: exerciseID, mode: mode) }
+                .sorted { $0.date != $1.date ? $0.date < $1.date : $0.id.uuidString < $1.id.uuidString }
+        }
         // The weight that identifies a set: entered weight, which strength lifts need above zero. For
         // bodyweight lifts an empty entry is body weight, so more reps at body weight works without a weigh-in.
         func recordWeight(_ set: LiftSet) -> Double? {

@@ -6,15 +6,19 @@ public extension TrainingData {
         // The day as changed for this workout, if it was.
         let changed = withChanges(to: routineID)
         guard let routine = changed.routine(routineID), !routine.slots.isEmpty else { throw TrainingError.invalid("Add an exercise to this day first.") }
-        let items = try routine.slots.map { slot -> SessionExercise in
+        // An exercise with no sets this week is left out of the workout.
+        let slots = routine.slots.filter { !restsThisWeek($0.variantID) }
+        guard !slots.isEmpty else { throw TrainingError.invalid("This day has no sets this week.") }
+        let items = try slots.map { slot -> SessionExercise in
             guard let variant = changed.variant(slot.variantID), let exercise = exercise(variant.exerciseID) else { throw TrainingError.invalid("An exercise is missing.") }
             var item = SessionExercise(variant: variant, exercise: exercise, slotID: slot.id, plates: plateSet(for: exercise.id))
             item.group = slot.group.isEmpty ? nil : slot.group
             item.groupRestSeconds = slot.groupRestSeconds; item.transitionSeconds = slot.transitionSeconds
             return item
         }
-        let owner = programForDay(routine.id)
+        let owner = programForDay(routine.id), here = currentGym?.id
         activeSession = Session(routineID: routine.id, name: routine.name, startedAt: now, exercises: items)
+        activeSession?.gymID = here
         activeSession?.programID = owner?.id
         activeSession?.programName = owner?.name
         activeSession?.advancesProgram = owner?.nextDayID == routine.id
@@ -156,7 +160,11 @@ public extension TrainingData {
         }
         session.endedAt = end
         session.interruptedRest = nil
-        if savingDayChanges { saveWorkoutDayChanges() }
+        if savingDayChanges {
+            let old = self
+            saveWorkoutDayChanges()
+            settleCycles(since: old)
+        }
         let temporary = plansWithTemporaryWeights
         session.createdPlans = nil
         session.dayChanges = nil
@@ -173,10 +181,13 @@ public extension TrainingData {
         // History keeps the mode used in this session. If the library changed
         // mid-workout, its new plan must not take the old kind of load.
         let current = session.exercises.filter { exercise($0.exerciseID)?.mode == $0.mode && !temporary.contains($0.variantID) }
+        // Plans with weeks move by their weeks' rules, not by progression or the weights lifted.
+        let weekly = Set(cycles.flatMap(\.tables).map(\.variantID))
+        let plansBefore = Dictionary(variants.filter { weekly.contains($0.id) }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let eligible = current.filter { $0.progressionEligible && $0.mode == .strength }
         var progressed = Set<UUID>()
         for variantID in eligible.map(\.variantID).reduce(into: [UUID](), { if !$0.contains($1) { $0.append($1) } }) {
-            guard let v = variants.firstIndex(where: { $0.id == variantID }), variants[v].progression.mode != .manual else { continue }
+            guard let v = variants.firstIndex(where: { $0.id == variantID }), variants[v].progression.mode != .manual, !weekly.contains(variantID) else { continue }
             let reference = variants[v].workingSetWeight
             let all = eligible.filter { $0.variantID == variantID }.flatMap(\.sets)
             // Only sets planned at the working weight are judged, each against its own planned weight, so a set held
@@ -220,16 +231,19 @@ public extension TrainingData {
         var taken = Set<UUID>()
         for item in current.filter({ $0.slotID != nil }) + current.filter({ $0.slotID == nil })
         where !taken.contains(item.variantID) && item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
+            if weekly.contains(item.variantID) { takeCycleWeight(from: item); taken.insert(item.variantID); continue }
             guard let v = variants.firstIndex(where: { $0.id == item.variantID }) else { continue }
             if progressed.contains(item.variantID) { variants[v].takeFixedLoadsLifted(in: item) } else { variants[v].takeWeightsLifted(in: item) }
             taken.insert(item.variantID)
         }
         session.bodyWeight = sessionBodyWeight(at: session.endedAt!)
+        recordCycleResults(session, plans: plansBefore)
         sessions.append(session)
         if session.advancesProgram == true, let programID = session.programID, let dayID = session.routineID,
            let p = programs.firstIndex(where: { $0.id == programID }), programs[p].nextDayID == dayID, let day = programs[p].dayIDs.firstIndex(of: dayID) {
-            programs[p].nextDayIndex = (day + 1) % programs[p].dayIDs.count
-        }
+            moveOn(program: p, from: day)
+        } else if let dayID = session.routineID, programForDay(dayID) == nil { endWeek(of: dayID) }
+        settleCycles()
         activeSession = nil; restDeadline = nil
     }
 
@@ -542,7 +556,9 @@ public extension TrainingData {
         guard unique(customSetTypes), customSetTypes.count <= 100, customSetTypes.allSatisfy(\.isValid),
               (settings.quickAdd ?? []).count <= 4, (settings.quickAdd ?? []).allSatisfy({ ["drop", "myo", "warmup", "failure", "working", "myoActivation", "myoMini"].contains($0) || ($0.hasPrefix("type:") && UUID(uuidString: String($0.dropFirst(5))) != nil) }) else { throw TrainingError.invalid("Invalid set types.") }
         guard unique(bodyWeights), bodyWeights.count <= 100_000, bodyWeights.allSatisfy(\.isValid), settings.bodyWeightGoal?.isValid ?? true, (healthCopiesToDelete ?? []).count <= 100_000,
-              settings.techniques?.isValid ?? true, exercises.allSatisfy({ $0.techniques?.isValid ?? true }),
+              cycles.count <= 10_000, unique(cycles), cycles.allSatisfy(\.isValid),
+              unique(weekPresets), weekPresets.allSatisfy(\.isValid),
+              unique(gyms), gyms.count <= 1000, gyms.allSatisfy(\.isValid), unique(gymWeights), gymWeights.allSatisfy(\.isValid), settings.techniques?.isValid ?? true, exercises.allSatisfy({ $0.techniques?.isValid ?? true }),
               settings.restStep.map({ (1...600).contains($0) }) ?? true, settings.muscleTargetsAreValid, settings.areaTargetsAreValid, settings.volumeTargetsAreValid, settings.muscleAreasAreValid,
               [settings.warmupRest, settings.failRest].allSatisfy({ $0.map { (0...86400).contains($0) } ?? true }),
               variants.allSatisfy({ [$0.warmupRestSeconds, $0.failRestSeconds].allSatisfy { $0.map { (0...86400).contains($0) } ?? true } }) else { throw TrainingError.invalid("Invalid body weight or workout settings.") }

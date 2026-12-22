@@ -75,8 +75,10 @@ public extension TrainingData {
     /// The workout before this one on the same day: the same saved day, or the same name when it has no day.
     func previousSession(before session: Session) -> Session? {
         guard session.skipped != true, session.routineID != nil || session.name != Session.unplannedName else { return nil }
+        // With every exercise kept apart at each gym, a workout is compared with the last one there.
+        let gym = settings.sharesFreeWeightsBetweenGyms ? nil : gym(of: session)?.id
         return sessions.filter {
-            $0.id != session.id && $0.skipped != true && $0.startedAt < session.startedAt
+            $0.id != session.id && $0.skipped != true && $0.startedAt < session.startedAt && (gym == nil || self.gym(of: $0)?.id == gym)
                 && $0.routineID == session.routineID && (session.routineID != nil || $0.name == session.name)
         }.max { $0.startedAt < $1.startedAt }
     }
@@ -108,7 +110,8 @@ public extension TrainingData {
         var records: [LiftRecord] = []
         for id in Self.liftOrder(session) {
             guard let mode = session.exercises.first(where: { $0.exerciseID == id && $0.mode != .cardio })?.mode,
-                  let now = alone.liftSessions(exerciseID: id, mode: mode).first else { continue }
+                  var now = alone.liftSessions(exerciseID: id, mode: mode).first else { continue }
+            now.gymID = gymKey(id, in: session)
             let earlier = history(id, mode).filter { $0.id != session.id && $0.date < session.startedAt }
             records += Self.liftRecords(earlier + [now], exerciseID: id, mode: mode).filter { $0.sessionID == session.id }
         }

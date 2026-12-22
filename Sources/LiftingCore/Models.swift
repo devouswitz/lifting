@@ -90,6 +90,9 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
     public var load: LoadRule
     public var fixedWeight: Double
     public var percent: Double
+    /// Added to a percentage once it is worked out, as in 75% + 10 lb; below zero it is taken off. Nil adds nothing.
+    /// Optional so earlier saves and backups decode.
+    public var addedWeight: Double?
     public var reps: Int?
     public var repCeiling: Int?
     public var seconds: Double?
@@ -136,7 +139,7 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         func number(_ value: Double, maximum: Double = 10_000_000) -> Bool { value.isFinite && (0...maximum).contains(value) }
         // Loads may be negative: assisted bodyweight sets record the assistance as a negative load.
         func load(_ value: Double) -> Bool { value.isFinite && abs(value) <= 10_000_000 }
-        return load(fixedWeight) && (weightOverride.map(load) ?? true)
+        return load(fixedWeight) && (weightOverride.map(load) ?? true) && (addedWeight.map(load) ?? true)
             && number(percent, maximum: 1000) && (reps.map { (0...10000).contains($0) } ?? true)
             && (repCeiling.map { $0 >= (reps ?? 0) && $0 <= 10000 } ?? true)
             && (seconds.map { number($0) } ?? true) && (meters.map { number($0) } ?? true)
@@ -161,7 +164,7 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         kind == other.kind && customTypeID == other.customTypeID && hasSameTarget(as: other)
     }
     public func hasSameLoad(as other: SetPlan) -> Bool {
-        load == other.load && weightOverride == other.weightOverride && fixedWeight == other.fixedWeight && percent == other.percent
+        load == other.load && weightOverride == other.weightOverride && fixedWeight == other.fixedWeight && percent == other.percent && addedWeight == other.addedWeight
             && isReduction == other.isReduction
     }
     /// A zero calculated from an unset working weight is still blank. A fixed or entered zero is a real entry.
@@ -211,7 +214,9 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         case .working: return weightOverride ?? working
         case .fixed: return fixedWeight
         case .percent:
-            let weight = roundDown(working * percent / 100, to: increment)
+            // With no working weight there is nothing to add to.
+            let added = working > 0 ? addedWeight ?? 0 : 0
+            let weight = roundDown(max(0, working * percent / 100 + added), to: increment)
             // An unset working weight stays unknown rather than becoming the empty bar.
             return plates?.roundedPercentage(weight) ?? weight
         }
@@ -520,6 +525,8 @@ public struct Session: Identifiable, Codable, Equatable, Sendable {
     public var health: HealthLink?
     /// Body weight logged on or before the workout, used for bodyweight exercise volume.
     public var bodyWeight: Double?
+    /// Where it was done (`TrainingData.gym(of:)`).
+    public var gymID: UUID?
     public var name: String
     public var startedAt: Date
     public var endedAt: Date?
@@ -651,6 +658,13 @@ public struct Settings: Codable, Equatable, Sendable {
     public var warmupRestDefault: Int { get { warmupRest ?? 60 } set { warmupRest = newValue } }
     /// Rest after a set logged below its target. Nil is off; exercises can override it.
     public var failRest: Int?
+    /// An exercise with no weights yet on a day takes them from any other day it was done on. Nil keeps each day of each
+    /// program to its own.
+    public var weightsFromAnyDay: Bool?
+    public var sharesWeightsBetweenDays: Bool { get { weightsFromAnyDay ?? false } set { weightsFromAnyDay = newValue ? true : nil } }
+    /// Lifts done with free weights or body weight have one history for every gym (`TrainingData.separatesGyms`).
+    public var gymsShareFreeWeights: Bool?
+    public var sharesFreeWeightsBetweenGyms: Bool { get { gymsShareFreeWeights ?? false } set { gymsShareFreeWeights = newValue ? true : nil } }
     /// Moves an exercise up to follow the ones already worked on when its first set is logged.
     public var autoOrder: Bool?
     public var ordersExercisesAsLogged: Bool { get { autoOrder ?? true } set { autoOrder = newValue } }
@@ -736,6 +750,12 @@ public struct TrainingData: Codable, Equatable, Sendable {
     public var warmupPresets: [WarmupPreset] = []
     public var customSetTypes: [CustomSetType] = []
     public var bodyWeights: [BodyWeightEntry] = []
+    /// Exercises whose sets change by the week (`Cycle`).
+    public var cycles: [Cycle] = []
+    /// The lifter's own sets of weeks (`WeekPreset`).
+    public var weekPresets: [WeekPreset] = []
+    public var gyms: [Gym] = []
+    var gymWeights: [GymWeights] = []
     public var activeProgramID: UUID?
     public var sessions: [Session] = []
     public var historyImports: [HistoryImportLink] = []
@@ -748,7 +768,7 @@ public struct TrainingData: Codable, Equatable, Sendable {
     /// Changes made to program days for their next workout only (`DayChanges`). Local to this device.
     public var dayChanges: [DayChanges]?
     public init() {}
-    enum CodingKeys: String, CodingKey { case schemaVersion, needsSyncRecovery, syncRecoveryBaseline, exercises, variants, routines, programs, warmupPresets, customSetTypes, bodyWeights, activeProgramID, sessions, historyImports, activeSession, restDeadline, settings, healthCopiesToDelete, dayChanges }
+    enum CodingKeys: String, CodingKey { case schemaVersion, needsSyncRecovery, syncRecoveryBaseline, exercises, variants, routines, programs, warmupPresets, customSetTypes, bodyWeights, cycles, weekPresets, gyms, gymWeights, activeProgramID, sessions, historyImports, activeSession, restDeadline, settings, healthCopiesToDelete, dayChanges }
     private enum EarlierKeys: String, CodingKey { case heldDays }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -762,6 +782,10 @@ public struct TrainingData: Codable, Equatable, Sendable {
         warmupPresets = try c.decodeIfPresent([WarmupPreset].self, forKey: .warmupPresets) ?? []
         customSetTypes = try c.decodeIfPresent([CustomSetType].self, forKey: .customSetTypes) ?? []
         bodyWeights = try c.decodeIfPresent([BodyWeightEntry].self, forKey: .bodyWeights) ?? []
+        cycles = try c.decodeIfPresent([Cycle].self, forKey: .cycles) ?? []
+        weekPresets = try c.decodeIfPresent([WeekPreset].self, forKey: .weekPresets) ?? []
+        gyms = try c.decodeIfPresent([Gym].self, forKey: .gyms) ?? []
+        gymWeights = try c.decodeIfPresent([GymWeights].self, forKey: .gymWeights) ?? []
         activeProgramID = try c.decodeIfPresent(UUID.self, forKey: .activeProgramID)
         sessions = try c.decode([Session].self, forKey: .sessions)
         historyImports = try c.decodeIfPresent([HistoryImportLink].self, forKey: .historyImports) ?? []

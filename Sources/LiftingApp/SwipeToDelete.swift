@@ -354,4 +354,34 @@ private struct SidewaysPan: UIGestureRecognizerRepresentable {
         }
     }
 }
+
+/// A drag that belongs to the view it starts on: a scroll view under or around that view waits for it to fail, so it
+/// never scrolls along.
+struct OwnPan: UIGestureRecognizerRepresentable {
+    let changed: (_ translation: CGSize) -> Void
+    let ended: (_ translation: CGSize, _ velocity: CGSize) -> Void
+    let cancelled: () -> Void
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other.view is UIScrollView
+        }
+    }
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let recognizer = UIPanGestureRecognizer()
+        recognizer.maximumNumberOfTouches = 1
+        recognizer.delegate = context.coordinator
+        return recognizer
+    }
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        let moved = recognizer.translation(in: nil), speed = recognizer.velocity(in: nil)
+        let translation = CGSize(width: moved.x, height: moved.y)
+        switch recognizer.state {
+        case .began, .changed: changed(translation)
+        case .ended: ended(translation, CGSize(width: speed.x, height: speed.y))
+        case .cancelled, .failed: cancelled()
+        default: break
+        }
+    }
+}
 #endif

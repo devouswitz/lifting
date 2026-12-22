@@ -29,9 +29,10 @@ struct TemplateExerciseCard: View {
     private var unit: WeightUnit { store.data.unit(for: variant.exerciseID) }
     private var exercise: Exercise? { store.data.exercise(variant.exerciseID) }
     private var mode: ExerciseMode { exercise?.mode ?? .strength }
+    private var week: (week: CycleWeek, number: Int, count: Int)? { store.data.cycleTable(for: variant.id).map { ($0.current, $0.week + 1, $0.weeks.count) } }
 
     private enum Sheet: Identifiable {
-        case keypad(NumericEdit), reps(SetPlan), load(SetPlan), details(SetPlan), technique(Technique), settings, warmups, rest, setup
+        case keypad(NumericEdit), reps(SetPlan), load(SetPlan), details(SetPlan), technique(Technique), settings, warmups, weeks, rest, setup
         var id: String {
             switch self {
             case .keypad(let edit): return "keypad.\(edit.id)"
@@ -41,6 +42,7 @@ struct TemplateExerciseCard: View {
             case .technique(let technique): return "technique.\(technique.rawValue)"
             case .settings: return "settings"
             case .warmups: return "warmups"
+            case .weeks: return "weeks"
             case .rest: return "rest"
             case .setup: return "setup"
             }
@@ -68,6 +70,14 @@ struct TemplateExerciseCard: View {
             DeferredTextField(title: "Add a note", value: variant.notes, axis: .vertical) { value in
                 var edited = variant; edited.notes = value; _ = store.saveVariant(edited, forNextWorkout: changingDay)
             }.font(.subheadline).lineLimit(1...5).padding(.bottom, 4)
+            if let week {
+                Button { sheet = .weeks } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar")
+                        Text(weekProgress(week))
+                    }.font(.footnote.weight(.semibold)).foregroundStyle(palette.action).frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).padding(.vertical, -8).accessibilityIdentifier("day.weeks")
+            }
             if !typeSize.isAccessibilitySize {
                 HStack(spacing: 8) {
                     Text("Set").frame(width: badgeWidth)
@@ -121,6 +131,8 @@ struct TemplateExerciseCard: View {
         Button("Plan Settings", systemImage: "slider.horizontal.3") { sheet = .settings }
         if let link { Button("Superset / Circuit", systemImage: "link", action: link) }
         if mode != .cardio { Button("Warm-ups…", systemImage: "flame") { sheet = .warmups } }
+        // A plan made for the next workout alone has no weeks to come.
+        if store.data.variant(variant.id) != nil { Button("Weeks…", systemImage: "calendar") { sheet = .weeks } }
         if let remove {
             Divider()
             DestructiveMenuButton(title: "Remove Exercise", systemImage: "trash", action: remove)
@@ -141,6 +153,7 @@ struct TemplateExerciseCard: View {
             }.sheetSize()
         case .settings: PlanSettingsEditor(variant: variant).sheetSize()
         case .warmups: WarmupsSheet(variantID: variant.id).sheetSize()
+        case .weeks: WeeksSheet(variantID: variant.id, edit: store.data.weeksEdit(for: variant.id)).sheetSize()
         case .rest:
             RestSettingsEditor(name: exercise?.name ?? "Rest", rest: $variant.restSeconds, warmupRest: $variant.warmupRestSeconds, failRest: $variant.failRestSeconds)
         case .setup: SetupEditor(exerciseID: variant.exerciseID)
@@ -286,7 +299,10 @@ struct TemplateExerciseCard: View {
         variant.sets.insert(SetPlan(kind: .warmup, load: .percent, reps: 5, repCeiling: nil), at: index)
     }
     private func addSet() {
-        var plan = variant.sets.last(where: { $0.kind == .working }) ?? SetPlan.standard(for: exercise?.mode ?? .strength)
+        let last = variant.sets.lastIndex { $0.kind == .working }
+        var plan = last.map { variant.sets[$0] } ?? SetPlan.standard(for: exercise?.mode ?? .strength)
+        // The rest before a drop belongs to that drop, not to a copy of the set.
+        if let last, variant.sets.dropFirst(last + 1).first?.kind == .drop { plan.restSeconds = nil }
         plan.id = UUID(); plan.clearWeightEntry(); variant.sets.append(plan)
     }
 }

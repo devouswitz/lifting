@@ -27,9 +27,21 @@ public extension TrainingData {
         let warmups = (replacing ? [] : existing.filter { $0.kind == .warmup }) + warmupCopies(plans)
         return warmups + existing.filter { $0.kind != .warmup }
     }
+    /// The warm-ups an exercise takes when several get the same ones: a fixed weight at or above its working weight is
+    /// left out, so 45 lb meant for a press does not land on a lighter raise. One with no weight yet takes them all.
+    internal func warmups(_ plans: [SetPlan], fitting working: Double, exerciseID: UUID) -> [SetPlan] {
+        let bodyweight = exercise(exerciseID)?.mode == .bodyweight
+        guard working > 0 || bodyweight else { return plans }
+        return plans.filter { $0.load != .fixed || $0.fixedWeight <= 0 || $0.fixedWeight < working - 0.01 }
+    }
+    /// An exercise none of the warm-ups fit keeps the ones it has.
     mutating func applyWarmups(_ plans: [SetPlan], toVariants ids: Set<UUID>, replacing: Bool = true) throws {
         guard !plans.isEmpty, plans.allSatisfy(\.isValid), !ids.isEmpty, ids.allSatisfy({ variant($0) != nil }) else { throw TrainingError.invalid("Choose valid warm-ups and exercises.") }
-        for v in variants.indices where ids.contains(variants[v].id) { variants[v].sets = Self.applyingWarmups(plans, to: variants[v].sets, replacing: replacing) }
+        for v in variants.indices where ids.contains(variants[v].id) {
+            let exerciseID = variants[v].exerciseID
+            let fitting = ids.count == 1 ? plans : warmups(plans, fitting: variants[v].referenceWeight(plates: plateSet(for: exerciseID)), exerciseID: exerciseID)
+            if !fitting.isEmpty { variants[v].sets = Self.applyingWarmups(fitting, to: variants[v].sets, replacing: replacing) }
+        }
     }
     mutating func applyWarmups(_ plans: [SetPlan], toSessionExercises ids: Set<UUID>, replacing: Bool = true, saveFuture: Bool = false) throws {
         guard !plans.isEmpty, plans.allSatisfy(\.isValid), let session = activeSession, !ids.isEmpty, ids.isSubset(of: Set(session.exercises.map(\.id))) else { throw TrainingError.invalid("Choose valid warm-ups and exercises.") }
@@ -37,6 +49,8 @@ public extension TrainingData {
             let item = activeSession!.exercises[e]
             guard var variant = variant(item.variantID) else { throw TrainingError.invalid("Exercise unavailable.") }
             variant.workingWeight = item.workingLoad(fallback: variant.workingWeight); variant.rounding = item.roundingIncrement ?? variant.rounding
+            let plans = ids.count == 1 ? plans : warmups(plans, fitting: variant.workingWeight, exerciseID: item.exerciseID)
+            if plans.isEmpty { continue }
             if replacing { activeSession!.exercises[e].sets.removeAll { $0.plan.kind == .warmup && $0.completedAt == nil } }
             let plates = plateSet(for: item.exerciseID)
             activeSession!.exercises[e].sets += Self.warmupCopies(plans).map { LoggedSet(plan: $0, variant: variant, plates: plates) }

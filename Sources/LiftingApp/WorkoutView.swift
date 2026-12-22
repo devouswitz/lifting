@@ -20,6 +20,7 @@ struct WorkoutView: View {
     @State private var savingDay = false
     @State private var cancelling = false
     @State private var sessionNotes = false
+    @State private var addingGym = false
     @State private var summary = false
     /// The weight keypad Enter Weight on the Lock Screen asked for.
     @State private var weightEntry: NumericEdit?
@@ -84,6 +85,7 @@ struct WorkoutView: View {
             .sheet(item: $weightEntry) { NumberEditor(edit: $0).environmentObject(store) }
             .task(id: store.weightRequest) { await enterRequestedWeight() }
             .sheet(item: $finishing) { finishSheet(at: $0.date) }
+            .modifier(NewGymAlert(isPresented: $addingGym, choose: true))
             .alert("Cancel this workout?", isPresented: $cancelling) {
                 Button("Cancel Workout", role: .destructive) { Task { await store.discard() } }
                 Button("Keep Workout", role: .cancel) {}
@@ -240,6 +242,9 @@ struct WorkoutView: View {
         Menu {
             Button(store.data.activeSession?.pausedAt == nil ? "Pause Workout" : "Resume Workout", systemImage: store.data.activeSession?.pausedAt == nil ? "pause" : "play") { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.setWorkoutPaused($0.activeSession?.pausedAt == nil) } } }
             Button("Name and Note", systemImage: "note.text") { sessionNotes = true }.accessibilityIdentifier("workout.note")
+            if let gym = store.data.currentGym {
+                Menu { GymPicker { addingGym = true } } label: { Label(gym.name, systemImage: "building.2") }.accessibilityIdentifier("workout.gym")
+            }
             Button("Sets and Volume", systemImage: "chart.bar.xaxis") { summary = true }
                 .disabled(store.data.activeSession?.exercises.isEmpty != false).accessibilityIdentifier("workout.summary")
             // Saving needs the workout's day; an Empty Workout, or one whose day was deleted, has none.

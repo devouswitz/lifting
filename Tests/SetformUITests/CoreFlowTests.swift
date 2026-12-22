@@ -449,6 +449,55 @@ final class CoreFlowTests: XCTestCase {
         expectGone("notice.undo")
     }
 
+    func testASwipeTowardItsEdgeClosesANoticeAndTheUndoPill() {
+        launch(["--showcase", "--notice-seconds", "60"])
+        startWorkout(collapsed: false)
+        func pull(_ element: XCUIElement, by distance: CGFloat, fast: Bool = false) {
+            let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: fast ? 0 : 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)), withVelocity: fast ? .fast : .slow, thenHoldForDuration: fast ? 0 : 0.1)
+        }
+        // A notice comes from the top, so it goes with a swipe up. A swipe down leaves it.
+        tap("workout.options")
+        tap("workout.saveAll")
+        let notice = app.staticTexts["notice"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        pull(notice, by: 60)
+        XCTAssertTrue(notice.exists)
+        pull(notice, by: -50)
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 5))
+        // A flick up it closes it too, and the exercises under it stay where they are.
+        tap("workout.options")
+        tap("workout.saveAll")
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        let row = expect("Complete warm-up set W2").frame
+        pull(notice, by: -110, fast: true)
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(expect("Complete warm-up set W2").frame.minY, row.minY, accuracy: 1)
+
+        // The undo pill comes from the bottom. A swipe down on it closes it without undoing, and leaves the rest bar under it.
+        tap(".complete")
+        expect("rest.skip")
+        drag(expect("Complete warm-up set W2"), by: -260)
+        expect("1 of 18")
+        let undo = app.buttons["notice.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        pull(undo, by: -50)
+        XCTAssertTrue(undo.exists)
+        pull(undo, by: 12)
+        XCTAssertTrue(undo.exists)
+        expect("1 of 18")
+        pull(undo, by: 50)
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
+        expect("1 of 18")
+        expect("rest.skip")
+
+        // A tap on the pill still undoes. The deleted set was the last warm-up.
+        drag(expect("Complete working set 1"), by: -260)
+        expect("1 of 17")
+        tap("notice.undo")
+        expect("1 of 18")
+    }
+
     func testDraggingAcrossTheRestTimeAddsRest() throws {
         launch()
         startWorkout(collapsed: false)
@@ -2825,7 +2874,7 @@ final class CoreFlowTests: XCTestCase {
         tap("programs.new")
         tap("program.name")
         app.typeText("Block B")
-        XCTAssertFalse(element("Start with Saved Days").exists, "A new program is a name only")
+        XCTAssertFalse(element("Start with Saved Days").exists, "Saved days are added on the program's own screen")
         tap("program.create")
 
         // The new program opens on its own screen, where Copy Day lists the other programs' days.
@@ -2835,6 +2884,140 @@ final class CoreFlowTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Legs")).firstMatch.tap()
         app.buttons["Add (1)"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Legs"].waitForExistence(timeout: 5), "Expected the copied day in the new program")
+    }
+
+    func testABuiltInProgramRunsItsWeeksAndItsTestSetsTheMax() {
+        launch(["--showcase", "--notice-seconds", "60"])
+        tap("train.program")
+        tap("programs.new")
+        tap("program.preset")
+        app.buttons["Smolov Jr"].firstMatch.tap()
+        // The max comes from the squat's history, and can be typed over.
+        let max = app.textFields["Squat (lb)"].firstMatch
+        XCTAssertTrue(max.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(max.value as? String, "None")
+        max.tap()
+        app.typeText(XCUIKeyboardKey.delete.rawValue + "300")
+        tap("program.create")
+        expect("program.addDay")
+        tap("Day 1")
+
+        // The card shows the week, and a tap on it opens them all.
+        expect("Week 1 of 4")
+        expect("Set 1, weight, 210 lb")
+        tap("day.weeks")
+        expect("6 × 6 at 70%")
+        expect("6 × 6 at 70% +20")
+        // A set's percentage and the rule at a week's end are edited on the week's own screen.
+        tap("weeks.week.1")
+        tap("week.addRule")
+        tap("6+ reps: +5 lb")
+        expect("rule.weight")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        expect("6+ reps: +5 lb")
+        // The first day tests in the fourth week.
+        app.swipeUp()
+        expect("weeks.week.4").swipeRight()
+        app.buttons["Make Current"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expect("Test · 4 of 4")
+        expect("Set 1, weight, 300 lb")
+
+        // A heavier single than the max becomes the new one, which the weeks then start over from.
+        tap("Start Workout")
+        expect("workout.finish")
+        tap("Working set 1, Weight")
+        expect("number.value")
+        for key in ["3", "2", "0"] { app.buttons[key].firstMatch.tap() }
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        tap(".complete")
+        tap("workout.finish")
+        tap("workout.save")
+        expect("Squat max 300 → 320 lb")
+    }
+
+    func testWarmupEditsStayWhileAnotherPresetIsShownAndADeletedPresetComesBack() {
+        launch()
+        selectTab("Settings")
+        tap("settings.warmups")
+        tap("warmups.new")
+        tap("warmups.name")
+        app.typeText("Ramp")
+        tap("warmups.addSet")
+        tap("warmups.apply")
+        let preset = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ramp'")).firstMatch
+        XCTAssertTrue(preset.waitForExistence(timeout: 5))
+        drag(preset, by: -330, from: 0.95)
+        if preset.waitForExistence(timeout: 1), app.buttons["Delete"].firstMatch.exists { app.buttons["Delete"].firstMatch.tap() }
+        XCTAssertTrue(preset.waitForNonExistence(timeout: 5))
+        tap("notice.undo")
+        XCTAssertTrue(preset.waitForExistence(timeout: 5))
+
+        selectTab("Train")
+        startWorkout(collapsed: false)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Options for Bench press'")).firstMatch.tap()
+        app.buttons["Warm-ups…"].firstMatch.tap()
+        tap("Ramp")
+        expect("Warm-up 2 details")
+        tap("warmups.addSet")
+        expect("Warm-up 3 details")
+        tap("Standard")
+        tap("Ramp")
+        expect("Warm-up 3 details")
+        tap("warmups.apply")
+        expect("0 of 20")
+    }
+
+    private func addGym(_ name: String) {
+        tap("gym.add")
+        let alert = app.alerts["New Gym"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        app.typeText(name)
+        // The alert moves while the simulator's keyboard comes and goes, which can carry Add out from under a tap.
+        for _ in 0..<3 where alert.exists {
+            alert.buttons["Add"].firstMatch.tap()
+            _ = alert.waitForNonExistence(timeout: 2)
+        }
+        expect("gym.\(name)")
+    }
+    func testEachGymHasItsOwnHistory() {
+        launch()
+        selectTab("Settings")
+        tap("settings.gyms")
+        for name in ["Home", "Work"] {
+            addGym(name)
+        }
+        XCTAssertTrue(expect("gym.Home").isSelected, "The first gym is the current one")
+        XCTAssertTrue(expect("gym.Work").label.contains("0 workouts"))
+
+        // The other gym is chosen on Train. Nothing was done there, so no set has a last time.
+        selectTab("Train")
+        tap("train.gym")
+        app.buttons["Work"].firstMatch.tap()
+        expect("Gym, Work")
+        startWorkout(collapsed: false)
+        let fill = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH '.fillPrevious'")).firstMatch
+        XCTAssertTrue(fill.waitForExistence(timeout: 5))
+        XCTAssertFalse(fill.isEnabled, "Expected no last time at a new gym")
+        // Moving the running workout to the first gym brings its history back, and leaving takes it away again.
+        for (gym, has) in [("Home", true), ("Work", false)] {
+            tap("workout.options")
+            tap("workout.gym")
+            app.buttons[gym].firstMatch.tap()
+            XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: NSPredicate(format: "isEnabled == %d", has), evaluatedWith: fill)], timeout: 5), .completed)
+        }
+        tap(".complete")
+        tap("workout.finish")
+        tap("workout.save")
+        expect("· Work")
+        // Its editor moves it to the other gym.
+        tap("history.edit")
+        tap("history.gym")
+        app.buttons["Home"].firstMatch.tap()
+        tap("history.edit")
+        expect("· Home")
     }
 
     func testProgramsBuiltTwiceFromImportedHistoryKeepTheirOwnDays() {

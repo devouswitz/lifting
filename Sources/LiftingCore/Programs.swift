@@ -18,6 +18,8 @@ public struct SkippedDay: Sendable {
     public let dayID: UUID
     /// The skipped workout as the skip recorded it.
     public let session: Session
+    /// What ending the week did, when the skip ended one.
+    var cycles: CycleStep? = nil
     /// The day the skip made next.
     public let nextDayID: UUID?
     public var sessionID: UUID { session.id }
@@ -39,7 +41,8 @@ public extension TrainingData {
         guard templateIDs.allSatisfy({ routine($0) != nil }) else { throw TrainingError.invalid("A selected template is unavailable.") }
         let unique = Self.uniqueName(clean, among: programs.map(\.name))
         var program = TrainingProgram(name: unique)
-        for id in templateIDs { program.dayIDs.append(try copyDay(id, context: unique).id) }
+        var copied: [UUID: UUID] = [:]
+        for id in templateIDs { program.dayIDs.append(try copyDay(id, context: unique, owner: program.id, copied: &copied).id) }
         programs.append(program)
         return program.id
     }
@@ -47,7 +50,8 @@ public extension TrainingData {
     @discardableResult mutating func addDay(to programID: UUID, templateID: UUID? = nil, name: String? = nil) throws -> UUID {
         guard let p = programs.firstIndex(where: { $0.id == programID }) else { throw TrainingError.invalid("Program unavailable.") }
         let day: Routine
-        if let templateID { day = try copyDay(templateID, name: name, context: programs[p].name) }
+        var copied: [UUID: UUID] = [:]
+        if let templateID { day = try copyDay(templateID, name: name, context: programs[p].name, owner: programID, copied: &copied) }
         else {
             let clean = (name ?? "New day").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !clean.isEmpty else { throw TrainingError.invalid("Enter a day name.") }
@@ -59,7 +63,8 @@ public extension TrainingData {
 
     @discardableResult mutating func saveDayAsTemplate(_ dayID: UUID, name: String? = nil) throws -> UUID {
         guard let day = routine(dayID) else { throw TrainingError.invalid("Day unavailable.") }
-        return try copyDay(dayID, name: Self.uniqueName(name ?? day.name, among: dayTemplates.map(\.name))).id
+        var copied: [UUID: UUID] = [:]
+        return try copyDay(dayID, name: Self.uniqueName(name ?? day.name, among: dayTemplates.map(\.name)), copied: &copied).id
     }
 
     @discardableResult mutating func duplicateProgram(_ id: UUID) throws -> UUID {
@@ -118,7 +123,8 @@ public extension TrainingData {
               let day = routine(dayID), let index = programs[p].dayIDs.firstIndex(of: dayID) else { throw TrainingError.invalid("There is no next workout to skip.") }
         guard activeSession?.routineID != dayID else { throw TrainingError.invalid("Finish or cancel this workout before skipping it.") }
         var session = Session(routineID: dayID, name: day.name, startedAt: now, endedAt: now)
-        session.exercises = try day.slots.map { slot in
+        session.gymID = currentGym?.id
+        session.exercises = try day.slots.filter { !restsThisWeek($0.variantID) }.map { slot in
             guard let variant = variant(slot.variantID), let exercise = exercise(variant.exerciseID) else { throw TrainingError.invalid("An exercise is missing.") }
             var item = SessionExercise(variant: variant, exercise: exercise, slotID: slot.id)
             item.group = slot.group.isEmpty ? nil : slot.group; item.progressionEligible = false
@@ -126,8 +132,10 @@ public extension TrainingData {
         }
         session.programID = programID; session.programName = programs[p].name; session.skipped = true
         sessions.append(session)
-        programs[p].nextDayIndex = (index + 1) % programs[p].dayIDs.count
-        return SkippedDay(programID: programID, dayID: dayID, session: session, nextDayID: programs[p].nextDayID)
+        let before = cycles
+        moveOn(program: p, from: index)
+        settleCycles()
+        return SkippedDay(programID: programID, dayID: dayID, session: session, cycles: before == cycles ? nil : CycleStep(before: before, after: cycles), nextDayID: programs[p].nextDayID)
     }
 
     /// Takes back a skip: removes its workout and makes the skipped day next again, unless Next has changed since,
@@ -144,6 +152,8 @@ public extension TrainingData {
         guard let p = programs.firstIndex(where: { $0.id == skip.programID }), programs[p].nextDayID == skip.nextDayID,
               let index = programs[p].dayIDs.firstIndex(of: skip.dayID) else { return }
         programs[p].nextDayIndex = index
+        // Weeks edited since the skip stay as they were edited.
+        if let step = skip.cycles, cycles == step.after { cycles = step.before; settleCycles() }
     }
 
     mutating func removeDay(_ dayID: UUID) {
@@ -183,7 +193,8 @@ public extension TrainingData {
         }
     }
 
-    private mutating func copyDay(_ id: UUID, name: String? = nil, context: String? = nil) throws -> Routine {
+    /// `owner` is the program the copy joins; its plans' weeks go with them (`copyWeeks`).
+    private mutating func copyDay(_ id: UUID, name: String? = nil, context: String? = nil, owner: UUID? = nil, copied: inout [UUID: UUID]) throws -> Routine {
         guard let source = routine(id) else { throw TrainingError.invalid("Day unavailable.") }
         let clean = (name ?? source.name).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { throw TrainingError.invalid("Enter a day name.") }
@@ -192,6 +203,7 @@ public extension TrainingData {
             guard let variant = variant(slot.variantID) else { throw TrainingError.invalid("Exercise unavailable.") }
             var linkedSlot = slot; linkedSlot.id = UUID()
             linkedSlot.variantID = copyPlan(variant, label: [context, clean].compactMap { $0 }.joined(separator: " · ")) { $0.progression.failures = 0 }
+            copyWeeks(from: variant.id, to: linkedSlot.variantID, owner: owner ?? copy.id, copied: &copied)
             copy.slots.append(linkedSlot)
         }
         routines.append(copy)
@@ -244,8 +256,10 @@ public extension TrainingData {
             $0.name == $1.name ? $0.id.uuidString < $1.id.uuidString : $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
     }
+    /// The workouts of a program, or of a gym when the id is one.
     func sessions(inProgram id: UUID?) -> [Session] {
         guard let id else { return sessions }
+        if gym(id) != nil { return sessions.filter { gym(of: $0)?.id == id } }
         let days = Set(program(id)?.dayIDs ?? [])
         return sessions.filter { $0.programID == id || ($0.programID == nil && $0.routineID.map(days.contains) == true) }
     }
