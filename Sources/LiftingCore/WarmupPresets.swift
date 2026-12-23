@@ -29,7 +29,7 @@ public extension TrainingData {
     }
     /// The warm-ups an exercise takes when several get the same ones: a fixed weight at or above its working weight is
     /// left out, so 45 lb meant for a press does not land on a lighter raise. One with no weight yet takes them all.
-    internal func warmups(_ plans: [SetPlan], fitting working: Double, exerciseID: UUID) -> [SetPlan] {
+    func warmups(_ plans: [SetPlan], fitting working: Double, exerciseID: UUID) -> [SetPlan] {
         let bodyweight = exercise(exerciseID)?.mode == .bodyweight
         guard working > 0 || bodyweight else { return plans }
         return plans.filter { $0.load != .fixed || $0.fixedWeight <= 0 || $0.fixedWeight < working - 0.01 }

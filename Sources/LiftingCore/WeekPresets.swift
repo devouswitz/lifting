@@ -8,8 +8,10 @@ public struct WeekPreset: Identifiable, Codable, Equatable, Sendable {
     public var resetAfter: Int
     public var resetPercent: Double
     public var workoutsPerWeek: Int?
-    public init(id: UUID = UUID(), name: String, weeks: [CycleWeek], resetAfter: Int = 0, resetPercent: Double = 10, workoutsPerWeek: Int? = nil) {
-        self.id = id; self.name = name; self.weeks = weeks; self.resetAfter = resetAfter; self.resetPercent = resetPercent; self.workoutsPerWeek = workoutsPerWeek
+    /// The percentage of 1RM its percentages are of, when it is known.
+    public var share: Double?
+    public init(id: UUID = UUID(), name: String, weeks: [CycleWeek], resetAfter: Int = 0, resetPercent: Double = 10, workoutsPerWeek: Int? = nil, share: Double? = nil) {
+        self.id = id; self.name = name; self.weeks = weeks; self.resetAfter = resetAfter; self.resetPercent = resetPercent; self.workoutsPerWeek = workoutsPerWeek; self.share = share
     }
     /// The weeks with ids of their own, their rules pointing among the copies.
     public func copiedWeeks() -> [CycleWeek] {
@@ -35,8 +37,10 @@ public struct ProgramPreset: Identifiable, Sendable {
     public struct Item: Sendable {
         /// Index in `lifts`.
         public var lift: Int
-        /// What the Weeks sheet calls these weeks.
-        public var name: String
+        /// Tells its weeks from the program's others, as GZCLP's T1.
+        public var name = ""
+        /// Weeks for an upper-body lift, or for a lower-body one, which goes up in bigger steps. Nil suits any.
+        var upper: Bool?
         public var weeks: [CycleWeek]
     }
     public struct Day: Sendable { public var name: String; public var items: [Item] }
@@ -50,15 +54,34 @@ public struct ProgramPreset: Identifiable, Sendable {
     public var weeks: Int {
         days.flatMap(\.items).map(\.weeks).filter { !$0.contains { ($0.rules ?? []).contains { $0.goTo != nil } } }.map(\.count).max() ?? 1
     }
-    /// The different sets of weeks in it, to use on an exercise of any day.
-    public var weekPresets: [WeekPreset] {
+    /// Its weeks for one exercise alone, on any day: 5/3/1 with the step its muscle takes, one of GZCLP's tiers, or the
+    /// whole of Smolov, a session each time the exercise is trained.
+    public func blocks(for exercise: Exercise?) -> [WeekPreset] {
+        if lifts.count == 1 { return [WeekPreset(name: name, weeks: sessions, workoutsPerWeek: 1, share: share)] }
+        let upper = exercise.map(\.isUpperBody) ?? true
         var found: [WeekPreset] = []
-        for item in days.flatMap(\.items) where !found.contains(where: { $0.name == item.name }) {
-            found.append(WeekPreset(name: item.name, weeks: item.weeks))
+        for item in days.flatMap(\.items) where item.upper ?? upper == upper {
+            let title = item.name.isEmpty ? name : item.name
+            if !found.contains(where: { $0.name == title }) { found.append(WeekPreset(name: title, weeks: item.weeks, share: share)) }
         }
-        if found.count == 1 { found[0].name = name }
-        return found
+        return found.sorted { $0.name < $1.name }
     }
+    /// Every workout of a program of one lift, in order.
+    private var sessions: [CycleWeek] {
+        (0..<weeks).flatMap { w -> [CycleWeek] in
+            let done = days.map { $0.items[0].weeks[w] }.filter { !$0.sets.isEmpty }
+            return done.enumerated().map { index, day in
+                var session = day
+                if done.count > 1 || day.name == nil { session.name = "\(day.name ?? "Week \(w + 1)") · Day \(index + 1)" }
+                return session
+            }
+        }
+    }
+}
+
+extension Exercise {
+    /// Trained with the arms, chest, shoulders or upper back.
+    var isUpperBody: Bool { MuscleGroups.area(of: muscle) != "Legs" && !muscle.lowercased().contains("lower back") }
 }
 
 public extension TrainingData {
@@ -70,6 +93,47 @@ public extension TrainingData {
         guard copy.isValid else { throw TrainingError.invalid("Name the preset and check its sets.") }
         if let index = weekPresets.firstIndex(where: { $0.id == copy.id }) { weekPresets[index] = copy } else { weekPresets.append(copy) }
     }
+
+    /// A plan's weeks taken from a preset: on the max its exercise has where the week ends alike, joined to the block the
+    /// exercise runs on another day, or on a max from its history. Zero is not known.
+    func weeksEdit(for variantID: UUID, taking preset: WeekPreset) -> WeeksEdit {
+        let old = weeksEdit(for: variantID), had = old.weeks.hasPercentages
+        guard let plan = variant(variantID) else { return old }
+        var edit = old
+        edit.weeks = preset.copiedWeeks(); edit.week = 0
+        let others = cyclesToShare(for: variantID)
+        if preset.workoutsPerWeek != nil, let running = others.first(where: { cycle in
+            cycle.exerciseID == plan.exerciseID && cycle.workoutsPerWeek == preset.workoutsPerWeek && cycle.tables.contains { $0.variantID != variantID && $0.weeks.isAlike(preset.weeks) }
+        }), let table = running.tables.first(where: { $0.variantID != variantID && $0.weeks.isAlike(preset.weeks) }) {
+            edit.cycleID = running.id; edit.week = table.week; edit.max = running.max
+            edit.resetAfter = running.resetAfter; edit.resetPercent = running.resetPercent; edit.workoutsPerWeek = running.workoutsPerWeek
+            return edit
+        }
+        let shared = others.first { $0.id == old.cycleID }
+        let shares = shared != nil, conflicts = shared.map { cycle in edit.weeks.conflicts(with: cycle.tables.filter { $0.variantID != variantID }.map(\.weeks)) } ?? false
+        if shares, !conflicts, old.workoutsPerWeek == nil, preset.workoutsPerWeek == nil { return edit }
+        if shares { edit.cycleID = nil }
+        edit.resetAfter = preset.resetAfter; edit.resetPercent = preset.resetPercent; edit.workoutsPerWeek = preset.workoutsPerWeek
+        // The same prescription again keeps its max.
+        if had, old.weeks.hasSameRules(as: edit.weeks), edit.weeks.hasPercentages { return edit }
+        // Without percentages it starts at the weight it was working at, and not at the max that was a share of.
+        if had, !edit.weeks.hasPercentages { edit.max = old.weeks.leadWeight(from: old.week, max: old.max, rounding: plan.rounding, plates: plateSet(for: plan.exerciseID)) ?? 0 }
+        guard edit.weeks.hasPercentages, !had || preset.share != nil else { return edit }
+        if let best = bestEstimatedMax(plan.exerciseID) { edit.max = roundDown(best * (preset.share ?? 90) / 100, to: unit(for: plan.exerciseID).defaultRounding) }
+        // What share of 1RM the old max was is not known, and the new one is entered.
+        else { edit.max = 0 }
+        return edit
+    }
+
+    /// The weeks a plan is in: its own, or for one swapped in for the next workout alone, those of the plan it takes the
+    /// place of.
+    func weeks(shownFor plan: Variant) -> CycleTable? {
+        if let table = cycleTable(for: plan.id) { return table }
+        guard !isOnADay(plan.id), let source = plan.substitutionSourceID.flatMap(variant), exercise(source.exerciseID)?.mode == exercise(plan.exerciseID)?.mode else { return nil }
+        return cycleTable(for: source.id)
+    }
+    /// Whether a day has the plan as saved, and not for its next workout alone.
+    func isOnADay(_ variantID: UUID) -> Bool { routines.contains { $0.slots.contains { $0.variantID == variantID } } }
 
     /// The exercise a preset names, as the library or the catalog has it.
     func presetExercise(_ name: String) -> Exercise? {
@@ -87,12 +151,11 @@ public extension TrainingData {
 public extension ProgramPreset {
     /// The built-in programs, their steps in the app's unit. Where published versions differ, each says which it follows.
     static func all(_ unit: WeightUnit) -> [ProgramPreset] {
-        [fiveThreeOne(unit), fiveThreeOne(unit, extra: .firstSetLast), fiveThreeOne(unit, extra: .boringButBig), beginners(unit), gzclp(unit), smolov(unit), smolovJunior(unit)]
+        [fiveThreeOne(unit), gzclp(unit), smolov(unit)]
     }
 
     // MARK: 5/3/1
 
-    private enum Extra { case firstSetLast, boringButBig }
     /// The first two sets and an AMRAP top set, of a training max of 90% of 1RM.
     private static func wave(_ percents: [Double], _ reps: [Int], amrap: Bool = true) -> [SetPlan] {
         zip(percents, reps).enumerated().map { index, set in share(set.0, set.1, amrap: amrap && index == percents.count - 1) }
@@ -103,36 +166,16 @@ public extension ProgramPreset {
     private static func raise(upper: Bool, _ unit: WeightUnit) -> CycleRule {
         CycleRule(reps: 1, weight: unit.kilograms(unit == .kg ? (upper ? 2.5 : 5) : (upper ? 5 : 10)))
     }
-    private static func fiveThreeOne(_ unit: WeightUnit, extra: Extra? = nil) -> ProgramPreset {
+    private static func fiveThreeOne(_ unit: WeightUnit) -> ProgramPreset {
         func weeks(upper: Bool) -> [CycleWeek] {
-            var weeks = waves.map { wave -> CycleWeek in
-                switch extra {
-                case nil: return CycleWeek(sets: wave)
-                case .firstSetLast: return CycleWeek(sets: wave + repeated(5, 5, wave[0].percent))
-                case .boringButBig: return CycleWeek(sets: wave + repeated(5, 10, 50))
-                }
-            }
+            var weeks = waves.map { CycleWeek(sets: $0) }
             weeks[2].rules = [raise(upper: upper, unit)]
             return weeks + [CycleWeek(name: "Deload", sets: wave([40, 50, 60], [5, 5, 5], amrap: false))]
         }
         let lifts = [("Overhead press", true), ("Deadlift", false), ("Bench press", true), ("Squat", false)]
-        let name = extra == nil ? "5/3/1" : extra == .firstSetLast ? "5/3/1 First Set Last" : "5/3/1 Boring But Big"
-        return ProgramPreset(name: name, lifts: lifts.map { Lift(name: $0.0) }, days: lifts.enumerated().map { index, lift in
-            Day(name: lift.0, items: [Item(lift: index, name: lift.1 ? "Upper Body" : "Lower Body", weeks: weeks(upper: lift.1))])
+        return ProgramPreset(name: "5/3/1", lifts: lifts.map { Lift(name: $0.0) }, days: lifts.enumerated().map { index, lift in
+            Day(name: lift.0, items: [Item(lift: index, upper: lift.1, weeks: weeks(upper: lift.1))])
         }, share: 90)
-    }
-    private static func beginners(_ unit: WeightUnit) -> ProgramPreset {
-        func weeks(upper: Bool) -> [CycleWeek] {
-            var weeks = waves.map { CycleWeek(sets: $0 + repeated(5, 5, $0[0].percent)) }
-            weeks[2].rules = [raise(upper: upper, unit)]
-            return weeks
-        }
-        let upper = weeks(upper: true), lower = weeks(upper: false)
-        func day(_ name: String, _ lifts: [Int]) -> Day {
-            Day(name: name, items: lifts.map { Item(lift: $0, name: $0 % 2 == 1 ? "Upper Body" : "Lower Body", weeks: $0 % 2 == 1 ? upper : lower) })
-        }
-        return ProgramPreset(name: "5/3/1 for Beginners", lifts: ["Squat", "Bench press", "Deadlift", "Overhead press"].map { Lift(name: $0) },
-                             days: [day("Day 1", [0, 1]), day("Day 2", [2, 3]), day("Day 3", [1, 0])], share: 90)
     }
 
     // MARK: GZCLP
@@ -158,8 +201,8 @@ public extension ProgramPreset {
             week.rules = [CycleRule(reps: 25, weight: unit.kilograms(unit == .kg ? 2.5 : 5))]
             return [week]
         }()
-        func first(_ lift: Int) -> Item { Item(lift: lift, name: names[lift].1 ? "T1 Upper Body" : "T1 Lower Body", weeks: stages([(5, 3), (6, 2), (10, 1)], amrap: true, upper: names[lift].1)) }
-        func second(_ lift: Int) -> Item { Item(lift: lift + 4, name: names[lift].1 ? "T2 Upper Body" : "T2 Lower Body", weeks: stages([(3, 10), (3, 8), (3, 6)], amrap: false, upper: names[lift].1)) }
+        func first(_ lift: Int) -> Item { Item(lift: lift, name: "T1", upper: names[lift].1, weeks: stages([(5, 3), (6, 2), (10, 1)], amrap: true, upper: names[lift].1)) }
+        func second(_ lift: Int) -> Item { Item(lift: lift + 4, name: "T2", upper: names[lift].1, weeks: stages([(3, 10), (3, 8), (3, 6)], amrap: false, upper: names[lift].1)) }
         func last(_ lift: Int) -> Item { Item(lift: lift + 8, name: "T3", weeks: third) }
         return ProgramPreset(name: "GZCLP", lifts: names.map { Lift(name: $0.0, tier: "T1") } + names.map { Lift(name: $0.0, tier: "T2") } + [Lift(name: "Lat pulldown", tier: "T3"), Lift(name: "Dumbbell row", tier: "T3")],
                              days: [Day(name: "Day 1", items: [first(0), second(1), last(0)]), Day(name: "Day 2", items: [first(2), second(3), last(1)]),
@@ -192,18 +235,10 @@ public extension ProgramPreset {
         ]
         return block(name: "Smolov", table)
     }
-    /// Three weeks of percentages of 1RM, adding 10 lb (5 kg) a week, then a test.
-    private static func smolovJunior(_ unit: WeightUnit) -> ProgramPreset {
-        let step = unit.kilograms(unit == .kg ? 5 : 10)
-        func week(_ added: Double) -> [[SetPlan]] {
-            [repeated(6, 6, 70, plus: added), repeated(7, 5, 75, plus: added), repeated(8, 4, 80, plus: added), repeated(10, 3, 85, plus: added)]
-        }
-        return block(name: "Smolov Jr", [(nil, week(0)), (nil, week(step)), (nil, week(2 * step)), ("Test", [[share(100, 1, amrap: true)], [], [], []])])
-    }
     /// One lift on four days a week, all of one max. A week that tests sets the max to the best it lifts.
     private static func block(name: String, _ table: [(name: String?, days: [[SetPlan]])]) -> ProgramPreset {
         ProgramPreset(name: name, lifts: [Lift(name: "Squat")], days: (0..<4).map { day in
-            Day(name: "Day \(day + 1)", items: [Item(lift: 0, name: "Day \(day + 1)", weeks: table.map { week in
+            Day(name: "Day \(day + 1)", items: [Item(lift: 0, weeks: table.map { week in
                 CycleWeek(name: week.name, sets: week.days[day], rules: week.days[day].contains { $0.amrap } ? [CycleRule(ofBest: 100)] : nil)
             })])
         }, share: 100)

@@ -123,7 +123,9 @@ public extension TrainingData {
 
     /// Writes the day's changes into the day, for every workout after the next one too.
     mutating func saveDayChanges(_ dayID: UUID) {
+        let plans = changes(to: dayID)?.plans.map(\.id) ?? []
         self = withChanges(to: dayID)
+        keepSwappedSets(of: plans)
         setChanges(nil, to: dayID)
     }
 
@@ -167,6 +169,26 @@ public extension TrainingData {
     /// step too.
     internal mutating func carryDayChanges(from old: Variant, to new: Variant) {
         guard old != new else { return }
+        // An exercise swapped in for the next workout alone does the week its plan is in.
+        if Set(old.weekSets.map(\.id)).isDisjoint(with: new.weekSets.map(\.id)) {
+            let origin = old.substitutionSourceID ?? old.id, mode = exercise(old.exerciseID)?.mode
+            func moved(_ plan: Variant) -> Variant {
+                guard plan.id != old.id, plan.substitutionSourceID == origin, cycleTable(for: plan.id) == nil, let other = exercise(plan.exerciseID)?.mode, other == mode else { return plan }
+                var plan = plan
+                // Sets added to it stay, as they do on a plan of the day's.
+                let mine = plan.weekSets, its = Set(old.weekSets.swappedIn(mode: other, on: plan.id).map(\.id))
+                let added = new.weekSets.isEmpty ? [] : mine.contains { its.contains($0.id) } ? mine.filter { !its.contains($0.id) } : Array(mine.dropFirst(old.weekSets.count))
+                plan.writeWeek(new.weekSets.swappedIn(mode: other, on: plan.id) + added)
+                return plan
+            }
+            for d in (dayChanges ?? []).indices { dayChanges![d].plans = dayChanges![d].plans.map(moved) }
+            // So does one of the workout running, which finishing can save with its day.
+            if let changes = activeSession?.dayChanges {
+                activeSession!.dayChanges!.plans = changes.plans.map(moved)
+                let made = Set(activeSession?.createdPlans ?? [])
+                for v in variants.indices where made.contains(variants[v].id) { variants[v] = moved(variants[v]) }
+            }
+        }
         for d in (dayChanges ?? []).indices { for p in dayChanges![d].plans.indices where dayChanges![d].plans[p].id == old.id { dayChanges![d].plans[p].follow(from: old, to: new) } }
         for p in (activeSession?.dayChanges?.plans ?? []).indices where activeSession!.dayChanges!.plans[p].id == old.id { activeSession!.dayChanges!.plans[p].follow(from: old, to: new) }
     }
@@ -194,6 +216,7 @@ public extension TrainingData {
         let made = Set(activeSession?.createdPlans ?? [])
         changes.plans.removeAll { made.contains($0.id) && variant($0.id) != nil }
         apply(changes)
+        keepSwappedSets(of: Array(made) + changes.plans.map(\.id))
         activeSession?.dayChanges = nil
     }
 

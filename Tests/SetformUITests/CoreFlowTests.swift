@@ -2983,7 +2983,7 @@ final class CoreFlowTests: XCTestCase {
         tap("train.program")
         tap("programs.new")
         tap("program.preset")
-        app.buttons["Smolov Jr"].firstMatch.tap()
+        app.buttons["Smolov"].firstMatch.tap()
         // The max comes from the squat's history, and can be typed over.
         let max = app.textFields["Squat (lb)"].firstMatch
         XCTAssertTrue(max.waitForExistence(timeout: 5))
@@ -2992,28 +2992,27 @@ final class CoreFlowTests: XCTestCase {
         app.typeText(XCUIKeyboardKey.delete.rawValue + "300")
         tap("program.create")
         expect("program.addDay")
-        tap("Day 1")
+        tap("Day 4")
 
         // The card shows the week, and a tap on it opens them all.
-        expect("Week 1 of 4")
-        expect("Set 1, weight, 210 lb")
+        expect("Week 1 of 13")
         tap("day.weeks")
-        expect("6 × 6 at 70%")
-        expect("6 × 6 at 70% +20")
+        expect("10 × 3 at 85%")
+        expect("10 × 3 at 85% +20")
         // A set's percentage and the rule at a week's end are edited on the week's own screen.
-        tap("weeks.week.1")
+        tap("weeks.week.3")
         tap("week.addRule")
-        tap("6+ reps: +5 lb")
+        tap("3+ reps: +5 lb")
         expect("rule.weight")
         app.navigationBars.buttons.firstMatch.tap()
         app.navigationBars.buttons.firstMatch.tap()
-        expect("6+ reps: +5 lb")
-        // The first day tests in the fourth week.
-        app.swipeUp()
-        expect("weeks.week.4").swipeRight()
+        expect("3+ reps: +5 lb")
+        // The fourth day tests in the sixth week.
+        for _ in 0..<4 where !(app.buttons["weeks.week.6"].exists && app.buttons["weeks.week.6"].isHittable) { moveRowsUp() }
+        expect("weeks.week.6").swipeRight()
         app.buttons["Make Current"].firstMatch.tap()
         app.buttons["Done"].firstMatch.tap()
-        expect("Test · 4 of 4")
+        expect("Test · 6 of 13")
         expect("Set 1, weight, 300 lb")
 
         // A heavier single than the max becomes the new one, which the weeks then start over from.
@@ -3104,6 +3103,84 @@ final class CoreFlowTests: XCTestCase {
         expectGone("builder.week.5")
         tap("program.weeks")
         XCTAssertEqual(app.buttons.matching(identifier: "builder.percent").firstMatch.label, "60%")
+    }
+
+    func testABuiltProgramsExercisesSwapLinkAndMoveAsADaysDo() {
+        launch(["--showcase", "--notice-seconds", "60"])
+        func pick(_ name: String) {
+            tap("exercise.search")
+            app.typeText(name)
+            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'exercise.pick.' AND label BEGINSWITH %@", name)).firstMatch.tap()
+        }
+        func enter(_ keys: [String]) {
+            expect("number.value")
+            for key in keys { app.buttons[key].firstMatch.tap() }
+            app.buttons["Done"].firstMatch.tap()
+            expectGone("number.value")
+        }
+        func header(_ name: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == 'builder.exercise.collapse' AND label ENDSWITH %@", name)).firstMatch }
+        tap("train.program")
+        tap("programs.new")
+        tap("program.preset")
+        app.buttons["5/3/1"].firstMatch.tap()
+
+        // A swipe right on a name swaps it. An exercise with no history is asked for its max.
+        XCTAssertTrue(header("Overhead press").waitForExistence(timeout: 5))
+        attach("builder")
+        drag(header("Overhead press"), by: 200, from: 0.1)
+        tap("Swap Overhead press")
+        expect("exercise.scope")
+        pick("Front squat")
+        enter(["2", "0", "0"])
+        XCTAssertTrue(header("Front squat").waitForExistence(timeout: 5))
+        XCTAssertEqual(expect("builder.max").label, "Max 200 lb")
+
+        // Another beside it links by the same swipe, and runs a block of its own.
+        for _ in 0..<3 where !app.buttons["builder.addExercise.Overhead press"].isHittable { moveRowsUp() }
+        tap("builder.addExercise.Overhead press")
+        pick("Leg press")
+        tap("exercise.addSelected")
+        expectGone("exercise.addSelected")
+        for _ in 0..<3 where !header("Leg press").isHittable { moveRowsUp() }
+        drag(header("Leg press"), by: 260, from: 0.1)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Superset or circuit with Leg press'")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'link.member.' AND label == 'Front squat'")).firstMatch.tap()
+        tap("link.save")
+        expectGone("link.save")
+        XCTAssertTrue((header("Leg press").value as? String ?? "").contains("Superset"))
+        attach("builder-linked")
+        app.buttons["Options for Leg press"].firstMatch.tap()
+        app.buttons["Weeks"].firstMatch.tap()
+        app.buttons["Smolov"].firstMatch.tap()
+        enter(["4", "0", "0"])
+        XCTAssertTrue(expect("builder.session").label.contains("1 of "))
+        attach("builder-block")
+
+        // Held and dragged, it moves.
+        tap("builder.undo")
+        app.buttons["Options for Leg press"].firstMatch.tap()
+        app.buttons["Superset / Circuit"].firstMatch.tap()
+        app.buttons["Unlink Exercises"].firstMatch.tap()
+        expectGone("link.save")
+        for name in ["Front squat", "Leg press"] { header(name).tap() }
+        app.swipeDown()
+        let squat = header("Front squat"), press = header("Leg press")
+        XCTAssertTrue(press.frame.minY > squat.frame.minY)
+        press.press(forDuration: 0.7, thenDragTo: squat, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(header("Leg press").frame.minY < header("Front squat").frame.minY)
+        tap("program.create")
+
+        // The day made from it swaps the same way, and keeps its weeks.
+        expect("program.addDay")
+        tap("Squat")
+        expect("Week 1 of 4")
+        drag(element("Collapse Squat"), by: 200, from: 0.1)
+        tap("Swap Squat")
+        pick("Hack squat")
+        enter(["2", "0", "0"])
+        expect("Week 1 of 4")
+        expect("Set 1, weight, 130 lb")
+        attach("day-swapped")
     }
 
     func testAWeightTypedInANewProgramIsChangedClearedAndBroughtBack() {

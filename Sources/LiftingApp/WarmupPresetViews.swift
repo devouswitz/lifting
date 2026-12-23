@@ -47,7 +47,7 @@ struct WarmupsSheet: View {
     private var library: TrainingData { store.library(for: changingDay) }
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
-    private enum Scope { case day(UUID), variant(UUID), sessionExercise(UUID), preset }
+    private enum Scope { case day(UUID), variant(UUID), sessionExercise(UUID), preset, draft(DraftWarmups) }
     private enum Source: Hashable { case current, last, preset(UUID), new }
     /// `removable`: it has warm-ups Remove would take away. A workout's logged warm-ups stay.
     private struct Item: Identifiable { var id: UUID; var name: String; var warmups: [SetPlan]; var removable: Bool }
@@ -79,11 +79,19 @@ struct WarmupsSheet: View {
     init(variantID: UUID) { scope = .variant(variantID) }
     /// The live workout, opened from one of its exercises.
     init(exerciseID: UUID) { scope = .sessionExercise(exerciseID) }
+    /// An exercise of a program being built.
+    init(draft: DraftWarmups) { scope = .draft(draft) }
     init(preset: WarmupPreset) {
         scope = .preset
         _rows = State(initialValue: preset.sets); _loaded = State(initialValue: true)
         _presetID = State(initialValue: preset.id); _presetName = State(initialValue: preset.name)
         _original = State(initialValue: preset)
+    }
+    /// The exercises of its day, each as a plan with its warm-ups, and what gives them new ones.
+    struct DraftWarmups {
+        let focus: UUID
+        let plans: [(name: String, plan: Variant)]
+        let apply: (_ warmups: [UUID: [SetPlan]], _ replacing: Bool) -> Void
     }
     static func newRow() -> SetPlan { SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 5, repCeiling: nil) }
 
@@ -255,6 +263,8 @@ struct WarmupsSheet: View {
     private var items: [Item] {
         switch scope {
         case .preset: return []
+        case .draft(let draft):
+            return draft.plans.map { name, plan in let warmups = plan.sets.filter { $0.kind == .warmup }; return Item(id: plan.id, name: name, warmups: warmups, removable: !warmups.isEmpty) }
         case .day(let id): return dayItems(library.routine(id))
         case .variant(let id): return dayItems(library.routines.first { $0.slots.contains { $0.variantID == id } }, fallback: id)
         case .sessionExercise:
@@ -275,6 +285,7 @@ struct WarmupsSheet: View {
     private var focus: Item? {
         switch scope {
         case .variant(let id), .sessionExercise(let id): return items.first { $0.id == id }
+        case .draft(let draft): return items.first { $0.id == draft.focus }
         default: return nil
         }
     }
@@ -285,6 +296,7 @@ struct WarmupsSheet: View {
     private var basis: Variant? {
         switch scope {
         case .variant(let id): return library.variant(id)
+        case .draft(let draft): return draft.plans.first { $0.plan.id == draft.focus }?.plan
         case .sessionExercise(let id):
             guard let item = store.activeExercise(id), var variant = store.data.variant(item.variantID) else { return nil }
             // Today's first load already includes its percentage and any entered weight.
@@ -349,6 +361,7 @@ struct WarmupsSheet: View {
         loaded = true
         switch scope {
         case .variant(let id), .sessionExercise(let id): selected = [id]
+        case .draft(let draft): selected = [draft.focus]
         default: selected = Set(items.map(\.id))
         }
         // The sheet opens on the warm-ups applied last, so Apply repeats them in one tap.
@@ -368,6 +381,16 @@ struct WarmupsSheet: View {
         // Remembered as applied, so the sheet opens on exactly these next time.
         let last = !edited && sourceName != nil ? WarmupPreset(id: presetIDForSource ?? UUID(), name: sourceName!, sets: plans) : WarmupPreset(name: "Last Warm-ups", sets: plans)
         let ids = selected, replacing = replacing
+        if case .draft(let draft) = scope {
+            guard store.perform({ $0.settings.lastWarmups = last }) else { return }
+            var given: [UUID: [SetPlan]] = [:]
+            for (_, plan) in draft.plans where ids.contains(plan.id) {
+                let fitting = ids.count == 1 ? plans : store.data.warmups(plans, fitting: plan.referenceWeight(plates: store.data.plateSet(for: plan.exerciseID)), exerciseID: plan.exerciseID)
+                if !fitting.isEmpty { given[plan.id] = fitting }
+            }
+            draft.apply(given, replacing)
+            return dismiss()
+        }
         let live = isLive
         guard store.perform(forNextWorkout: changingDay, { data in
             data.settings.lastWarmups = last
@@ -392,6 +415,10 @@ struct WarmupsSheet: View {
             let done = store.undoable(text) { $0.removePendingWarmups(fromSessionExercises: ids) }
             if done { dismiss() }
             return
+        }
+        if case .draft(let draft) = scope {
+            draft.apply(Dictionary(uniqueKeysWithValues: ids.map { ($0, []) }), true)
+            return dismiss()
         }
         var removed: [UUID: [SetPlan]] = [:]
         guard store.perform(forNextWorkout: changingDay, { removed = $0.removeWarmups(fromVariants: ids) }) else { return }

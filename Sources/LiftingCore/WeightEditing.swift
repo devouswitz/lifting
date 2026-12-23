@@ -4,7 +4,7 @@ extension SetPlan {
     /// A drop, or a custom lighter set that counts as work. Like any percentage it is of the nearest
     /// working set before it, not of a percentage or fixed back-off. A run of them is one chain,
     /// 80% then 64% of that working set, and a weight entered on one leads the rest of its chain.
-    var isReduction: Bool { load == .percent && kind != .warmup && (kind == .drop || reducesPrevious == true) }
+    public var isReduction: Bool { load == .percent && kind != .warmup && (kind == .drop || reducesPrevious == true) }
 }
 
 public extension Variant {

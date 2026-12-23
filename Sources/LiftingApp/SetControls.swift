@@ -240,7 +240,7 @@ struct EquipmentMenu: View {
     let exerciseID: UUID
     let choose: (UUID) -> Void
     var body: some View {
-        if let exercise = store.data.exercise(exerciseID), exercise.mode != .cardio {
+        if let exercise = store.data.exerciseOrCatalog(exerciseID), exercise.mode != .cardio {
             let family = store.data.equipmentFamily(of: exerciseID)
             let used = Set(family.map { ExerciseCategory.key(EquipmentFamily.equipment($0)) })
             let titles = EquipmentFamily.titles(family)

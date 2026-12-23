@@ -10,7 +10,14 @@ struct WeeksSheet: View {
     @State private var naming = false
     @State private var newName = ""
 
-    init(variantID: UUID, edit: WeeksEdit) { self.variantID = variantID; _edit = Draft(wrappedValue: edit) }
+    /// The weeks the sheet opens on, in place of the plan's.
+    private let start: WeekPreset?
+    @State private var started = false
+    /// The max typed here, and the working weight.
+    @State private var typedMax: Double?
+    @State private var typedWeight: Double?
+
+    init(variantID: UUID, edit: WeeksEdit, taking start: WeekPreset? = nil) { self.variantID = variantID; _edit = Draft(wrappedValue: edit); self.start = start }
 
     private var plan: Variant? { store.data.variant(variantID) }
     private var exercise: Exercise? { plan.flatMap { store.data.exercise($0.exerciseID) } }
@@ -27,7 +34,7 @@ struct WeeksSheet: View {
             ThemedForm {
                 Section {
                     startFrom
-                    NumberRow("\(edit.weeks.hasPercentages ? "Max" : "Working Weight") (\(unit.rawValue))", value: $edit.max, factor: unit.kilograms(1)).accessibilityIdentifier("weeks.max")
+                    NumberRow("\(edit.weeks.hasPercentages ? "Max" : "Working Weight") (\(unit.rawValue))", value: Binding(get: { edit.max }, set: { edit.max = $0; if edit.weeks.hasPercentages { typedMax = $0 } else { typedWeight = $0 } }), factor: unit.kilograms(1)).accessibilityIdentifier("weeks.max")
                     sharing
                     Picker("Week Ends", selection: $edit.workoutsPerWeek) {
                         Text("With the Program").tag(Int?.none)
@@ -59,23 +66,19 @@ struct WeeksSheet: View {
                 Button("Cancel", role: .cancel) {}
             }
         }.undoOverSheet()
+        .onAppear { if !started { started = true; if let start { take(start) } } }
     }
 
     // MARK: Rows
 
     private var startFrom: some View {
         Menu {
-            ForEach(store.data.weekPresets) { preset in Button(preset.name) { take(preset) } }
+            WeekPresetItems(exercise: exercise, unit: unit, pick: take)
             if !store.data.weekPresets.isEmpty {
+                Divider()
                 Menu("Delete Preset") {
                     ForEach(store.data.weekPresets) { preset in Button(preset.name, role: .destructive) { store.deleteWeekPreset(preset) } }
                 }
-                Divider()
-            }
-            ForEach(ProgramPreset.all(unit)) { program in
-                let tables = program.weekPresets
-                if tables.count == 1 { Button(program.name) { take(tables[0]) } }
-                else { Menu(program.name) { ForEach(tables) { table in Button(table.name) { take(table) } } } }
             }
         } label: {
             HStack {
@@ -92,7 +95,7 @@ struct WeeksSheet: View {
             Picker("Shares Max With", selection: Binding(get: { others.contains { $0.id == edit.cycleID } ? edit.cycleID : nil }, set: { id in
                 edit.cycleID = id ?? ownCycle
                 if let shared = others.first(where: { $0.id == id }) {
-                    edit.max = shared.max; edit.resetAfter = shared.resetAfter; edit.resetPercent = shared.resetPercent; edit.workoutsPerWeek = shared.workoutsPerWeek
+                    edit.max = shared.max; typedMax = nil; typedWeight = nil; edit.resetAfter = shared.resetAfter; edit.resetPercent = shared.resetPercent; edit.workoutsPerWeek = shared.workoutsPerWeek
                 }
             })) {
                 Text("None").tag(UUID?.none)
@@ -163,9 +166,25 @@ struct WeeksSheet: View {
         withAnimation(.snappy) { keepingCurrent { $0.insert($0[index].copied(), at: index + 1) } }
     }
     private func take(_ preset: WeekPreset) {
-        withAnimation(.snappy) {
-            edit.weeks = preset.copiedWeeks(); edit.week = 0
-            edit.resetAfter = preset.resetAfter; edit.resetPercent = preset.resetPercent; edit.workoutsPerWeek = preset.workoutsPerWeek
+        var next = store.data.weeksEdit(for: variantID, taking: preset)
+        // A max typed on this sheet stays, but for a block that goes on from another day.
+        if let typed = next.weeks.hasPercentages ? typedMax : typedWeight, typed > 0, next.cycleID == nil || next.cycleID == ownCycle { next.max = typed }
+        withAnimation(.snappy) { edit = next }
+    }
+}
+
+/// The weeks to start from: the lifter's own presets, then the built-in programs as one exercise runs them.
+struct WeekPresetItems: View {
+    @EnvironmentObject private var store: AppStore
+    let exercise: Exercise?
+    let unit: WeightUnit
+    let pick: (WeekPreset) -> Void
+    var body: some View {
+        ForEach(store.data.weekPresets) { preset in Button(preset.name) { pick(preset) } }
+        ForEach(ProgramPreset.all(unit)) { program in
+            let blocks = program.blocks(for: exercise)
+            if blocks.count == 1 { Button(program.name) { pick(blocks[0]) } }
+            else { Menu(program.name) { ForEach(blocks) { block in Button(block.name) { pick(block) } } } }
         }
     }
 }

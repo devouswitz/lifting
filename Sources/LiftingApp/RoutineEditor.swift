@@ -16,6 +16,9 @@ struct RoutineEditor: View {
     @State private var linking: LinkTarget?
     /// The slot whose exercise is being swapped.
     @State private var swapping: LinkTarget?
+    /// The slot swapped to an exercise whose max is not known, asked for once the picker has closed.
+    @State private var needsMax: UUID?
+    @State private var asksMax: UUID?
     @State private var warmups = false
     @State private var renaming = false
     @State private var name = ""
@@ -50,8 +53,9 @@ struct RoutineEditor: View {
                                 canMoveDown: routine.slots.last?.id != slot.id,
                                 slotID: slot.id, reordering: reordering,
                                 remove: { store.removeSlot(slot.id, from: routineID, forNextWorkout: scope != nil) },
-                                swap: { id in store.perform(forNextWorkout: scope) { try $0.swapSlotExercise(routineID: routineID, slotID: slot.id, to: id) } },
-                                substitute: { swapping = LinkTarget(id: slot.id) }
+                                swap: { id in swap(slot.id, to: id); askMax() },
+                                substitute: { swapping = LinkTarget(id: slot.id) },
+                                asksMax: Binding(get: { asksMax == slot.id }, set: { if !$0 { asksMax = nil } })
                             )
                         }
                     }
@@ -81,16 +85,27 @@ struct RoutineEditor: View {
         .onAppear { if expanded == nil { expanded = routine?.slots.first?.id } }
         .sheet(isPresented: $picker) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.add(exercises, to: routineID, forNextWorkout: scope != nil) } }).sheetSize() }
         .sheet(item: $linking) { LinkedExerciseEditor(routineID: routineID, exerciseID: $0.id).sheetSize() }
-        .sheet(item: $swapping) { target in
+        .sheet(item: $swapping, onDismiss: askMax) { target in
             let current = routine?.slots.first { $0.id == target.id }.flatMap { library.variant($0.variantID) }.flatMap { store.data.exercise($0.exerciseID) }
             let inDay = Set(routine?.slots.compactMap { library.variant($0.variantID)?.exerciseID } ?? [])
-            ExercisePicker(title: "Swap Exercise", similarMuscle: current?.muscle, excluded: inDay, onSelect: { exercise in
-                store.perform(forNextWorkout: scope) { try $0.swapSlotExercise(routineID: routineID, slotID: target.id, to: exercise.id) }
+            // A swap for the next workout alone is of this day.
+            let others = scope == nil ? current.map { store.data.otherDays(training: $0.id, as: routineID) } ?? [] : []
+            ExercisePicker(title: "Swap Exercise", similarMuscle: current?.muscle, excluded: inDay, scopes: others.isEmpty ? [] : ["This Day", "Every Day"], onSwap: { exercise, choice in
+                swap(target.id, to: exercise.id, everyDay: choice == 1)
             }).sheetSize()
         }
         .sheet(isPresented: $warmups) { WarmupsSheet(routineID: routineID).sheetSize() }
         .sheet(item: $summary) { PlanSummarySheet(source: $0).sheetSize() }
         .environment(\.changingDay, scope)
+    }
+
+    private func swap(_ slot: UUID, to exercise: UUID, everyDay: Bool = false) {
+        guard store.perform(forNextWorkout: scope, { try $0.swapSlotExercise(routineID: routineID, slotID: slot, to: exercise, everyDay: everyDay) }) else { return }
+        if let plan = routine?.slots.first(where: { $0.id == slot }).flatMap({ library.variant($0.variantID) }), plan.hasPercentages || (library.cycleTable(for: plan.id) ?? store.data.weeks(shownFor: plan))?.weeks.hasPercentages == true, plan.workingWeight == 0 { needsMax = slot }
+    }
+    private func askMax() {
+        guard let slot = needsMax else { return }
+        needsMax = nil; expanded = slot; asksMax = slot
     }
 
     private var reordering: Reordering {
@@ -137,11 +152,15 @@ struct ExercisePicker: View {
     /// The swap can also change the saved day, so Future sessions is offered.
     var swapsForFuture = false
     var onSelect: (Exercise) -> Void = { _ in }
+    /// How far a swap can go, such as this day or every day, and the choice made of them.
+    var scopes: [String] = []
+    var onSwap: ((Exercise, Int) -> Void)? = nil
     var onSubstitute: ((Exercise, Bool) -> Void)? = nil
     var onAdd: (([Exercise]) -> Bool)? = nil
     @State private var selected: [UUID] = []
     @State private var search = ""
     @State private var future = false
+    @State private var scope = 0
     @State private var creating = false
     /// The exercise held to edit its name, muscles, or equipment without leaving the picker.
     @State private var editing: Exercise?
@@ -194,6 +213,10 @@ struct ExercisePicker: View {
             List {
                 if substitution, swapsForFuture {
                     Picker("Scope", selection: $future) { Text("Today only").tag(false); Text("Future sessions").tag(true) }.pickerStyle(.segmented)
+                        .accessibilityIdentifier("exercise.scope").listRowBackground(Color.clear)
+                }
+                if scopes.count > 1 {
+                    Picker("Scope", selection: $scope) { ForEach(Array(scopes.enumerated()), id: \.offset) { Text($1).tag($0) } }.pickerStyle(.segmented)
                         .accessibilityIdentifier("exercise.scope").listRowBackground(Color.clear)
                 }
                 ForEach(matches) { row($0, identifier: "exercise.pick.\($0.id)") }
@@ -259,7 +282,7 @@ private extension ExercisePicker {
         } else {
             guard let picked = library([exercise.id])?.first else { return }
             committed = true
-            if substitution { onSubstitute?(picked, future) } else { onSelect(picked) }
+            if substitution { onSubstitute?(picked, future) } else if let onSwap { onSwap(picked, scope) } else { onSelect(picked) }
             dismiss()
         }
     }

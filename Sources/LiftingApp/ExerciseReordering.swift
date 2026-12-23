@@ -27,6 +27,8 @@ struct Reordering {
     var linked: (UUID) -> [UUID] = { [$0] }
     /// Whether the lifted row can land beside another row, such as a set among its own group, warm-ups or work.
     var canLand: (_ lifted: UUID, _ beside: UUID) -> Bool = { _, _ in true }
+    /// The side of a row the lifted one lands on, where that does not depend on where it comes from.
+    var side: (UUID) -> Bool? = { _ in nil }
     let place: (_ source: UUID, _ target: UUID, _ after: Bool) -> Void
 
     /// For a card shown alone, with nothing to reorder against.
@@ -46,7 +48,7 @@ struct Reordering {
         guard let held = resting(lifted.id), let own = moving.compactMap(resting).map(distance).min(),
               let hit = rows.frames.filter({ !moving.contains($0.key) && canLand(lifted.id, $0.key) }).min(by: { distance($0.value) < distance($1.value) }),
               distance(hit.value) < own else { return nil }
-        let after = hit.value.minY > held.minY
+        let after = side(hit.key) ?? (hit.value.minY > held.minY)
         let group = linked(hit.key)
         return ((after ? group.last : group.first) ?? hit.key, after)
     }

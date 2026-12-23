@@ -2,6 +2,19 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Program builder like a day, swaps and blocks on any exercise, build 53 (December 23, 2026)
+
+Branch `claude/gestures`.
+
+- Changed: three built-in programs, 5/3/1, GZCLP, and Smolov, in place of seven. Programs already made from the others stay as they are.
+- Changed: swapping an exercise on a day made from a program keeps its weeks and percentages and gives the new exercise a max of its own: the one it has in the program, one from its history, or one typed on the keypad. The swap is for this day or every day, or for the next workout alone.
+- Added: Weeks in an exercise's menu starts it on a built-in or a saved preset, on any day of any program. One on Smolov goes on a session with each of its own workouts, whatever the rest of the program does, and on two days it is one block.
+- Changed: the program builder shows the cards a day has, with the same gestures: swipe right to swap or link, swipe left to remove, hold and drag exercises within and across days and sets within one, and equipment, rest, warm-ups, and set types where a day has them.
+- Reviewed: two outside reviewers on the first version, then one of them on each of three rounds of fixes. What they found was fixed, with a test that failed before wherever the package tests reach it, except the cases under Not fixed. The fixes after the last round were not reviewed again.
+- Not fixed: an exercise moved to another day on one device while the other, offline, edits that day can end on neither or both; where one exercise has two maxes in a program, a day with a percentage and no weeks can read the other one than in build 52.
+- 758 core and 91 app package tests pass, with `scripts/check.sh` and the iOS typecheck. The builder, a day, and the Weeks sheet were looked at as rendered on the Mac, light and dark.
+- Not checked: no UI test ran. The simulators on this Mac install apps but open none, Apple's included. The new `testABuiltProgramsExercisesSwapLinkAndMoveAsADaysDo` and the changed `testABuiltInProgramRunsItsWeeksAndItsTestSetsTheMax` have been compiled and never run, and the swipes and drags in the builder have not been tried on a device.
+
 ## Program builder, gym and week changes in a workout, build 52 (December 23, 2026)
 
 iPhone 18 Pro simulator (iOS 27.0). Branch `claude/gestures`.

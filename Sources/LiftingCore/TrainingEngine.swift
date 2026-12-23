@@ -3,6 +3,10 @@ import Foundation
 public extension TrainingData {
     mutating func start(routineID: UUID, now: Date = Date()) throws {
         guard activeSession == nil else { throw TrainingError.invalid("Finish or cancel the current workout first.") }
+        // A session emptied on its day has no workout to end it.
+        let sessions = cycles
+        passEmptySessions()
+        if cycles != sessions { settleCycles() }
         // The day as changed for this workout, if it was.
         let changed = withChanges(to: routineID)
         guard let routine = changed.routine(routineID), !routine.slots.isEmpty else { throw TrainingError.invalid("Add an exercise to this day first.") }
@@ -246,6 +250,8 @@ public extension TrainingData {
         session.bodyWeight = sessionBodyWeight(at: session.endedAt!)
         for index in session.exercises.indices { session.exercises[index].startingWeight = nil; session.exercises[index].startingSets = nil }
         let isOfAnotherWeek = isOfAnotherWeek(session)
+        // What was changed for this workout alone is as it was done, whatever week comes next.
+        activeSession?.dayChanges = nil
         recordCycleResults(session, plans: plansBefore)
         sessions.append(session)
         if isOfAnotherWeek {
@@ -393,24 +399,53 @@ public extension TrainingData {
         var replacement = Variant.standard(for: exercise, label: Self.uniqueName(source.label, among: variants.filter { $0.exerciseID == exercise.id }.map(\.label)), unit: settings.unit)
         replacement.restSeconds = exercise.mode == .cardio ? 0 : source.restSeconds
         replacement.substitutionSourceID = originID
+        replacement.workingWeight = swapMax(from: source, to: exercise) ?? replacement.workingWeight
         if exercise.mode == sourceMode {
-            replacement.sets = source.sets.map { plan in
-                var copy = plan; copy.id = UUID(); copy.fixedWeight = 0; copy.clearWeightEntry()
-                if exercise.mode == .bodyweight { copy.load = .none }
-                return copy
-            }
+            replacement.sets = source.sets.swappedIn(mode: exercise.mode, on: replacement.id)
         }
         return replacement
     }
 
-    /// Points a day's exercise slot at another exercise, such as the same movement on other equipment.
-    mutating func swapSlotExercise(routineID: UUID, slotID: UUID, to exerciseID: UUID) throws {
+    /// What the percentages of a swapped exercise are of, for the one taking its place: the max that exercise has in the
+    /// program, or its best estimated 1RM times the share of 1RM the old one was trained at. Nil for sets that are not
+    /// percentages, and for an exercise with no history.
+    func swapMax(from source: Variant, to exercise: Exercise) -> Double? {
+        let cycle = cycle(for: source.id)
+        guard cycle?.hasPercentages ?? source.sets.contains(where: { $0.kind != .warmup && $0.load == .percent && !$0.isReduction }),
+              exercise.mode == .strength, self.exercise(source.exerciseID)?.mode == .strength else { return nil }
+        if let owner = cycleOwner(of: source.id), let shared = percentCycle(of: exercise.id, in: owner), shared.max > 0 { return shared.max }
+        guard let best = bestEstimatedMax(exercise.id), best > 0 else { return nil }
+        let old = cycle?.max ?? source.workingWeight
+        let share = old > 0 ? bestEstimatedMax(source.exerciseID).map { $0 > 0 ? min(1, old / $0) : 0.9 } ?? 0.9 : 0.9
+        return roundDown(best * share, to: unit(for: exercise.id).defaultRounding)
+    }
+
+    /// Points a day's exercise slot at another exercise, such as the same movement on other equipment. With
+    /// `everyDay`, the program's other days that train the old exercise change too.
+    mutating func swapSlotExercise(routineID: UUID, slotID: UUID, to exerciseID: UUID, everyDay: Bool = false) throws {
         guard let r = routines.firstIndex(where: { $0.id == routineID }), let s = routines[r].slots.firstIndex(where: { $0.id == slotID }),
               let source = variant(routines[r].slots[s].variantID), let exercise = exercise(exerciseID) else { throw TrainingError.invalid("Exercise unavailable.") }
         guard source.exerciseID != exerciseID else { return }
+        let others = everyDay ? otherDays(training: source.exerciseID, as: routineID).flatMap { day in day.slots.filter { variant($0.variantID)?.exerciseID == source.exerciseID }.map { (day.id, $0.id) } } : []
+        let suggested = swapMax(from: source, to: exercise)
         let replacement = substitutionVariant(from: source, to: exercise)
-        if variant(replacement.id) == nil { variants.append(replacement) }
+        let isNew = variant(replacement.id) == nil
+        if isNew { variants.append(replacement) }
+        // One swapped in for a workout before does the week in progress, and not that workout's.
+        else if cycleTable(for: source.id) != nil, cycleTable(for: replacement.id) == nil, self.exercise(source.exerciseID)?.mode == exercise.mode,
+                let v = variants.firstIndex(where: { $0.id == replacement.id }) {
+            variants[v].writeWeek(source.weekSets.swappedIn(mode: exercise.mode, on: replacement.id))
+            if cycle(for: source.id)?.hasPercentages == true, let owner = cycleOwner(of: source.id), let max = percentCycle(of: exercise.id, in: owner)?.max, max > 0 { variants[v].workingWeight = max }
+        }
         routines[r].slots[s].variantID = replacement.id
+        // One trained here before with no max yet takes one now.
+        if !isNew, let suggested, (cycle(for: replacement.id)?.max ?? replacement.workingWeight) == 0 { try setTrainingMax(suggested, for: replacement.id) }
+        for (day, slot) in others { try swapSlotExercise(routineID: day, slotID: slot, to: exerciseID) }
+    }
+
+    /// The other days of a day's program that train an exercise.
+    func otherDays(training exerciseID: UUID, as routineID: UUID) -> [Routine] {
+        (programForDay(routineID)?.dayIDs ?? []).filter { $0 != routineID }.compactMap(routine).filter { day in day.slots.contains { variant($0.variantID)?.exerciseID == exerciseID } }
     }
 
     /// One value per session for a metric, from the sets logged as the lift's type now (`measuredMode`). `repCap`
@@ -697,5 +732,17 @@ extension SessionExercise {
         var planned = self
         for key in removedMiniSets?.keys.sorted() ?? [] { if let id = UUID(uuidString: key) { planned.restoreMiniSets(removedBy: id) } }
         return planned.sets
+    }
+}
+
+extension [SetPlan] {
+    /// These sets for another exercise in place of the one they are of, without its weights. Each has the id its set
+    /// always has on that exercise's plan, which tells it from one added there.
+    func swappedIn(mode: ExerciseMode, on plan: UUID) -> [SetPlan] {
+        map { set in
+            var copy = set; copy.id = ExternalHistoryCSV.stableID("swap|\(plan)|\(set.id)"); copy.fixedWeight = 0; copy.clearWeightEntry()
+            if mode == .bodyweight { copy.load = .none }
+            return copy
+        }
     }
 }

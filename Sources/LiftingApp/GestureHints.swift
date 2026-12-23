@@ -47,6 +47,10 @@ enum GestureHint: String, CaseIterable {
     static func day(lifts: Bool, moves: Bool) -> [GestureHint] {
         workout(lifts: lifts, moves: moves).filter { $0 != .reps && $0 != .sets && $0 != .note && $0 != .columns }
     }
+    /// A program being laid out: its exercises move and swipe as a day's do, and its sets are added the same way.
+    static func program(lifts: Bool, moves: Bool) -> [GestureHint] {
+        day(lifts: lifts, moves: moves).filter { [.swipe, .weight, .move, .quick].contains($0) }
+    }
 }
 
 /// What a Progress view has on screen to hold or swipe, for the hint line above its card.

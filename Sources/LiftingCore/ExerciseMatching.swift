@@ -113,16 +113,16 @@ public enum EquipmentFamily {
 public extension TrainingData {
     /// Every exercise for the same movement, including this one, ordered by equipment.
     func equipmentFamily(of exerciseID: UUID) -> [Exercise] {
-        guard let exercise = exercise(exerciseID), exercise.mode != .cardio else { return [] }
+        guard let exercise = exerciseOrCatalog(exerciseID), exercise.mode != .cardio else { return [] }
         let movement = EquipmentFamily.movement(exercise)
         guard !movement.isEmpty else { return [exercise] }
-        return exercises.filter { $0.mode != .cardio && EquipmentFamily.movement($0) == movement }
+        return (exercises + (self.exercise(exerciseID) == nil ? [exercise] : [])).filter { $0.mode != .cardio && EquipmentFamily.movement($0) == movement }
             .sorted { EquipmentFamily.equipment($0).localizedStandardCompare(EquipmentFamily.equipment($1)) == .orderedAscending }
     }
 
     /// The family member on the given equipment, created from this exercise when there is none yet.
     mutating func equipmentVersion(of exerciseID: UUID, equipment: String) throws -> Exercise {
-        guard let source = exercise(exerciseID) else { throw TrainingError.invalid("Exercise unavailable.") }
+        guard let source = exerciseOrCatalog(exerciseID) else { throw TrainingError.invalid("Exercise unavailable.") }
         if let existing = equipmentFamily(of: exerciseID).first(where: { ExerciseCategory.key(EquipmentFamily.equipment($0)) == ExerciseCategory.key(equipment) }) { return existing }
         // The catalog's version keeps one id on every device, so the same choice on two devices makes one exercise.
         if source.mode != .cardio, let entry = ExerciseCatalog.version(movement: EquipmentFamily.movement(source), equipment: equipment), exercise(entry.id) == nil {

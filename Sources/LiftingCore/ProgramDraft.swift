@@ -15,9 +15,12 @@ public struct ProgramDraft: Equatable, Sendable {
         public var max: Double = 0
         /// The max came from history and nothing was typed over it, so it follows the program's share of 1RM.
         public var isSuggested = false
+        /// The percentage of 1RM the max is, where it is not the program's.
+        public var share: Double?
         var resetAfter = 0
         var resetPercent = 10.0
-        var workoutsPerWeek: Int?
+        /// Its weeks go by its own workouts and not with the program's.
+        public internal(set) var workoutsPerWeek: Int?
     }
     /// An exercise on a day.
     public struct Item: Identifiable, Equatable, Sendable {
@@ -33,7 +36,10 @@ public struct ProgramDraft: Equatable, Sendable {
         /// The plan it was read or copied from, for its warm-ups, rests and progression.
         var plan: Variant?
         var slot: RoutineSlot?
+        /// A rest and warm-ups set here. Nil leaves the plan's.
         var restSeconds: Int?
+        var ownWarmups: [SetPlan]?
+        public var warmups: [SetPlan] { ownWarmups ?? plan?.sets.filter { $0.kind == .warmup } ?? [] }
         public var changesByWeek: Bool { weeks.count > 1 }
     }
     public struct Day: Identifiable, Equatable, Sendable {
@@ -48,6 +54,7 @@ public struct ProgramDraft: Equatable, Sendable {
         var ids: [UUID]
         public var id: UUID { ids[0] }
         public var count: Int { ids.count }
+        var sets: [SetPlan] { ids.map { id in var set = set; set.id = id; return set } }
         func isAlike(_ other: Group) -> Bool { count == other.count && set.isAlike(other.set) }
     }
     /// How far a change to an exercise's sets goes: to the exercises, and to the weeks, that have the same sets there.
@@ -71,7 +78,9 @@ public struct ProgramDraft: Equatable, Sendable {
 
 public extension ProgramDraft {
     /// The program's weeks, by its longest exercise.
-    var weekCount: Int { days.flatMap(\.items).map(\.weeks.count).max() ?? 1 }
+    var weekCount: Int { days.flatMap(\.items).filter { !keepsOwnPace($0) }.map(\.weeks.count).max() ?? 1 }
+    /// Whether an exercise's weeks go by its own workouts, as Smolov run by one exercise, a session each time.
+    func keepsOwnPace(_ item: Item) -> Bool { item.changesByWeek && lift(item.liftID)?.workoutsPerWeek != nil }
     var hasPercentages: Bool { days.contains { $0.items.contains { $0.weeks.hasPercentages } } }
     func item(_ id: UUID) -> Item? { place(id).map { days[$0.day].items[$0.item] } }
     func lift(_ id: UUID) -> Lift? { lifts.first { $0.id == id } }
@@ -120,7 +129,7 @@ public extension ProgramDraft {
     var hasAlikeLifts: Bool {
         for page in 0..<weekCount {
             var seen: [Group] = []
-            for item in days.flatMap(\.items) {
+            for item in days.flatMap(\.items) where !keepsOwnPace(item) {
                 let groups = Self.groups(sets(of: item, page: page))
                 if groups.contains(where: { group in seen.contains { $0.isAlike(group) } }) { return true }
                 seen += groups
@@ -135,7 +144,8 @@ public extension ProgramDraft {
         return nil
     }
     private var places: [Place] { days.indices.flatMap { d in days[d].items.indices.map { (d, $0) } } }
-    private var fullLength: [Place] { let count = weekCount; return places.filter { days[$0.day].items[$0.item].weeks.count == count } }
+    /// The exercises that run the program's weeks from the first to the last.
+    private var fullLength: [Place] { let count = weekCount; return places.filter { let item = days[$0.day].items[$0.item]; return item.weeks.count == count && !keepsOwnPace(item) } }
 }
 
 extension [ProgramDraft.Group] {
@@ -208,8 +218,24 @@ public extension ProgramDraft {
                 groups[g].ids = (0..<count).map { groups[g].ids.indices.contains($0) ? groups[g].ids[$0] : UUID() }
             }
         }
+        if set.kind == .warmup { takeWarmupsOutOfWeeks() }
         guard set.load == .working, set.weightOverride != nil, let place = place(id) else { return }
         for p in reach.lifts ? places : [place] { takeLeadWeight(p, page: page, everyWeek: reach.weeks) }
+    }
+    /// Puts sets made warm-ups with the exercise's warm-ups, which are the same every week.
+    private mutating func takeWarmupsOutOfWeeks() {
+        for p in places {
+            var item = days[p.day].items[p.item], found: [SetPlan] = []
+            for w in item.weeks.indices {
+                let here = item.weeks[w].sets.filter { $0.kind == .warmup }
+                // The same ones from another week are the same warm-ups.
+                if !here.isEmpty, found.count != here.count || !zip(found, here).allSatisfy({ $0.isAlike($1) }) { found += here }
+                item.weeks[w].sets.removeAll { $0.kind == .warmup }
+            }
+            guard !found.isEmpty else { continue }
+            item.ownWarmups = item.warmups + found
+            days[p.day].items[p.item] = item
+        }
     }
     private mutating func takeLeadWeight(_ place: Place, page: Int, everyWeek: Bool) {
         let item = days[place.day].items[place.item], w = week(page, of: item), sets = item.weeks[w].sets
@@ -226,15 +252,40 @@ public extension ProgramDraft {
             }
         }
     }
+    /// Makes a group drop sets or MYO sets, as a day's set is made one.
+    mutating func convertGroup(_ group: Int, of id: UUID, page: Int, to technique: Technique, defaults: TechniqueDefaults, reach: Reach = Reach()) {
+        eachAlike(group, of: id, page: page, reach: reach) { groups, g, _ in
+            var plan = Variant(exerciseID: id, label: "", sets: groups.flatMap(\.sets))
+            for set in groups[g].ids { plan.convertSet(set, to: technique, defaults: defaults) }
+            groups = Self.groups(plan.sets)
+        }
+    }
     mutating func removeGroup(_ group: Int, of id: UUID, page: Int, reach: Reach = Reach()) {
         let before = self
         eachAlike(group, of: id, page: page, reach: reach, holding: true) { groups, g, _ in groups.remove(at: g) }
         followLeadWeights(since: before)
     }
-    /// Adds sets after a group, or last, there and in the weeks `reach` takes in whose sets are all alike.
-    mutating func addSets(_ set: SetPlan, count: Int, after group: Int? = nil, to id: UUID, page: Int, reach: Reach = Reach()) {
-        eachAlikeWeek(of: id, page: page, reach: reach) { groups in
-            groups.insert(Group(set: set, ids: (0..<Swift.min(Swift.max(count, 1), 100)).map { _ in UUID() }), at: group.map { Swift.min($0 + 1, groups.count) } ?? groups.count)
+    /// Adds sets last, there and in the weeks and exercises `reach` takes in: every week that has sets, whatever they
+    /// are, and the exercises whose sets this week are alike. `atFirstPercent` gives them the percentage each week's
+    /// working sets begin at.
+    mutating func addSets(_ set: SetPlan, count: Int, to id: UUID, page: Int, reach: Reach = Reach(), atFirstPercent: Bool = false) {
+        guard let place = place(id) else { return }
+        for target in targetsToAddTo(from: place, page: page, reach: reach) {
+            let item = days[target.place.day].items[target.place.item]
+            var added = set
+            if atFirstPercent, let first = item.weeks[target.week].sets.first(where: { $0.kind != .warmup && $0.load == .percent && !$0.isReduction }) {
+                added.load = .percent; added.percent = first.percent; added.addedWeight = first.addedWeight
+            }
+            days[target.place.day].items[target.place.item].weeks[target.week].sets += (0..<Swift.min(Swift.max(count, 1), 100)).map { _ in var one = added; one.id = UUID(); return one }
+        }
+    }
+    /// Where sets added to an exercise go too: every week that has sets, and the exercises whose sets this week are alike.
+    private func targetsToAddTo(from place: Place, page: Int, reach: Reach) -> [(place: Place, week: Int)] {
+        let all = Self.groups(sets(of: days[place.day].items[place.item], page: page))
+        return targets(from: place, page: page, reach: reach).filter { target in
+            let item = days[target.place.day].items[target.place.item], groups = Self.groups(sets(of: item, page: page))
+            guard target.place == place || !all.isEmpty && groups.count == all.count && zip(groups, all).allSatisfy({ $0.isAlike($1) }) else { return false }
+            return target.week == week(page, of: item) || !item.weeks[target.week].sets.isEmpty || item.weeks.allSatisfy(\.sets.isEmpty)
         }
     }
     mutating func moveGroup(from: Int, to: Int, of id: UUID, page: Int, reach: Reach = Reach()) {
@@ -275,12 +326,22 @@ public extension ProgramDraft {
         guard let place = place(id) else { return }
         let source = Self.groups(sets(of: days[place.day].items[place.item], page: page))
         guard source.indices.contains(group) else { return }
-        for p in reach.lifts ? places : [place] {
+        for p in targets(from: place, page: page, reach: Reach(lifts: reach.lifts)).map(\.place) {
             let item = days[p.day].items[p.item], here = week(page, of: item)
             guard p == place || Self.groups(item.weeks[here].sets).contains(where: { $0.isAlike(source[group]) }) else { continue }
             for w in item.weeks.indices where w != here && !item.weeks[w].sets.isEmpty {
                 days[p.day].items[p.item].weeks[w].sets += source[group].ids.map { _ in var set = source[group].set; set.id = UUID(); return set }
             }
+        }
+    }
+    /// Adds to a week's sets as a plan's are added to on a day, as with a drop set, there and where `reach` takes in.
+    mutating func editSets(of id: UUID, page: Int, reach: Reach = Reach(), _ change: (inout Variant) -> Void) {
+        guard let place = place(id) else { return }
+        for target in targetsToAddTo(from: place, page: page, reach: reach) {
+            let item = days[target.place.day].items[target.place.item]
+            var plan = Variant(exerciseID: item.id, label: "", sets: item.weeks[target.week].sets)
+            change(&plan)
+            days[target.place.day].items[target.place.item].weeks[target.week].sets = plan.weekSets.withWeightsWritten
         }
     }
     /// Takes every set out of a week, which then rests.
@@ -293,11 +354,12 @@ public extension ProgramDraft {
     /// exercises that share it lose theirs for that week.
     mutating func setRules(_ rules: [CycleRule], of id: UUID, page: Int) {
         guard let place = place(id) else { return }
-        let lift = days[place.day].items[place.item].liftID
-        let sharing = places.filter { days[$0.day].items[$0.item].liftID == lift }
+        let mine = days[place.day].items[place.item], lift = mine.liftID, own = keepsOwnPace(mine)
+        // The same block on another day takes this day's rules (`shareSessions`).
+        let sharing = places.filter { let item = days[$0.day].items[$0.item]; return item.liftID == lift && !(own && $0 != place && item.weeks.isAlike(mine.weeks)) }
         // Weeks that go round again are written out first, so a rule is of one week of the program.
         // Where a rule chooses each lift's week, as in GZCLP, there is no week of the program to write them out for.
-        if sharing.count > 1, !rules.isEmpty, fullLength.contains(where: { !days[$0.day].items[$0.item].weeks.haveJumps }) {
+        if !own, sharing.count > 1, !rules.isEmpty, fullLength.contains(where: { !days[$0.day].items[$0.item].weeks.haveJumps }) {
             for p in sharing {
                 let item = days[p.day].items[p.item]
                 if p == place || item.weeks[week(page, of: item)].rules?.isEmpty == false { changeByWeek(item.id); writeOutWeeks(p) }
@@ -313,7 +375,7 @@ public extension ProgramDraft {
     /// set comes to, and to each rep target. The bodyweight exercises can go below zero, to assistance.
     mutating func adjust(page: Int?, item id: UUID? = nil, percent: Double = 0, weight: Double = 0, reps: Int = 0, bodyweight: Set<UUID> = []) {
         let before = self
-        for p in places where id == nil || days[p.day].items[p.item].id == id {
+        for p in places where id.map({ days[p.day].items[p.item].id == $0 }) ?? (page == nil || !keepsOwnPace(days[p.day].items[p.item])) {
             let item = days[p.day].items[p.item], assisted = exerciseID(of: item).map(bodyweight.contains) ?? false
             func moved(_ value: Double) -> Double { assisted ? value + weight : Swift.max(value + weight, 0) }
             for w in item.weeks.indices where page == nil || w == week(page!, of: item) {
@@ -347,7 +409,9 @@ public extension ProgramDraft {
     }
 
     private func targets(from place: Place, page: Int, reach: Reach) -> [(place: Place, week: Int)] {
-        (reach.lifts ? places : [place]).flatMap { p -> [(place: Place, week: Int)] in
+        // One at its own pace is in no week of the program's.
+        let alone = !reach.lifts || keepsOwnPace(days[place.day].items[place.item])
+        return (alone ? [place] : places.filter { !keepsOwnPace(days[$0.day].items[$0.item]) }).flatMap { p -> [(place: Place, week: Int)] in
             let item = days[p.day].items[p.item]
             return (reach.weeks ? Array(item.weeks.indices) : [week(page, of: item)]).map { (p, $0) }
         }
@@ -383,7 +447,7 @@ public extension ProgramDraft {
     }
     private mutating func write(_ groups: [Group], to target: (place: Place, week: Int)) {
         let before = days[target.place.day].items[target.place.item].weeks[target.week].sets
-        let sets = groups.flatMap { group in group.ids.map { id in var set = group.set; set.id = id; return set } }
+        let sets = groups.flatMap(\.sets)
         days[target.place.day].items[target.place.item].weeks[target.week].sets = sets.settled(since: before, plan: \.self)
     }
 }
@@ -396,8 +460,8 @@ public extension ProgramDraft {
     mutating func addWeek(after page: Int? = nil) {
         guard weekCount < 520 else { return }
         let page = page ?? weekCount - 1
-        let starting = weekCount == 1, percentages = hasPercentages
-        for p in fullLength {
+        let running = fullLength, starting = weekCount == 1, percentages = running.contains { days[$0.day].items[$0.item].weeks.hasPercentages }
+        for p in running {
             let item = days[p.day].items[p.item]
             if starting, percentages, !item.weeks.hasPercentages, (item.weeks[0].rules ?? []).isEmpty { continue }
             var copy = item.weeks[page].copied()
@@ -445,7 +509,26 @@ public extension ProgramDraft {
         for p in fullLength { days[p.day].items[p.item].weeks[page].name = name.flatMap { $0.isEmpty ? nil : String($0.prefix(200)) } }
     }
     mutating func makeCurrent(_ page: Int) {
-        for p in places where days[p.day].items[p.item].changesByWeek { days[p.day].items[p.item].current = week(page, of: days[p.day].items[p.item]) }
+        for p in places where days[p.day].items[p.item].changesByWeek && !keepsOwnPace(days[p.day].items[p.item]) { days[p.day].items[p.item].current = week(page, of: days[p.day].items[p.item]) }
+    }
+    /// Makes a session of an exercise at its own pace the next one, on each day that trains it.
+    mutating func makeCurrent(_ page: Int, of id: UUID) {
+        guard let item = item(id), keepsOwnPace(item) else { return }
+        for p in places where days[p.day].items[p.item].liftID == item.liftID && days[p.day].items[p.item].weeks.count == item.weeks.count { days[p.day].items[p.item].current = week(page, of: item) }
+    }
+    /// Keeps a block done on several days one block: the days that had the same sessions as one before a change take
+    /// the ones it has now.
+    mutating func shareSessions(since before: ProgramDraft) {
+        for p in places {
+            let item = days[p.day].items[p.item]
+            guard lift(item.liftID)?.workoutsPerWeek == 1, let was = before.item(item.id), was.liftID == item.liftID, was.weeks != item.weeks else { continue }
+            for other in places where other != p && days[other.day].items[other.item].liftID == item.liftID {
+                let twin = days[other.day].items[other.item]
+                guard before.item(twin.id)?.weeks == twin.weeks, twin.weeks.isAlike(was.weeks) else { continue }
+                days[other.day].items[other.item].weeks = item.weeks.copied(onto: twin.weeks, since: was.weeks, plan: twin.id)
+                days[other.day].items[other.item].current = item.current
+            }
+        }
     }
     /// Gives an exercise that is the same every week sets of its own in each.
     mutating func changeByWeek(_ id: UUID) {
@@ -474,6 +557,7 @@ public extension ProgramDraft {
     /// Does one week's sets every week.
     mutating func sameEveryWeek(_ id: UUID, as page: Int) {
         guard let place = place(id) else { return }
+        setPace(nil, of: id)
         var one = days[place.day].items[place.item].weeks[week(page, of: days[place.day].items[place.item])]
         one.name = nil; one.rules = nil
         days[place.day].items[place.item].weeks = [one]
@@ -503,6 +587,86 @@ public extension ProgramDraft {
         return day.id
     }
     mutating func removeDay(_ id: UUID) { days.removeAll { $0.id == id }; dropUnusedLifts() }
+    mutating func moveDay(_ id: UUID, by offset: Int) {
+        guard let d = days.firstIndex(where: { $0.id == id }), days.indices.contains(d + offset) else { return }
+        days.insert(days.remove(at: d), at: d + offset)
+    }
+
+    /// The exercises of a superset or circuit, in order, by any of them. Empty for one on its own.
+    func linked(_ id: UUID) -> [Item] {
+        guard let place = place(id), let key = days[place.day].items[place.item].slot?.group, !key.isEmpty else { return [] }
+        let members = days[place.day].items.filter { $0.slot?.group == key }
+        return members.count > 1 ? members : []
+    }
+    /// The rests of a superset or circuit: between rounds, and between its exercises.
+    func linkRests(of id: UUID) -> (rest: Int, transition: Int)? {
+        linked(id).first.map { ($0.slot?.groupRestSeconds ?? 90, $0.slot?.transitionSeconds ?? 0) }
+    }
+    /// Links exercises of one day as a superset or circuit. Those left out of the one being changed, which `id` is in,
+    /// are unlinked.
+    mutating func link(_ ids: Set<UUID>, rest: Int, transition: Int = 0, changing id: UUID) {
+        guard ids.count > 1, let place = place(id), ids.isSubset(of: Set(days[place.day].items.map(\.id))) else { return }
+        unlink(id)
+        let key = UUID().uuidString
+        for i in days[place.day].items.indices where ids.contains(days[place.day].items[i].id) {
+            var slot = days[place.day].items[i].slot ?? RoutineSlot(variantID: days[place.day].items[i].id)
+            slot.group = key; slot.groupRestSeconds = rest; slot.transitionSeconds = transition
+            days[place.day].items[i].slot = slot
+        }
+        unlinkSingles(place.day)
+    }
+    /// Takes a superset or circuit apart.
+    mutating func unlink(_ id: UUID) {
+        let members = Set(linked(id).map(\.id))
+        guard let d = place(id)?.day else { return }
+        for i in days[d].items.indices where members.contains(days[d].items[i].id) { days[d].items[i].slot?.unlink() }
+    }
+    private mutating func unlinkSingles(_ d: Int) {
+        for i in days[d].items.indices where days[d].items[i].slot?.group.isEmpty == false && linked(days[d].items[i].id).isEmpty { days[d].items[i].slot?.unlink() }
+    }
+
+    /// Moves an exercise, with its superset, before or after another, on its day or on another one.
+    mutating func moveItem(_ id: UUID, relativeTo target: UUID, after: Bool) {
+        guard let from = place(id), let to = place(target) else { return }
+        if from.day == to.day { days[from.day].items = days[from.day].items.movingLinked(id, relativeTo: target, after: after) { $0.slot?.group }; return }
+        let landing = Set(linked(target).map(\.id)).union([target])
+        let index = after ? days[to.day].items.lastIndex { landing.contains($0.id) }! + 1 : days[to.day].items.firstIndex { landing.contains($0.id) }!
+        move(id, to: to.day, at: index)
+    }
+    /// Moves an exercise, with its superset, to the start or the end of a day.
+    mutating func moveItem(_ id: UUID, toDay day: UUID, atEnd: Bool = true) {
+        guard let from = place(id), let d = days.firstIndex(where: { $0.id == day }) else { return }
+        guard from.day == d else { return move(id, to: d, at: atEnd ? days[d].items.count : 0) }
+        let moving = Set(linked(id).map(\.id)).union([id]), others = days[d].items.filter { !moving.contains($0.id) }
+        if let edge = atEnd ? others.last : others.first { moveItem(id, relativeTo: edge.id, after: atEnd) }
+    }
+    /// Moves an exercise past the one beside it, and past the first or last of its day to the day before or after.
+    mutating func moveItem(_ id: UUID, by offset: Int) {
+        guard let from = place(id), offset != 0 else { return }
+        let moved = days[from.day].items.movingLinked(id, by: offset) { $0.slot?.group }
+        if moved != days[from.day].items { days[from.day].items = moved }
+        else if days.indices.contains(from.day + (offset < 0 ? -1 : 1)) { moveItem(id, toDay: days[from.day + (offset < 0 ? -1 : 1)].id, atEnd: offset < 0) }
+    }
+    private mutating func move(_ id: UUID, to d: Int, at index: Int) {
+        guard let from = place(id) else { return }
+        let ids = Set(linked(id).map(\.id)).union([id])
+        var moving = days[from.day].items.filter { ids.contains($0.id) }
+        // A day copied from this one has the same key on the exercises it came with.
+        if ids.count > 1 { let key = UUID().uuidString; for m in moving.indices { moving[m].slot?.group = key } } else { moving[0].slot?.unlink() }
+        days[from.day].items.removeAll { ids.contains($0.id) }
+        days[d].items.insert(contentsOf: moving, at: index)
+    }
+
+    /// The rest between an exercise's sets, when one is set or comes from its plan.
+    func rest(of id: UUID) -> Int? { item(id).flatMap { $0.restSeconds ?? $0.plan?.restSeconds } }
+    mutating func setRest(_ seconds: Int, of id: UUID) { if let place = place(id) { days[place.day].items[place.item].restSeconds = seconds } }
+    /// Gives exercises warm-ups, in place of the ones they have or after them. None takes them off.
+    mutating func setWarmups(_ sets: [SetPlan], of ids: Set<UUID>, replacing: Bool = true) {
+        for p in places where ids.contains(days[p.day].items[p.item].id) {
+            let had = replacing ? [] : days[p.day].items[p.item].warmups
+            days[p.day].items[p.item].ownWarmups = had + sets.map { set in var copy = set; copy.id = UUID(); copy.kind = .warmup; return copy }
+        }
+    }
     /// Adds an exercise to a day with the sets a new plan has, done every week.
     @discardableResult mutating func add(_ exercise: Exercise, to day: UUID) -> UUID? {
         guard let d = days.firstIndex(where: { $0.id == day }) else { return nil }
@@ -538,7 +702,7 @@ public extension ProgramDraft {
         guard let place = place(id), exerciseID(of: days[place.day].items[place.item]) != exercise.id else { return }
         let swapped = days[place.day].items[place.item]
         // One trained in that week alone is swapped where it is, and so are stages a rule moves between, as GZCLP's.
-        if let page, !swapped.weeks.haveJumps, (0..<weekCount).contains(where: { $0 != page && !sets(of: swapped, page: $0).isEmpty }) {
+        if let page, !swapped.weeks.haveJumps, !keepsOwnPace(swapped), (0..<weekCount).contains(where: { $0 != page && !sets(of: swapped, page: $0).isEmpty }) {
             changeByWeek(id)
             writeOutWeeks(place)
             let item = days[place.day].items[place.item], w = week(page, of: item)
@@ -571,7 +735,7 @@ public extension ProgramDraft {
         var item = days[place.day].items[place.item]
         if old != mode, old == .cardio || mode == .cardio {
             for w in item.weeks.indices where !item.weeks[w].sets.isEmpty { item.weeks[w].sets = (0..<(mode == .cardio ? 1 : 3)).map { _ in .standard(for: mode) } }
-            item.plan = nil
+            item.plan = nil; item.ownWarmups = nil
         } else {
             for w in item.weeks.indices {
                 var week = Variant(exerciseID: item.id, label: "", sets: item.weeks[w].sets)
@@ -582,18 +746,25 @@ public extension ProgramDraft {
                 }
                 item.weeks[w].sets = week.sets
             }
-            if var plan = item.plan {
+            // A fixed warm-up was a weight for the last exercise.
+            func adapted(_ plan: Variant) -> Variant {
+                var plan = plan
                 if old != mode { plan.adaptLoads(to: mode) }
-                // A fixed warm-up was a weight for the last exercise.
                 for s in plan.sets.indices where plan.sets[s].kind == .warmup && plan.sets[s].load == .fixed { plan.sets[s].load = mode == .bodyweight ? .none : .percent; plan.sets[s].fixedWeight = 0; plan.sets[s].clearWeightEntry() }
-                item.plan = plan
+                return plan
             }
+            item.plan = item.plan.map(adapted)
+            item.ownWarmups = item.ownWarmups.map { adapted(Variant(exerciseID: item.id, label: "", sets: $0)).sets }
         }
         days[place.day].items[place.item] = item
     }
     /// Gives an exercise the weeks of another, with its own max, or the one its exercise has already.
     mutating func copyWeeks(from source: UUID, to id: UUID) {
         guard source != id, let from = item(source), let place = place(id) else { return }
+        if keepsOwnPace(from), let lift = lift(from.liftID) {
+            return take(WeekPreset(name: "", weeks: from.weeks, resetAfter: lift.resetAfter, resetPercent: lift.resetPercent, workoutsPerWeek: lift.workoutsPerWeek), for: id)
+        }
+        setPace(nil, of: id)
         sharingMax(of: id) { draft in
             draft.days[place.day].items[place.item].weeks = Self.renumbered(from.weeks)
             draft.days[place.day].items[place.item].current = from.current
@@ -601,17 +772,39 @@ public extension ProgramDraft {
         }
     }
     /// Gives an exercise the weeks of a preset. How its week ends and what its misses do come along when no other
-    /// exercise reads the max.
+    /// exercise reads the max. One whose weeks go by its own workouts has a max of its own, or joins the same block on
+    /// another day at the session that one is at.
     mutating func take(_ preset: WeekPreset, for id: UUID) {
         guard let place = place(id) else { return }
         let current = currentWeek ?? 0, had = item(id)?.weeks.hasPercentages == true
+        if joinBlock(id, weeks: preset.weeks, workouts: preset.workoutsPerWeek) { return }
+        // Another block than the one its max goes with moves on by itself, and so do weeks whose rules are not those of
+        // the others on it.
+        if preset.workoutsPerWeek != nil || conflicts(preset.weeks, of: id, on: days[place.day].items[place.item].liftID) { setMax(of: id, from: nil) }
+        setPace(preset.workoutsPerWeek, of: id)
         days[place.day].items[place.item].weeks = preset.copiedWeeks().map { week in var week = week; week.sets = week.sets.withWeightsWritten; return week }
         days[place.day].items[place.item].current = preset.workoutsPerWeek == nil && !preset.weeks.haveJumps ? current % Swift.max(preset.weeks.count, 1) : 0
         let lift = days[place.day].items[place.item].liftID
         if places.filter({ days[$0.day].items[$0.item].liftID == lift }).count == 1, let l = lifts.firstIndex(where: { $0.id == lift }) {
-            lifts[l].resetAfter = preset.resetAfter; lifts[l].resetPercent = preset.resetPercent; lifts[l].workoutsPerWeek = preset.workoutsPerWeek
+            lifts[l].resetAfter = preset.resetAfter; lifts[l].resetPercent = preset.resetPercent
+            lifts[l].share = preset.share == share ? nil : preset.share
         }
         if !had { shareMax(id) }
+    }
+    /// Puts an exercise on the block of the same sessions it runs on another day, at the session that one is at.
+    private mutating func joinBlock(_ id: UUID, weeks: [CycleWeek], workouts: Int?, leaving lift: UUID? = nil) -> Bool {
+        guard workouts != nil, let place = place(id) else { return false }
+        let exercise = exerciseID(of: days[place.day].items[place.item])
+        guard let running = days.flatMap(\.items).first(where: { other in
+            other.id != id && other.liftID != lift && self.lift(other.liftID)?.workoutsPerWeek == workouts && exerciseID(of: other) == exercise && other.weeks.isAlike(weeks)
+        }) else { return false }
+        days[place.day].items[place.item].weeks = Self.renumbered(running.weeks); days[place.day].items[place.item].current = running.current
+        days[place.day].items[place.item].liftID = running.liftID; days[place.day].items[place.item].exerciseID = running.exerciseID
+        dropUnusedLifts()
+        return true
+    }
+    private func conflicts(_ weeks: [CycleWeek], of id: UUID, on lift: UUID) -> Bool {
+        weeks.conflicts(with: days.flatMap(\.items).filter { $0.id != id && $0.liftID == lift }.map(\.weeks))
     }
     /// The max an exercise's percentages are of: another lift's, or with nil one of its own.
     mutating func setMax(of id: UUID, from lift: UUID?) {
@@ -622,7 +815,10 @@ public extension ProgramDraft {
             days[place.day].items[place.item].exerciseID = shared.exerciseID == exercise ? nil : exercise
         } else if places.filter({ days[$0.day].items[$0.item].liftID == old }).count > 1 {
             var own = Lift(exerciseID: exercise)
-            if let shared = self.lift(old), shared.exerciseID == exercise { own.max = shared.max; own.isSuggested = shared.isSuggested }
+            if let shared = self.lift(old) {
+                if shared.exerciseID == exercise { own.max = shared.max; own.isSuggested = shared.isSuggested; own.share = shared.share }
+                own.workoutsPerWeek = shared.workoutsPerWeek; own.resetAfter = shared.resetAfter; own.resetPercent = shared.resetPercent
+            }
             lifts.append(own)
             days[place.day].items[place.item].liftID = own.id
             days[place.day].items[place.item].exerciseID = nil
@@ -631,6 +827,17 @@ public extension ProgramDraft {
         }
         dropUnusedLifts()
     }
+    /// Has an exercise's weeks end with the program's, or after its own workouts. One that shares its max with others,
+    /// which stay as they were, takes a max of its own.
+    private mutating func setPace(_ workouts: Int?, of id: UUID) {
+        guard let place = place(id), lift(days[place.day].items[place.item].liftID)?.workoutsPerWeek != workouts else { return }
+        setMax(of: id, from: nil)
+        if let l = lifts.firstIndex(where: { $0.id == days[place.day].items[place.item].liftID }) { lifts[l].workoutsPerWeek = workouts }
+    }
+    /// The lifts whose max an exercise's percentages could be of. Weeks at another pace than its own are left out.
+    func liftsToShare(with item: Item) -> [Lift] {
+        liftsWithMax.filter { $0.id != item.liftID && (!item.changesByWeek || $0.workoutsPerWeek == lift(item.liftID)?.workoutsPerWeek) }
+    }
     /// Makes a change, after which an exercise given its first percentages reads the max its exercise has elsewhere in
     /// the program. One that had some keeps the max chosen for it.
     mutating func sharingMax(of id: UUID, _ change: (inout ProgramDraft) -> Void) {
@@ -638,17 +845,31 @@ public extension ProgramDraft {
         change(&self)
         if !had { shareMax(id) }
     }
-    private mutating func shareMax(_ id: UUID) {
+    /// Has an exercise's percentages be of its own max, which it may have in the program already.
+    internal mutating func giveOwnMax(_ id: UUID) { setMax(of: id, from: nil); shareMax(id) }
+    internal mutating func shareMax(_ id: UUID) {
         guard let place = place(id) else { return }
         let item = days[place.day].items[place.item]
+        if let own = lift(item.liftID), own.workoutsPerWeek != nil {
+            let block = days.flatMap(\.items).filter { $0.liftID == own.id }
+            if block.allSatisfy({ $0.weeks.isAlike(item.weeks) }) { for item in block { _ = joinBlock(item.id, weeks: item.weeks, workouts: own.workoutsPerWeek, leaving: own.id) } }
+            return
+        }
         guard item.weeks.hasPercentages, let own = lift(item.liftID), own.tier == nil, let exercise = exerciseID(of: item),
               places.filter({ days[$0.day].items[$0.item].liftID == own.id }).count == 1,
-              let shared = liftsWithMax.first(where: { $0.id != own.id && $0.tier == nil && $0.exerciseID == exercise && hasPercentages(lift: $0.id) }) else { return }
+              let shared = liftsWithMax.first(where: { $0.id != own.id && $0.tier == nil && $0.workoutsPerWeek == nil && $0.exerciseID == exercise && hasPercentages(lift: $0.id) && !conflicts(item.weeks, of: id, on: $0.id) }) else { return }
         days[place.day].items[place.item].liftID = shared.id
         days[place.day].items[place.item].exerciseID = nil
         dropUnusedLifts()
     }
 
+    /// Whether all a lift trains was given another prescription than it had in `other`, and not changed in part.
+    func isReplaced(lift: UUID, since other: ProgramDraft) -> Bool {
+        let pairs = days.flatMap(\.items).filter { $0.liftID == lift }.compactMap { item in other.item(item.id).map { (item, $0) } }
+        return !pairs.isEmpty && pairs.allSatisfy { item, was in
+            !item.weeks.isAlike(was.weeks) && Set(item.weeks.map(\.id)).isDisjoint(with: was.weeks.map(\.id))
+        }
+    }
     func hasPercentages(lift: UUID) -> Bool { days.contains { $0.items.contains { $0.liftID == lift && $0.weeks.hasPercentages } } }
     internal mutating func dropUnusedLifts() {
         let used = Set(days.flatMap(\.items).map(\.liftID))
@@ -679,6 +900,67 @@ public extension ProgramDraft {
 // MARK: Library
 
 public extension TrainingData {
+    /// The max a lift of a draft starts at, by its share of the exercise's best estimated 1RM, down to a weight that
+    /// can be loaded.
+    func suggestedMax(_ exerciseID: UUID?, share: Double?) -> Double? {
+        exerciseID.flatMap(bestEstimatedMax).map { roundDown($0 * (share ?? 100) / 100, to: settings.unit.defaultRounding) }
+    }
+    /// Gives an exercise of a draft the weeks of a preset, with a max from its history when the one it had was of
+    /// something else.
+    func take(_ preset: WeekPreset, for id: UUID, in draft: inout ProgramDraft) {
+        let before = draft.item(id), had = before?.weeks.hasPercentages == true, was = before.flatMap { draft.lift($0.liftID) }
+        draft.take(preset, for: id)
+        guard let item = draft.item(id), let l = draft.lifts.firstIndex(where: { $0.id == item.liftID }),
+              draft.days.flatMap(\.items).filter({ $0.liftID == item.liftID }).count == 1 else { return }
+        let step = settings.unit.defaultRounding, old = was?.max ?? 0
+        guard item.weeks.hasPercentages else {
+            // Without percentages it starts at the weight it was working at, and not at the max that was a share of.
+            guard had, let before else { return }
+            draft.lifts[l].max = before.weeks.leadWeight(from: before.current, max: old, rounding: before.plan?.rounding ?? step, plates: draft.exerciseID(of: item).flatMap(plateSet)) ?? 0
+            draft.lifts[l].isSuggested = false
+            return
+        }
+        // The same prescription again keeps its max.
+        if had, let before, before.weeks.hasSameRules(as: item.weeks) { return }
+        guard !had || was?.share != draft.lifts[l].share else { return }
+        let share = draft.lifts[l].share ?? draft.share, max = suggestedMax(draft.lifts[l].exerciseID, share: share ?? 90)
+        // What share of 1RM a saved program's maxes are is not kept, and then the new one is asked for.
+        let known = had ? (was?.share ?? draft.share).flatMap { old in share.map { $0 / old } } : nil
+        draft.lifts[l].max = max ?? known.map { roundDown(old * $0, to: step) } ?? 0; draft.lifts[l].isSuggested = max != nil
+    }
+
+    /// Trains another exercise in place of one: everywhere the draft trains it on the same max, on its day, or in one
+    /// week. On percentages it has the max it has in the program already, or one from its history at the share of 1RM
+    /// the old one's was; zero is entered by the lifter.
+    func swap(_ id: UUID, for exercise: Exercise, everywhere: Bool = false, onlyIn page: Int? = nil, in draft: inout ProgramDraft) {
+        guard let item = draft.item(id), let old = draft.lift(item.liftID) else { return }
+        let known = Set(draft.days.flatMap(\.items).map(\.id)), was = draft.exerciseID(of: item).flatMap(exerciseOrCatalog)?.mode ?? .strength
+        if everywhere { draft.swapEverywhere(id, for: exercise, was: was) } else { draft.swapItem(id, for: exercise, onlyIn: page, was: was) }
+        guard exercise.mode == .strength else { return }
+        let share = old.share ?? draft.share ?? old.exerciseID.flatMap(bestEstimatedMax).flatMap { best in old.max > 0 && best > 0 ? min(100, old.max / best * 100) : nil } ?? 90
+        func suggest(_ lift: UUID) {
+            guard draft.hasPercentages(lift: lift), let l = draft.lifts.firstIndex(where: { $0.id == lift }) else { return }
+            if let known = draft.liftsWithMax.first(where: { $0.id != lift && $0.exerciseID == exercise.id && $0.tier == nil && $0.max > 0 && draft.hasPercentages(lift: $0.id) }) {
+                let shares = (mine: draft.lifts[l].share ?? draft.share, its: known.share ?? draft.share)
+                draft.lifts[l].max = roundDown(known.max * (shares.mine ?? 100) / (shares.its ?? 100), to: settings.unit.defaultRounding)
+                draft.lifts[l].isSuggested = known.isSuggested
+                return
+            }
+            let max = suggestedMax(draft.lifts[l].exerciseID, share: share)
+            draft.lifts[l].max = max ?? 0; draft.lifts[l].isSuggested = max != nil
+        }
+        if let now = draft.lift(old.id), now.exerciseID != old.exerciseID {
+            draft.shareMax(id)
+            if draft.lift(old.id) != nil { suggest(old.id) }
+            return
+        }
+        // Everywhere, it goes on at the same share of the max it was at; so does one already on another's max.
+        guard !everywhere, item.exerciseID == nil, let swapped = draft.days.flatMap(\.items).first(where: { !known.contains($0.id) }) ?? draft.item(id),
+              swapped.exerciseID != nil, swapped.weeks.hasPercentages else { return }
+        draft.giveOwnMax(swapped.id)
+        if let now = draft.item(swapped.id), draft.lift(now.liftID)?.max == 0 { suggest(now.liftID) }
+    }
+
     /// An exercise of the library, or of the catalog when the library lacks it.
     func exerciseOrCatalog(_ id: UUID) -> Exercise? { exercise(id) ?? ExerciseCatalog.exercise(id) }
 
@@ -745,6 +1027,7 @@ public extension TrainingData {
             routines.append(routine)
             programs[p].dayIDs.append(routine.id)
         }
+        passEmptySessions()
         settleCycles()
         passRestDays(in: id)
         self = try validated()
@@ -757,9 +1040,11 @@ public extension TrainingData {
     mutating func saveDraft(_ edited: ProgramDraft, since opened: ProgramDraft, to programID: UUID) throws {
         guard edited != opened else { return }
         guard let program = program(programID), let original = draft(ofProgram: programID) else { throw TrainingError.invalid("Program unavailable.") }
-        let draft = edited.carried(from: opened, to: original)
+        let draft = edited.carried(from: opened, to: original).withDays(program.dayIDs, of: original)
         guard draft.isValid else { throw TrainingError.invalid("Check the weeks' sets and rules.") }
         addCatalogExercises(draft.days.flatMap(\.items).compactMap(draft.exerciseID))
+        let live = Dictionary(program.dayIDs.compactMap(routine).flatMap(\.slots).map { ($0.variantID, $0) }, uniquingKeysWith: { first, _ in first })
+        var plans: [UUID: UUID] = [:]
         for day in draft.days {
             guard let r = routines.firstIndex(where: { $0.id == day.id }), program.dayIDs.contains(day.id) else { continue }
             let gone = Set(opened.days.first { $0.id == day.id }?.items.map(\.id) ?? []).subtracting(day.items.map(\.id))
@@ -770,6 +1055,12 @@ public extension TrainingData {
                 if opened.item(item.id) != nil, original.item(item.id) == nil { continue }
                 let was = original.item(item.id), exercise = draft.exerciseID(of: item)
                 var id = item.id
+                // One moved here from another day comes with its place.
+                if was != nil, opened.day(of: id) != day.id, !routines[r].slots.contains(where: { $0.variantID == id }), let slot = live[id] {
+                    for other in routines.indices where program.dayIDs.contains(routines[other].id) { routines[other].slots.removeAll { $0.variantID == id } }
+                    let index = before.map { before in routines[r].slots.firstIndex { $0.variantID == before }.map { $0 + 1 } ?? routines[r].slots.count } ?? 0
+                    routines[r].slots.insert(slot, at: index)
+                }
                 if was == nil {
                     try makePlan(item, in: draft, program: program.name, day: routines[r].name, id: id)
                     let index = before.map { before in routines[r].slots.firstIndex { $0.variantID == before }.map { $0 + 1 } ?? routines[r].slots.count } ?? 0
@@ -782,12 +1073,16 @@ public extension TrainingData {
                     try makePlan(item, in: draft, program: program.name, day: routines[r].name, id: id)
                     routines[r].slots[slot].variantID = id
                 }
-                before = id
-                guard variant(id) != nil else { continue }
+                before = id; plans[item.id] = id
+                guard let v = variants.firstIndex(where: { $0.id == id }) else { continue }
+                if let rest = item.restSeconds, variants[v].restSeconds != rest { let was = variants[v]; variants[v].restSeconds = rest; carryDayChanges(from: was, to: variants[v]) }
+                if id == item.id, was != nil, let warmups = item.ownWarmups { let was = variants[v]; variants[v].sets = warmups + variants[v].weekSets; carryDayChanges(from: was, to: variants[v]) }
                 let had = was.flatMap { original.lift($0.liftID) }.map(original.needsCycle) ?? false, needs = draft.lift(item.liftID).map(draft.needsCycle) ?? false
                 let moved = !needs && !sameWeight(original.lift(item.liftID)?.max ?? 0, draft.lift(item.liftID)?.max ?? 0)
-                if was != item || id != item.id || had != needs || moved { writeWeeks(item, plan: id, in: draft, owner: programID) }
+                let same = was.map { was in var old = was; old.slot = item.slot; old.restSeconds = item.restSeconds; old.ownWarmups = item.ownWarmups; return old == item } ?? false
+                if !same || id != item.id || had != needs || moved { writeWeeks(item, plan: id, in: draft, owner: programID) }
             }
+            writePlaces(of: day, since: opened, plans: plans, routine: r)
         }
         for lift in draft.lifts {
             guard let old = original.lift(lift.id), let c = cycles.firstIndex(where: { $0.id == lift.id }) else { continue }
@@ -801,11 +1096,27 @@ public extension TrainingData {
             }
         }
         cycles.removeAll { $0.tables.isEmpty }
+        passEmptySessions()
         guard cycles.allSatisfy(\.isValid) else { throw TrainingError.invalid("Check the weeks' sets and rules.") }
         settleCycles()
         pruneDayChanges()
         passRestDays(in: programID)
         self = try validated()
+    }
+
+    /// Writes a day's order and links where the draft changed them. An exercise added to the day elsewhere keeps its place.
+    private mutating func writePlaces(of day: ProgramDraft.Day, since opened: ProgramDraft, plans: [UUID: UUID], routine r: Int) {
+        let was = opened.days.first { $0.id == day.id }?.items ?? [], had = Set(was.map(\.id)), has = Set(day.items.map(\.id))
+        if was.map(\.id).filter(has.contains) != day.items.map(\.id).filter(had.contains) {
+            let order = day.items.compactMap { item in plans[item.id].flatMap { id in routines[r].slots.first { $0.variantID == id } } }
+            let ids = Set(order.map(\.id)), places = routines[r].slots.indices.filter { ids.contains(routines[r].slots[$0].id) }
+            for (place, slot) in zip(places, order) { routines[r].slots[place] = slot }
+        }
+        for item in day.items where opened.item(item.id).map({ !item.isLinked(as: $0) }) ?? false {
+            guard let id = plans[item.id], let s = routines[r].slots.firstIndex(where: { $0.variantID == id }) else { continue }
+            routines[r].slots[s].group = item.slot?.group ?? ""
+            routines[r].slots[s].groupRestSeconds = item.slot?.groupRestSeconds; routines[r].slots[s].transitionSeconds = item.slot?.transitionSeconds
+        }
     }
 
     /// A place in a day for an item, in the superset it was in.
@@ -821,7 +1132,7 @@ public extension TrainingData {
         let label = Self.uniqueName("\(program) · \(day)", among: variants.filter { $0.exerciseID == exercise.id }.map(\.label))
         var plan = item.plan ?? .standard(for: exercise, label: label, unit: settings.unit)
         // Warm-ups come along from the plan it was copied from.
-        let warmups: [SetPlan] = item.plan == nil ? [] : plan.sets.filter { $0.kind == .warmup }.map { set in var copy = set; copy.id = UUID(); return copy }
+        let warmups: [SetPlan] = item.warmups.map { set in var copy = set; copy.id = UUID(); return copy }
         plan.id = id; plan.exerciseID = exercise.id; plan.label = label
         plan.substitutionSourceID = nil; plan.progression.failures = 0
         // The note is about the exercise it was written on.
@@ -857,7 +1168,20 @@ public extension TrainingData {
     }
 }
 
+extension ProgramDraft.Item {
+    /// In the same superset, with the same rests, or in none.
+    func isLinked(as other: ProgramDraft.Item) -> Bool {
+        (slot?.group ?? "", slot?.groupRestSeconds, slot?.transitionSeconds) == (other.slot?.group ?? "", other.slot?.groupRestSeconds, other.slot?.transitionSeconds)
+    }
+}
+
+extension RoutineSlot {
+    mutating func unlink() { group = ""; groupRestSeconds = nil; transitionSeconds = nil }
+}
+
 extension ProgramDraft {
+    func day(of id: UUID) -> UUID? { place(id).map { days[$0.day].id } }
+
     /// Whether a lift's max is kept with weeks: something in it changes by the week, a rule moves it, or several
     /// exercises are percentages of it. One of its own beside such a max of the same exercise is kept too, or the
     /// percentages would be read as that one's (`cycle(for:)`).
@@ -893,12 +1217,30 @@ extension ProgramDraft {
             if opened.item(item.id) == nil, item.changesByWeek, item.current == opened.currentWeek, let current = now.currentWeek, item.weeks.indices.contains(current) { draft.days[d].items[i].current = current }
             guard let was = opened.item(item.id), let live = now.item(item.id), live != was else { continue }
             if item.liftID == was.liftID, item.exerciseID == was.exerciseID { item.liftID = live.liftID; item.exerciseID = live.exerciseID }
-            item.plan = live.plan; item.slot = live.slot
+            item.plan = live.plan
+            if item.isLinked(as: was) { item.slot = live.slot }
             let sameWeek = item.weeks[item.current].id == was.weeks[was.current].id, current = item.weeks[item.current].id
             item.weeks = Self.carried(item.weeks, from: was.weeks, to: live.weeks)
             item.current = item.weeks.firstIndex { $0.id == (sameWeek ? live.weeks[live.current].id : current) } ?? item.weeks.firstIndex { $0.id == current } ?? 0
             draft.days[d].items[i] = item
         } }
+        draft.dropUnusedLifts()
+        return draft
+    }
+    /// The draft without days the program no longer has. An exercise moved to one is back where the program has it.
+    func withDays(_ kept: [UUID], of now: ProgramDraft) -> ProgramDraft {
+        let gone = days.filter { !kept.contains($0.id) }
+        guard !gone.isEmpty else { return self }
+        var draft = self
+        draft.days.removeAll { !kept.contains($0.id) }
+        for item in gone.flatMap(\.items) {
+            guard let live = now.item(item.id), let lift = now.lift(live.liftID), let home = now.days.firstIndex(where: { $0.items.contains { $0.id == item.id } }),
+                  let d = draft.days.firstIndex(where: { $0.id == now.days[home].id }) else { continue }
+            // Its max is the program's again, unless another exercise here still reads it.
+            if !draft.days.contains(where: { $0.items.contains { $0.liftID == lift.id } }) { draft.lifts.removeAll { $0.id == lift.id } }
+            if draft.lift(lift.id) == nil { draft.lifts.append(lift) }
+            draft.days[d].items.insert(live, at: Swift.min(now.days[home].items.firstIndex { $0.id == item.id } ?? 0, draft.days[d].items.count))
+        }
         draft.dropUnusedLifts()
         return draft
     }

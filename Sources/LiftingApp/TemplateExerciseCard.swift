@@ -23,16 +23,23 @@ struct TemplateExerciseCard: View {
     var swap: ((UUID) -> Void)? = nil
     /// Opens the exercise picker to swap this slot's exercise.
     var substitute: (() -> Void)? = nil
+    /// Opens the max's keypad, after a swap to an exercise whose max is not known.
+    var asksMax: Binding<Bool> = .constant(false)
     @State private var sheet: Sheet?
     @State private var liftedSet: LiftedRow?
     @State private var setRows = RowFrames()
     private var unit: WeightUnit { store.data.unit(for: variant.exerciseID) }
     private var exercise: Exercise? { store.data.exercise(variant.exerciseID) }
     private var mode: ExerciseMode { exercise?.mode ?? .strength }
-    private var week: (week: CycleWeek, number: Int, count: Int)? { store.data.cycleTable(for: variant.id).map { ($0.current, $0.week + 1, $0.weeks.count) } }
+    private var week: (week: CycleWeek, number: Int, count: Int)? { store.data.weeks(shownFor: variant).map { ($0.current, $0.week + 1, $0.weeks.count) } }
+
+    /// A plan made for the next workout alone has no weeks to come.
+    private var isSaved: Bool { store.data.isOnADay(variant.id) }
+    /// Also in a week it rests, whose sets say nothing of the others'.
+    private var hasPercentages: Bool { variant.hasPercentages || store.data.weeks(shownFor: variant)?.weeks.hasPercentages == true }
 
     private enum Sheet: Identifiable {
-        case keypad(NumericEdit), reps(SetPlan), load(SetPlan), details(SetPlan), technique(Technique), settings, warmups, weeks, rest, setup
+        case keypad(NumericEdit), reps(SetPlan), load(SetPlan), details(SetPlan), technique(Technique), settings, warmups, weeks(WeekPreset?), rest, setup
         var id: String {
             switch self {
             case .keypad(let edit): return "keypad.\(edit.id)"
@@ -70,13 +77,16 @@ struct TemplateExerciseCard: View {
             DeferredTextField(title: "Add a note", value: variant.notes, axis: .vertical) { value in
                 var edited = variant; edited.notes = value; _ = store.saveVariant(edited, forNextWorkout: changingDay)
             }.font(.subheadline).lineLimit(1...5).padding(.bottom, 4)
-            if let week {
-                Button { sheet = .weeks } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "calendar")
-                        Text(weekProgress(week))
-                    }.font(.footnote.weight(.semibold)).foregroundStyle(palette.action).frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).padding(.vertical, -8).accessibilityIdentifier("day.weeks")
+            if week != nil || hasPercentages {
+                HStack(spacing: 16) {
+                    if let week {
+                        Button { sheet = .weeks(nil) } label: { planLine(weekProgress(week), symbol: "calendar") }.buttonStyle(.plain).disabled(!isSaved).accessibilityIdentifier("day.weeks")
+                    }
+                    if hasPercentages {
+                        Button { sheet = .keypad(maxEdit) } label: { planLine(variant.workingWeight > 0 ? "Max \(weightNumber(unit.display(variant.workingWeight))) \(unit.rawValue)" : "Enter Max", symbol: "scalemass") }
+                            .buttonStyle(.plain).accessibilityIdentifier("day.max")
+                    }
+                }.padding(.vertical, -8)
             }
             if !typeSize.isAccessibilitySize {
                 HStack(spacing: 8) {
@@ -106,6 +116,20 @@ struct TemplateExerciseCard: View {
             ExerciseActions(addTitle: "Add Set", quickAdds: mode != .cardio, adder: adder, customize: { sheet = .technique($0) })
         }
         .sheet(item: $sheet) { sheetContent($0).environmentObject(store) }
+        .onChange(of: asksMax.wrappedValue) { _, asks in if asks { asksMax.wrappedValue = false; sheet = .keypad(maxEdit) } }
+    }
+    private func planLine(_ text: String, symbol: String) -> some View {
+        HStack(spacing: 6) { Image(systemName: symbol); Text(text) }
+            .font(.footnote.weight(.semibold)).foregroundStyle(palette.action).frame(minHeight: 44).contentShape(Rectangle())
+    }
+    /// What the percentages are of: this plan's, or the one its exercise has in the program.
+    private var maxEdit: NumericEdit {
+        NumericEdit(title: "Max (\(unit.rawValue))", context: exercise?.name, value: variant.workingWeight > 0 ? unit.display(variant.workingWeight) : nil, step: unit == .kg ? 2.5 : 5, maximum: 10000) { value in
+            let max = unit.kilograms(value ?? 0)
+            guard changingDay != nil else { return store.perform { try $0.setTrainingMax(max, for: variant.id) } }
+            var edited = variant; edited.workingWeight = max
+            return store.saveVariant(edited, forNextWorkout: changingDay)
+        }
     }
 
     /// Deletes a set from the plan at once; the undo pill puts the plan's sets back as they were, as the workout's
@@ -131,8 +155,13 @@ struct TemplateExerciseCard: View {
         Button("Plan Settings", systemImage: "slider.horizontal.3") { sheet = .settings }
         if let link { Button("Superset / Circuit", systemImage: "link", action: link) }
         if mode != .cardio { Button("Warm-ups…", systemImage: "flame") { sheet = .warmups } }
-        // A plan made for the next workout alone has no weeks to come.
-        if store.data.variant(variant.id) != nil { Button("Weeks…", systemImage: "calendar") { sheet = .weeks } }
+        if isSaved {
+            Menu("Weeks", systemImage: "calendar") {
+                WeekPresetItems(exercise: exercise, unit: unit) { sheet = .weeks($0) }
+                Divider()
+                Button("Edit Weeks…") { sheet = .weeks(nil) }.accessibilityIdentifier("day.editWeeks")
+            }
+        }
         if let remove {
             Divider()
             DestructiveMenuButton(title: "Remove Exercise", systemImage: "trash", action: remove)
@@ -153,7 +182,7 @@ struct TemplateExerciseCard: View {
             }.sheetSize()
         case .settings: PlanSettingsEditor(variant: variant).sheetSize()
         case .warmups: WarmupsSheet(variantID: variant.id).sheetSize()
-        case .weeks: WeeksSheet(variantID: variant.id, edit: store.data.weeksEdit(for: variant.id)).sheetSize()
+        case .weeks(let preset): WeeksSheet(variantID: variant.id, edit: store.data.weeksEdit(for: variant.id), taking: preset).sheetSize()
         case .rest:
             RestSettingsEditor(name: exercise?.name ?? "Rest", rest: $variant.restSeconds, warmupRest: $variant.warmupRestSeconds, failRest: $variant.failRestSeconds)
         case .setup: SetupEditor(exerciseID: variant.exerciseID)

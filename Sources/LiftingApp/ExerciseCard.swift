@@ -341,6 +341,8 @@ struct ExerciseActions: View {
     let adder: SetAdder
     let customize: (Technique) -> Void
     var identifier: String? = nil
+    /// The Add Set button's own.
+    var addIdentifier: String? = nil
     /// Add Mini-set repeats the MYO cluster's mini-set and takes a tap only.
     var choosesType = true
     var body: some View {
@@ -348,7 +350,7 @@ struct ExerciseActions: View {
         layout {
             // A new set's row comes in and the card grows to it, as a duplicated set's does.
             Button { withAnimation(.snappy(duration: 0.35)) { adder.set() } } label: { Label(addTitle, systemImage: "plus").lineLimit(1).minimumScaleFactor(0.75) }.buttonStyle(FieldButtonStyle())
-                .modifier(AddSetTypes(enabled: quickAdds && choosesType, adder: adder))
+                .modifier(AddSetTypes(enabled: quickAdds && choosesType, adder: adder)).accessibilityIdentifier(addIdentifier ?? "")
             if quickAdds {
                 ForEach(0..<2, id: \.self) { index in
                     QuickAddButton(index: index, run: { slot in withAnimation(.snappy(duration: 0.35)) { adder.run(slot, types: store.data.customSetTypes) } }, customize: customize)

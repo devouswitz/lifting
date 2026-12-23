@@ -7,6 +7,9 @@ struct LinkedExerciseEditor: View {
     @Environment(\.changingDay) private var changingDay
     var routineID: UUID?
     var exerciseID: UUID?
+    /// The day of a program being built, whose exercises are in no library yet.
+    var draft: DraftLinks?
+    struct DraftLinks { let members: [Member]; let link: (_ ids: Set<UUID>, _ rest: Int, _ transition: Int) -> Void; let unlink: () -> Void }
     @State private var selection: Set<UUID> = []
     @State private var rest = 90
     @State private var transition = 0
@@ -18,6 +21,7 @@ struct LinkedExerciseEditor: View {
     @State private var loaded = false
     struct Member: Identifiable { var id: UUID; var name: String; var group: String; var rest: Int?; var transition: Int? }
     private var members: [Member] {
+        if let draft { return draft.members }
         let library = store.library(for: changingDay)
         if let routineID, let routine = library.routine(routineID) {
             return routine.slots.compactMap { slot in
@@ -30,6 +34,7 @@ struct LinkedExerciseEditor: View {
     }
     var body: some View {
         DraftEditor(valid: selection.count >= 2 && (0...86400).contains(rest) && (0...86400).contains(transition), changed: loaded && (selection != initialSelection || rest != initialRest || transition != initialTransition || future), saveID: "link.save", confirmation: originalGroup == nil ? "Link" : nil, save: {
+            if let draft { draft.link(selection, rest, transition); return true }
             // A link made for this workout alone can be taken back from the undo pill; one saved to the day is kept.
             // Exercises unchecked from the superset or circuit being changed are unlinked.
             if routineID == nil, !future {
@@ -56,9 +61,10 @@ struct LinkedExerciseEditor: View {
                     Stepper(value: $transition, in: 0...600, step: 5) { LabeledContent("Between exercises", value: transition == 0 ? "None" : clockText(Double(transition))) }
                     Stepper(value: $rest, in: 0...3600, step: 15) { LabeledContent("Between rounds", value: rest == 0 ? "None" : clockText(Double(rest))) }
                 }
-                if routineID == nil, store.data.activeSession?.routineID != nil { Toggle("Save to this day", isOn: $future) }
+                if draft == nil, routineID == nil, store.data.activeSession?.routineID != nil { Toggle("Save to this day", isOn: $future) }
                 if let originalGroup {
                     Button("Unlink Exercises", role: .destructive) {
+                        if let draft { draft.unlink(); return close() }
                         let done = routineID == nil && !future
                             ? store.undoable("Unlinked exercises") { $0.unlinkSessionGroup(originalGroup) }
                             : store.perform(forNextWorkout: changingDay) { d in
@@ -71,7 +77,7 @@ struct LinkedExerciseEditor: View {
             }.formStyle(.grouped).navigationTitle(selection.count > 2 ? "Circuit" : "Superset").inlineTitle()
         }.onAppear {
             guard !loaded else { return }
-            let start = routineID == nil ? exerciseID.flatMap { store.data.activeSession?.currentCard(of: $0)?.id } : exerciseID
+            let start = routineID == nil && draft == nil ? exerciseID.flatMap { store.data.activeSession?.currentCard(of: $0)?.id } : exerciseID
             if let start, let member = members.first(where: { $0.id == start }) {
                 selection = [start]
                 // A group key the rest of its superset left, as on removing them, links nothing.

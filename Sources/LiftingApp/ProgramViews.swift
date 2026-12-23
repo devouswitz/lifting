@@ -127,27 +127,32 @@ struct NewProgramView: View {
             return true
         }) {
             ProgramDraftForm(history: $history, isNew: true) {
-                Section {
-                    TextField("Program name", text: $history.draft.name).focused($naming).accessibilityIdentifier("program.name")
-                    Picker("Start From", selection: Binding(get: { draft.start }, set: choose)) {
-                        Text("Empty Program").tag(String?.none)
-                        Section { ForEach(ProgramPreset.all(store.data.settings.unit)) { Text($0.name).tag(String?.some($0.id)) } }
-                        Section { ForEach(store.data.programs.filter { !$0.dayIDs.isEmpty }) { Text($0.name).tag(String?.some($0.id.uuidString)) } }
-                    }.accessibilityIdentifier("program.preset")
-                }
+                VStack(spacing: 0) {
+                    TextField("Program name", text: $history.draft.name).focused($naming).frame(minHeight: 48).accessibilityIdentifier("program.name")
+                    Divider()
+                    HStack {
+                        Text("Start From")
+                        Spacer(minLength: 8)
+                        Picker("Start From", selection: Binding(get: { draft.start }, set: choose)) {
+                            Text("Empty Program").tag(String?.none)
+                            Section { ForEach(ProgramPreset.all(store.data.settings.unit)) { Text($0.name).tag(String?.some($0.id)) } }
+                            Section { ForEach(store.data.programs.filter { !$0.dayIDs.isEmpty }) { Text($0.name).tag(String?.some($0.id.uuidString)) } }
+                        }.labelsHidden().accessibilityIdentifier("program.preset")
+                    }.frame(minHeight: 48)
+                }.padding(.horizontal, 16).card(padding: 0)
             }.navigationTitle("New Program").inlineTitle()
             .toolbar { DraftUndo(history: $history) }
             .onAppear { if draft.name.isEmpty { naming = true } }
         }
     }
     private func choose(_ start: String?) {
-        let data = store.data, unit = data.settings.unit
+        let data = store.data
         var next = ProgramDraft()
-        if let preset = ProgramPreset.all(unit).first(where: { $0.id == start }) {
+        if let preset = ProgramPreset.all(data.settings.unit).first(where: { $0.id == start }) {
             next = data.draft(of: preset)
             if let share = next.share {
-                for l in next.lifts.indices { 
-                    let max = next.lifts[l].exerciseID.flatMap(data.bestEstimatedMax).map { roundDown($0 * share / 100, to: unit.defaultRounding) }
+                for l in next.lifts.indices {
+                    let max = data.suggestedMax(next.lifts[l].exerciseID, share: share)
                     next.lifts[l].max = max ?? 0; next.lifts[l].isSuggested = max != nil
                 }
             }
@@ -227,7 +232,7 @@ struct ProgramEditor: View {
                     .onMove { source, target in var ids = program.dayIDs; ids.move(fromOffsets: source, toOffset: target); store.perform { try $0.reorderDays(ids, in: programID) } }
                     AddRow(title: "Add Day") { dayName = ""; addingBlank = true }.accessibilityIdentifier("program.addDay")
                     AddRow(title: "Copy Day", symbol: "doc.on.doc") { copyingDay = true }.accessibilityIdentifier("program.copyDay")
-                    if !program.dayIDs.isEmpty { AddRow(title: "Edit Weeks", symbol: "calendar") { editingWeeks = true }.accessibilityIdentifier("program.weeks") }
+                    if !program.dayIDs.isEmpty { AddRow(title: "Edit Program", symbol: "slider.horizontal.3") { editingWeeks = true }.accessibilityIdentifier("program.weeks") }
                 } header: { Text("Days") }
                 Section("Notes") {
                     DeferredTextField(title: "Notes", value: program.notes, axis: .vertical) { value in update { $0.notes = value } }
