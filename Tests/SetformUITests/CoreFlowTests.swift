@@ -1832,7 +1832,12 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + "Biceps brachii")
         // iOS lists an alert's buttons twice in its accessibility tree.
-        app.alerts.buttons["Rename"].firstMatch.tap()
+        // The keyboard can move the alert as the tap lands, so a tap that missed is made again.
+        let rename = app.alerts.buttons["Rename"].firstMatch
+        for _ in 0..<3 where rename.exists {
+            rename.tap()
+            if rename.waitForNonExistence(timeout: 3) { break }
+        }
         expect("muscles.muscle.Biceps Brachii")
         expectLabel(headline, holds: "Biceps Brachii")
         expectUndo("Renamed Biceps to Biceps Brachii")
@@ -2703,6 +2708,87 @@ final class CoreFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Delete Weigh-in"].waitForExistence(timeout: 5), "Expected today's weigh-in open for editing")
     }
 
+    func testATappedCalendarDayBringsItsWorkoutsIntoView() {
+        launch()
+        selectTab("History")
+        app.buttons["Calendar"].firstMatch.tap()
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: .now)!
+        let day = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", yesterday.formatted(.dateTime.weekday(.wide).month(.wide).day().year()))).firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        day.tap()
+        let workout = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.workout.'")).firstMatch
+        XCTAssertTrue(workout.waitForExistence(timeout: 5))
+        let settled = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: workout)
+        wait(for: [settled], timeout: 5)
+        XCTAssertTrue(day.isHittable, "The calendar stays in reach")
+        attach("calendar-day")
+    }
+
+    func testSetsDeletedFromASavedWorkoutComeBack() {
+        launch(["--showcase", "--notice-seconds", "60"])
+        selectTab("History")
+        app.buttons["Log"].firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history.workout.'")).firstMatch.tap()
+        tap("history.edit")
+        let sets = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'history.set.'"))
+        XCTAssertTrue(sets.firstMatch.waitForExistence(timeout: 5))
+        let first = sets.firstMatch.identifier
+        for _ in 0..<4 where !sets.firstMatch.isHittable { app.swipeUp() }
+        drag(sets.firstMatch, by: -330, from: 0.95)
+        if app.buttons["Delete"].firstMatch.waitForExistence(timeout: 1) { app.buttons["Delete"].firstMatch.tap() }
+        expectGone(first)
+        tap("notice.undo")
+        expect(first)
+    }
+
+    func testAnExerciseAddedToADayShowsItsWeightFromAnotherInGrey() {
+        launch()
+        startWorkout()
+        for _ in 0..<4 where !app.buttons["Add Exercise"].firstMatch.isHittable { app.swipeUp() }
+        tap("Add Exercise")
+        tap("exercise.search")
+        app.typeText("Barbell row")
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'exercise.pick.'")).firstMatch.tap()
+        tap("exercise.addSelected")
+        expectGone("exercise.addSelected")
+        let weight = expect("Working set 1, Weight")
+        for _ in 0..<4 where !weight.isHittable { app.swipeUp() }
+        attach("grey-weight")
+        XCTAssertTrue(weight.label.hasSuffix("on another day"), weight.label)
+        weight.tap()
+        expect("number.value")
+        attach("grey-keypad")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        XCTAssertFalse(weight.label.hasSuffix("on another day"), weight.label)
+        XCTAssertFalse(weight.label.contains("not set"), weight.label)
+        attach("grey-taken")
+    }
+
+    func testADeletedWeighInComesBack() {
+        launch(["--showcase", "--notice-seconds", "60"])
+        selectTab("Progress")
+        app.buttons["Body"].firstMatch.tap()
+        XCTAssertEqual(expect("bodyweight.latest").label, "Edit Today's Weigh-in")
+        tap("bodyweight.latest")
+        tap("Delete Weigh-in")
+        expectGone("Delete Weigh-in")
+        XCTAssertEqual(expect("bodyweight.latest").label, "Log Body Weight")
+        tap("notice.undo")
+        XCTAssertTrue(app.buttons["Edit Today's Weigh-in"].waitForExistence(timeout: 5))
+    }
+
+    func testASetsMenuOpensItsPlates() {
+        launch()
+        startWorkout()
+        tap("Expand Bench press")
+        tap("Working, set 1, change set type")
+        tap("Plates")
+        XCTAssertEqual(expect("plates.perSide").label, "45 + 25 + 5")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("plates.perSide")
+    }
+
     func testAWeighInCanBeLoggedForAnEarlierDayOnceTodaysIsLogged() {
         launch()
         selectTab("Progress")
@@ -2866,6 +2952,12 @@ final class CoreFlowTests: XCTestCase {
         expect("workout.finish")
     }
 
+    private func attach(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name; shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testNewProgramAsksForANameAndItsDaysComeFromCopyDay() {
         launch()
         tap("train.program")
@@ -2932,10 +3024,116 @@ final class CoreFlowTests: XCTestCase {
         for key in ["3", "2", "0"] { app.buttons[key].firstMatch.tap() }
         app.buttons["Done"].firstMatch.tap()
         expectGone("number.value")
+        // The week's rule reads this set, so checking it asks how many it got.
         tap(".complete")
+        expect("number.value")
+        app.buttons["1"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
         tap("workout.finish")
         tap("workout.save")
         expect("Squat max 300 → 320 lb")
+    }
+
+    func testAProgramIsMadeYourOwnBeforeItIsCreatedAndChangedAfter() {
+        launch(["--showcase", "--notice-seconds", "60"])
+        tap("train.program")
+        tap("programs.new")
+        tap("program.preset")
+        app.buttons["5/3/1"].firstMatch.tap()
+        let bar = expect("builder.week.4")
+        XCTAssertEqual(bar.label, "Deload")
+
+        // The third week's top set, on every lift at once.
+        tap("builder.week.3")
+        tap("builder.everyLift")
+        XCTAssertTrue(expect("builder.everyLift").isSelected)
+        app.swipeUp()
+        let tops = app.buttons.matching(NSPredicate(format: "identifier == 'builder.percent' AND label == '95%'"))
+        XCTAssertTrue(tops.firstMatch.waitForExistence(timeout: 5))
+        tops.firstMatch.tap()
+        expect("number.value")
+        for key in ["9", "2"] { app.buttons[key].firstMatch.tap() }
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        XCTAssertTrue(app.buttons["92%"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["95%"].exists)
+        app.swipeUp()
+        XCTAssertFalse(app.buttons["95%"].exists)
+        XCTAssertTrue(app.buttons["92%"].firstMatch.exists)
+        attach("531-week-3")
+
+        // One tap takes it back, another change goes in, and the sets of a week can be added to.
+        tap("builder.undo")
+        XCTAssertTrue(app.buttons["95%"].firstMatch.waitForExistence(timeout: 5))
+        tap("builder.everyLift")
+        app.buttons.matching(identifier: "builder.addSets").allElementsBoundByIndex.last { $0.isHittable }!.tap()
+        expect("addSets.count")
+        attach("add-sets")
+        tap("addSets.add")
+        expectGone("addSets.count")
+
+        // A fifth week, a day and an exercise of its own.
+        tap("builder.addWeek")
+        XCTAssertTrue(expect("builder.week.5").isSelected)
+        for _ in 0..<4 where !(app.buttons["builder.addDay"].exists && app.buttons["builder.addDay"].isHittable) { app.swipeUp() }
+        tap("builder.addDay")
+        app.alerts.buttons["Create"].tap()
+        for _ in 0..<4 where !(app.buttons["builder.addExercise.Day 5"].exists && app.buttons["builder.addExercise.Day 5"].isHittable) { app.swipeUp() }
+        tap("builder.addExercise.Day 5")
+        tap("exercise.search")
+        app.typeText("Front squat")
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'exercise.pick.'")).firstMatch.tap()
+        tap("exercise.addSelected")
+        expectGone("exercise.addSelected")
+        attach("own-day")
+        tap("program.create")
+
+        // The program's own screen opens the same weeks again.
+        tap("program.weeks")
+        expect("builder.week.5")
+        attach("saved")
+        let percent = app.buttons.matching(identifier: "builder.percent").firstMatch
+        XCTAssertEqual(percent.label, "65%")
+        percent.tap()
+        expect("number.value")
+        for key in ["6", "0"] { app.buttons[key].firstMatch.tap() }
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("number.value")
+        app.buttons["Done"].firstMatch.tap()
+        expectGone("builder.week.5")
+        tap("program.weeks")
+        XCTAssertEqual(app.buttons.matching(identifier: "builder.percent").firstMatch.label, "60%")
+    }
+
+    func testAWeightTypedInANewProgramIsChangedClearedAndBroughtBack() {
+        launch(["--showcase", "--notice-seconds", "60"])
+        tap("train.program")
+        tap("programs.new")
+        tap("builder.addDay")
+        app.alerts.buttons["Create"].tap()
+        tap("builder.addExercise.Day 1")
+        tap("exercise.search")
+        app.typeText("Bench press")
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'exercise.pick.'")).firstMatch.tap()
+        tap("exercise.addSelected")
+        expectGone("exercise.addSelected")
+        XCTAssertEqual(expect("builder.weight").label, "–")
+        func type(_ keys: [String]) {
+            tap("builder.weight")
+            expect("number.value")
+            for key in keys { app.buttons[key].firstMatch.tap() }
+            app.buttons["Done"].firstMatch.tap()
+            expectGone("number.value")
+        }
+        type(["1", "4", "5"])
+        XCTAssertEqual(app.buttons.matching(identifier: "builder.weight").allElementsBoundByIndex.map(\.label), ["145"])
+        type(["1", "5", "5"])
+        XCTAssertEqual(expect("builder.weight").label, "155")
+        type(["Clear"])
+        XCTAssertEqual(expect("builder.weight").label, "–")
+        tap("builder.undo")
+        XCTAssertEqual(expect("builder.weight").label, "155")
     }
 
     func testWarmupEditsStayWhileAnotherPresetIsShownAndADeletedPresetComesBack() {

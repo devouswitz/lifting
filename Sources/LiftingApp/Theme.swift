@@ -22,6 +22,15 @@ enum Haptic {
     }
 }
 
+private struct UndoOverSheet: ViewModifier {
+    @EnvironmentObject private var store: AppStore
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            ZStack { if let step = store.undoStep { UndoPill(step: step).padding(.bottom, 12) } }.animation(.snappy, value: store.undoStep)
+        }
+    }
+}
+
 /// The change that can be taken back, as a pill above the bottom edge within reach of a thumb: what happened and
 /// Undo, which the whole pill is, and a button that closes it, as a swipe down does.
 struct UndoPill: View {
@@ -172,6 +181,8 @@ extension View {
     func readableWidth() -> some View { frame(maxWidth: 700).frame(maxWidth: .infinity) }
     /// Room under a form's last row for the shrunken tab bar (`tabBarRoom`).
     func tabBarClearance() -> some View { contentMargins(.bottom, tabBarRoom, for: .scrollContent) }
+    /// The undo pill over a sheet, for a change made on it that has one.
+    func undoOverSheet() -> some View { modifier(UndoOverSheet()) }
     func sheetSize() -> some View { self.frame(idealWidth: 480, idealHeight: 700).presentationDetents([.large]) }
 }
 

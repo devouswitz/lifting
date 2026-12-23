@@ -107,6 +107,8 @@ struct SetTypeButton<Label: View>: View {
     let details: () -> Void
     /// Duplicate Set and Delete Set end the list, in a workout and in a day; swiping the row does the same.
     var duplicate: (() -> Void)? = nil
+    /// Opens the plates of a set lifted on a bar.
+    var plates: (() -> Void)? = nil
     var delete: (() -> Void)? = nil
     /// The set as VoiceOver names it, "Working, set 2"; the type alone when not given.
     var spokenName: String? = nil
@@ -133,6 +135,7 @@ struct SetTypeButton<Label: View>: View {
                     }
                 }
                 Button("Set Details", action: details)
+                if let plates { Button("Plates", action: plates).accessibilityIdentifier("set.plates") }
                 if let group {
                     Button(group.out ? "Join \(group.title)" : "Leave \(group.title)", action: group.toggle)
                         .accessibilityIdentifier(group.out ? "set.joinGroup" : "set.leaveGroup")

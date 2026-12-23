@@ -12,6 +12,7 @@ public extension TrainingData {
         let items = try slots.map { slot -> SessionExercise in
             guard let variant = changed.variant(slot.variantID), let exercise = exercise(variant.exerciseID) else { throw TrainingError.invalid("An exercise is missing.") }
             var item = SessionExercise(variant: variant, exercise: exercise, slotID: slot.id, plates: plateSet(for: exercise.id))
+            item.rememberStart(of: variant)
             item.group = slot.group.isEmpty ? nil : slot.group
             item.groupRestSeconds = slot.groupRestSeconds; item.transitionSeconds = slot.transitionSeconds
             return item
@@ -233,13 +234,23 @@ public extension TrainingData {
         where !taken.contains(item.variantID) && item.sets.contains(where: { $0.completedAt != nil && $0.plan.kind != .warmup }) {
             if weekly.contains(item.variantID) { takeCycleWeight(from: item); taken.insert(item.variantID); continue }
             guard let v = variants.firstIndex(where: { $0.id == item.variantID }) else { continue }
+            // Started at the weight planned then, on a plan whose weights were changed since: only weights typed are taken.
+            if !progressed.contains(item.variantID), let start = item.startingWeight, item.isPlanChanged(in: variants[v]),
+               let lead = item.sets.first(where: { $0.plan.kind != .warmup && $0.plan.load == .working && $0.completedAt != nil })?.weight, sameWeight(lead, start) {
+                variants[v].takeWeightsLifted(in: item.typedWeights(over: variants[v]))
+                taken.insert(item.variantID); continue
+            }
             if progressed.contains(item.variantID) { variants[v].takeFixedLoadsLifted(in: item) } else { variants[v].takeWeightsLifted(in: item) }
             taken.insert(item.variantID)
         }
         session.bodyWeight = sessionBodyWeight(at: session.endedAt!)
+        for index in session.exercises.indices { session.exercises[index].startingWeight = nil; session.exercises[index].startingSets = nil }
+        let isOfAnotherWeek = isOfAnotherWeek(session)
         recordCycleResults(session, plans: plansBefore)
         sessions.append(session)
-        if session.advancesProgram == true, let programID = session.programID, let dayID = session.routineID,
+        if isOfAnotherWeek {
+            // The week and day chosen while it ran are still to do.
+        } else if session.advancesProgram == true, let programID = session.programID, let dayID = session.routineID,
            let p = programs.firstIndex(where: { $0.id == programID }), programs[p].nextDayID == dayID, let day = programs[p].dayIDs.firstIndex(of: dayID) {
             moveOn(program: p, from: day)
         } else if let dayID = session.routineID, programForDay(dayID) == nil { endWeek(of: dayID) }
@@ -284,6 +295,7 @@ public extension TrainingData {
     /// link, naming the exercise planned there. It takes today's note when no set was done yet.
     private func swapCard(for old: SessionExercise, to exercise: Exercise, plan: Variant) -> SessionExercise {
         var item = SessionExercise(variant: plan, exercise: exercise, slotID: old.slotID, plates: plateSet(for: exercise.id))
+        item.rememberStart(of: plan)
         if old.slotID == nil { item.addedCardID = old.place }
         item.group = old.group; item.groupRestSeconds = old.groupRestSeconds; item.transitionSeconds = old.transitionSeconds
         // History names the planned exercise, however many swaps it took, and nothing once it is back.

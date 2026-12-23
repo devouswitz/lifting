@@ -28,13 +28,15 @@ struct CalendarDay: View {
     }
 }
 
-struct HistoryCalendar: View {
+struct HistoryCalendar<Day: View>: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     @Binding var month: Date
     @Binding var selectedDay: Date?
     let index: HistoryIndex
     let unit: WeightUnit
+    /// The selected day's workouts, right under the days.
+    @ViewBuilder let day: () -> Day
     /// The comparison period, kept on the device.
     @AppStorage("history.period") private var period = ComparisonPeriod.month
     /// Keeps the change column lined up as text grows.
@@ -47,6 +49,7 @@ struct HistoryCalendar: View {
         let ranges = comparison.ranges, stats = comparison.current, previousStats = comparison.previous
         return VStack(spacing: 20) {
             MonthPager(month: $month, selectedDay: $selectedDay, index: index)
+            day()
             VStack(alignment: .leading, spacing: 12) {
                 Divider()
                 Menu {

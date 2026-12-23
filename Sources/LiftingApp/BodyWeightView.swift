@@ -129,7 +129,7 @@ struct BodyWeightView: View {
                         Text("\(number(unit.display(entry.kilograms))) \(unit.rawValue)").monospacedDigit().foregroundStyle(.secondary)
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                .contextMenu { Button("Delete", systemImage: "trash", role: .destructive) { withAnimation(.snappy(duration: 0.35)) { _ = store.perform { $0.removeBodyWeight(entry.id) } } } }
+                .contextMenu { Button("Delete", systemImage: "trash", role: .destructive) { withAnimation(.snappy(duration: 0.35)) { _ = store.deleteWeighIn(entry) } } }
             }
         }
     }
@@ -221,7 +221,7 @@ struct BodyWeightEditor: View {
                     DatePicker("Date", selection: $entry.date, in: ...Date.now)
                 }
                 if !isNew {
-                    Section { Button("Delete Weigh-in", role: .destructive) { if withAnimation(.snappy(duration: 0.35), { store.perform { $0.removeBodyWeight(entry.id) } }) { close() } } }
+                    Section { Button("Delete Weigh-in", role: .destructive) { if let saved, withAnimation(.snappy(duration: 0.35), { store.deleteWeighIn(saved) }) { close() } } }
                 }
             }.formStyle(.grouped).navigationTitle(isNew ? "Log Body Weight" : "Weigh-in").inlineTitle()
         }.presentationDetents([.medium, .large])

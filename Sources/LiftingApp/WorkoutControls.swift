@@ -45,10 +45,10 @@ extension WorkoutControl {
 extension AppStore {
     /// Logs the set a Live Activity named, as tapping its check does, then closes the exercise if that was its
     /// last set, as the workout screen does a moment after the check. Nothing happens once the set is logged or gone,
-    /// or when it has no weight on a lift that uses one; that set is logged from its weight keypad in the app.
+    /// or when it still needs a weight or a count (`entryBeforeLogging`); that set is logged from its keypad in the app.
     func completeNamedSet(exerciseID: UUID, setID: UUID) {
         guard let item = activeExercise(exerciseID),
-              let set = data.activeSession?.pendingSet(exerciseID: exerciseID, setID: setID), !item.needsWeight(set) else { return }
+              let set = data.activeSession?.pendingSet(exerciseID: exerciseID, setID: setID), entryBeforeLogging(exerciseID: exerciseID, setID: set.id) == nil else { return }
         toggle(exerciseID, setID)
         collapseCompleted(exerciseID)
     }

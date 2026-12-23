@@ -89,9 +89,11 @@ struct PlanEditor: View {
     /// Converts the set to a drop or MYO set with the lifter's setup, as its number's list does.
     var convert: ((Technique) -> Void)? = nil
     var preceding: SetPlan? = nil
+    /// Off for a week's sets. Warm-ups belong to the exercise, whatever its week.
+    var warmups = true
     var body: some View {
         ThemedForm {
-            Section("Set") { SetTypePicker(plan: $plan, convert: convert, preceding: preceding) }
+            Section("Set") { SetTypePicker(plan: $plan, convert: convert, preceding: preceding, warmups: warmups) }
             SetLoadFields(plan: $plan, unit: unit, mode: mode, suggestedWeight: suggestedWeight)
             Section("Targets") {
                 SetTargetFields(plan: $plan)
@@ -126,14 +128,15 @@ struct SetTypePicker: View {
     @Binding var plan: SetPlan
     var convert: ((Technique) -> Void)? = nil
     var preceding: SetPlan? = nil
+    var warmups = true
     var body: some View {
         Picker("Type", selection: choice.animatedSet()) {
             Text("Working").tag(SetTypeChoice.kind(.working))
-            Text("Warm-up").tag(SetTypeChoice.kind(.warmup))
+            if warmups { Text("Warm-up").tag(SetTypeChoice.kind(.warmup)) }
             Text("Drop").tag(SetTypeChoice.kind(.drop))
             Text("MYO").tag(SetTypeChoice.kind(.myoActivation))
             Text("Failure").tag(SetTypeChoice.kind(.failure))
-            ForEach(palette.setTypes) { Text($0.name).tag(SetTypeChoice.custom($0.id)) }
+            ForEach(palette.setTypes.filter { warmups || $0.counts }) { Text($0.name).tag(SetTypeChoice.custom($0.id)) }
         }.accessibilityIdentifier("plan.type")
     }
     private var choice: Binding<SetTypeChoice> {

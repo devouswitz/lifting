@@ -167,6 +167,10 @@ public struct SetPlan: Identifiable, Codable, Equatable, Sendable {
         load == other.load && weightOverride == other.weightOverride && fixedWeight == other.fixedWeight && percent == other.percent && addedWeight == other.addedWeight
             && isReduction == other.isReduction
     }
+    mutating func takeLoad(of other: SetPlan) {
+        load = other.load; weightOverride = other.weightOverride; fixedWeight = other.fixedWeight; percent = other.percent
+        addedWeight = other.addedWeight; bodyweightEntry = other.bodyweightEntry
+    }
     /// A zero calculated from an unset working weight is still blank. A fixed or entered zero is a real entry.
     public func initialWeight(_ resolved: Double?) -> Double? {
         if resolved == 0, load != .fixed, !(load == .working && weightOverride == 0) { return nil }
@@ -389,6 +393,11 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
     var timerOrigin: Date?
     public var timerElapsed: Double
     public var workingWeight: Double?
+    /// The plan's working weight as the exercise started, whatever is typed since, so a weight done as planned is told
+    /// from one moved to. Kept only while the workout runs.
+    var startingWeight: Double?
+    /// The plan's sets then, kept with it.
+    var startingSets: [SetPlan]?
     public var roundingIncrement: Double?
     public var collapsed: Bool?
     public var keepExpanded: Bool?
@@ -429,6 +438,8 @@ public struct SessionExercise: Identifiable, Codable, Equatable, Sendable {
             return set
         }
     }
+    /// Keeps the plan's weights as the exercise starts in a workout.
+    mutating func rememberStart(of plan: Variant) { startingWeight = plan.workingSetWeight; startingSets = plan.sets }
     /// The place in the workout the card stands in: its slot in the day, or for an exercise added today, the card it
     /// was added on. A swap keeps the place, so the cards of one place are one exercise of the workout.
     var place: UUID { slotID ?? addedCardID ?? id }

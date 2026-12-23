@@ -440,6 +440,8 @@ struct PlateInventoryView: View {
 struct PlateCalculatorView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.palette) var palette
+    /// The weight to start from, in kilograms, as from a set in the workout.
+    var weight: Double? = nil
     /// In the app's unit, starting from a loaded bar: 135 lb or 60 kg.
     @State private var target = 135.0
     /// In kilograms. A bar tried here doesn't change Bar Weight.
@@ -476,6 +478,6 @@ struct PlateCalculatorView: View {
                 }
             }
         }.formStyle(.grouped).navigationTitle("Plate Calculator").inlineTitle()
-        .onAppear { target = unit == .kg ? 60 : 135; bar = store.data.settings.barWeight }
+        .onAppear { target = weight.map { (unit.display($0) * 1000).rounded() / 1000 } ?? (unit == .kg ? 60 : 135); bar = store.data.settings.barWeight }
     }
 }

@@ -19,15 +19,16 @@ struct HistoryView: View {
                 ForEach(HistoryMode.allCases) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 14).readableWidth()
                 .accessibilityIdentifier("history.mode")
-            ScrollView {
+            ScrollViewReader { scroll in ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     if mode == .calendar {
                         // The hint shares the calendar's place in the lazy stack, so leaving it moves nothing else.
                         VStack(alignment: .leading, spacing: 20) {
                             GestureHintRow(hints: [.month], lifts: true)
-                            HistoryCalendar(month: $month, selectedDay: $selectedDay, index: index, unit: store.data.settings.unit)
+                            HistoryCalendar(month: $month, selectedDay: $selectedDay, index: index, unit: store.data.settings.unit) {
+                                if let selectedDay, let sessions = index.sessions(on: selectedDay) { daySessions(selectedDay, sessions, index: index).id("day") }
+                            }
                         }
-                        if let selectedDay, let sessions = index.sessions(on: selectedDay) { daySessions(selectedDay, sessions, index: index) }
                     } else {
                         let months = index.months(matching: search)
                         if months.isEmpty {
@@ -47,6 +48,11 @@ struct HistoryView: View {
                     }
                 }.padding(.horizontal, 16).padding(.bottom, 24 + tabBarRoom).readableWidth()
             }
+            // Just far enough to bring in the day's workouts, under the days.
+            .onChange(of: selectedDay) { _, day in
+                guard day != nil else { return }
+                Task { withAnimation(.snappy(duration: 0.35)) { scroll.scrollTo("day", anchor: .bottom) } }
+            } }
         }
         .background(palette.background)
         .navigationTitle("History")
@@ -62,11 +68,15 @@ struct HistoryView: View {
         VStack(alignment: .leading, spacing: 10) {
             let thisYear = Calendar.current.isDate(day, equalTo: .now, toGranularity: .year)
             Text(day, format: thisYear ? .dateTime.weekday(.wide).month(.abbreviated).day() : .dateTime.weekday(.wide).month(.abbreviated).day().year()).font(.headline)
-            sessionList(sessions, index: index)
+            // The calendar's card holds these rows, so they line up with its days.
+            sessionRows(sessions, index: index).padding(.horizontal, -12)
         }
     }
 
     private func sessionList(_ sessions: [Session], index: HistoryIndex) -> some View {
+        sessionRows(sessions, index: index).card(padding: 0)
+    }
+    private func sessionRows(_ sessions: [Session], index: HistoryIndex) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(sessions.enumerated()), id: \.element.id) { position, session in
                 NavigationLink { SessionDetail(sessionID: session.id) } label: {
@@ -74,7 +84,7 @@ struct HistoryView: View {
                 }.buttonStyle(.plain).accessibilityIdentifier("history.workout.\(session.id)")
                 if position < sessions.count - 1 { Divider().padding(.leading, 58) }
             }
-        }.card(padding: 0)
+        }
     }
 }
 
@@ -482,7 +492,7 @@ struct SessionDetail: View {
                 // as Remove Exercise does.
                 let ids = Set(offsets.map { exercise.sets[$0].id })
                 if exercise.sets.allSatisfy({ ids.contains($0.id) }) { removing = exercise }
-                else { update { $0.removeSets(ids, from: exercise.id) } }
+                else { store.deleteSavedSets(ids, from: exercise.id, in: sessionID) }
             }
             AddRow(title: "Add Set") { withAnimation(.snappy(duration: 0.35)) { update { _ = $0.addSet(to: exercise.id) } } }
             DeferredTextField(title: "Note for this exercise", value: exercise.notes, axis: .vertical) { value in

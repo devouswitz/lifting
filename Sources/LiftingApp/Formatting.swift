@@ -211,9 +211,18 @@ func prescribedWork(_ plans: [SetPlan]) -> [SetPlan] {
     return main.isEmpty ? plans.filter { $0.kind != .warmup } : main
 }
 
-/// The sets × target part of a prescription: "3 × 8–12", "3 × 5+", "3 × AMRAP", "3 × 1:00", or "3 sets".
+/// The sets × target part of a prescription: "3 × 8–12", "3 × 5+", "3 × AMRAP", "3 × 1:00", or "3 sets". Sets with
+/// targets of their own are given in order, "5, 3, 1+" or "3 × 8, 8+", up to five steps.
 func workTarget(_ work: [SetPlan]) -> String? {
     guard let first = work.first else { return nil }
+    var runs: [(target: String, count: Int)] = []
+    for target in work.compactMap(\.repTarget) {
+        if runs.last?.target == target { runs[runs.count - 1].count += 1 } else { runs.append((target, 1)) }
+    }
+    if runs.count > 1, runs.map(\.count).reduce(0, +) == work.count {
+        guard runs.count <= 5 else { return counted(work.count, "set") }
+        return runs.map { $0.count > 1 ? "\($0.count) × \(displayTarget($0.target))" : displayTarget($0.target) }.joined(separator: ", ")
+    }
     if let target = first.repTarget { return "\(work.count) × \(displayTarget(target))" }
     if let seconds = first.seconds { return work.count > 1 ? "\(work.count) × \(clockText(seconds))" : clockText(seconds) }
     return counted(work.count, "set")

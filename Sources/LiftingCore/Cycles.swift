@@ -102,9 +102,11 @@ public struct CycleResult: Codable, Equatable, Sendable {
 
 public extension Array where Element == CycleWeek {
     var hasPercentages: Bool { contains { $0.sets.contains { $0.load == .percent && !$0.isReduction } } }
+    /// Whether a rule chooses the week that follows one.
+    var haveJumps: Bool { contains { ($0.rules ?? []).contains { $0.goTo != nil } } }
 }
 
-extension CycleRule {
+public extension CycleRule {
     var isValid: Bool {
         (0...10_000).contains(reps) && weight.isFinite && abs(weight) <= 100_000 && percent.isFinite && (-100...1000).contains(percent)
             && (addReps.map { (-1000...1000).contains($0) } ?? true) && (ofBest.map { $0.isFinite && (0...1000).contains($0) } ?? true)
@@ -295,6 +297,17 @@ public extension TrainingData {
         return WeeksEdit(weeks: [week], max: plan.workingSetWeight)
     }
 
+    /// Whether the end of the week reads this AMRAP set and it has no count yet: the heaviest AMRAP set of its week,
+    /// under a rule that asks for reps or takes the max from the set.
+    func weekNeedsCount(of set: LoggedSet, in item: SessionExercise) -> Bool {
+        guard !cycles.isEmpty, set.plan.amrap, set.repCount == nil, let place = cyclePlace(item.variantID) else { return false }
+        let week = cycles[place.cycle].tables[place.table].current.sets
+        guard week.contains(where: { $0.id == set.plan.id }), let rules = cycles[place.cycle].tables.first(where: { !($0.current.rules ?? []).isEmpty })?.current.rules,
+              rules.contains(where: { $0.reps > 0 || $0.ofBest != nil }) else { return false }
+        func percent(_ plan: SetPlan) -> Double { plan.load == .percent ? plan.percent : plan.load == .working ? 100 : 0 }
+        return !week.contains { $0.amrap && percent($0) > percent(set.plan) }
+    }
+
     // MARK: Editing
 
     /// Gives a plan weeks, or replaces the ones it has. The week in progress is written into the day.
@@ -326,6 +339,7 @@ public extension TrainingData {
         cycles.removeAll { $0.tables.isEmpty }
         guard cycles.allSatisfy(\.isValid) else { throw TrainingError.invalid("Check the weeks' sets and rules.") }
         settleCycles()
+        passRestDays(in: owner)
     }
 
     /// Takes the weeks off a plan, which keeps this week's sets.
@@ -350,6 +364,16 @@ public extension TrainingData {
             for t in cycles[c].tables.indices { cycles[c].tables[t].week = Swift.max(0, week) % cycles[c].tables[t].weeks.count }
         }
         settleCycles()
+        passRestDays(in: ownerID)
+    }
+
+    /// Makes the next day one with sets this week, when the week was chosen and not reached: the first after it, or
+    /// from the program's first day. No week ends by it.
+    internal mutating func passRestDays(in programID: UUID) {
+        guard let p = programs.firstIndex(where: { $0.id == programID }), programs[p].dayIDs.indices.contains(programs[p].nextDayIndex) else { return }
+        let days = programs[p].dayIDs, next = programs[p].nextDayIndex
+        guard isRestDay(days[next]) else { return }
+        if let day = (next..<days.count).first(where: { !isRestDay(days[$0]) }) ?? days.indices.first(where: { !isRestDay(days[$0]) }) { programs[p].nextDayIndex = day }
     }
 
     /// The maxes that differ from an earlier copy of the library, one for each exercise, in the order of the cycles.
@@ -412,12 +436,25 @@ public extension TrainingData {
         return CycleResult(amrap: false, percent: highest, reps: top.map(count).min() ?? 0, stale: false)
     }
 
+    /// Whether a workout's sets are of a week its program is no longer in, one having been chosen while it ran.
+    internal func isOfAnotherWeek(_ session: Session) -> Bool {
+        // The same sets done every week say nothing of which it was.
+        for table in cycles.filter({ $0.workoutsPerWeek == nil }).flatMap(\.tables) where table.weeks.count > 1 {
+            let done = Set(session.exercises.filter { $0.variantID == table.variantID }.flatMap(\.sets).map(\.plan.id))
+            // Two weeks that go round among four can be back at the one that was done.
+            if !table.current.sets.contains(where: { done.contains($0.id) }), table.weeks.contains(where: { $0.sets.contains { done.contains($0.id) } }) { return true }
+        }
+        return false
+    }
+
     /// The weight a workout moves a plan of weeks without percentages to: the one its first working set was done at.
     internal mutating func takeCycleWeight(from item: SessionExercise) {
         guard item.mode == .strength, let place = cyclePlace(item.variantID), !cycles[place.cycle].hasPercentages,
               let set = item.sets.first(where: { $0.plan.kind != .warmup && $0.plan.load == .working }), set.completedAt != nil,
               set.plan.weightOverride.map({ sameWeight($0, cycles[place.cycle].max) }) ?? true,
               let weight = set.weight, weight > 0, !sameWeight(weight, cycles[place.cycle].max) else { return }
+        // Done at the weight the workout started with, it changed nothing. The max was edited since.
+        if let start = item.startingWeight, sameWeight(weight, start) { return }
         cycles[place.cycle].setMax(weight)
     }
 
@@ -459,8 +496,10 @@ public extension TrainingData {
         for c in cycles.indices {
             for table in cycles[c].tables {
                 guard let v = places[table.variantID] else { continue }
+                let was = variants[v]
                 variants[v].writeWeek(table.current.sets)
                 variants[v].workingWeight = cycles[c].max
+                carryDayChanges(from: was, to: variants[v])
             }
         }
         let owners = Dictionary(routines.flatMap { day in day.slots.map { ($0.variantID, programForDay(day.id)?.id ?? day.id) } }, uniquingKeysWith: { first, _ in first })
@@ -468,8 +507,11 @@ public extension TrainingData {
         for v in variants.indices where !tabled.contains(variants[v].id) && variants[v].isAllPercentages {
             guard let owner = owners[variants[v].id],
                   let shared = cycles.first(where: { $0.ownerID == owner && $0.exerciseID == variants[v].exerciseID && $0.hasPercentages }) else { continue }
+            let was = variants[v]
             variants[v].workingWeight = shared.max
+            carryDayChanges(from: was, to: variants[v])
         }
+        pruneDayChanges()
     }
 
     /// Puts an edit made on the plan into its week. One made to a copy from another week is not taken: the plan has

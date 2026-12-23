@@ -99,6 +99,7 @@ final class WorkoutActivity {
                      pausedAfter: session.pausedAt.map { _ in session.duration() },
                      exerciseID: next?.exercise.id, setID: next?.set.id, restStep: data.settings.restAdjustment,
                      needsWeight: next.map { $0.exercise.needsWeight($0.set) } == true ? true : nil,
+                     needsReps: next.map { fill == nil && data.weekNeedsCount(of: $0.set, in: $0.exercise) } == true ? true : nil,
                      restID: data.currentRestID)
     }
 }

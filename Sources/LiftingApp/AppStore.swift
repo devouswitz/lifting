@@ -14,7 +14,7 @@ final class AppStore: ObservableObject {
     @Published var data: TrainingData {
         didSet {
             changedLibraries = [:]
-            if let weightRequest, !weightRequest.needsWeight(in: data.activeSession) { self.weightRequest = nil }
+            if let weightRequest, !weightRequest.needsEntry(in: data) { self.weightRequest = nil }
             if restStartedAt != nil, data.restDeadline == nil || oldValue.activeSession?.id != data.activeSession?.id {
                 restStartedAt = nil
             }
@@ -30,7 +30,7 @@ final class AppStore: ObservableObject {
             if oldValue.customSetTypes != data.customSetTypes { liftHistory = [:]; runningRecords = nil }
             DistanceDisplay.unit = data.settings.distance
             // The count Complete Set fills comes from history, so an edit there changes what the Lock Screen shows.
-            if historyChanged || oldValue.activeSession != data.activeSession || oldValue.restDeadline != data.restDeadline || oldValue.settings != data.settings { refreshLiveActivity() }
+            if historyChanged || oldValue.activeSession != data.activeSession || oldValue.restDeadline != data.restDeadline || oldValue.settings != data.settings || oldValue.cycles != data.cycles { refreshLiveActivity() }
             // One place schedules the rest-end alert, so no path that starts, moves, or ends a rest can leave a stale one.
             if oldValue.restDeadline != data.restDeadline {
                 // A disposable workout must not replace a real rest notification or fire after the demo closes.
@@ -379,6 +379,11 @@ final class AppStore: ObservableObject {
         return previous?.set(matching: set, in: item, on: data.previousDay)
     }
 
+    func previousWeightElsewhere(_ set: LoggedSet, in item: SessionExercise) -> Double? {
+        if previous == nil { previous = data.previousSets }
+        return previous?.weightElsewhere(for: set, in: item, on: data.previousDay)
+    }
+
     /// The note written on this plan's exercise the last time it was in a workout, when that workout had one.
     func lastNote(variantID: UUID) -> String? {
         if lastNotes == nil { lastNotes = data.lastExerciseNotes }
@@ -716,6 +721,37 @@ final class AppStore: ObservableObject {
         return true
     }
 
+    /// Deletes a weigh-in at once; the undo pill puts it back.
+    func deleteWeighIn(_ entry: BodyWeightEntry) -> Bool {
+        guard perform({ $0.removeBodyWeight(entry.id) }) else { return false }
+        announce("Deleted Weigh-in") { [weak self] in
+            self?.perform { data in if !data.bodyWeights.contains(where: { $0.id == entry.id }) { try data.saveBodyWeight(entry) } } ?? false
+        }
+        return true
+    }
+    /// Deletes saved weeks at once; the undo pill puts them back where they were.
+    func deleteWeekPreset(_ preset: WeekPreset) {
+        guard let index = data.weekPresets.firstIndex(where: { $0.id == preset.id }), perform({ $0.weekPresets.removeAll { $0.id == preset.id } }) else { return }
+        announce("Deleted \(preset.name)") { [weak self] in
+            self?.perform { data in if !data.weekPresets.contains(where: { $0.id == preset.id }) { data.weekPresets.insert(preset, at: min(index, data.weekPresets.count)) } } ?? false
+        }
+    }
+    /// Deletes sets from a saved workout at once; the undo pill puts them back in their places.
+    func deleteSavedSets(_ ids: Set<UUID>, from exerciseID: UUID, in sessionID: UUID) {
+        guard let sets = data.sessions.first(where: { $0.id == sessionID })?.exercises.first(where: { $0.id == exerciseID })?.sets,
+              perform({ $0.editSavedSession(sessionID) { $0.removeSets(ids, from: exerciseID) } }) else { return }
+        announce(ids.count == 1 ? "Deleted Set" : "Deleted \(counted(ids.count, "Set"))") { [weak self] in
+            self?.perform { data in
+                data.editSavedSession(sessionID) { session in
+                    guard let e = session.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
+                    for (index, set) in sets.enumerated() where ids.contains(set.id) && !session.exercises[e].sets.contains(where: { $0.id == set.id }) {
+                        session.exercises[e].sets.insert(set, at: min(index, session.exercises[e].sets.count))
+                    }
+                }
+            } ?? false
+        }
+    }
+
     func editActive(_ change: (inout Session) -> Void) { perform { d in if var session = d.activeSession { change(&session); d.activeSession = session } } }
     func editExercise(_ id: UUID, _ change: (inout SessionExercise) -> Void) {
         editActive { session in if let i = session.exercises.firstIndex(where: { $0.id == id }) { change(&session.exercises[i]) } }
@@ -728,7 +764,7 @@ final class AppStore: ObservableObject {
             guard let index = data.activeSession?.exercises.firstIndex(where: { $0.id == exerciseID }) else { return }
             target = data.activeSession!.exercises[index].takeTimer(at: Date())
         }), let target else { return nil }
-        if let weight = weightBeforeLogging(exerciseID: exerciseID, setID: target) { return weight }
+        if let entry = entryBeforeLogging(exerciseID: exerciseID, setID: target) { return entry }
         toggle(exerciseID, target)
         return nil
     }
@@ -895,7 +931,7 @@ final class AppStore: ObservableObject {
         // Only an outstanding request may close the sheet the lifter is using.
         if url.path == "/weight", let exerciseID = id("exercise"), let setID = id("set") {
             let address = SetAddress(exerciseID: exerciseID, setID: setID)
-            if address.needsWeight(in: data.activeSession) { weightRequest = address }
+            if entryBeforeLogging(exerciseID: address.exerciseID, setID: address.setID) != nil { weightRequest = address }
         }
     }
     /// Brings the Lock Screen and Dynamic Island up to date with the workout, or clears them when there is none.
@@ -1042,10 +1078,10 @@ struct SetAddress: Equatable {
     let exerciseID: UUID
     let setID: UUID
 
-    fileprivate func needsWeight(in session: Session?) -> Bool {
-        guard let item = session?.exercises.first(where: { $0.id == exerciseID }),
+    fileprivate func needsEntry(in data: TrainingData) -> Bool {
+        guard let item = data.activeSession?.exercises.first(where: { $0.id == exerciseID }),
               let set = item.sets.first(where: { $0.id == setID }) else { return false }
-        return item.needsWeight(set)
+        return item.needsWeight(set) || (set.isPending && data.weekNeedsCount(of: set, in: item))
     }
 }
 

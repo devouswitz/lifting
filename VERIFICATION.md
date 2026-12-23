@@ -2,6 +2,20 @@
 
 Entries below are dated records. Earlier toolchain and distribution limitations describe the environment at that time; see the newest pass for current evidence.
 
+## Program builder, gym and week changes in a workout, build 52 (December 23, 2026)
+
+iPhone 18 Pro simulator (iOS 27.0). Branch `claude/gestures`.
+
+- Added: a program builder. New Program starts empty, from a built-in, or from a program of yours, and every week's sets, reps, percentages, weights, exercises, days, maxes, and end-of-week rules can be changed before it is made. Edit Weeks opens the same screen on a saved program. Every Week and Every Exercise set how far a change goes, a swap can be for one week, one day, or everywhere, and Undo steps back.
+- Changed: a gym chosen after a set is logged gives the sets still to do its weights. A day marked Changed follows a later gym or week change. Choosing a week puts Train on a day with sets that week.
+- Changed: a day's summary shows the reps of each set. Checking an AMRAP set that an end-of-week rule reads asks for its count, in the app and from the Lock Screen.
+- Added: Plates in a set's menu; the weight from another day in grey for a lift new to a day; a tapped day in the History calendar shows its workouts; Undo for a deleted weigh-in, week preset, and sets of a saved workout.
+- Changed: finishing a workout whose plan was changed while it ran, or that moved to another gym, takes only the weights typed in it.
+- Reviewed: five rounds by outside reviewers on the core and three on the screens. What they found was fixed, except the cases under Not fixed.
+- Not fixed: a workout started in build 51, finished in this build after its plan's weight was changed, puts the old weight back; an exercise swapped for one week on a device while another adds a week to the same open program can land in the wrong week; sets adjusted down to exactly zero no longer follow the first; a bodyweight load cleared at a gym in build 51 after it was logged there can come back once.
+- `./scripts/check.sh`: 704 core tests passed. `swift test`: 87 app tests passed. The eight UI tests for this build passed before the last fixes to finishing a workout, gym changes, and adjusting weights, and the first 21 tests of the full UI suite passed partway through them.
+- Not checked before the upload: any screen on the final code, since no app would open in the simulator that day, and with it the rest of the full UI suite; on a device; two devices syncing (core tests only); real HealthKit; iPad.
+
 ## Weeks and program presets, gyms, weights by day, build 51 (December 21, 2026)
 
 iPhone 17 simulator (iOS 27.0). Branch `claude/gestures`.

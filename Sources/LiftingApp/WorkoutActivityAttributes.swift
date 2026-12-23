@@ -30,6 +30,9 @@ struct WorkoutActivityAttributes: ActivityAttributes, Equatable {
         var restStep: Int?
         /// The named set is on a lift that uses weight and has none yet, so it is logged from the app's keypad.
         var needsWeight: Bool?
+        /// The named set's count is read at the end of its week and has not been entered, so it too is logged from the
+        /// app's keypad.
+        var needsReps: Bool?
         /// Identifies the rest the buttons belong to. Absent in older activities.
         var restID: String?
     }

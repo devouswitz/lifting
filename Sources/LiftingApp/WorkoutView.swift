@@ -82,7 +82,7 @@ struct WorkoutView: View {
                 bottomBar
             }
             .sheet(isPresented: $adding) { ExercisePicker(title: "Add Exercises", onAdd: { exercises in withAnimation(.snappy(duration: 0.35)) { store.perform { try $0.addExercisesToSession(exercises.map(\.id)) } } }).environmentObject(store).sheetSize() }
-            .sheet(item: $weightEntry) { NumberEditor(edit: $0).environmentObject(store) }
+            .sheet(item: $weightEntry) { NumberEditor(edit: $0) { self.weightEntry = $0 }.environmentObject(store) }
             .task(id: store.weightRequest) { await enterRequestedWeight() }
             .sheet(item: $finishing) { finishSheet(at: $0.date) }
             .modifier(NewGymAlert(isPresented: $addingGym, choose: true))
@@ -185,7 +185,7 @@ struct WorkoutView: View {
         guard store.weightRequest == request else { return }
         store.perform { $0.setExerciseExpanded(request.exerciseID, expanded: true, focus: true) }
         store.focusExercise(request.exerciseID)
-        weightEntry = store.weightBeforeLogging(exerciseID: request.exerciseID, setID: request.setID)
+        weightEntry = store.entryBeforeLogging(exerciseID: request.exerciseID, setID: request.setID)
         store.weightRequest = nil
     }
     private var nameAndNoteSheet: some View {
@@ -489,7 +489,7 @@ struct RestStepPicker: View {
 /// waits while any of them is open and a row leaving the table never takes its keypad with it.
 enum ExerciseSheet: Identifiable {
     case substitute, technique(Technique), savedPlan(UUID), link, warmups, rest, setup
-    case keypad(NumericEdit), load(UUID), details(UUID), reps(UUID)
+    case keypad(NumericEdit), load(UUID), details(UUID), reps(UUID), plates(Double)
     var id: String {
         switch self {
         case .substitute: return "substitute"
@@ -503,6 +503,7 @@ enum ExerciseSheet: Identifiable {
         case .load(let id): return "load.\(id)"
         case .details(let id): return "details.\(id)"
         case .reps(let id): return "reps.\(id)"
+        case .plates(let weight): return "plates.\(weight)"
         }
     }
 }
@@ -699,6 +700,8 @@ struct WorkoutExerciseCard: View {
             if let plan = set(id)?.plan {
                 LoadRuleEditor(plan: plan, unit: unit, suggestedWeight: set(id)?.weight, mode: item.mode) { plan in store.perform { try $0.replaceSetPlan(exerciseID: exerciseID, setID: id, plan: plan) } }
             }
+        case .plates(let weight):
+            NavigationStack { PlateCalculatorView(weight: weight).toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton() } } }.presentationDetents([.medium, .large])
         case .details(let id):
             if let plan = set(id)?.plan { LivePlanEditor(exerciseID: exerciseID, setID: id, initial: plan).sheetSize() }
         case .reps(let id):
@@ -795,11 +798,8 @@ struct WorkoutExerciseCard: View {
     func compactSummary(_ item: SessionExercise) -> String {
         let main = Set(prescribedWork(item.sets.map(\.plan)).map(\.id))
         let work = item.sets.filter { main.contains($0.plan.id) }
-        guard let first = work.first else { return warmupsOnly(item.sets.count) }
-        var parts: [String] = []
-        if let target = first.plan.repTarget { parts.append("\(work.count) × \(displayTarget(target))") }
-        else if let seconds = first.plan.seconds { parts.append(work.count > 1 ? "\(work.count) × \(clockText(seconds))" : clockText(seconds)) }
-        else { parts.append(counted(work.count, "set")) }
+        guard let target = workTarget(work.map(\.plan)) else { return warmupsOnly(item.sets.count) }
+        var parts = [target]
         // The same working weight the open card shows.
         if let load = workingLoadSummary(item.sets.map(\.plan), weights: item.sets.map(\.weight), mode: item.mode, unit: store.data.unit(for: item.exerciseID)) { parts.append(load) }
         return parts.joined(separator: " · ")

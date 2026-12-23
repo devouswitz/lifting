@@ -88,7 +88,8 @@ struct LiveSetRow: View {
                 store.perform { try $0.replaceSetPlan(exerciseID: exerciseID, setID: setID, plan: plan) }
             }, convert: { technique in
                 withAnimation(.snappy) { _ = store.perform { try $0.convertSessionSet(exerciseID: exerciseID, setID: setID, to: technique) } }
-            }, details: { present(.details(setID)) }, duplicate: duplicate, delete: removeSet, spokenName: "\(palette.title(set.plan)), set \(setLabel(item))",
+            }, details: { present(.details(setID)) }, duplicate: duplicate,
+                plates: set.weight.flatMap { weight in weight > 0 && store.data.plateSet(for: item.exerciseID) != nil ? { present(.plates(weight)) } : nil }, delete: removeSet, spokenName: "\(palette.title(set.plan)), set \(setLabel(item))",
                 group: groupChoice(set),
                 reorder: reorder.map { (setID, $0.reordering, $0.canMoveUp || $0.canMoveDown) }) {
                 SetBadge(text: setLabel(item), plan: set.plan, out: set.plan.isOutOfGroup && store.workoutSession?.isOutOfGroup(set, in: item) == true)
@@ -122,8 +123,11 @@ struct LiveSetRow: View {
     /// The set's value cells: weight, reps, time, distance, and RPE, as the exercise uses them.
     @ViewBuilder private func values(_ set: LoggedSet, item: SessionExercise, columns: SetTableColumns, unit: WeightUnit, labeled: Bool) -> some View {
         if columns.weight {
+            let elsewhere = store.weightElsewhere(set, in: item)
             cell(title: item.mode == .bodyweight ? "+\(unit.rawValue.uppercased())" : unit.rawValue.uppercased(), value: loadText(set.weight, mode: item.mode, unit: unit),
-                 spokenValue: loadTextWithUnit(set.weight, mode: item.mode, unit: unit), field: .weight, labeled: labeled)
+                 spokenValue: loadTextWithUnit(set.weight, mode: item.mode, unit: unit), field: .weight, labeled: labeled,
+                 placeholder: elsewhere.flatMap { loadText($0, mode: item.mode, unit: unit) },
+                 spokenPlaceholder: elsewhere.flatMap { loadTextWithUnit($0, mode: item.mode, unit: unit) }.map { "\($0) on another day" })
                 .frame(minWidth: labeled ? nil : SetTableColumns.minimumWeightWidth)
                 .longPress("Weight settings", teaches: .weight) { present(.load(setID)) }
         }
@@ -157,8 +161,9 @@ struct LiveSetRow: View {
         let skipped = set.isSkipped
         return Button {
             if skipped { restore() }
-            // A weighted lift is never logged without a weight: the check asks for it first.
-            else if let weight = store.weightBeforeLogging(exerciseID: exerciseID, setID: setID) { present(.keypad(weight)) }
+            // A weighted lift is never logged without a weight, nor an AMRAP set a week's rule reads without its count:
+            // the check asks for it first.
+            else if let entry = store.entryBeforeLogging(exerciseID: exerciseID, setID: setID) { present(.keypad(entry)) }
             else { withAnimation(.snappy(duration: 0.25)) { store.toggle(exerciseID, setID) } }
         } label: {
             Image(systemName: skipped ? "forward.fill" : "checkmark").font(.system(size: large ? 24 : 14, weight: .bold)).symbolEffect(.bounce, value: done)
@@ -249,7 +254,7 @@ extension AppStore {
             } : nil,
             // Grey on the keypad: the target RPE, the count a range or AMRAP set will be logged with, or the rest the
             // row shows while the set has none of its own.
-            base: field == .rpe ? set.plan.rpe : field == .reps ? fillCount(set, in: item)
+            base: field == .weight ? weightElsewhere(set, in: item).map(unit.display) : field == .rpe ? set.plan.rpe : field == .reps ? fillCount(set, in: item)
                 : field == .rest ? workoutSession?.shownRestWithoutOwn(after: set, in: item, settings: data.settings).map(Double.init) : nil
         ) { newValue in
             self.perform { data in
@@ -273,7 +278,32 @@ extension AppStore {
                 }
             }
         }
+        edit.takesBase = field == .weight
         if field == .weight, set.completedAt != nil, item.requiresWeight(set) { edit.requiresValue = true }
+        return edit
+    }
+    /// The grey weight of a set with none: what the exercise was last done at on another day, where its own has no sets
+    /// of it yet. It is entered only from the keypad.
+    func weightElsewhere(_ set: LoggedSet, in item: SessionExercise) -> Double? {
+        guard set.isPending, set.weight == nil, item.requiresWeight(set) else { return nil }
+        return previousWeightElsewhere(set, in: item)
+    }
+    /// The keypad a set's check opens before it can log the set: its weight, then its count.
+    func entryBeforeLogging(exerciseID: UUID, setID: UUID) -> NumericEdit? {
+        weightBeforeLogging(exerciseID: exerciseID, setID: setID) ?? repsBeforeLogging(exerciseID: exerciseID, setID: setID)
+    }
+    /// The reps keypad for an AMRAP set whose count the end of the week reads, when its check would log none.
+    /// Confirming a count logs the set.
+    func repsBeforeLogging(exerciseID: UUID, setID: UUID) -> NumericEdit? {
+        guard let item = activeExercise(exerciseID), let set = item.sets.first(where: { $0.id == setID }), set.isPending,
+              fillCount(set, in: item) == nil, data.weekNeedsCount(of: set, in: item),
+              var edit = liveEdit(exerciseID: exerciseID, setID: setID, field: .reps) else { return nil }
+        edit.requiresValue = true
+        edit.confirm = { [weak self] in
+            guard let self, let set = self.activeExercise(exerciseID)?.sets.first(where: { $0.id == setID }), set.isPending, set.repCount != nil else { return nil }
+            self.toggle(exerciseID, setID)
+            return nil
+        }
         return edit
     }
     /// The weight keypad for a pending set of a weighted lift that has no weight, which its check would otherwise log
@@ -287,6 +317,7 @@ extension AppStore {
         edit.confirm = { [weak self] in
             guard let self, let item = self.activeExercise(exerciseID),
                   let set = item.sets.first(where: { $0.id == setID }), set.isPending, !item.needsWeight(set) else { return nil }
+            if let reps = self.repsBeforeLogging(exerciseID: exerciseID, setID: setID) { return reps }
             self.toggle(exerciseID, setID)
             return nil
         }

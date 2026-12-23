@@ -207,6 +207,28 @@ public extension Variant {
     }
 }
 
+extension SessionExercise {
+    /// Whether the plan's weights are not the ones the workout started with.
+    func isPlanChanged(in plan: Variant) -> Bool {
+        if let start = startingWeight, !sameWeight(start, plan.workingSetWeight) { return true }
+        let now = Dictionary(plan.sets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return startingSets?.contains { set in set.kind != .warmup && now[set.id].map { !$0.hasSameLoad(as: set) } == true } == true
+    }
+    /// The sets whose weights the lifter typed, for a plan changed since the workout started. The first working set done
+    /// reads as done at the weight `plan` has now, and the others as not done, which leaves theirs as the plan has them.
+    func typedWeights(over plan: Variant) -> SessionExercise {
+        let now = Dictionary(zip(plan.sets.map(\.id), plan.resolvedWeights), uniquingKeysWith: { first, _ in first })
+        var item = self
+        let lead = sets.firstIndex { $0.plan.kind != .warmup && $0.plan.load == .working && $0.completedAt != nil }
+        for s in sets.indices where sets[s].plan.kind != .warmup {
+            let own = sets[s].plan.load == .fixed ? sets[s].plan.fixedWeight : sets[s].plan.weightOverride
+            if s == lead { item.sets[s].weight = now[sets[s].plan.id] ?? nil }
+            else if sets[s].weightIsEdited != true || sets[s].weight.map({ weight in own.map { sameWeight(weight, $0) } ?? false }) == true { item.sets[s].completedAt = nil }
+        }
+        return item
+    }
+}
+
 public extension SessionExercise {
     /// A typed drop is the starting point for its remaining reductions. For
     /// example, a 64% drop following an 80% drop uses 64/80 of the typed load.

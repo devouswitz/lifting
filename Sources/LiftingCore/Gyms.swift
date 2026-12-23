@@ -19,6 +19,8 @@ public struct GymWeights: Identifiable, Codable, Equatable, Sendable {
         var fixed: Double
         var own: Double?
         var bodyweight: Bool?
+        /// How a bodyweight set is loaded: with nothing, or with a weight added or taken off. Nil in earlier files.
+        var rule: LoadRule?
     }
     public var id: UUID
     var gymID: UUID
@@ -105,34 +107,79 @@ public extension TrainingData {
         let running = Set(activeSession?.exercises.map(\.variantID) ?? [])
         let used = Set(routines.flatMap(\.slots).map(\.variantID)).union(running)
         gymWeights.removeAll { weights in !variants.contains { $0.id == weights.variantID } }
-        let before = Dictionary(variants.filter { running.contains($0.id) }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for v in variants.indices where used.contains(variants[v].id) && separatesGyms(variants[v].exerciseID) && cycleTable(for: variants[v].id) == nil {
+        // The plans the workout runs on, with today's changes.
+        func plansRunning() -> [UUID: Variant] {
+            Dictionary((activeSession?.dayChanges?.plans ?? []).filter { running.contains($0.id) }.map { ($0.id, $0) } + variants.filter { running.contains($0.id) }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        let before = plansRunning()
+        for v in variants.indices where used.contains(variants[v].id) && separatesGyms(variants[v].exerciseID) && cycle(for: variants[v].id) == nil {
             let plan = variants[v]
             if let old {
                 let left = GymWeights(id: GymWeights.id(old, plan.id), gymID: old, variantID: plan.id, workingWeight: plan.workingWeight,
-                                      sets: plan.sets.map { .init(id: $0.id, fixed: $0.fixedWeight, own: $0.weightOverride, bodyweight: $0.bodyweightEntry) })
+                                      sets: plan.sets.map { .init(id: $0.id, fixed: $0.fixedWeight, own: $0.weightOverride, bodyweight: $0.bodyweightEntry, rule: $0.load) })
                 if let index = gymWeights.firstIndex(where: { $0.id == left.id }) { gymWeights[index] = left } else { gymWeights.append(left) }
             }
             guard let held = gymWeights.first(where: { $0.id == GymWeights.id(new, plan.id) }) else { continue }
             variants[v].workingWeight = held.workingWeight
             let loads = Dictionary(held.sets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            // Build 51 kept no rule: a set done here with that load had it, and one cleared since kept only the figure.
+            let logged = held.sets.contains { $0.rule == nil } ? sessions.last { gym(of: $0)?.id == new && $0.exercises.contains { $0.variantID == plan.id && $0.sets.contains { $0.completedAt != nil } } }?.exercises.filter { $0.variantID == plan.id }.flatMap(\.sets).filter { $0.completedAt != nil } ?? [] : []
             for s in variants[v].sets.indices {
                 guard let load = loads[variants[v].sets[s].id] else { continue }
                 variants[v].sets[s].fixedWeight = load.fixed; variants[v].sets[s].weightOverride = load.own; variants[v].sets[s].bodyweightEntry = load.bodyweight
+                // Earlier files hold the weight alone, which a set cleared to bodyweight kept too.
+                let rule = load.rule ?? (load.fixed == 0 && load.own == nil && variants[v].sets[s].load == .fixed ? LoadRule.none : nil)
+                    ?? (logged.contains { $0.plan.id == load.id && load.fixed != 0 && $0.weight == load.fixed } ? .fixed : nil)
+                if let rule, rule != .percent, variants[v].sets[s].load != .percent, exercise(plan.exerciseID)?.mode == .bodyweight { variants[v].sets[s].load = rule }
             }
+            carryDayChanges(from: plan, to: variants[v])
         }
+        pruneDayChanges()
         guard activeSession != nil else { return }
         activeSession!.gymID = new
-        // Sets still to do take this gym's weights where they stood at the plan's.
-        for e in activeSession!.exercises.indices where !activeSession!.exercises[e].sets.contains(where: { $0.completedAt != nil }) {
+        let after = plansRunning()
+        // Sets still to do take this gym's weights where they stood at the plan's. Drops and MYO mini-sets go with the set before them.
+        for e in activeSession!.exercises.indices {
             let item = activeSession!.exercises[e], plates = plateSet(for: item.exerciseID)
-            guard let was = before[item.variantID], let now = variant(item.variantID), was != now else { continue }
-            func weights(_ plan: Variant) -> [UUID: Double?] { Dictionary(zip(plan.sets.map(\.id), plan.resolvedWeights(plates: plates)), uniquingKeysWith: { first, _ in first }) }
-            let old = weights(was), new = weights(now)
+            guard let was = before[item.variantID], let now = after[item.variantID], was != now, let exercise = exercise(item.exerciseID) else { continue }
+            func planned(_ plan: Variant) -> [UUID: LoggedSet] { Dictionary(SessionExercise(variant: plan, exercise: exercise, plates: plates).sets.map { ($0.plan.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+            let old = planned(was), new = planned(now)
+            if item.sets.first(where: { $0.plan.kind != .warmup })?.completedAt == nil { activeSession!.exercises[e].rememberStart(of: now) }
+            if item.workingWeight == was.workingWeight { activeSession!.exercises[e].workingWeight = now.workingWeight }
+            var leadIsDone = false
             for s in item.sets.indices {
                 let id = item.sets[s].plan.id
-                guard let from = old[id], let to = new[id], from == item.sets[s].weight || (from ?? 0) == 0 && (item.sets[s].weight ?? 0) == 0 else { continue }
-                activeSession!.exercises[e].sets[s].weight = to
+                if !item.sets[s].plan.isReduction, !item.sets[s].plan.kind.isFatigued { leadIsDone = item.sets[s].completedAt != nil }
+                guard item.sets[s].completedAt == nil, !leadIsDone else { continue }
+                // A drop after one whose weight was typed goes on from that.
+                if item.sets[s].plan.isReduction, item.sets[s].weightIsEdited != true, item.sets.prefix(s).reversed().prefix(while: { $0.plan.isReduction }).contains(where: { $0.weightIsEdited == true }) {
+                    activeSession!.exercises[e].sets[s].weight = activeSession!.exercises[e].plannedWeight(for: item.sets[s].plan, at: s, fallback: now.workingWeight, increment: now.rounding, plates: plates)
+                    continue
+                }
+                if old[id] == nil, item.sets[s].weightIsEdited != true, item.sets[s].plan.kind != .warmup {
+                    // One added in the workout is at the weight of the set it was made from, the nearest before it.
+                    func isSource(_ plan: SetPlan) -> Bool { plan.load == item.sets[s].plan.load && plan.kind != .warmup && old[plan.id].map { $0.weight == item.sets[s].weight } == true }
+                    if item.sets[s].plan.load != .percent, let match = item.sets.prefix(s).map(\.plan).last(where: isSource) ?? was.sets.first(where: isSource) {
+                        activeSession!.exercises[e].sets[s].weight = new[match.id]?.weight
+                        if match.load != .working, let load = new[match.id]?.plan { activeSession!.exercises[e].sets[s].plan.takeLoad(of: load) }
+                    } else if item.sets[s].plan.load == .percent {
+                        // Of the working set before it, or where that was done at the last gym, of this one's working weight.
+                        let base = activeSession!.exercises[e].sets.prefix(s).last { $0.plan.kind != .warmup && $0.plan.load == .working && !$0.plan.isReduction }
+                        let plan = item.sets[s].plan, weight = base.flatMap { $0.completedAt == nil ? $0.weight : nil } ?? now.workingSetWeight
+                        activeSession!.exercises[e].sets[s].weight = plan.initialWeight(plan.resolvedWeight(working: weight, increment: now.rounding, plates: plates))
+                    }
+                }
+                // A weight typed stays, the plan's own figure too.
+                if item.sets[s].weightIsEdited == true, old[id]?.weightIsEdited != true { continue }
+                guard let from = old[id], let to = new[id], from.weight == item.sets[s].weight || (from.weight ?? 0) == 0 && (item.sets[s].weight ?? 0) == 0 else { continue }
+                activeSession!.exercises[e].sets[s].weight = to.weight
+                // Which sets have a weight of their own comes along too.
+                activeSession!.exercises[e].sets[s].weightIsEdited = to.weightIsEdited
+                if item.sets[s].plan.hasSameLoad(as: from.plan) { activeSession!.exercises[e].sets[s].plan.takeLoad(of: to.plan) }
+            }
+            // Warm-ups added in the workout are a share of the working sets.
+            for s in item.sets.indices where item.sets[s].plan.kind == .warmup && item.sets[s].plan.load == .percent && old[item.sets[s].plan.id] == nil && item.sets[s].completedAt == nil && item.sets[s].weightIsEdited != true {
+                activeSession!.exercises[e].sets[s].weight = activeSession!.exercises[e].plannedWeight(for: item.sets[s].plan, at: s, fallback: now.workingSetWeight, increment: now.rounding, plates: plates)
             }
         }
     }

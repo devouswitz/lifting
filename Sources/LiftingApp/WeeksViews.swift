@@ -58,7 +58,7 @@ struct WeeksSheet: View {
                     .disabled(!isValidName(newName))
                 Button("Cancel", role: .cancel) {}
             }
-        }
+        }.undoOverSheet()
     }
 
     // MARK: Rows
@@ -68,7 +68,7 @@ struct WeeksSheet: View {
             ForEach(store.data.weekPresets) { preset in Button(preset.name) { take(preset) } }
             if !store.data.weekPresets.isEmpty {
                 Menu("Delete Preset") {
-                    ForEach(store.data.weekPresets) { preset in Button(preset.name, role: .destructive) { store.perform { $0.weekPresets.removeAll { $0.id == preset.id } } } }
+                    ForEach(store.data.weekPresets) { preset in Button(preset.name, role: .destructive) { store.deleteWeekPreset(preset) } }
                 }
                 Divider()
             }
@@ -211,14 +211,7 @@ private struct WeekEditor: View {
                 .onMove { source, target in week.sets.move(fromOffsets: source, toOffset: target) }
                 AddRow(title: "Add Set", action: addSet).accessibilityIdentifier("week.addSet")
             }
-            Section("When the Week Ends") {
-                ForEach(Array((week.rules ?? []).enumerated()), id: \.offset) { index, rule in
-                    NavigationLink { WeekRuleEditor(rule: ruleBinding(index), weeks: weeks, unit: unit) } label: { Text(ruleText(rule, weeks: weeks, unit: unit)) }
-                }
-                .onDelete { offsets in var rules = week.rules ?? []; rules.remove(atOffsets: offsets); week.rules = rules.isEmpty ? nil : rules }
-                AddRow(title: "Add Rule") { withAnimation(.snappy) { week.rules = (week.rules ?? []) + [CycleRule(reps: week.sets.last?.reps ?? 0, weight: unit.kilograms(unit == .kg ? 2.5 : 5))] } }
-                    .accessibilityIdentifier("week.addRule")
-            }
+            WeekRulesSection(rules: Binding(get: { week.rules ?? [] }, set: { week.rules = $0.isEmpty ? nil : $0 }), weeks: weeks, reps: week.sets.last?.reps ?? 0, unit: unit)
         }.formStyle(.grouped).navigationTitle(weekTitle(week, number: number)).inlineTitle()
         .sheet(item: $sheet) { sheetContent($0).environmentObject(store) }
     }
@@ -254,7 +247,7 @@ private struct WeekEditor: View {
                 NavigationStack {
                     PlanEditor(plan: Binding(get: { week.sets.first { $0.id == id } ?? original }, set: { replace($0) }), unit: unit, mode: mode, convert: { technique in
                         edit { $0.convertSet(id, to: technique, defaults: store.data.techniqueDefaults(for: basis.exerciseID)) }
-                    }).toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton() } }
+                    }, warmups: false).toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton() } }
                 }.sheetSize()
             }
         }
@@ -270,14 +263,32 @@ private struct WeekEditor: View {
         set.id = UUID()
         withAnimation(.snappy) { week.sets.append(set) }
     }
-    private func ruleBinding(_ index: Int) -> Binding<CycleRule> {
-        Binding(get: { (week.rules ?? []).indices.contains(index) ? week.rules![index] : CycleRule() }, set: { if (week.rules ?? []).indices.contains(index) { week.rules![index] = $0 } })
-    }
     private func percentEdit(_ plan: SetPlan) -> NumericEdit {
         SetField.percent.edit(value: plan.percent, context: weekTitle(week, number: number), unit: unit, mode: mode, previous: nil, next: nil) { percent in
             guard let percent else { return false }
             var edited = plan; edited.percent = percent; replace(edited); return true
         }
+    }
+}
+
+/// What the end of a week does, and Add Rule. `reps` is what a new rule asks for.
+struct WeekRulesSection: View {
+    @Binding var rules: [CycleRule]
+    let weeks: [CycleWeek]
+    let reps: Int
+    let unit: WeightUnit
+    var body: some View {
+        Section("When the Week Ends") {
+            ForEach(Array(rules.enumerated()), id: \.offset) { index, rule in
+                NavigationLink { WeekRuleEditor(rule: binding(index), weeks: weeks, unit: unit) } label: { Text(ruleText(rule, weeks: weeks, unit: unit)) }
+            }
+            .onDelete { rules.remove(atOffsets: $0) }
+            AddRow(title: "Add Rule") { withAnimation(.snappy) { rules.append(CycleRule(reps: reps, weight: unit.kilograms(unit == .kg ? 2.5 : 5))) } }
+                .accessibilityIdentifier("week.addRule")
+        }
+    }
+    private func binding(_ index: Int) -> Binding<CycleRule> {
+        Binding(get: { rules.indices.contains(index) ? rules[index] : CycleRule() }, set: { if rules.indices.contains(index) { rules[index] = $0 } })
     }
 }
 
@@ -294,7 +305,7 @@ private struct WeekRuleEditor: View {
                 NumberRow("Add (%)", value: $rule.percent, signed: true, range: -100...1000)
             }
             Section {
-                NumberRow("Add reps to every set", value: Binding(get: { rule.addReps.map(Double.init) }, set: { rule.addReps = $0.map { Int($0) } }), integer: true, signed: true)
+                NumberRow("Add reps to every set", value: Binding(get: { rule.addReps.map(Double.init) }, set: { rule.addReps = $0.map { Int($0) } }), integer: true, signed: true, range: -1000...1000)
                 Picker("Then", selection: $rule.goTo) {
                     Text("Next Week").tag(UUID?.none)
                     ForEach(Array(weeks.enumerated()), id: \.element.id) { index, week in Text(weekTitle(week, number: index + 1)).tag(UUID?.some(week.id)) }

@@ -82,40 +82,6 @@ public extension TrainingData {
             session.exercises.filter { $0.exerciseID == exerciseID }.compactMap { bestEstimate(in: $0, bodyWeight: session.bodyWeight) }
         }.max()
     }
-
-    /// Makes a program from a preset. `lifts` gives, for each of its lifts, the exercise and its max in kilograms; zero
-    /// is entered later. A lift in several of its days has one max for all of them.
-    @discardableResult mutating func createProgram(from preset: ProgramPreset, name: String, lifts: [(exercise: UUID, max: Double)]) throws -> UUID {
-        guard lifts.count == preset.lifts.count else { throw TrainingError.invalid("Choose an exercise for each lift.") }
-        addCatalogExercises(lifts.map(\.exercise))
-        let id = try createProgram(name: name)
-        guard let p = programs.firstIndex(where: { $0.id == id }), let title = program(id)?.name else { throw TrainingError.invalid("Program unavailable.") }
-        var made: [Int: Int] = [:]
-        for day in preset.days {
-            var routine = Routine(name: day.name)
-            for item in day.items {
-                let lift = lifts[item.lift]
-                guard let exercise = exercise(lift.exercise) else { throw TrainingError.invalid("Choose an exercise for each lift.") }
-                var plan = Variant.standard(for: exercise, label: Self.uniqueName("\(title) · \(day.name)", among: variants.filter { $0.exerciseID == exercise.id }.map(\.label)), unit: settings.unit)
-                var table = CycleTable(variantID: plan.id, weeks: item.weeks)
-                table.renumber(as: UUID())
-                plan.sets = table.current.sets
-                plan.restSeconds = 180
-                variants.append(plan)
-                routine.slots.append(RoutineSlot(variantID: plan.id))
-                if let c = made[item.lift] { cycles[c].tables.append(table) }
-                else {
-                    made[item.lift] = cycles.count
-                    cycles.append(Cycle(ownerID: id, exerciseID: exercise.id, max: lift.max, tables: [table]))
-                }
-            }
-            routines.append(routine)
-            programs[p].dayIDs.append(routine.id)
-        }
-        settleCycles()
-        self = try validated()
-        return id
-    }
 }
 
 public extension ProgramPreset {

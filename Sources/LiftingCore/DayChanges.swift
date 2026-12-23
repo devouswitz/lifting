@@ -42,6 +42,42 @@ extension Variant {
             set.kind != .warmup && before[set.id].map { !set.hasSameLoad(as: $0) } == true
         }
     }
+
+    /// Takes what `new` has where this copy has what `old` had. Another week's sets come in whole, with any set added
+    /// here after them, since a change made to one week's sets says nothing of the next's.
+    fileprivate mutating func follow(from old: Variant, to new: Variant) {
+        func take<Value: Equatable>(_ field: WritableKeyPath<Variant, Value>) { if self[keyPath: field] == old[keyPath: field] { self[keyPath: field] = new[keyPath: field] } }
+        take(\.workingWeight); take(\.label); take(\.notes); take(\.rounding); take(\.progression)
+        take(\.restSeconds); take(\.warmupRestSeconds); take(\.failRestSeconds)
+        let week = Set(old.weekSets.map(\.id)), next = Set(new.weekSets.map(\.id))
+        if week != next, week.isDisjoint(with: next) { return writeWeek(new.weekSets + (next.isEmpty ? [] : weekSets.filter { !week.contains($0.id) })) }
+        let before = Dictionary(old.sets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let after = Dictionary(new.sets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // A set the plan no longer has goes, unless it was changed here.
+        sets.removeAll { set in before[set.id] == set && after[set.id] == nil }
+        for s in sets.indices {
+            guard let was = before[sets[s].id], var now = after[sets[s].id] else { continue }
+            let mine = sets[s]
+            now.take(changesFrom: was, to: mine)
+            if !mine.hasSameLoad(as: was) || mine.bodyweightEntry != was.bodyweightEntry { now.takeLoad(of: mine) }
+            sets[s] = now
+        }
+        // One it has gained comes in after the set it follows there.
+        for (index, set) in new.sets.enumerated() where before[set.id] == nil && !sets.contains(where: { $0.id == set.id }) {
+            let place = new.sets.prefix(index).last { earlier in sets.contains { $0.id == earlier.id } }.flatMap { earlier in sets.firstIndex { $0.id == earlier.id } }
+            sets.insert(set, at: place.map { $0 + 1 } ?? 0)
+        }
+        // They take the plan's order when it was not changed here, each set added here staying after the one before it.
+        let shared = sets.map(\.id).filter { before[$0] != nil && after[$0] != nil }, kept = Set(shared)
+        guard shared == old.sets.map(\.id).filter(kept.contains) else { return }
+        let mine = Dictionary(sets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var ordered = new.sets.compactMap { mine[$0.id] }
+        for (index, set) in sets.enumerated() where after[set.id] == nil {
+            let place = index == 0 ? nil : ordered.firstIndex { $0.id == sets[index - 1].id }
+            ordered.insert(set, at: place.map { $0 + 1 } ?? 0)
+        }
+        sets = ordered
+    }
 }
 
 public extension TrainingData {
@@ -126,6 +162,15 @@ public extension TrainingData {
         for p in (activeSession?.dayChanges?.plans ?? []).indices { change(&activeSession!.dayChanges!.plans[p]) }
     }
 
+    /// Carries a plan's changes for a next workout over to the plan as it now is, after another week or gym changed it:
+    /// what was not changed for that workout is read from `new`. The workout running keeps the changes it began with in
+    /// step too.
+    internal mutating func carryDayChanges(from old: Variant, to new: Variant) {
+        guard old != new else { return }
+        for d in (dayChanges ?? []).indices { for p in dayChanges![d].plans.indices where dayChanges![d].plans[p].id == old.id { dayChanges![d].plans[p].follow(from: old, to: new) } }
+        for p in (activeSession?.dayChanges?.plans ?? []).indices where activeSession!.dayChanges!.plans[p].id == old.id { activeSession!.dayChanges!.plans[p].follow(from: old, to: new) }
+    }
+
     /// Hands the day's changes to the workout just started from them, with the plans they made
     /// (`Session.createdPlans`).
     internal mutating func giveChangesToWorkout() {
@@ -200,7 +245,11 @@ public extension TrainingData {
     private func current(_ changes: DayChanges) -> DayChanges? {
         guard let day = routine(changes.dayID) else { return nil }
         var result = changes
-        result.plans.removeAll { exercise($0.exerciseID) == nil || variant($0.id) == $0 }
+        // A plan neither the day nor its changes train any more was swapped or taken out of the saved day.
+        // One swapped for the workout keeps the plan it was swapped from.
+        var trained = Set((day.slots + changes.slots(over: day)).map(\.variantID))
+        while let source = result.plans.first(where: { trained.contains($0.id) && $0.substitutionSourceID.map { !trained.contains($0) } == true })?.substitutionSourceID { trained.insert(source) }
+        result.plans.removeAll { exercise($0.exerciseID) == nil || variant($0.id) == $0 || !trained.contains($0.id) }
         return result.plans.isEmpty && changes.slots(over: day) == day.slots && changes.notes(over: day) == day.notes ? nil : result
     }
 

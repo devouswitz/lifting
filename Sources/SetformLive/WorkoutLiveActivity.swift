@@ -198,7 +198,7 @@ struct SmallWorkout: View {
                 if workout.resting != nil {
                     Button(intent: SkipRestIntent(restID: context.state.restID)) { ButtonLabel(text: "Skip", ink: colors.onRest, fill: colors.rest).frame(width: 56) }
                         .buttonStyle(.plain).accessibilityLabel("Skip rest")
-                } else if context.state.needsWeight != true, let exerciseID = context.state.exerciseID, let setID = context.state.setID {
+                } else if context.state.needsWeight != true, context.state.needsReps != true, let exerciseID = context.state.exerciseID, let setID = context.state.setID {
                     Button(intent: CompleteSetIntent(exerciseID: exerciseID, setID: setID)) {
                         Image(systemName: "checkmark").font(.system(size: 20, weight: .bold)).foregroundStyle(colors.onCompleted)
                             .frame(width: 44, height: 44).background(colors.completed, in: Circle())
@@ -235,9 +235,10 @@ struct WorkoutButtons: View {
                     .accessibilityLabel("Skip rest")
             }.buttonStyle(.plain)
         } else if let exerciseID = context.state.exerciseID, let setID = context.state.setID {
-            if context.state.needsWeight == true, let url = URL(string: "setform://workout/weight?exercise=\(exerciseID.uuidString)&set=\(setID.uuidString)") {
-                Link(destination: url) { ButtonLabel(text: "Enter Weight", symbol: "scalemass", ink: .primary, fill: Color.secondary.opacity(0.25)) }
-                    .accessibilityLabel("Enter Weight")
+            let weight = context.state.needsWeight == true
+            if weight || context.state.needsReps == true, let url = URL(string: "setform://workout/weight?exercise=\(exerciseID.uuidString)&set=\(setID.uuidString)") {
+                Link(destination: url) { ButtonLabel(text: weight ? "Enter Weight" : "Enter Reps", symbol: weight ? "scalemass" : "number", ink: .primary, fill: Color.secondary.opacity(0.25)) }
+                    .accessibilityLabel(weight ? "Enter Weight" : "Enter Reps")
             } else {
                 Button(intent: CompleteSetIntent(exerciseID: exerciseID, setID: setID)) {
                     ButtonLabel(text: "Complete Set", symbol: "checkmark", ink: colors.onCompleted, fill: colors.completed)

@@ -12,6 +12,7 @@ public extension TrainingData {
             let selected = plan(adding: exercise, to: session, done: done)
             if variant(selected.id) == nil { addWorkoutPlan(selected) }
             var item = SessionExercise(variant: selected, exercise: exercise, plates: plateSet(for: exerciseID))
+            item.rememberStart(of: selected)
             if activeSession!.exercises.contains(where: { $0.collapsed != true }) { item.collapsed = true }
             activeSession!.exercises.append(item)
         }
@@ -46,6 +47,7 @@ public extension TrainingData {
         // A plan with no sets yet is done as the first set a new plan for the exercise would have.
         if selected.sets.isEmpty { selected.sets = Variant.standard(for: exercise, label: selected.label, unit: settings.unit).sets }
         var item = SessionExercise(variant: selected, exercise: exercise, plates: plateSet(for: exerciseID))
+        item.rememberStart(of: selected)
         guard var set = item.sets.first(where: { $0.plan.kind == .working }) ?? item.sets.first(where: { $0.plan.kind != .warmup }) ?? item.sets.first else { throw TrainingError.invalid("Exercise unavailable.") }
         try Self.validateSetValues(set)
         var done = set; done.completedAt = sessions[index].endedAt ?? sessions[index].startedAt
@@ -673,6 +675,17 @@ public struct PreviousSets {
         let ordinal = item.sets.prefix(index).filter { $0.plan.kind == set.plan.kind }.count
         let match = prior.lazy.filter { $0.plan.kind == set.plan.kind }.dropFirst(ordinal).first
         return match?.completedAt == nil ? nil : match
+    }
+
+    /// The weight a set was last done at on another day, for an exercise its own day has no sets of yet: that day's
+    /// set in the same place, or its last one of the kind.
+    public func weightElsewhere(for set: LoggedSet, in item: SessionExercise, on day: UUID?) -> Double? {
+        let lift = Source(id: item.exerciseID, mode: item.mode)
+        guard let day, byVariant[Source(id: item.variantID, mode: item.mode)] == nil, byDay[day]?[lift] == nil, let prior = byExercise[lift],
+              let index = item.sets.firstIndex(where: { $0.id == set.id }) else { return nil }
+        let done = prior.filter { $0.plan.kind == set.plan.kind && $0.completedAt != nil }
+        let ordinal = item.sets.prefix(index).filter { $0.plan.kind == set.plan.kind }.count
+        return (done.indices.contains(ordinal) ? done[ordinal] : done.last)?.weight
     }
 }
 

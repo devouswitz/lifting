@@ -99,91 +99,72 @@ struct ExerciseLibraryView: View {
     }
 }
 
-/// A new program starts empty, its days added on its own screen, or from a preset with its days, sets and weeks, given
-/// the exercise and the max of each of its lifts.
+/// A new program: empty, or laid out from a preset or one of the lifter's own programs, with every lift, day and set of
+/// every week open to change before it is made.
 struct NewProgramView: View {
     @EnvironmentObject var store: AppStore
     /// Called with the new program once it exists.
     var created: (UUID) -> Void = { _ in }
-    private struct Lift: Identifiable { let id: Int; let tier: String?; var exercise: Exercise?; var max: Double? }
-    @State private var name = ""
-    @State private var preset: ProgramPreset?
-    @State private var lifts: [Lift] = []
-    @State private var choosing: Lift?
+    @State private var history = DraftHistory(ProgramDraft())
+    /// The name the last choice of what to start from gave.
+    @State private var givenName = ""
     @FocusState private var naming: Bool
-    private var unit: WeightUnit { store.data.settings.unit }
-    var clean: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var draft: ProgramDraft { history.draft }
+    private var clean: String { draft.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var valid: Bool {
+        isValidName(draft.name) && draft.isValid && draft.days.allSatisfy { $0.items.allSatisfy { draft.exerciseID(of: $0) != nil } }
+    }
     var body: some View {
-        DraftEditor(valid: !clean.isEmpty && clean.count <= 200 && lifts.allSatisfy { $0.exercise != nil }, changed: !name.isEmpty || preset != nil, saveID: "program.create", confirmation: "Create", save: {
+        DraftEditor(valid: valid, changed: draft != ProgramDraft(), saveID: "program.create", confirmation: "Create", save: {
             guard let id = store.create({ data in
-                let new: UUID
-                if let preset { new = try data.createProgram(from: preset, name: clean, lifts: lifts.map { ($0.exercise!.id, $0.max ?? 0) }) }
-                else { new = try data.createProgram(name: clean) }
+                var draft = draft
+                draft.name = clean
+                let new = try data.createProgram(from: draft)
                 try data.loadProgram(new)
                 return new
             }) else { return false }
             created(id)
             return true
         }) {
-            ThemedForm {
-                Section { TextField("Program name", text: $name).focused($naming).accessibilityIdentifier("program.name") }
+            ProgramDraftForm(history: $history, isNew: true) {
                 Section {
-                    Picker("Start From", selection: Binding(get: { preset?.id }, set: choose)) {
+                    TextField("Program name", text: $history.draft.name).focused($naming).accessibilityIdentifier("program.name")
+                    Picker("Start From", selection: Binding(get: { draft.start }, set: choose)) {
                         Text("Empty Program").tag(String?.none)
-                        ForEach(ProgramPreset.all(unit)) { Text($0.name).tag(String?.some($0.id)) }
+                        Section { ForEach(ProgramPreset.all(store.data.settings.unit)) { Text($0.name).tag(String?.some($0.id)) } }
+                        Section { ForEach(store.data.programs.filter { !$0.dayIDs.isEmpty }) { Text($0.name).tag(String?.some($0.id.uuidString)) } }
                     }.accessibilityIdentifier("program.preset")
-                    if let preset {
-                        LabeledContent("Days", value: "\(preset.days.count)")
-                        if preset.weeks > 1 { LabeledContent("Weeks", value: "\(preset.weeks)") }
-                    }
                 }
-                if !lifts.isEmpty {
-                    Section(maxTitle) {
-                        ForEach($lifts) { $lift in
-                            HStack(spacing: 12) {
-                                Button { choosing = lift } label: {
-                                    Text([lift.exercise?.name ?? "Choose Exercise", lift.tier].compactMap { $0 }.joined(separator: " · ")).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                                }.buttonStyle(.borderless)
-                                MaxField(title: "\(lift.exercise?.name ?? "Lift") (\(unit.rawValue))", value: $lift.max, factor: unit.kilograms(1))
-                            }
-                        }
-                    }
-                }
-            }.formStyle(.grouped).navigationTitle("New Program").inlineTitle()
-            .onAppear { if name.isEmpty { naming = true } }
-            .sheet(item: $choosing) { lift in
-                ExercisePicker(title: "Exercise", onSelect: { exercise in
-                    if let index = lifts.firstIndex(where: { $0.id == lift.id }) { lifts[index].exercise = exercise; lifts[index].max = suggestedMax(exercise) }
-                }).environmentObject(store).sheetSize()
-            }
+            }.navigationTitle("New Program").inlineTitle()
+            .toolbar { DraftUndo(history: $history) }
+            .onAppear { if draft.name.isEmpty { naming = true } }
         }
     }
-    private var maxTitle: String {
-        guard let share = preset?.share else { return "Starting Weight (\(unit.rawValue))" }
-        return share == 100 ? "1RM (\(unit.rawValue))" : "Training Max, \(number(share))% of 1RM (\(unit.rawValue))"
-    }
-    /// The preset's share of the lift's best estimated 1RM, down to a weight that can be loaded.
-    private func suggestedMax(_ exercise: Exercise) -> Double? {
-        guard let share = preset?.share, let best = store.data.bestEstimatedMax(exercise.id) else { return nil }
-        return roundDown(best * share / 100, to: unit.defaultRounding)
-    }
-    private func choose(_ id: String?) {
-        let value = ProgramPreset.all(unit).first { $0.id == id }
+    private func choose(_ start: String?) {
+        let data = store.data, unit = data.settings.unit
+        var next = ProgramDraft()
+        if let preset = ProgramPreset.all(unit).first(where: { $0.id == start }) {
+            next = data.draft(of: preset)
+            if let share = next.share {
+                for l in next.lifts.indices { 
+                    let max = next.lifts[l].exerciseID.flatMap(data.bestEstimatedMax).map { roundDown($0 * share / 100, to: unit.defaultRounding) }
+                    next.lifts[l].max = max ?? 0; next.lifts[l].isSuggested = max != nil
+                }
+            }
+        } else if let id = start.flatMap(UUID.init(uuidString:)), let own = data.draft(ofProgram: id, copy: true) {
+            next = own
+            next.name = TrainingData.uniqueName(own.name, among: data.programs.map(\.name))
+        }
         // A name left as the last choice gave it follows the new one.
-        if clean.isEmpty || clean == preset?.name { name = value?.name ?? "" }
+        let name = clean.isEmpty || clean == givenName ? next.name : draft.name
+        givenName = next.name; next.name = name
         naming = false
-        withAnimation(.snappy) {
-            preset = value
-            lifts = (value?.lifts ?? []).enumerated().map {
-                let exercise = store.data.presetExercise($0.element.name)
-                return Lift(id: $0.offset, tier: $0.element.tier, exercise: exercise, max: exercise.flatMap(suggestedMax))
-            }
-        }
+        withAnimation(.snappy) { history.change { $0 = next } }
     }
 }
 
 /// A weight typed at the end of a row whose title is a button of its own.
-private struct MaxField: View {
+struct MaxField: View {
     let title: String
     @Binding var value: Double?
     let factor: Double
@@ -209,6 +190,7 @@ struct ProgramEditor: View {
     @State private var deletingDay: Routine?
     @State private var export: CSVExportRequest?
     @State private var summary: PlanSummarySource?
+    @State private var editingWeeks = false
     var program: TrainingProgram? { store.data.program(programID) }
     func update(_ change: @escaping (inout TrainingProgram) -> Void) { store.perform { d in if let i = d.programs.firstIndex(where: { $0.id == programID }) { change(&d.programs[i]) } } }
     var body: some View {
@@ -245,6 +227,7 @@ struct ProgramEditor: View {
                     .onMove { source, target in var ids = program.dayIDs; ids.move(fromOffsets: source, toOffset: target); store.perform { try $0.reorderDays(ids, in: programID) } }
                     AddRow(title: "Add Day") { dayName = ""; addingBlank = true }.accessibilityIdentifier("program.addDay")
                     AddRow(title: "Copy Day", symbol: "doc.on.doc") { copyingDay = true }.accessibilityIdentifier("program.copyDay")
+                    if !program.dayIDs.isEmpty { AddRow(title: "Edit Weeks", symbol: "calendar") { editingWeeks = true }.accessibilityIdentifier("program.weeks") }
                 } header: { Text("Days") }
                 Section("Notes") {
                     DeferredTextField(title: "Notes", value: program.notes, axis: .vertical) { value in update { $0.notes = value } }
@@ -267,6 +250,7 @@ struct ProgramEditor: View {
         }
         .sheet(item: $summary) { PlanSummarySheet(source: $0).sheetSize() }
         .navigationDestination(item: $newDay) { RoutineEditor(routineID: $0) }
+        .sheet(isPresented: $editingWeeks) { if let draft = store.data.draft(ofProgram: programID) { ProgramWeeksSheet(programID: programID, draft: draft).environmentObject(store).sheetSize() } }
         .sheet(isPresented: $copyingDay) { DayImportPicker(programID: programID).sheetSize() }
         .alert("New Day", isPresented: $addingBlank) {
             TextField("Name", text: $dayName)

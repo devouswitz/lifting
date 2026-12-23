@@ -15073,7 +15073,9 @@ extension TrainingTests {
     private func run(_ preset: ProgramPreset, workouts: Int, max: Double = 100, change: (inout TrainingData) -> Void = { _ in }) throws -> (TrainingData, [[String]]) {
         var data = TrainingData()
         data.settings.unit = .kg
-        let id = try data.createProgram(from: preset, name: preset.name, lifts: preset.lifts.map { (try XCTUnwrap(data.presetExercise($0.name)).id, max) })
+        var draft = data.draft(of: preset)
+        for l in draft.lifts.indices { draft.lifts[l].max = max }
+        let id = try data.createProgram(from: draft)
         try data.loadProgram(id)
         change(&data)
         var log: [[String]] = []
@@ -15280,5 +15282,1212 @@ extension TrainingTests {
         data.deleteGym(home)
         XCTAssertNil(data.currentGym)
         XCTAssertNil(data.gym(of: data.sessions[0]))
+    }
+}
+
+extension TrainingTests {
+    func testChangingGymAfterALoggedSetMovesTheOnesStillToDo() throws {
+        var data = try gymLibrary()
+        data.variants[0].sets = [SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 5), SetPlan(reps: 8, repCeiling: nil), SetPlan(reps: 8, repCeiling: nil), SetPlan(kind: .drop, load: .percent, percent: 80, reps: 8), SetPlan(reps: 8, repCeiling: nil)]
+        data.variants[0].rounding = 2.5
+        let home = try data.addGym(named: "Home")
+        data.variants[0].workingWeight = 60
+        let work = try data.addGym(named: "Work", choose: true)
+        data.variants[0].workingWeight = 30
+        data.chooseGym(home)
+        for logged in [0, 1, 2] {
+            var next = data
+            try next.start(routineID: next.routines[0].id)
+            XCTAssertEqual(next.activeSession!.exercises[0].sets.map(\.weight), [30, 60, 60, 47.5, 60])
+            next.activeSession!.exercises[0].sets[logged].completedAt = Date()
+            next.chooseGym(work)
+            var moved: [Double?] = [15, 30, 30, 22.5, 30]
+            moved[logged] = logged == 0 ? 30 : 60
+            // A drop belongs to the set before it, which is done.
+            if logged == 2 { moved[3] = 47.5 }
+            XCTAssertEqual(next.activeSession!.exercises[0].sets.map(\.weight), moved)
+        }
+    }
+
+    func testAChangedDayFollowsAnotherGym() throws {
+        var data = try gymLibrary()
+        let home = try data.addGym(named: "Home"), day = data.routines[0].id
+        data.variants[0].workingWeight = 60
+        let work = try data.addGym(named: "Work", choose: true)
+        data.variants[0].workingWeight = 30
+        data.chooseGym(home)
+        try data.changeForNextWorkout(day) { $0.variants[0].sets.append(SetPlan(reps: 12, repCeiling: nil)); $0.variants[0].sets[0].reps = 6 }
+        data.chooseGym(work)
+        XCTAssertTrue(data.hasDayChanges(day))
+        try data.start(routineID: day)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [30, 30, 30])
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.reps), [6, 8, 12])
+    }
+
+    func testAChangedDayFollowsAnotherWeek() throws {
+        var (data, program) = weeklyLibrary([(Exercise(name: "Squat"), [SetPlan(reps: 5)])])
+        try data.setWeeks(WeeksEdit(weeks: fiveThreeOne(), max: 100), for: data.variants[0].id)
+        let day = data.routines[0].id, plan = data.variants[0].id
+        // Rest changed for the next workout alone.
+        try data.changeForNextWorkout(day) { $0.variants[0].restSeconds = 300; $0.variants[0].sets.append(share(50, 12)) }
+        data.setWeek(2, in: program)
+        try data.start(routineID: day)
+        let sets = data.activeSession!.exercises[0].sets
+        XCTAssertEqual(sets.map(\.weight), [75, 85, 95, 50]); XCTAssertEqual(sets.map(\.plan.reps), [5, 3, 1, 12])
+        XCTAssertEqual(data.withChanges(to: day).variant(plan)?.restSeconds, 90)
+        XCTAssertEqual(data.activeSession!.exercises[0].restSeconds, 300)
+    }
+
+    func testChoosingAWeekMakesADayWithSetsNext() throws {
+        let preset = try XCTUnwrap(ProgramPreset.all(.kg).first { $0.name == "Smolov" })
+        var (data, _) = try run(preset, workouts: 0)
+        let program = data.programs[0].id, max = data.cycles[0].max
+        data.setWeek(5, in: program)
+        XCTAssertEqual(data.programs[0].nextDayIndex, 3)
+        XCTAssertEqual(data.weekInProgress(programID: program)?.week.name, "Test")
+        XCTAssertTrue(data.sessions.isEmpty); XCTAssertEqual(data.cycles[0].max, max)
+        try data.start(routineID: data.programs[0].nextDayID!)
+        XCTAssertEqual(data.activeSession?.exercises.first?.sets.count, 1)
+        data.discardWorkout()
+        // A day that trains that week stays next, and one after the last with sets goes back to the first.
+        data.setWeek(1, in: program)
+        XCTAssertEqual(data.programs[0].nextDayIndex, 0)
+        data.programs[0].nextDayIndex = 1
+        data.setWeek(2, in: program)
+        XCTAssertEqual(data.programs[0].nextDayIndex, 1)
+    }
+
+    func testTheSetAWeeksRuleReadsNeedsItsCount() throws {
+        var (data, program) = weeklyLibrary([(Exercise(name: "Squat"), [SetPlan(reps: 5)])])
+        try data.setWeeks(WeeksEdit(weeks: fiveThreeOne(), max: 100), for: data.variants[0].id)
+        func asked(_ data: TrainingData) -> [Bool] {
+            let item = data.activeSession!.exercises[0]
+            return item.sets.map { data.weekNeedsCount(of: $0, in: item) }
+        }
+        var first = data
+        try first.start(routineID: first.routines[0].id)
+        XCTAssertEqual(asked(first), [false, false, false])
+        data.setWeek(2, in: program)
+        try data.start(routineID: data.routines[0].id)
+        XCTAssertEqual(asked(data), [false, false, true])
+        data.activeSession!.exercises[0].sets[2].reps = 0
+        XCTAssertEqual(asked(data), [false, false, false])
+    }
+
+    func testAnExerciseNewToADayKnowsItsWeightOnAnother() throws {
+        var data = try gymLibrary()
+        try gymWorkout(&data, at: 50, day: 0)
+        data.routines.append(Routine(name: "Other"))
+        let press = data.exercises[0].id, other = data.routines[1].id
+        try data.addExercises([press], to: other)
+        try data.start(routineID: other)
+        var item = data.activeSession!.exercises[0]
+        XCTAssertEqual(item.sets.map(\.weight), [nil, nil])
+        XCTAssertEqual(item.sets.map { data.previousSets.weightElsewhere(for: $0, in: item, on: data.previousDay) }, [50, 50])
+        XCTAssertNil(data.previousSets.set(matching: item.sets[0], in: item, on: data.previousDay))
+        data.discardWorkout()
+        // Its own day has a last time, so another day's is not offered.
+        try data.start(routineID: data.routines[0].id)
+        item = data.activeSession!.exercises[0]
+        XCTAssertNil(data.previousSets.weightElsewhere(for: item.sets[0], in: item, on: data.previousDay))
+    }
+
+    func testTheSampleLibrarysWorkoutsHaveTheirBodyWeight() {
+        let data = TrainingData.showcase()
+        var again = data
+        again.refreshSessionBodyWeights()
+        XCTAssertEqual(again, data)
+        XCTAssertTrue(data.sessions.contains { $0.bodyWeight != nil })
+    }
+
+    // MARK: Whole programs
+
+    private func smolovDraft() -> (TrainingData, ProgramDraft) {
+        let data = TrainingData()
+        var draft = data.draft(of: ProgramPreset.all(.lb).first { $0.name == "Smolov" }!)
+        draft.lifts[0].max = WeightUnit.lb.kilograms(300)
+        return (data, draft)
+    }
+
+    func testADraftGroupsAlikeSetsAndChangesThemTogether() throws {
+        var (_, draft) = smolovDraft()
+        XCTAssertEqual(draft.weekCount, 13)
+        let item = draft.days[0].items[0].id
+        func groups(_ page: Int, _ day: Int = 0) -> [String] {
+            ProgramDraft.groups(draft.sets(of: draft.days[day].items[0], page: page)).map { "\($0.count)x\($0.set.reps!)@\($0.set.percent)" }
+        }
+        XCTAssertEqual(groups(2), ["4x9@70.0"])
+        var set = draft.sets(of: draft.days[0].items[0], page: 2)[0]
+        set.percent = 72.5
+        draft.change(0, of: item, page: 2, to: set, count: 5)
+        XCTAssertEqual(groups(2), ["5x9@72.5"])
+        XCTAssertEqual(groups(3), ["4x9@70.0"])
+        // Every week with the same sets follows, and keeps the pounds it adds.
+        set = draft.sets(of: draft.days[0].items[0], page: 3)[0]
+        set.percent = 75
+        draft.change(0, of: item, page: 3, to: set, reach: .init(weeks: true))
+        XCTAssertEqual(groups(3), ["4x9@75.0"]); XCTAssertEqual(groups(4), ["4x9@75.0"]); XCTAssertEqual(groups(2), ["5x9@72.5"])
+        XCTAssertEqual(draft.days[0].items[0].weeks[3].sets[0].addedWeight!, WeightUnit.lb.kilograms(20), accuracy: 0.001)
+        XCTAssertEqual(draft.days[0].items[0].weeks[4].sets[0].addedWeight!, WeightUnit.lb.kilograms(30), accuracy: 0.001)
+        XCTAssertEqual(Set(draft.days[0].items[0].weeks[2].sets.map(\.id)).count, 5)
+        draft.removeGroup(0, of: item, page: 2)
+        XCTAssertEqual(groups(2), [])
+        draft.adjust(page: nil, percent: -5)
+        XCTAssertEqual(groups(3), ["4x9@70.0"]); XCTAssertEqual(groups(3, 1), ["5x7@70.0"])
+    }
+
+    func testAChangeReachesEveryLiftWithTheSameSets() throws {
+        let data = TrainingData()
+        var draft = data.draft(of: ProgramPreset.all(.lb)[0])
+        XCTAssertTrue(draft.hasAlikeLifts)
+        var set = draft.sets(of: draft.days[0].items[0], page: 0)[2]
+        XCTAssertEqual(set.percent, 85)
+        set.percent = 80
+        draft.change(2, of: draft.days[0].items[0].id, page: 0, to: set, reach: .init(lifts: true))
+        XCTAssertEqual(draft.days.map { $0.items[0].weeks[0].sets.map(\.percent) }, Array(repeating: [65, 75, 80], count: 4))
+        XCTAssertEqual(draft.days.map { $0.items[0].weeks[1].sets.last!.percent }, [90, 90, 90, 90])
+        XCTAssertTrue(draft.days.allSatisfy { $0.items[0].weeks[0].sets.last!.amrap })
+    }
+
+    func testAProgramIsMadeFromAChangedDraft() throws {
+        var (data, draft) = smolovDraft()
+        let bench = try XCTUnwrap(data.presetExercise("Bench press")), row = try XCTUnwrap(data.presetExercise("Dumbbell row"))
+        draft.name = "Bench Smolov"
+        draft.swapLift(draft.lifts[0].id, for: bench)
+        draft.removeWeek(0); draft.removeWeek(0)
+        draft.add(row, to: draft.days[0].id)
+        draft.repeatWeeks()
+        XCTAssertEqual(draft.weekCount, 22)
+        let id = try data.createProgram(from: draft), program = try XCTUnwrap(data.program(id))
+        XCTAssertEqual(program.name, "Bench Smolov"); XCTAssertEqual(program.dayIDs.count, 4)
+        let cycle = try XCTUnwrap(data.cycles.first { $0.ownerID == id })
+        XCTAssertEqual(data.cycles.filter { $0.ownerID == id }.count, 1)
+        XCTAssertEqual(cycle.tables.count, 4); XCTAssertEqual(cycle.exerciseID, bench.id)
+        let day = try XCTUnwrap(data.routine(program.dayIDs[0]))
+        XCTAssertEqual(day.slots.compactMap { data.variant($0.variantID)?.exerciseID }, [bench.id, row.id])
+        XCTAssertEqual(data.variant(day.slots[0].variantID)!.sets.map(\.percent), [70, 70, 70, 70])
+        XCTAssertNil(data.cycle(for: day.slots[1].variantID))
+        XCTAssertEqual(data, try data.validated())
+        // Read back and saved unchanged, nothing moves.
+        let read = try XCTUnwrap(data.draft(ofProgram: id))
+        var same = data
+        try same.saveDraft(read, since: read, to: id)
+        XCTAssertEqual(same, data)
+    }
+
+    func testAProgramsWeeksAreChangedInPlace() throws {
+        var (data, draft) = smolovDraft()
+        let id = try data.createProgram(from: draft)
+        data.setWeek(2, in: id)
+        let read = try XCTUnwrap(data.draft(ofProgram: id))
+        XCTAssertEqual(read.currentWeek, 2)
+        draft = read
+        var set = draft.sets(of: draft.days[0].items[0], page: 2)[0]
+        set.percent = 65
+        draft.change(0, of: draft.days[0].items[0].id, page: 2, to: set, count: 3)
+        draft.lifts[0].max = 200
+        let front = try XCTUnwrap(data.presetExercise("Front squat"))
+        draft.swapItem(draft.days[1].items[0].id, for: front)
+        let old = data.routine(data.program(id)!.dayIDs[1])!.slots[0].variantID
+        try data.saveDraft(draft, since: read, to: id)
+        let days = data.program(id)!.dayIDs.map { data.routine($0)! }
+        let first = data.variant(days[0].slots[0].variantID)!
+        XCTAssertEqual(first.id, read.days[0].items[0].id)
+        XCTAssertEqual(first.sets.map(\.percent), [65, 65, 65]); XCTAssertEqual(first.workingWeight, 200)
+        let second = data.variant(days[1].slots[0].variantID)!
+        XCTAssertNotEqual(second.id, old); XCTAssertEqual(second.exerciseID, front.id); XCTAssertEqual(second.workingWeight, 200)
+        XCTAssertEqual(data.variant(old)?.exerciseID, draft.lifts[0].exerciseID)
+        XCTAssertEqual(data.cycles.filter { $0.ownerID == id }.map(\.tables.count), [4])
+        XCTAssertEqual(data.weekInProgress(dayID: days[1].id)?.number, 3)
+    }
+
+    func testAnExerciseIsSwappedForOneWeek() throws {
+        var (data, draft) = smolovDraft()
+        let front = try XCTUnwrap(data.presetExercise("Front squat")), squat = draft.lifts[0].exerciseID
+        draft.swapItem(draft.days[0].items[0].id, for: front, onlyIn: 6)
+        XCTAssertEqual(draft.days[0].items.count, 2)
+        let id = try data.createProgram(from: draft), day = data.program(id)!.dayIDs[0]
+        func trained(_ week: Int) throws -> [UUID?] {
+            var next = data
+            next.setWeek(week, in: id)
+            try next.start(routineID: day)
+            return next.activeSession!.exercises.map(\.exerciseID)
+        }
+        XCTAssertEqual(try trained(2), [squat]); XCTAssertEqual(try trained(6), [front.id])
+    }
+
+    func testAPlansOwnWeightAndSupersetSurviveADraft() throws {
+        var data = TrainingData()
+        let squat = try XCTUnwrap(data.presetExercise("Squat")), bench = try XCTUnwrap(data.presetExercise("Bench press")), row = try XCTUnwrap(data.presetExercise("Barbell row"))
+        var draft = ProgramDraft()
+        draft.name = "Mine"
+        let monday = draft.addDay(named: "Day 1")
+        draft.add(squat, to: monday); draft.add(bench, to: monday)
+        let id = try data.createProgram(from: draft), day = data.program(id)!.dayIDs[0], r = data.routines.firstIndex { $0.id == day }!
+        for s in data.routines[r].slots.indices { data.routines[r].slots[s].group = "A" }
+        // The first set was given 80 of its own over a plan at 100.
+        let plan = data.routines[r].slots[0].variantID, v = data.variants.firstIndex { $0.id == plan }!
+        data.variants[v].workingWeight = 100
+        let lead = data.variants[v].sets.firstIndex { $0.kind != .warmup }!
+        data.variants[v].sets[lead].weightOverride = 80
+        let before = data.variants[v].resolvedWeights, read = try XCTUnwrap(data.draft(ofProgram: id))
+        var same = data
+        try same.saveDraft(read, since: read, to: id)
+        XCTAssertEqual(same.variants, data.variants)
+        draft = read
+        XCTAssertEqual(draft.lifts[0].max, 80)
+        draft.addSets(SetPlan(load: .working, reps: 5, repCeiling: nil), count: 1, to: draft.days[0].items[0].id, page: 0)
+        var more = data
+        try more.saveDraft(draft, since: read, to: id)
+        XCTAssertEqual(more.variant(plan)!.resolvedWeights, before + [80])
+        // Its max moves the sets that follow it.
+        draft = read; draft.lifts[0].max = 90
+        var heavier = data
+        try heavier.saveDraft(draft, since: read, to: id)
+        XCTAssertEqual(heavier.variant(plan)!.resolvedWeights.last!, 90)
+        // An exercise trained in one week instead stays in the superset.
+        draft = read; draft.addWeek(); draft.swapItem(draft.days[0].items[0].id, for: row, onlyIn: 1)
+        try data.saveDraft(draft, since: read, to: id)
+        XCTAssertEqual(data.routines[r].slots.map(\.group), ["A", "A", "A"])
+        XCTAssertEqual(Set(data.routines[r].slots.map(\.id)).count, 3)
+    }
+
+    func testWeeksCanBeBuiltFromAnEmptyProgram() throws {
+        var data = TrainingData()
+        let squat = try XCTUnwrap(data.presetExercise("Squat")), bench = try XCTUnwrap(data.presetExercise("Bench press"))
+        var draft = ProgramDraft()
+        draft.name = "Mine"
+        let day = draft.addDay(named: "Day 1")
+        let item = try XCTUnwrap(draft.add(squat, to: day))
+        var set = SetPlan(load: .percent, percent: 70, reps: 5, repCeiling: nil)
+        draft.removeGroup(0, of: item, page: 0)
+        draft.addSets(set, count: 5, to: item, page: 0)
+        draft.addWeek(); draft.adjust(page: 1, percent: 5)
+        draft.addWeek(); draft.adjust(page: 2, percent: 5)
+        XCTAssertEqual(draft.days[0].items[0].weeks.map { $0.sets[0].percent }, [70, 75, 80])
+        let other = try XCTUnwrap(draft.add(bench, to: day))
+        draft.copyWeeks(from: item, to: other)
+        XCTAssertEqual(draft.liftsWithMax.count, 2)
+        // A second day of the squat reads the same max.
+        let second = draft.addDay(named: "Day 2")
+        let light = try XCTUnwrap(draft.add(squat, to: second))
+        set.percent = 60
+        draft.copyWeeks(from: item, to: light)
+        XCTAssertEqual(draft.liftsWithMax.count, 2)
+        draft.setMax(of: light, from: nil)
+        XCTAssertEqual(draft.liftsWithMax.count, 3)
+        draft.moveWeek(from: 2, to: 0)
+        XCTAssertEqual(draft.days[0].items[0].weeks.map { $0.sets[0].percent }, [80, 70, 75])
+        let id = try data.createProgram(from: draft)
+        XCTAssertEqual(data.cycles.filter { $0.ownerID == id }.count, 3)
+        // Started again from itself, it is another program with nothing in common.
+        let copy = try XCTUnwrap(data.draft(ofProgram: id, copy: true))
+        let next = try data.createProgram(from: copy)
+        func plans(_ program: UUID) -> Set<UUID> { Set(data.program(program)!.dayIDs.flatMap { data.routine($0)!.slots.map { $0.variantID } }) }
+        XCTAssertTrue(plans(id).isDisjoint(with: plans(next)))
+        XCTAssertEqual(data.cycles.filter { $0.ownerID == next }.count, 3)
+        // Down to one week of plain sets, nothing is left of the weeks.
+        let read = try XCTUnwrap(data.draft(ofProgram: id))
+        var plain = read
+        for item in plain.days.flatMap(\.items) { plain.sameEveryWeek(item.id, as: 0) }
+        try data.saveDraft(plain, since: read, to: id)
+        XCTAssertTrue(data.cycles.filter { $0.ownerID == id }.isEmpty)
+    }
+
+    // MARK: Drafts under edits from elsewhere, and what a change carries
+
+    /// A program of one day whose exercises each have the sets given.
+    private func draftOf(_ data: TrainingData, _ exercises: [(String, [SetPlan])]) throws -> ProgramDraft {
+        var draft = ProgramDraft()
+        draft.name = "Mine"
+        let day = draft.addDay(named: "Day 1")
+        for (name, sets) in exercises {
+            let item = try XCTUnwrap(draft.add(try XCTUnwrap(data.presetExercise(name)), to: day))
+            draft.days[0].items[draft.days[0].items.count - 1].weeks[0].sets = sets
+            XCTAssertEqual(draft.item(item)?.weeks[0].sets, sets)
+        }
+        return draft
+    }
+    private func percentSet(_ percent: Double, _ reps: Int = 5) -> SetPlan { SetPlan(load: .percent, percent: percent, reps: reps, repCeiling: nil) }
+    private func plainSet(_ reps: Int = 5, own: Double? = nil) -> SetPlan { var set = SetPlan(reps: reps, repCeiling: nil); set.weightOverride = own; return set }
+
+    func testADraftKeepsWhatChangedInItsProgramMeanwhile() throws {
+        var (data, start) = smolovDraft()
+        let id = try data.createProgram(from: start)
+        let opened = try XCTUnwrap(data.draft(ofProgram: id))
+        var draft = opened
+        var set = draft.days[0].items[0].weeks[3].sets[0]; set.percent = 60
+        draft.change(0, of: draft.days[0].items[0].id, page: 3, to: set)
+        // Meanwhile the program moved on a week, its max went up and another day's week changed.
+        data.setWeek(2, in: id)
+        let c = data.cycles.firstIndex { $0.ownerID == id }!
+        data.cycles[c].max = 150
+        data.cycles[c].tables[1].weeks[4].sets[0].percent = 55
+        data.settleCycles()
+        start = draft
+        try data.saveDraft(start, since: opened, to: id)
+        XCTAssertEqual(data.cycles[c].max, 150)
+        XCTAssertEqual(data.cycles[c].tables.map(\.week), [2, 2, 2, 2])
+        XCTAssertEqual(data.cycles[c].tables[0].weeks[3].sets[0].percent, 60)
+        XCTAssertEqual(data.cycles[c].tables[1].weeks[4].sets[0].percent, 55)
+    }
+
+    func testADraftKeepsAnExerciseTakenOutElsewhereOut() throws {
+        var data = TrainingData()
+        let id = try data.createProgram(from: try draftOf(data, [("Squat", [plainSet()]), ("Bench press", [plainSet()])]))
+        let opened = try XCTUnwrap(data.draft(ofProgram: id)), day = data.program(id)!.dayIDs[0]
+        var draft = opened
+        draft.lifts[0].max = 100
+        let r = data.routines.firstIndex { $0.id == day }!
+        data.routines[r].slots.removeLast()
+        try data.saveDraft(draft, since: opened, to: id)
+        XCTAssertEqual(data.routines[r].slots.count, 1)
+        XCTAssertEqual(data.variant(data.routines[r].slots[0].variantID)?.workingWeight, 100)
+    }
+
+    func testAChangedDayTakesInTheSetsASavedDraftAddsAndRemoves() throws {
+        var data = TrainingData()
+        let id = try data.createProgram(from: try draftOf(data, [("Squat", [plainSet(5), plainSet(8)])]))
+        let day = data.program(id)!.dayIDs[0], plan = data.routine(day)!.slots[0].variantID
+        try data.changeForNextWorkout(day) { data in let v = data.variants.firstIndex { $0.id == plan }!; data.variants[v].sets[0].reps = 3 }
+        let opened = try XCTUnwrap(data.draft(ofProgram: id))
+        var draft = opened
+        draft.removeGroup(1, of: plan, page: 0)
+        draft.addSets(plainSet(12), count: 2, to: plan, page: 0)
+        try data.saveDraft(draft, since: opened, to: id)
+        XCTAssertEqual(data.variant(plan)!.sets.map(\.reps), [5, 12, 12])
+        try data.start(routineID: day)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.reps), [3, 12, 12])
+    }
+
+    func testSwappingEverywhereFollowsTheExerciseNotItsMax() throws {
+        var (data, draft) = smolovDraft()
+        let squat = draft.lifts[0].exerciseID, front = try XCTUnwrap(data.presetExercise("Front squat")), leg = try XCTUnwrap(data.presetExercise("Leg press"))
+        draft.swapItem(draft.days[0].items[0].id, for: front); draft.swapItem(draft.days[1].items[0].id, for: front)
+        draft.swapEverywhere(draft.days[0].items[0].id, for: leg)
+        XCTAssertEqual(draft.days.map { draft.exerciseID(of: $0.items[0]) }, [leg.id, leg.id, squat, squat])
+        XCTAssertEqual(draft.lifts.count, 1); XCTAssertGreaterThan(draft.lifts[0].max, 0)
+        _ = try data.createProgram(from: draft)
+    }
+
+    func testAChosenMaxIsNotSharedAgainByALaterChange() throws {
+        let data = TrainingData()
+        var draft = try draftOf(data, [("Squat", [percentSet(80)])])
+        let second = draft.addDay(named: "Day 2")
+        let light = try XCTUnwrap(draft.add(try XCTUnwrap(data.presetExercise("Squat")), to: second))
+        draft.sharingMax(of: light) { $0.addSets(self.percentSet(60), count: 1, to: light, page: 0) }
+        XCTAssertEqual(draft.liftsWithMax.count, 1)
+        draft.setMax(of: light, from: nil)
+        draft.sharingMax(of: light) { $0.addSets(self.percentSet(50), count: 1, to: light, page: 0) }
+        XCTAssertEqual(draft.liftsWithMax.count, 2)
+    }
+
+    func testTwoMaxesOfOneExerciseStayApart() throws {
+        var data = TrainingData()
+        var draft = try draftOf(data, [("Squat", [percentSet(80)]), ("Squat", [percentSet(50)])])
+        if draft.lifts.count == 1 { draft.setMax(of: draft.days[0].items[1].id, from: nil) }
+        draft.addWeek()
+        draft.sameEveryWeek(draft.days[0].items[1].id, as: 0)
+        let first = draft.days[0].items[0].liftID, other = draft.days[0].items[1].liftID
+        XCTAssertNotEqual(first, other)
+        draft.lifts[draft.lifts.firstIndex { $0.id == first }!].max = 200; draft.lifts[draft.lifts.firstIndex { $0.id == other }!].max = 100
+        let id = try data.createProgram(from: draft), slots = data.routine(data.program(id)!.dayIDs[0])!.slots
+        XCTAssertEqual(slots.map { data.variant($0.variantID)!.workingWeight }, [200, 100])
+        XCTAssertEqual(try XCTUnwrap(data.draft(ofProgram: id)).liftsWithMax.map(\.max), [200, 100])
+    }
+
+    func testASwappedLiftStartsItsCycleClean() throws {
+        var (data, start) = smolovDraft()
+        let id = try data.createProgram(from: start), c = data.cycles.firstIndex { $0.ownerID == id }!
+        data.cycles[c].misses = 2; data.cycles[c].workoutsDone = 1
+        let opened = try XCTUnwrap(data.draft(ofProgram: id)), front = try XCTUnwrap(data.presetExercise("Front squat"))
+        start = opened
+        start.swapEverywhere(start.days[0].items[0].id, for: front)
+        XCTAssertEqual(start.lifts[0].max, 0)
+        try data.saveDraft(start, since: opened, to: id)
+        let cycle = data.cycles.first { $0.ownerID == id }!
+        XCTAssertEqual(cycle.exerciseID, front.id); XCTAssertEqual(cycle.misses, 0); XCTAssertNil(cycle.workoutsDone); XCTAssertNil(cycle.result)
+    }
+
+    func testAdjustingSetsMovesEachWeightOnceAndKeepsAssistance() throws {
+        let data = TrainingData()
+        var fixed = SetPlan(load: .fixed, fixedWeight: 20, reps: 5, repCeiling: nil)
+        var draft = try draftOf(data, [("Squat", [plainSet(), plainSet(), percentSet(80), fixed])])
+        draft.lifts[0].max = 100
+        func weights(_ draft: ProgramDraft) -> [Double?] {
+            var plan = Variant(exerciseID: UUID(), label: "", sets: draft.days[0].items[0].weeks[0].sets); plan.workingWeight = draft.lifts[0].max; plan.rounding = 0.5
+            return plan.resolvedWeights
+        }
+        draft.adjust(page: nil, reps: 1)
+        XCTAssertEqual(weights(draft), [100, 100, 80, 20])
+        draft.adjust(page: nil, weight: 10)
+        XCTAssertEqual(weights(draft), [110, 110, 88, 30])
+        draft.adjust(page: nil, weight: -40)
+        XCTAssertEqual(weights(draft)[3], 0)
+        fixed.fixedWeight = -20
+        var assisted = try draftOf(data, [("Pull-up", [fixed])])
+        let pull = Set([assisted.lifts[0].exerciseID!])
+        assisted.adjust(page: nil, reps: 1, bodyweight: pull)
+        XCTAssertEqual(assisted.days[0].items[0].weeks[0].sets[0].fixedWeight, -20)
+        assisted.adjust(page: nil, weight: 5, bodyweight: pull)
+        XCTAssertEqual(assisted.days[0].items[0].weeks[0].sets[0].fixedWeight, -15)
+    }
+
+    func testAPresetsMissesReachACycleThatExists() throws {
+        var (data, draft) = smolovDraft()
+        let squat = try XCTUnwrap(data.presetExercise("Squat"))
+        draft = ProgramDraft(); draft.name = "Mine"
+        let day = draft.addDay(named: "Day 1"), item = try XCTUnwrap(draft.add(squat, to: day))
+        draft.addWeek(); draft.adjust(page: 1, reps: 1)
+        let id = try data.createProgram(from: draft), opened = try XCTUnwrap(data.draft(ofProgram: id))
+        XCTAssertNotNil(draft.item(item))
+        draft = opened
+        draft.lifts[0].resetAfter = 2; draft.lifts[0].resetPercent = 15; draft.lifts[0].workoutsPerWeek = 3
+        try data.saveDraft(draft, since: opened, to: id)
+        let cycle = data.cycles.first { $0.ownerID == id }!
+        XCTAssertEqual(cycle.resetAfter, 2); XCTAssertEqual(cycle.resetPercent, 15); XCTAssertEqual(cycle.workoutsPerWeek, 3)
+    }
+
+    func testAnExerciseChangedByWeekJoinsTheWeekInProgress() throws {
+        var (data, draft) = smolovDraft()
+        let bench = try XCTUnwrap(data.presetExercise("Bench press"))
+        let item = try XCTUnwrap(draft.add(bench, to: draft.days[0].id))
+        for d in draft.days.indices { draft.days[d].items[0].current = 4 }
+        draft.changeByWeek(item)
+        XCTAssertEqual(draft.item(item)?.current, 4); XCTAssertEqual(draft.currentWeek, 4)
+        // Made new, it starts at the first week, and on a day that has sets then.
+        draft.moveWeek(from: 5, to: 0)
+        draft.removeItem(item)
+        let id = try data.createProgram(from: draft)
+        XCTAssertEqual(data.cycles.first { $0.ownerID == id }!.tables.map(\.week), [0, 0, 0, 0])
+        XCTAssertEqual(data.program(id)!.nextDayIndex, 3)
+    }
+
+    func testSwappingToBodyweightLeavesNoBarWeights() throws {
+        var data = TrainingData()
+        var draft = try draftOf(data, [("Lat pulldown", [plainSet(own: 60), SetPlan(load: .fixed, fixedWeight: 40, reps: 8, repCeiling: nil)])])
+        draft.lifts[0].max = 60
+        let pull = try XCTUnwrap(data.presetExercise("Pull-up"))
+        draft.swapEverywhere(draft.days[0].items[0].id, for: pull)
+        XCTAssertEqual(draft.lifts[0].max, 0)
+        let id = try data.createProgram(from: draft)
+        try data.start(routineID: data.program(id)!.dayIDs[0])
+        XCTAssertTrue(data.activeSession!.exercises[0].sets.allSatisfy { ($0.weight ?? 0) == 0 })
+    }
+
+    func testAnExerciseWithFewerWeeksIsSwappedForOneWeekAlone() throws {
+        var (data, draft) = smolovDraft()
+        let bench = try XCTUnwrap(data.presetExercise("Bench press")), row = try XCTUnwrap(data.presetExercise("Barbell row"))
+        let item = try XCTUnwrap(draft.add(bench, to: draft.days[0].id)), place = draft.place(item)!
+        draft.days[place.day].items[place.item].weeks = [CycleWeek(sets: [plainSet(5)]), CycleWeek(sets: [plainSet(8)])]
+        draft.swapItem(item, for: row, onlyIn: 3)
+        let trained = (0..<13).map { page in draft.days[0].items.filter { !draft.sets(of: $0, page: page).isEmpty }.compactMap(draft.exerciseID).contains(row.id) }
+        XCTAssertEqual(trained.indices.filter { trained[$0] }, [3])
+        XCTAssertEqual((0..<13).map { draft.sets(of: draft.item(item)!, page: $0).first?.reps }, (0..<13).map { $0 == 3 ? nil : $0 % 2 == 0 ? 5 : 8 })
+    }
+
+    func testOneExercisesRulesDecideForASharedMax() throws {
+        var (_, draft) = smolovDraft()
+        draft.setRules([CycleRule(weight: 5)], of: draft.days[0].items[0].id, page: 0)
+        draft.setRules([CycleRule(weight: 10)], of: draft.days[1].items[0].id, page: 0)
+        XCTAssertNil(draft.days[0].items[0].weeks[0].rules); XCTAssertEqual(draft.days[1].items[0].weeks[0].rules?.map(\.weight), [10])
+    }
+
+    func testAMaxRaisedDuringAWorkoutSurvivesItsFinish() throws {
+        var data = TrainingData()
+        var draft = try draftOf(data, [("Squat", [plainSet()])])
+        draft.lifts[0].max = 100; draft.addWeek(); draft.adjust(page: 1, reps: 1)
+        let id = try data.createProgram(from: draft)
+        try data.start(routineID: data.program(id)!.dayIDs[0])
+        let c = data.cycles.firstIndex { $0.ownerID == id }!
+        data.cycles[c].max = 120; data.settleCycles()
+        data.activeSession!.exercises[0].sets[0].reps = 5; data.activeSession!.exercises[0].sets[0].completedAt = Date()
+        try data.finish()
+        XCTAssertEqual(data.cycles[c].max, 120)
+    }
+
+    func testDeletingTheDropsAfterASetPutsItsRestBack() throws {
+        let data = TrainingData()
+        var lead = plainSet(); lead.restSeconds = 0
+        let drop = SetPlan(kind: .drop, load: .percent, percent: 80, reps: 8, repCeiling: nil)
+        var draft = try draftOf(data, [("Squat", [lead, drop])])
+        draft.removeGroup(1, of: draft.days[0].items[0].id, page: 0)
+        XCTAssertNil(draft.days[0].items[0].weeks[0].sets[0].restSeconds)
+    }
+
+    func testOnlyWeeksThatCanRepeatOfferIt() throws {
+        let data = TrainingData()
+        for (name, can) in [("GZCLP", false), ("5/3/1", true)] {
+            var draft = data.draft(of: ProgramPreset.all(.lb).first { $0.name == name }!)
+            XCTAssertEqual(draft.canRepeatWeeks, can)
+            let count = draft.weekCount
+            draft.repeatWeeks()
+            XCTAssertEqual(draft.weekCount, can ? count * 2 : count)
+        }
+    }
+
+    func testAWeightTypedOnTheFirstSetsIsTheExercisesWeight() throws {
+        var data = TrainingData()
+        var draft = try draftOf(data, [("Squat", [plainSet(), plainSet(), plainSet()])])
+        let item = draft.days[0].items[0].id
+        draft.change(0, of: item, page: 0, to: plainSet(own: 80))
+        XCTAssertEqual(draft.lifts[0].max, 80); XCTAssertEqual(draft.days[0].items[0].weeks[0].sets.map(\.weightOverride), [nil, nil, nil])
+        // Later sets at a weight of their own are one group, whose first set the others follow in a workout.
+        draft.addSets(plainSet(8, own: 60), count: 3, to: item, page: 0)
+        let id = try data.createProgram(from: draft), plan = data.routine(data.program(id)!.dayIDs[0])!.slots[0].variantID
+        XCTAssertEqual(data.variant(plan)!.sets.map(\.weightOverride), [nil, nil, nil, 60, nil, nil])
+        XCTAssertEqual(data.variant(plan)!.resolvedWeights, [80, 80, 80, 60, 60, 60])
+        let read = try XCTUnwrap(data.draft(ofProgram: id))
+        XCTAssertEqual(ProgramDraft.groups(read.days[0].items[0].weeks[0].sets).map(\.count), [3, 3])
+        // One week's own weight stays that week's.
+        draft.addWeek(); draft.change(0, of: item, page: 1, to: plainSet(own: 90))
+        XCTAssertEqual(draft.lifts[0].max, 80); XCTAssertEqual(draft.days[0].items[0].weeks[1].sets[0].weightOverride, 90)
+    }
+
+    func testASwappedExerciseLeavesThePinnedNote() throws {
+        var data = TrainingData()
+        let id = try data.createProgram(from: try draftOf(data, [("Squat", [plainSet()])]))
+        let v = data.variants.firstIndex { $0.id == data.routine(data.program(id)!.dayIDs[0])!.slots[0].variantID }!
+        data.variants[v].notes = "Belt on"
+        let opened = try XCTUnwrap(data.draft(ofProgram: id))
+        var draft = opened
+        draft.swapEverywhere(draft.days[0].items[0].id, for: try XCTUnwrap(data.presetExercise("Bench press")))
+        try data.saveDraft(draft, since: opened, to: id)
+        XCTAssertEqual(data.variant(data.routine(data.program(id)!.dayIDs[0])!.slots[0].variantID)?.notes, "")
+        XCTAssertEqual(data.variants[v].notes, "Belt on")
+    }
+
+    func testADaysChangeReplacedByANewWeekIsGone() throws {
+        var (data, program) = weeklyLibrary([(Exercise(name: "Squat"), [SetPlan(reps: 5)])])
+        try data.setWeeks(WeeksEdit(weeks: fiveThreeOne(), max: 100), for: data.variants[0].id)
+        let day = data.routines[0].id
+        try data.changeForNextWorkout(day) { $0.variants[0].sets[0].percent = 60 }
+        XCTAssertTrue(data.hasDayChanges(day))
+        data.setWeek(1, in: program)
+        data.settleCycles()
+        XCTAssertFalse(data.hasDayChanges(day))
+        data.variants[0].restSeconds = 45
+        XCTAssertFalse(data.hasDayChanges(day))
+    }
+
+    func testAGymWithNoWeightYetLeavesSetsBlankAndMiniSetsStay() throws {
+        var data = try gymLibrary()
+        data.variants[0].sets = [SetPlan(kind: .myoActivation, reps: 12, repCeiling: nil), SetPlan(kind: .myoMini, reps: 4, repCeiling: nil), SetPlan(reps: 8, repCeiling: nil)]
+        let home = try data.addGym(named: "Home")
+        data.variants[0].workingWeight = 60
+        let work = try data.addGym(named: "Work", choose: true)
+        data.variants[0].workingWeight = 0
+        data.chooseGym(home)
+        try data.start(routineID: data.routines[0].id)
+        data.activeSession!.exercises[0].sets[0].completedAt = Date()
+        data.chooseGym(work)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [60, 60, nil])
+    }
+
+    /// As the keypad enters it.
+    private func enterWeight(_ weight: Double, set: Int, in data: inout TrainingData) throws {
+        let item = data.activeSession!.exercises[0]
+        try data.updateWeight(weight, exerciseID: item.id, setID: item.sets[set].id, entered: true)
+    }
+
+    func testAMaxTypedForAnExerciseSwappedElsewhereIsNotItsReplacements() throws {
+        var (data, start) = smolovDraft()
+        let id = try data.createProgram(from: start), opened = try XCTUnwrap(data.draft(ofProgram: id)), front = try XCTUnwrap(data.presetExercise("Front squat"))
+        start = opened
+        start.lifts[0].max = 180
+        var other = opened
+        other.swapEverywhere(other.days[0].items[0].id, for: front); other.lifts[0].max = 100
+        try data.saveDraft(other, since: opened, to: id)
+        try data.saveDraft(start, since: opened, to: id)
+        let cycle = data.cycles.first { $0.ownerID == id }!
+        XCTAssertEqual(cycle.exerciseID, front.id); XCTAssertEqual(cycle.max, 100)
+    }
+
+    func testWeeksAddedAndRemovedOnTwoDevicesBothStand() throws {
+        var data = TrainingData()
+        let start = data.draft(of: ProgramPreset.all(.lb)[0]), id = try data.createProgram(from: start)
+        let opened = try XCTUnwrap(data.draft(ofProgram: id))
+        for hereAdds in [true, false] {
+            var library = data, adds = opened, removes = opened
+            adds.addWeek(); removes.removeWeek(1)
+            try library.saveDraft(hereAdds ? removes : adds, since: opened, to: id)
+            try library.saveDraft(hereAdds ? adds : removes, since: opened, to: id)
+            for table in library.cycles.filter({ $0.ownerID == id }).flatMap(\.tables) {
+                XCTAssertEqual(table.weeks.count, 4)
+                let was = opened.item(table.variantID)!.weeks.map(\.id)
+                XCTAssertEqual(Array(table.weeks.prefix(3).map(\.id)), [was[0], was[2], was[3]])
+            }
+        }
+    }
+
+    func testAWeightChangedDuringAWorkoutSurvivesItUnlessAnotherWasLifted() throws {
+        for (typed, expected) in [(nil, 120.0), (110, 110)] as [(Double?, Double)] {
+            var data = TrainingData()
+            var draft = try draftOf(data, [("Leg press", [plainSet(), plainSet()])])
+            draft.lifts[0].max = 100
+            let id = try data.createProgram(from: draft), day = data.program(id)!.dayIDs[0], plan = data.routine(day)!.slots[0].variantID
+            data.variants[data.variants.firstIndex { $0.id == plan }!].progression.mode = .manual
+            try data.start(routineID: day)
+            if let typed { try enterWeight(typed, set: 0, in: &data) }
+            data.activeSession!.exercises[0].sets[0].completedAt = Date()
+            let opened = try XCTUnwrap(data.draft(ofProgram: id))
+            draft = opened; draft.lifts[0].max = 120
+            try data.saveDraft(draft, since: opened, to: id)
+            try data.finish()
+            XCTAssertEqual(data.variant(plan)!.workingSetWeight, expected)
+            XCTAssertNil(data.sessions[0].exercises[0].startingWeight)
+        }
+    }
+
+    func testAWeightTypedOnAWeeklyLiftMovesItsMax() throws {
+        for max in [100.0, 0] {
+            var data = TrainingData()
+            var draft = try draftOf(data, [("Squat", [plainSet()])])
+            draft.lifts[0].max = max; draft.addWeek(); draft.adjust(page: 1, reps: 1)
+            let id = try data.createProgram(from: draft)
+            try data.start(routineID: data.program(id)!.dayIDs[0])
+            try enterWeight(110, set: 0, in: &data)
+            data.activeSession!.exercises[0].sets[0].completedAt = Date()
+            try data.finish()
+            XCTAssertEqual(data.cycles.first { $0.ownerID == id }!.max, 110)
+        }
+    }
+
+    func testAChangedDayFollowsAWeekChosenOnAnotherDevice() throws {
+        var (data, program) = weeklyLibrary([(Exercise(name: "Squat"), [SetPlan(reps: 5)])])
+        try data.setWeeks(WeeksEdit(weeks: fiveThreeOne(), max: 100), for: data.variants[0].id)
+        var phone = DeviceSyncState(); try phone.capture(data)
+        var pad = DeviceSyncState(), other = try pad.merge([phone], into: TrainingData())
+        let day = data.routines[0].id
+        try data.changeForNextWorkout(day) { $0.variants[0].restSeconds = 300 }
+        other.setWeek(2, in: program); try pad.capture(other)
+        data = try phone.merge([pad], into: data)
+        XCTAssertEqual(data.cycles[0].tables[0].week, 2)
+        try data.start(routineID: day)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [75, 85, 95])
+        XCTAssertEqual(data.activeSession!.exercises[0].restSeconds, 300)
+    }
+
+    func testAChangedDayTakesTheSavedOrderOfItsSets() throws {
+        var data = TrainingData()
+        let id = try data.createProgram(from: try draftOf(data, [("Squat", [plainSet(5), plainSet(8), plainSet(12)])]))
+        let day = data.program(id)!.dayIDs[0], plan = data.routine(day)!.slots[0].variantID
+        try data.changeForNextWorkout(day) { data in
+            let v = data.variants.firstIndex { $0.id == plan }!
+            data.variants[v].restSeconds = 300; data.variants[v].sets.insert(self.plainSet(20), at: 1)
+        }
+        let opened = try XCTUnwrap(data.draft(ofProgram: id))
+        var draft = opened
+        draft.moveGroup(from: 0, to: 2, of: plan, page: 0)
+        try data.saveDraft(draft, since: opened, to: id)
+        XCTAssertEqual(data.variant(plan)!.sets.map(\.reps), [8, 12, 5])
+        try data.start(routineID: day)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.plan.reps), [8, 12, 5, 20])
+        XCTAssertEqual(data.activeSession!.exercises[0].restSeconds, 300)
+    }
+
+    func testAnExerciseForOneWeekJoinsAWeekThatMovedOnMeanwhile() throws {
+        var data = TrainingData()
+        let id = try data.createProgram(from: data.draft(of: ProgramPreset.all(.lb)[0])), opened = try XCTUnwrap(data.draft(ofProgram: id))
+        var draft = opened
+        draft.swapItem(draft.days[0].items[0].id, for: try XCTUnwrap(data.presetExercise("Front squat")), onlyIn: 2)
+        data.setWeek(1, in: id)
+        try data.saveDraft(draft, since: opened, to: id)
+        XCTAssertEqual(Set(data.cycles.filter { $0.ownerID == id }.flatMap(\.tables).map(\.week)), [1])
+    }
+
+    func testAPercentageOfAnotherLiftKeepsItsMaxWhenThatLiftGoes() throws {
+        var data = TrainingData()
+        var draft = data.draft(of: ProgramPreset.all(.lb)[0])
+        let squat = try XCTUnwrap(data.presetExercise("Squat")), dead = draft.lifts.firstIndex { $0.exerciseID == data.presetExercise("Deadlift")!.id }!
+        for l in draft.lifts.indices { draft.lifts[l].max = 160 }
+        draft.lifts[dead].max = 200
+        let bench = draft.days.first { draft.exerciseID(of: $0.items[0]) == data.presetExercise("Bench press")!.id }!
+        let item = try XCTUnwrap(draft.add(squat, to: bench.id))
+        draft.removeGroup(0, of: item, page: 0); draft.addSets(percentSet(50), count: 1, to: item, page: 0)
+        draft.setMax(of: item, from: draft.lifts[dead].id)
+        draft.removeItem(draft.days.flatMap(\.items).first { draft.exerciseID(of: $0) == data.presetExercise("Deadlift")!.id }!.id)
+        let id = try data.createProgram(from: draft)
+        let plan = data.program(id)!.dayIDs.compactMap { data.routine($0) }.first { $0.name == bench.name }!.slots[1].variantID
+        XCTAssertEqual(data.variant(plan)!.workingWeight, 200)
+    }
+
+    func testARuleOnARepeatingWeekLeavesTheTestAlone() throws {
+        var (data, draft) = smolovDraft()
+        XCTAssertNotNil(data.presetExercise("Squat"))
+        let item = draft.days[0].items[0].id
+        draft.sameEveryWeek(item, as: 0)
+        draft.setRules([CycleRule(weight: 5)], of: item, page: 0)
+        XCTAssertEqual(draft.item(item)!.weeks.map { $0.rules?.count ?? 0 }, [1] + Array(repeating: 0, count: 12))
+        XCTAssertEqual(draft.days[3].items[0].weeks[5].rules?.first?.ofBest, 100)
+        // GZCLP's stages are not weeks of the program: a rule there stays on its one week.
+        var stages = data.draft(of: ProgramPreset.all(.lb).first { $0.name == "GZCLP" }!)
+        let third = stages.days[0].items[2].id
+        stages.setRules([CycleRule(weight: 5)], of: third, page: 0)
+        XCTAssertEqual(stages.item(third)!.weeks.count, 1)
+        _ = try data.createProgram(from: stages)
+    }
+
+    func testAWeekChosenDuringAWorkoutIsNotPassedByItsFinish() throws {
+        var data = TrainingData()
+        let id = try data.createProgram(from: data.draft(of: ProgramPreset.all(.lb)[0]))
+        let p = data.programs.firstIndex { $0.id == id }!, last = data.programs[p].dayIDs[3]
+        data.programs[p].nextDayIndex = 3
+        for chosen in [nil, 2] as [Int?] {
+            var next = data
+            try next.start(routineID: last)
+            next.activeSession!.exercises[0].sets[0].weight = 60; next.activeSession!.exercises[0].sets[0].reps = 5; next.activeSession!.exercises[0].sets[0].completedAt = Date()
+            if let chosen { next.setWeek(chosen, in: id) }
+            try next.finish()
+            XCTAssertEqual(Set(next.cycles.filter { $0.ownerID == id }.flatMap(\.tables).map(\.week)), [chosen ?? 1])
+        }
+    }
+
+    func testAWeightTypedForEveryWeekIsTheExercisesInEach() throws {
+        let data = TrainingData()
+        var draft = try draftOf(data, [("Squat", [plainSet(), plainSet()])])
+        let item = draft.days[0].items[0].id
+        draft.addWeek(); draft.changeByWeek(item)
+        draft.change(0, of: item, page: 0, to: plainSet(own: 80), reach: .init(weeks: true))
+        XCTAssertEqual(draft.lifts[0].max, 80)
+        XCTAssertTrue(draft.item(item)!.weeks.flatMap(\.sets).allSatisfy { $0.weightOverride == nil })
+    }
+
+    func testAZeroTypedStaysAndRepsStayWhenOnlyWeightIsAdjusted() throws {
+        var data = TrainingData()
+        var draft = try draftOf(data, [("Squat", [plainSet(0), plainSet(0)])])
+        let item = draft.days[0].items[0].id
+        draft.change(0, of: item, page: 0, to: plainSet(0, own: 0))
+        draft.adjust(page: nil, percent: 5)
+        XCTAssertEqual(draft.item(item)!.weeks[0].sets.map(\.reps), [0, 0])
+        let id = try data.createProgram(from: draft), plan = data.routine(data.program(id)!.dayIDs[0])!.slots[0].variantID
+        let opened = try XCTUnwrap(data.draft(ofProgram: id))
+        draft = opened; draft.adjust(page: nil, reps: 3)
+        try data.saveDraft(draft, since: opened, to: id)
+        XCTAssertEqual(data.variant(plan)!.sets[0].weightOverride, 0)
+    }
+
+    func testAFixedWarmUpGoesWithTheBar() throws {
+        var data = TrainingData()
+        let id = try data.createProgram(from: try draftOf(data, [("Lat pulldown", [plainSet()])]))
+        let v = data.variants.firstIndex { $0.id == data.routine(data.program(id)!.dayIDs[0])!.slots[0].variantID }!
+        data.variants[v].sets.insert(SetPlan(kind: .warmup, load: .fixed, fixedWeight: 40, reps: 10, repCeiling: nil), at: 0)
+        let opened = try XCTUnwrap(data.draft(ofProgram: id))
+        var draft = opened
+        draft.swapEverywhere(draft.days[0].items[0].id, for: try XCTUnwrap(data.presetExercise("Pull-up")))
+        try data.saveDraft(draft, since: opened, to: id)
+        try data.start(routineID: data.program(id)!.dayIDs[0])
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.count, 2)
+        XCTAssertTrue(data.activeSession!.exercises[0].sets.allSatisfy { ($0.weight ?? 0) == 0 })
+    }
+
+    func testAGymKeepsHowItsSetsAreLoaded() throws {
+        var data = try gymLibrary()
+        let home = try data.addGym(named: "Home")
+        data.exercises[data.exercises.firstIndex { $0.id == data.variants[0].exerciseID }!].mode = .bodyweight
+        data.variants[0].sets = [SetPlan(load: .fixed, fixedWeight: 10, reps: 8, repCeiling: nil)]
+        let work = try data.addGym(named: "Work", choose: true)
+        data.variants[0].sets[0].load = .none; data.variants[0].sets[0].fixedWeight = 0
+        data.chooseGym(home)
+        XCTAssertEqual(data.variants[0].resolvedWeights, [10])
+        data.chooseGym(work)
+        XCTAssertEqual(data.variants[0].resolvedWeights, [nil])
+    }
+
+    func testAGymsOwnBackOffsAndTodaysSetsFollowInAWorkout() throws {
+        var data = try gymLibrary()
+        data.variants[0].sets = (0..<4).map { _ in SetPlan(reps: 8, repCeiling: nil) }
+        let home = try data.addGym(named: "Home"), day = data.routines[0].id
+        data.variants[0].workingWeight = 60
+        let work = try data.addGym(named: "Work", choose: true)
+        data.variants[0].workingWeight = 30; data.variants[0].sets[2].weightOverride = 20
+        data.chooseGym(home)
+        var next = data
+        try next.start(routineID: day)
+        next.activeSession!.exercises[0].sets[0].completedAt = Date()
+        next.chooseGym(work)
+        XCTAssertEqual(next.activeSession!.exercises[0].sets.map(\.weight), [60, 30, 20, 20])
+        try enterWeight(35, set: 1, in: &next)
+        XCTAssertEqual(next.activeSession!.exercises[0].sets.map(\.weight), [60, 35, 20, 20])
+        // One added for today is at the new gym's weight too.
+        try data.changeForNextWorkout(day) { $0.variants[0].sets.append(SetPlan(reps: 12, repCeiling: nil)) }
+        try data.start(routineID: day)
+        data.activeSession!.exercises[0].sets[0].completedAt = Date()
+        data.chooseGym(work)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [60, 30, 20, 20, 20])
+    }
+
+    func testASwapWithNoPercentagesGetsAWeightOfItsOwn() throws {
+        let data = TrainingData()
+        var draft = data.draft(of: try XCTUnwrap(ProgramPreset.all(.lb).first { $0.name == "GZCLP" }))
+        let pulldown = try XCTUnwrap(data.presetExercise("Lat pulldown")), row = try XCTUnwrap(data.presetExercise("Barbell row"))
+        let at = try XCTUnwrap(draft.days.indices.first { d in draft.days[d].items.contains { draft.exerciseID(of: $0) == pulldown.id } })
+        let item = draft.days[at].items.first { draft.exerciseID(of: $0) == pulldown.id }!
+        XCTAssertGreaterThan(draft.days.flatMap(\.items).filter { $0.liftID == item.liftID }.count, 1)
+        draft.lifts[draft.lifts.firstIndex { $0.id == item.liftID }!].max = 100
+        draft.swapItem(item.id, for: row)
+        let now = draft.item(item.id)!
+        XCTAssertNotEqual(now.liftID, item.liftID)
+        XCTAssertEqual(draft.lift(now.liftID)?.exerciseID, row.id); XCTAssertEqual(draft.lift(now.liftID)?.max, 0)
+        XCTAssertEqual(draft.lift(item.liftID)?.max, 100)
+    }
+
+    func testADuplicatedPlainDayHasItsOwnWeights() throws {
+        var draft = try draftOf(TrainingData(), [("Bench press", [plainSet(), plainSet()])])
+        draft.lifts[0].max = 80
+        let copy = draft.addDay(named: "Day 2", copying: draft.days[0].id)
+        let item = draft.days.first { $0.id == copy }!.items[0]
+        XCTAssertNotEqual(item.liftID, draft.days[0].items[0].liftID)
+        XCTAssertEqual(draft.lift(item.liftID)?.max, 80)
+        draft.change(0, of: item.id, page: 0, to: plainSet(own: 60))
+        XCTAssertEqual(draft.lift(draft.days[0].items[0].liftID)?.max, 80); XCTAssertEqual(draft.lift(item.liftID)?.max, 60)
+    }
+
+    func testSwappingOneWeeksExerciseAgainLeavesNoEmptyOne() throws {
+        let data = TrainingData()
+        var draft = data.draft(of: ProgramPreset.all(.lb)[0])
+        let count = draft.days[0].items.count
+        draft.swapItem(draft.days[0].items[0].id, for: try XCTUnwrap(data.presetExercise("Front squat")), onlyIn: 1)
+        draft.swapItem(draft.days[0].items[1].id, for: try XCTUnwrap(data.presetExercise("Leg press")), onlyIn: 1)
+        XCTAssertEqual(draft.days[0].items.count, count + 1)
+        XCTAssertEqual(draft.exerciseID(of: draft.days[0].items[1]), data.presetExercise("Leg press")!.id)
+        XCTAssertTrue(draft.days[0].items.allSatisfy { $0.weeks.contains { !$0.sets.isEmpty } })
+    }
+
+    func testMovingOrRemovingAGroupKeepsTheOthersWeights() throws {
+        var draft = try draftOf(TrainingData(), [("Bench press", [plainSet(5), plainSet(5), plainSet(10, own: 50)])])
+        draft.lifts[0].max = 65
+        let item = draft.days[0].items[0].id
+        func weights(_ draft: ProgramDraft) -> [Double] { var last = draft.lifts[0].max; return draft.item(item)!.weeks[0].sets.map { last = $0.weightOverride ?? last; return last } }
+        var moved = draft
+        moved.moveGroup(from: 1, to: 0, of: item, page: 0)
+        XCTAssertEqual(moved.item(item)!.weeks[0].sets.map(\.reps), [10, 5, 5]); XCTAssertEqual(weights(moved), [50, 65, 65])
+        moved.moveGroup(from: 0, to: 1, of: item, page: 0)
+        XCTAssertEqual(weights(moved), [65, 65, 50]); XCTAssertNil(moved.item(item)!.weeks[0].sets[0].weightOverride)
+        draft.moveGroup(from: 1, to: 0, of: item, page: 0); draft.removeGroup(0, of: item, page: 0)
+        XCTAssertEqual(weights(draft), [65, 65])
+    }
+
+    func testAddingWeightKeepsAGroupWhole() throws {
+        var draft = try draftOf(TrainingData(), [("Bench press", [plainSet(5), plainSet(5), plainSet(5)])])
+        draft.lifts[0].max = 60
+        draft.adjust(page: 0, weight: 5)
+        let groups = ProgramDraft.groups(draft.days[0].items[0].weeks[0].sets)
+        XCTAssertEqual(groups.count, 1); XCTAssertNil(groups[0].set.weightOverride); XCTAssertEqual(draft.lifts[0].max, 65)
+    }
+
+    func testAnExerciseSwappedOutOfTheProgramLeavesItsDayUnchanged() throws {
+        var data = TrainingData()
+        let id = try data.createProgram(from: try draftOf(data, [("Squat", [plainSet()]), ("Bench press", [plainSet()])]))
+        let day = data.program(id)!.dayIDs[0], plan = data.routine(day)!.slots[0].variantID
+        try data.changeForNextWorkout(day) { data in data.variants[data.variants.firstIndex { $0.id == plan }!].restSeconds = 300 }
+        XCTAssertTrue(data.hasDayChanges(day))
+        let opened = try XCTUnwrap(data.draft(ofProgram: id))
+        var draft = opened
+        draft.swapEverywhere(draft.days[0].items[0].id, for: try XCTUnwrap(data.presetExercise("Front squat")))
+        try data.saveDraft(draft, since: opened, to: id)
+        XCTAssertFalse(data.hasDayChanges(day))
+    }
+
+    func testASetAddedInAWorkoutMovesToTheNewGym() throws {
+        var data = try gymLibrary()
+        data.variants[0].sets = [SetPlan(reps: 8, repCeiling: nil), SetPlan(reps: 8, repCeiling: nil)]
+        let home = try data.addGym(named: "Home")
+        data.variants[0].workingWeight = 60
+        let work = try data.addGym(named: "Work", choose: true)
+        data.variants[0].workingWeight = 30
+        data.chooseGym(home)
+        try data.start(routineID: data.routines[0].id)
+        var added = data.activeSession!.exercises[0].sets[1]
+        added.id = UUID(); added.plan.id = UUID()
+        data.activeSession!.exercises[0].sets.append(added)
+        data.activeSession!.exercises[0].sets[0].completedAt = Date()
+        data.chooseGym(work)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.map(\.weight), [60, 30, 30])
+    }
+
+    func testAWeightTypedAfterAGymChangeReachesTheNewGymsPlan() throws {
+        var data = try gymLibrary()
+        data.variants[0].progression.mode = .manual
+        data.variants[0].sets = (0..<3).map { _ in SetPlan(reps: 8, repCeiling: nil) }
+        let home = try data.addGym(named: "Home")
+        data.variants[0].workingWeight = 60
+        let work = try data.addGym(named: "Work", choose: true)
+        data.variants[0].workingWeight = 30
+        data.chooseGym(home)
+        try data.start(routineID: data.routines[0].id)
+        data.activeSession!.exercises[0].sets[0].completedAt = Date()
+        data.chooseGym(work)
+        try enterWeight(35, set: 1, in: &data)
+        for s in 1...2 { data.activeSession!.exercises[0].sets[s].completedAt = Date() }
+        try data.finish()
+        XCTAssertEqual(data.variants[0].resolvedWeights, [30, 35, 35])
+        data.chooseGym(home)
+        XCTAssertEqual(data.variants[0].resolvedWeights, [60, 60, 60])
+    }
+
+    func testSetsAddedInAWorkoutTakeTheRightWeightAtTheNewGym() throws {
+        var data = try gymLibrary()
+        data.variants[0].sets = [SetPlan(reps: 8, repCeiling: nil), SetPlan(reps: 8, repCeiling: nil)]
+        let home = try data.addGym(named: "Home")
+        data.variants[0].workingWeight = 60
+        let work = try data.addGym(named: "Work", choose: true)
+        data.variants[0].workingWeight = 30; data.variants[0].sets[1].weightOverride = 20
+        data.chooseGym(home)
+        try data.start(routineID: data.routines[0].id)
+        var typed = data
+        var copy = data.activeSession!.exercises[0].sets[0]
+        copy.id = UUID(); copy.plan.id = UUID()
+        var warmup = copy
+        warmup.id = UUID(); warmup.plan = SetPlan(kind: .warmup, load: .percent, percent: 50, reps: 5, repCeiling: nil); warmup.weight = 30
+        data.activeSession!.exercises[0].sets.insert(copy, at: 1); data.activeSession!.exercises[0].sets.insert(warmup, at: 0)
+        data.chooseGym(work)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[0].weight!, 15, accuracy: 0.6)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets.dropFirst().map(\.weight), [30, 30, 20])
+        // The plan's own figure, typed, is a weight chosen.
+        try enterWeight(60, set: 1, in: &typed)
+        typed.chooseGym(work)
+        XCTAssertEqual(typed.activeSession!.exercises[0].sets.map(\.weight), [30, 60])
+    }
+
+    func testAChangedDayTakesTheRestAndNoteSavedElsewhere() throws {
+        var (data, _) = weeklyLibrary([(Exercise(name: "Squat"), [SetPlan(reps: 5)])])
+        data.variants[0].restSeconds = 90
+        var phone = DeviceSyncState(); try phone.capture(data)
+        var pad = DeviceSyncState(), other = try pad.merge([phone], into: TrainingData())
+        let day = data.routines[0].id
+        try data.changeForNextWorkout(day) { $0.variants[0].sets[0].reps = 8 }
+        other.variants[0].restSeconds = 180; other.variants[0].notes = "Belt"; try pad.capture(other)
+        data = try phone.merge([pad], into: data)
+        data.saveDayChanges(day)
+        XCTAssertEqual(data.variants[0].restSeconds, 180); XCTAssertEqual(data.variants[0].notes, "Belt"); XCTAssertEqual(data.variants[0].sets[0].reps, 8)
+    }
+
+    func testAReplacementsMaxAndAnAddedWeeksPlaceSurviveAMerge() throws {
+        var data = TrainingData()
+        var start = data.draft(of: ProgramPreset.all(.lb)[0])
+        for l in start.lifts.indices { start.lifts[l].max = 100 }
+        let id = try data.createProgram(from: start), opened = try XCTUnwrap(data.draft(ofProgram: id))
+        var mine = opened, theirs = opened
+        mine.swapEverywhere(mine.days[0].items[0].id, for: try XCTUnwrap(data.presetExercise("Front squat"))); mine.lifts[0].max = 100
+        theirs.lifts[0].max = 120
+        XCTAssertEqual(mine.carried(from: opened, to: theirs).lifts[0].max, 100)
+        // The week added goes where the one before it was, that one having been removed here.
+        mine = opened; mine.removeWeek(1)
+        theirs = opened; theirs.addWeek(after: 1)
+        let was = opened.days[0].items[0].weeks.map(\.id), added = theirs.days[0].items[0].weeks[2].id
+        XCTAssertEqual(mine.carried(from: opened, to: theirs).days[0].items[0].weeks.map(\.id), [was[0], added, was[2], was[3]])
+    }
+
+    func testSwappingOneWeekOfARepeatingTableSwapsThatWeekAlone() throws {
+        let data = TrainingData()
+        var draft = data.draft(of: ProgramPreset.all(.lb)[0])
+        let item = draft.days[0].items[0].id, other = draft.days[1].items[0].id
+        draft.days[0].items[0].weeks = Array(draft.days[0].items[0].weeks.prefix(2)); draft.days[0].items[0].weeks[1].sets = []
+        XCTAssertEqual(draft.item(other)!.weeks.count, 4)
+        draft.swapItem(item, for: try XCTUnwrap(data.presetExercise("Front squat")), onlyIn: 2)
+        XCTAssertEqual((0..<4).map { draft.sets(of: draft.item(item)!, page: $0).isEmpty }, [false, true, true, true])
+        XCTAssertEqual((0..<4).map { draft.sets(of: draft.days[0].items[1], page: $0).isEmpty }, [true, true, false, true])
+        // A max of its own, taken from a suggested one, is still suggested.
+        draft.lifts[0].isSuggested = true
+        draft.setMax(of: item, from: nil)
+        XCTAssertTrue(draft.lift(draft.item(item)!.liftID)!.isSuggested)
+    }
+
+    func testAWeekChosenDuringAWorkoutStandsBesideAnExerciseTheSameEveryWeek() throws {
+        var data = TrainingData()
+        var draft = data.draft(of: ProgramPreset.all(.lb).first { $0.name == "5/3/1 for Beginners" }!)
+        for l in draft.lifts.indices { draft.lifts[l].max = 100 }
+        let last = draft.days.count - 1
+        draft.sameEveryWeek(draft.days[last].items[1].id, as: 0)
+        let id = try data.createProgram(from: draft), p = data.programs.firstIndex { $0.id == id }!
+        data.programs[p].nextDayIndex = last
+        try data.start(routineID: data.programs[p].dayIDs[last])
+        for e in 0...1 { data.activeSession!.exercises[e].sets[0].reps = 5; data.activeSession!.exercises[e].sets[0].completedAt = Date() }
+        data.setWeek(1, in: id)
+        try data.finish()
+        XCTAssertEqual(data.programs[p].nextDayIndex, last)
+        XCTAssertEqual(Set(data.cycles.filter { $0.ownerID == id }.flatMap(\.tables).filter { $0.weeks.count > 1 }.map(\.week)), [1])
+    }
+
+    func testAWeightAddedToEverySetMovesTheWorkingWeight() throws {
+        var data = TrainingData()
+        var draft = try draftOf(data, [("Squat", [plainSet(5), plainSet(5)])])
+        draft.lifts[0].max = 100; draft.addWeek(); draft.changeByWeek(draft.days[0].items[0].id); draft.adjust(page: 1, reps: 1)
+        var one = draft
+        one.adjust(page: 1, weight: 5)
+        XCTAssertEqual(one.lifts[0].max, 100); XCTAssertEqual(one.days[0].items[0].weeks[1].sets.map(\.weightOverride), [105, 105])
+        draft.adjust(page: nil, weight: 5)
+        XCTAssertEqual(draft.lifts[0].max, 105)
+        XCTAssertTrue(draft.days[0].items[0].weeks.flatMap(\.sets).allSatisfy { $0.weightOverride == nil })
+        let id = try data.createProgram(from: draft)
+        try data.start(routineID: data.program(id)!.dayIDs[0])
+        try enterWeight(115, set: 0, in: &data)
+        data.activeSession!.exercises[0].sets[0].completedAt = Date()
+        try data.finish()
+        XCTAssertEqual(data.cycles.first { $0.ownerID == id }!.max, 115)
+        // Taken down to nothing, the sets stay one row.
+        draft.adjust(page: nil, weight: -105)
+        XCTAssertEqual(ProgramDraft.groups(draft.days[0].items[0].weeks[0].sets).count, 1)
+    }
+
+    func testAFixedWarmUpIsNotTheNextLiftsWeight() throws {
+        var data = TrainingData()
+        let id = try data.createProgram(from: try draftOf(data, [("Squat", [plainSet()])]))
+        let v = data.variants.firstIndex { $0.id == data.routine(data.program(id)!.dayIDs[0])!.slots[0].variantID }!
+        data.variants[v].sets.insert(SetPlan(kind: .warmup, load: .fixed, fixedWeight: 60, reps: 10, repCeiling: nil), at: 0)
+        let opened = try XCTUnwrap(data.draft(ofProgram: id))
+        var draft = opened
+        draft.swapEverywhere(draft.days[0].items[0].id, for: try XCTUnwrap(data.presetExercise("Overhead press"))); draft.lifts[0].max = 40
+        try data.saveDraft(draft, since: opened, to: id)
+        try data.start(routineID: data.program(id)!.dayIDs[0])
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[0].weight!, 20, accuracy: 1)
+    }
+
+    func testAnAddedDropFollowsTheSetBeforeItToTheNewGym() throws {
+        var data = try gymLibrary()
+        data.variants[0].sets = [SetPlan(reps: 8, repCeiling: nil), SetPlan(reps: 8, repCeiling: nil)]
+        let home = try data.addGym(named: "Home")
+        data.variants[0].workingWeight = 60
+        let work = try data.addGym(named: "Work", choose: true)
+        data.variants[0].workingWeight = 30
+        data.chooseGym(home)
+        try data.start(routineID: data.routines[0].id)
+        var drop = data.activeSession!.exercises[0].sets[1]
+        drop.id = UUID(); drop.plan = SetPlan(kind: .drop, load: .percent, percent: 80, reps: 8, repCeiling: nil); drop.weight = 48
+        data.activeSession!.exercises[0].sets.append(drop)
+        data.activeSession!.exercises[0].sets[0].completedAt = Date()
+        data.chooseGym(work)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[2].weight!, 24, accuracy: 0.6)
+    }
+
+    func testABodyweightSetFromTheLastBuildsGymIsBodyweightAlone() throws {
+        var data = try gymLibrary()
+        let home = try data.addGym(named: "Home")
+        data.exercises[data.exercises.firstIndex { $0.id == data.variants[0].exerciseID }!].mode = .bodyweight
+        data.variants[0].sets = [SetPlan(load: .none, reps: 8, repCeiling: nil)]
+        let work = try data.addGym(named: "Work", choose: true)
+        data.variants[0].sets[0].load = .fixed; data.variants[0].sets[0].fixedWeight = 10
+        // Build 51 kept no rule.
+        for g in data.gymWeights.indices { for s in data.gymWeights[g].sets.indices { data.gymWeights[g].sets[s].rule = nil } }
+        data.chooseGym(home)
+        XCTAssertEqual(data.variants[0].sets[0].load, .none)
+        // One cleared there kept its last figure, which is not a load.
+        data.chooseGym(work)
+        for g in data.gymWeights.indices { for s in data.gymWeights[g].sets.indices { data.gymWeights[g].sets[s].rule = nil; data.gymWeights[g].sets[s].fixed = 10 } }
+        data.variants[0].sets[0].load = .none
+        data.chooseGym(home)
+        XCTAssertEqual(data.variants[0].resolvedWeights, [nil])
+    }
+
+    func testOnlyTypedWeightsReachAPlanChangedDuringTheWorkout() throws {
+        var data = try gymLibrary()
+        data.variants[0].progression.mode = .manual
+        data.variants[0].workingWeight = 100
+        data.variants[0].sets = [SetPlan(reps: 5, repCeiling: nil), SetPlan(load: .percent, percent: 80, reps: 8, repCeiling: nil)]
+        var edited = data
+        try edited.start(routineID: edited.routines[0].id)
+        for s in 0...1 { edited.activeSession!.exercises[0].sets[s].completedAt = Date() }
+        edited.variants[0].workingWeight = 110; edited.variants[0].sets[1].load = .fixed; edited.variants[0].sets[1].fixedWeight = 75
+        try edited.finish()
+        XCTAssertEqual(edited.variants[0].resolvedWeights, [110, 75])
+
+        // One with the same working weight and another back-off.
+        var even = data
+        even.variants[0].sets = [SetPlan(reps: 8, repCeiling: nil), SetPlan(reps: 8, repCeiling: nil)]; even.variants[0].sets[1].weightOverride = 50
+        try even.start(routineID: even.routines[0].id)
+        for s in 0...1 { even.activeSession!.exercises[0].sets[s].completedAt = Date() }
+        even.variants[0].sets[1].weightOverride = 40
+        try even.finish()
+        XCTAssertEqual(even.variants[0].resolvedWeights, [100, 40]); XCTAssertNil(even.sessions.last!.exercises[0].startingSets)
+
+        // A set taken out of the workout takes no weight to the new gym with it.
+        data.variants[0].sets = (0..<3).map { _ in SetPlan(reps: 8, repCeiling: nil) }
+        data.variants[0].sets[1].weightOverride = 80
+        let home = try data.addGym(named: "Home")
+        let work = try data.addGym(named: "Work", choose: true)
+        data.variants[0].workingWeight = 70; data.variants[0].sets[1].weightOverride = 50
+        data.chooseGym(home)
+        try data.start(routineID: data.routines[0].id)
+        data.activeSession!.exercises[0].sets.remove(at: 1)
+        for s in 0...1 { data.activeSession!.exercises[0].sets[s].completedAt = Date() }
+        data.chooseGym(work)
+        try data.finish()
+        XCTAssertEqual(data.variants[0].resolvedWeights, [70, 50, 50])
+    }
+
+    func testAdjustingOneExerciseLeavesTheOthersMaxAlone() throws {
+        var draft = try draftOf(TrainingData(), [("Squat", [plainSet()]), ("Bench press", [plainSet()])])
+        draft.lifts[0].max = 100; draft.lifts[1].max = 60
+        draft.addWeek(); for item in draft.days[0].items { draft.changeByWeek(item.id) }
+        draft.change(0, of: draft.days[0].items[0].id, page: 0, to: plainSet(own: 80), reach: .init(weeks: true))
+        XCTAssertEqual(draft.lifts[0].max, 100)
+        var later = draft
+        later.addSets(plainSet(12, own: 50), count: 1, to: later.days[0].items[0].id, page: 0)
+        later.removeGroup(1, of: later.days[0].items[0].id, page: 0)
+        XCTAssertEqual(later.lifts[0].max, 100)
+        let squat = draft.days[0].items[0]
+        draft.adjust(page: nil, item: draft.days[0].items[1].id, weight: 5)
+        XCTAssertEqual(draft.lifts.map(\.max), [100, 65]); XCTAssertEqual(draft.days[0].items[0], squat)
+    }
+
+    func testALoadLoggedAtAGymInTheLastBuildComesBackThere() throws {
+        var data = try gymLibrary()
+        data.exercises[data.exercises.firstIndex { $0.id == data.variants[0].exerciseID }!].mode = .bodyweight
+        data.variants[0].sets = [SetPlan(load: .fixed, fixedWeight: 10, reps: 8, repCeiling: nil)]
+        let home = try data.addGym(named: "Home")
+        try data.start(routineID: data.routines[0].id)
+        data.activeSession!.exercises[0].sets[0].completedAt = Date()
+        try data.finish()
+        _ = try data.addGym(named: "Work", choose: true)
+        data.variants[0].sets[0].load = .none; data.variants[0].sets[0].fixedWeight = 0
+        for g in data.gymWeights.indices { for s in data.gymWeights[g].sets.indices { data.gymWeights[g].sets[s].rule = nil } }
+        data.chooseGym(home)
+        XCTAssertEqual(data.variants[0].resolvedWeights, [10])
+    }
+
+    func testADropAfterATypedOneGoesOnFromItAtTheNewGym() throws {
+        var data = try gymLibrary()
+        data.variants[0].sets = [SetPlan(reps: 8, repCeiling: nil)]
+        let home = try data.addGym(named: "Home")
+        data.variants[0].workingWeight = 75
+        let work = try data.addGym(named: "Work", choose: true)
+        data.variants[0].workingWeight = 100
+        data.chooseGym(home)
+        try data.start(routineID: data.routines[0].id)
+        for percent in [80.0, 64] {
+            var drop = data.activeSession!.exercises[0].sets[0]
+            drop.id = UUID(); drop.plan = SetPlan(kind: .drop, load: .percent, percent: percent, reps: 8, repCeiling: nil); drop.weight = 75 * percent / 100
+            data.activeSession!.exercises[0].sets.append(drop)
+        }
+        try enterWeight(50, set: 1, in: &data)
+        data.chooseGym(work)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[1].weight, 50)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[2].weight!, 40, accuracy: 1)
+        // Saved ones too, though the second still reads as it was planned.
+        data.activeSession = nil
+        data.chooseGym(home)
+        data.variants[0].sets += [80.0, 64].map { SetPlan(kind: .drop, load: .percent, percent: $0, reps: 8, repCeiling: nil) }
+        try data.start(routineID: data.routines[0].id)
+        let second = data.activeSession!.exercises[0].sets[2].weight!
+        try enterWeight(second / 0.8, set: 1, in: &data)
+        data.chooseGym(work)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[0].weight, 100)
+        XCTAssertEqual(data.activeSession!.exercises[0].sets[2].weight!, second, accuracy: 1.2)
+    }
+
+    func testAnExerciseWithWeeksOfItsOwnDoesNotHoldTheProgramBack() throws {
+        var data = TrainingData()
+        let id = try data.createProgram(from: data.draft(of: ProgramPreset.all(.lb)[0])), first = data.program(id)!.dayIDs[0]
+        let plan = data.routine(data.program(id)!.dayIDs[1])!.slots[0].variantID
+        let slot = data.routine(data.program(id)!.dayIDs[1])!.slots[0]
+        data.routines[data.routines.firstIndex { $0.id == first }!].slots.append(slot)
+        let c = data.cycles.firstIndex { $0.tables.contains { $0.variantID == plan } }!
+        data.cycles[c].workoutsPerWeek = 1
+        try data.start(routineID: first)
+        for e in 0...1 { data.activeSession!.exercises[e].sets[0].weight = 50; data.activeSession!.exercises[e].sets[0].reps = 5; data.activeSession!.exercises[e].sets[0].completedAt = Date() }
+        data.cycles[c].tables[0].week = 2
+        try data.finish()
+        XCTAssertEqual(data.program(id)!.nextDayIndex, 1)
     }
 }

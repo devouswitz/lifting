@@ -330,6 +330,9 @@ public struct DeviceSyncState: Codable, Equatable, Sendable {
         result.refreshSessionBodyWeights()
         result.tidyAfterReading()
         result.settleConcurrentEdits()
+        // This device's changes for a next workout follow what the others did to its plans.
+        for old in local.variants { if let new = result.variant(old.id) { result.carryDayChanges(from: old, to: new) } }
+        result.pruneDayChanges()
         result.settleCycles()
         // Anything still broken is a damaged replica, not two ordinary edits. Reject that merge
         // atomically instead of discarding a workout or silently repairing history.

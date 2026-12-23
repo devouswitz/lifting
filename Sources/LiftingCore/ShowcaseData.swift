@@ -221,6 +221,7 @@ public extension TrainingData {
             let noise = sin(Double(daysAgo) * 1.7) * 0.7 + cos(Double(daysAgo) * 0.6) * 0.4
             return BodyWeightEntry(date: date, kilograms: lb(((trend + noise) * 10).rounded() / 10))
         }.reversed()
+        data.refreshSessionBodyWeights()
         return data
     }
 }

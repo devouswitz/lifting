@@ -12,6 +12,8 @@ struct NumericEdit: Identifiable {
     var base: Double? = nil
     /// When the grey count would be logged, Clear declines that count for this set.
     var canClearSuggestion = false
+    /// Done with nothing typed enters the grey value.
+    var takesBase = false
     /// A value is needed before saving: for a check or correction on a weighted lift, or a percentage.
     var requiresValue = false
     let step: Double
@@ -105,7 +107,9 @@ struct NumberEditor: View {
     @State private var resolved = false
     /// A swipe can confirm reps that need a weight after this sheet has gone away.
     private let followAfterDismissal: ((NumericEdit) -> Void)?
-    private var canSave: Bool { entry.isValid && (!edit.requiresValue || entry.value != nil) }
+    private var canSave: Bool { entry.isValid && (!edit.requiresValue || entry.value != nil || greyEntry != nil) }
+    /// The grey value Done and Next Set enter while nothing is typed.
+    private var greyEntry: Double? { edit.takesBase && !entry.changed && entry.value == nil ? edit.base : nil }
     init(edit: NumericEdit, followAfterDismissal: ((NumericEdit) -> Void)? = nil) {
         self.followAfterDismissal = followAfterDismissal
         _edit = State(initialValue: edit)
@@ -154,13 +158,16 @@ struct NumberEditor: View {
         entry = KeypadValue(edit, value: entry.value)
         return true
     }
+    private func takeGrey() { if !resolved, let greyEntry { entry.press(.set(greyEntry)) } }
     /// Confirms the entry and closes, unless the confirmation asks for another value first.
     private func finish() {
+        takeGrey()
         guard !resolved, commit() else { return }
         if let follow = edit.confirm?() { show(follow); return }
         resolved = true; dismiss()
     }
     private func advance(_ destination: (() -> NumericEdit?)?, confirming: Bool) {
+        if confirming { takeGrey() }
         guard !resolved, commit() else { return }
         if confirming, let follow = edit.confirm?() { show(follow); return }
         // Completing the last set of a circuit, or ending a MYO chain, can remove the destination.
